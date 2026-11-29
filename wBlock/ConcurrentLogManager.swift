@@ -428,16 +428,18 @@ public actor ConcurrentLogManager {
         for line in lines where parseSharedFieldsLine(line, prefix: "telemetry ") == nil {
             let parsed = parseSharedLine(line)
             if shouldIgnoreLegacyHelperReloadFailure(parsed.body) { continue }
+            let isPerFilterFailureSummary = parsed.body.localizedCaseInsensitiveContains("could not check for updates")
+                || parsed.body.localizedCaseInsensitiveContains("Filter checks failed")
             let level: LogLevel?
             if parsed.body.localizedCaseInsensitiveContains("failed") {
                 level = .error
-            } else if parsed.body.localizedCaseInsensitiveContains("deferred") {
+            } else if isPerFilterFailureSummary || parsed.body.localizedCaseInsensitiveContains("deferred") {
                 level = .warning
             } else {
                 level = nil
             }
             guard let level else { continue }
-            let represented = parsedResults.contains { result in
+            let represented = !isPerFilterFailureSummary && parsedResults.contains { result in
                 guard let rawTimestamp = parsed.timestamp,
                       let resultTimestamp = result.timestamp else { return false }
                 return abs(rawTimestamp.timeIntervalSince(resultTimestamp)) < 5

@@ -115,24 +115,36 @@ public enum FilterListFetchChain {
         try Task.checkCancellation()
 
         let fallbacks = fallbackURLs.filter { $0 != primaryURL }
+        let fetched: FilterListFetchResult
         if hedgedFallback, let hedge = fallbacks.first {
             do {
-                return try await hedgedFetch(
+                fetched = try await hedgedFetch(
                     session: session, primaryURL: primaryURL, hedge: hedge, etag: etag,
                     lastModified: lastModified, timeout: timeout, retryDelay: retryDelay, hedgeDelay: hedgeDelay)
             } catch {
                 if Task.isCancelled { throw error }
-                return try await walkFallbacks(Array(fallbacks.dropFirst()), session: session, timeout: timeout, lastError: error)
+                fetched = try await walkFallbacks(Array(fallbacks.dropFirst()), session: session, timeout: timeout, lastError: error)
+            }
+        } else {
+            do {
+                fetched = try await fetchPrimary(
+                    session: session, url: primaryURL, etag: etag, lastModified: lastModified,
+                    timeout: timeout, retryDelay: retryDelay)
+            } catch {
+                if Task.isCancelled || error is FilterListTooLargeError { throw error }
+                fetched = try await walkFallbacks(fallbacks, session: session, timeout: timeout, lastError: error)
             }
         }
-        do {
-            return try await fetchPrimary(
-                session: session, url: primaryURL, etag: etag, lastModified: lastModified,
-                timeout: timeout, retryDelay: retryDelay)
-        } catch {
-            if Task.isCancelled || error is FilterListTooLargeError { throw error }
-            return try await walkFallbacks(fallbacks, session: session, timeout: timeout, lastError: error)
+
+        // A lagging CDN (such as jsDelivr's branch cache) or fallback mirror can serve
+        // an older full list whose uBO `.patch` is already published. Bringing that body
+        // forward in-memory avoids landing one revision behind and tripping an immediate
+        // follow-up manual refresh.
+        if let patches, fetched.response.statusCode == 200 {
+            return await patchFetchedBodyIfAvailable(
+                fetched, session: session, patches: patches, timeout: timeout, log: log ?? { _ in })
         }
+        return fetched
     }
 
     /// The primary URL with a conditional GET. One retry after a retryable
@@ -283,6 +295,54 @@ public enum FilterListFetchChain {
         }
     }
 
+    /// Only HTTP 404 inside the patch validity window means "nopatch-yet" (the list has
+    /// not changed since the baseline). Rate limits (429), forbidden (403), and server
+    /// errors (5xx) are transient failures that must fall back to a full fetch instead of
+    /// silently reporting 304 Not Modified.
+    public static func shouldDeferMissingPatch(
+        statusCode: Int,
+        hasAvailability: Bool,
+        diffExpiresSeconds: TimeInterval,
+        elapsedSinceAvailability: TimeInterval
+    ) -> Bool {
+        guard statusCode == 404, hasAvailability, diffExpiresSeconds > 0 else { return false }
+        return elapsedSinceAvailability < 4 * diffExpiresSeconds
+    }
+
+    /// Applies an already-published uBO patch to a freshly fetched 200 body when a CDN
+    /// or mirror served a stale full copy. Never defers or throws; returns `result` as-is
+    /// if the body has no `Diff-Path`, its patch is not due yet, or patching fails.
+    private static func patchFetchedBodyIfAvailable(
+        _ result: FilterListFetchResult,
+        session: URLSession,
+        patches: FilterPatchCache,
+        timeout: TimeInterval,
+        log: @Sendable (String) async -> Void
+    ) async -> FilterListFetchResult {
+        let headerData = result.data.prefix(4096)
+        guard let metadata = FilterDiffUpdater.parseMetadata(from: String(decoding: headerData, as: UTF8.self))
+        else { return result }
+        let now = Date()
+        if let availability = FilterDiffUpdater.patchAvailabilityTime(metadata: metadata, now: now), now < availability {
+            return result
+        }
+        guard let patchURL = FilterDiffUpdater.resolvePatchURL(metadata: metadata, listURL: result.sourceURL)
+        else { return result }
+        guard let (data, response) = try? await patches.download(patchURL, session: session, timeout: timeout),
+              let http = response as? HTTPURLResponse,
+              (200..<300).contains(http.statusCode),
+              let patchText = String(data: data, encoding: .utf8),
+              let block = FilterDiffUpdater.parsePatchFile(patchText)?[metadata.diffName],
+              let baselineText = String(data: result.data, encoding: .utf8),
+              case .success(let patchedText) = FilterDiffUpdater.applyBlock(block, to: baselineText)
+        else { return result }
+        await log("caught up stale full fetch with \(patchText.utf8.count) byte patch from \(patchURL.absoluteString)")
+        let patchedResponse = HTTPURLResponse(
+            url: result.sourceURL, statusCode: 200, httpVersion: nil, headerFields: nil)!
+        return FilterListFetchResult(
+            data: Data(patchedText.utf8), response: patchedResponse, sourceURL: result.sourceURL, servedFallback: result.servedFallback)
+    }
+
     /// uBO-style delta update. `nil` means fall back to a full fetch,
     /// `.some(nil)` means no patch is due yet, and `.some(data)` is the patched list.
     ///
@@ -314,10 +374,14 @@ public enum FilterListFetchChain {
             let (data, response) = try await patches.download(patchURL, session: session, timeout: timeout)
             guard let http = response as? HTTPURLResponse else { return nil }
             guard (200..<300).contains(http.statusCode) else {
-                // Within the validity window a missing patch is "nopatch-yet";
-                // beyond it, fall back to a full fetch.
-                if let availability, metadata.diffExpiresSeconds > 0,
-                   now.timeIntervalSince(availability) < 4 * metadata.diffExpiresSeconds {
+                // Within the validity window a 404 is "nopatch-yet"; non-404 errors
+                // (429/403/5xx) and expired windows fall back to a full fetch.
+                if shouldDeferMissingPatch(
+                    statusCode: http.statusCode,
+                    hasAvailability: availability != nil,
+                    diffExpiresSeconds: metadata.diffExpiresSeconds,
+                    elapsedSinceAvailability: availability.map { now.timeIntervalSince($0) } ?? 0
+                ) {
                     await log("no patch yet (status \(http.statusCode)); deferring")
                     return .some(nil)
                 }

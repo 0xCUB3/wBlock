@@ -253,6 +253,47 @@ decision('filterDueCheck', {force:bool, pending:bool, hasExpiry:bool, lastChecke
     e => ({due: e.force.or(e.force.not())}),
   ]);
 
+// FilterListFetchChain.shouldDeferMissingPatch: only HTTP 404 within 4 * diffExpiresSeconds of availability
+// means "nopatch-yet". Non-404 errors (429 rate limits, 403, 5xx) must always fall back to full fetch.
+decision('patchDefer', {...booleans('hasAvailability'), statusCode:nat, diffExpires:nat, elapsed:nat},
+  ({hasAvailability, statusCode, diffExpires, elapsed}) => ({
+    defer: statusCode.eq(404).and(hasAvailability, diffExpires.gt(0), elapsed.lt(diffExpires.times(4))),
+  }), m => [
+    m.law('non-404 patch responses never defer as nopatch-yet', ({statusCode}) => statusCode.eq(404).not(), o => o.defer.not()),
+    m.law('missing availability never defers', ({hasAvailability}) => hasAvailability.not(), o => o.defer.not()),
+    m.law('zero diff-expires never defers', ({diffExpires}) => diffExpires.eq(0), o => o.defer.not()),
+    m.law('expired validity window falls back to full fetch', ({diffExpires, elapsed}) => elapsed.atLeast(diffExpires.times(4)), o => o.defer.not()),
+    m.law('404 inside validity window defers', ({statusCode, hasAvailability, diffExpires, elapsed}) => statusCode.eq(404).and(hasAvailability, diffExpires.gt(0), elapsed.lt(diffExpires.times(4))), o => o.defer),
+  ], [
+    e => ({defer: e.hasAvailability.and(e.diffExpires.gt(0), e.elapsed.lt(e.diffExpires.times(4)))}),
+    e => ({defer: e.statusCode.eq(404).and(e.diffExpires.gt(0), e.elapsed.lt(e.diffExpires.times(4)))}),
+    e => ({defer: e.statusCode.eq(404).and(e.hasAvailability, e.elapsed.lt(e.diffExpires.times(4).plus(1)))}),
+    e => ({defer: e.statusCode.eq(404).and(e.hasAvailability, e.diffExpires.gt(0))}),
+    e => ({defer: e.hasAvailability.and(e.hasAvailability.not())}),
+  ]);
+
+// SharedAutoUpdateManager.nextEligibleTimestamp: error runs schedule a shorter retry delay; non-forced partial
+// runs that skipped lists keep an earlier upcoming schedule instead of postponing those skipped lists.
+decision('partialSchedule', {...booleans('hadErrors', 'hasSkipped', 'forced'), existing:nat, now:nat, interval:nat, retry:nat},
+  ({hadErrors, hasSkipped, forced, existing, now, interval, retry}) => {
+    const fullNext = now.plus(interval);
+    const errorNext = now.plus(min(interval, retry));
+    const keepExisting = forced.not().and(hasSkipped, existing.gt(now));
+    return { next: when(hadErrors, errorNext, when(keepExisting, min(existing, fullNext), fullNext)) };
+  }, m => [
+    m.law('error runs never schedule past retry delay', ({hadErrors}) => hadErrors, (o, e) => o.next.eq(e.now.plus(min(e.interval, e.retry)))),
+    m.law('non-forced partial runs preserve an earlier upcoming schedule', ({hadErrors, forced, hasSkipped, existing, now, interval}) =>
+      hadErrors.not().and(forced.not(), hasSkipped, existing.gt(now), existing.atMost(now.plus(interval))),
+      (o, e) => o.next.eq(e.existing)),
+    m.law('forced error-free runs schedule a full interval', ({hadErrors, forced}) => hadErrors.not().and(forced), (o, e) => o.next.eq(e.now.plus(e.interval))),
+    m.law('complete error-free runs schedule a full interval', ({hadErrors, hasSkipped}) => hadErrors.not().and(hasSkipped.not()), (o, e) => o.next.eq(e.now.plus(e.interval))),
+  ], [
+    e => ({next: e.now.plus(e.interval)}),
+    e => ({next: when(e.hadErrors, e.now.plus(min(e.interval, e.retry)), e.now.plus(e.interval))}),
+    e => ({next: when(e.hadErrors, e.now.plus(min(e.interval, e.retry)), when(e.hasSkipped.and(e.existing.gt(e.now)), min(e.existing, e.now.plus(e.interval)), e.now.plus(e.interval)))}),
+    e => ({next: when(e.hadErrors, e.now.plus(min(e.interval, e.retry)), when(e.forced.not().and(e.existing.gt(e.now)), min(e.existing, e.now.plus(e.interval)), e.now.plus(e.interval)))}),
+  ]);
+
 // CosmeticFilteringPreference per-site toggle: global off locks site off; in all-sites mode excluded lists turn
 // a host off; in selected-only mode selected lists turn a host on; toggling sets the requested per-site state
 // and only enabling a host stripped at compile time requires a full apply.

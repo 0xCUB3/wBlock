@@ -99,6 +99,24 @@ for (const e of flags(["present", "same", "blank"])) decision("importReview", [e
           values.push({ ...e, lastChecked, expiry, interval, now: 100 });
   decision("filterDueCheck", values);
 }
+{
+  const values = [];
+  for (const hasAvailability of [false, true])
+    for (const statusCode of [403, 404, 429, 500, 503])
+      for (const diffExpires of [0, 10])
+        for (const elapsed of [0, 39, 40, 41])
+          values.push({ hasAvailability, statusCode, diffExpires, elapsed });
+  decision("patchDefer", values);
+}
+{
+  const values = [];
+  for (const e of flags(["hadErrors", "hasSkipped", "forced"]))
+    for (const existing of [0, 90, 100, 115, 160])
+      for (const interval of [20, 40])
+        for (const retry of [10, 50])
+          values.push({ ...e, existing, now: 100, interval, retry });
+  decision("partialSchedule", values);
+}
 for (const e of flags(["globalOn", "onlySelected", "inExcluded", "inSelected", "targetOn", "hasCompiled", "compiledAllows"])) {
   decision("cosmeticSite", [e]);
 }

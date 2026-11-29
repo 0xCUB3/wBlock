@@ -196,6 +196,31 @@ final class ResumeCount: @unchecked Sendable { var count = 0 }
             )
           ]
         }
+      case "patchDefer":
+        return values.map { e -> Values in
+          [
+            "defer": FilterListFetchChain.shouldDeferMissingPatch(
+              statusCode: e.n("statusCode"),
+              hasAvailability: e.b("hasAvailability"),
+              diffExpiresSeconds: TimeInterval(e.n("diffExpires")),
+              elapsedSinceAvailability: TimeInterval(e.n("elapsed"))
+            )
+          ]
+        }
+      case "partialSchedule":
+        return values.map { e -> Values in
+          [
+            "next": Int(SharedAutoUpdateManager.nextEligibleTimestamp(
+              existingNextEligible: Int64(e.n("existing")),
+              now: TimeInterval(e.n("now")),
+              intervalSeconds: TimeInterval(e.n("interval")),
+              retryDelaySeconds: TimeInterval(e.n("retry")),
+              hadErrors: e.b("hadErrors"),
+              hasSkippedFilters: e.b("hasSkipped"),
+              forced: e.b("forced")
+            ))
+          ]
+        }
       case "cosmeticSite":
         return values.map { e -> Values in
           let host = "example.com"

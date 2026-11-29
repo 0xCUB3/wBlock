@@ -194,24 +194,44 @@ final class FilterListUpdater: @unchecked Sendable {
         // Keep preflight update checks bounded so Apply Changes doesn't burst
         // one URLSession task per selected filter on iOS.
         var filtersWithUpdates: [FilterList] = []
+        var failedChecks: [(name: String, error: String)] = []
         var checkedCount = 0
         let totalCount = eligibleFilters.count
         let patches = FilterPatchCache()
         await progressCallback?(FilterRefreshProgress(completed: 0, total: totalCount))
         await boundedConcurrentForEach(eligibleFilters, operation: { filter in
             let validators = validatorsByID[filter.id] ?? (nil, nil)
-            let hasUpdate = await self.hasUpdateNoMainActor(
+            let outcome = await self.checkFilterUpdateNoMainActor(
                 for: filter,
                 validators: validators,
                 patches: patches,
                 pendingValidatorUpdates: pendingValidatorUpdates
             )
-            return hasUpdate ? filter : nil
-        }, onResult: { (filter: FilterList?) in
-            if let filter { filtersWithUpdates.append(filter) }
+            return (filter, outcome)
+        }, onResult: { (result: (FilterList, FilterUpdateCheckOutcome)) in
+            switch result.1 {
+            case .updateAvailable:
+                filtersWithUpdates.append(result.0)
+            case .upToDate:
+                break
+            case .failed(let error):
+                failedChecks.append((name: result.0.name, error: error))
+            }
             checkedCount += 1
             await progressCallback?(FilterRefreshProgress(completed: checkedCount, total: totalCount))
         })
+
+        if !failedChecks.isEmpty {
+            let noun = failedChecks.count == 1 ? "filter" : "filters"
+            await ConcurrentLogManager.shared.warning(
+                .filterUpdate,
+                "\(failedChecks.count) \(noun) could not check for updates",
+                metadata: [
+                    "count": "\(failedChecks.count)",
+                    "filters": failedChecks.map { "\($0.name): \($0.error)" }.joined(separator: "; "),
+                ]
+            )
+        }
 
         // Apply deferred validator updates now that we're back on the caller's context
         let updates = await pendingValidatorUpdates.drain()
@@ -248,15 +268,21 @@ final class FilterListUpdater: @unchecked Sendable {
         }
     }
 
-    /// Like hasUpdate but avoids MainActor calls inside the task group.
+    private enum FilterUpdateCheckOutcome: Sendable {
+        case updateAvailable
+        case upToDate
+        case failed(String)
+    }
+
+    /// Checks a filter without touching MainActor inside the task group.
     /// Validators are passed in pre-fetched, and validator writes are deferred.
-    private func hasUpdateNoMainActor(
+    private func checkFilterUpdateNoMainActor(
         for filter: FilterList,
         validators: (etag: String?, lastModified: String?),
         patches: FilterPatchCache,
         pendingValidatorUpdates: PendingValidatorUpdates
-    ) async -> Bool {
-        guard filter.isRemoteURL else { return false }
+    ) async -> FilterUpdateCheckOutcome {
+        guard filter.isRemoteURL else { return .upToDate }
         do {
             let result = try await fetch(filter, validators: validators, patches: patches, timeout: 12)
             let data = result.data
@@ -274,14 +300,14 @@ final class FilterListUpdater: @unchecked Sendable {
 
             switch responseStatus {
             case .notModified:
-                return false
+                return .upToDate
             case .updatedContent:
                 await pendingDownloads.store(
                     filter.id, download: CachedFilterDownload(from: result))
-                return true
+                return .updateAvailable
             case .unchangedContent:
                 // A successful primary response may refresh its validators.
-                guard !result.servedFallback else { return false }
+                guard !result.servedFallback else { return .upToDate }
                 let responseEtag = httpResponse.value(forHTTPHeaderField: "ETag")
                 let responseLastModified = httpResponse.value(forHTTPHeaderField: "Last-Modified")
                 if responseEtag != nil || responseLastModified != nil {
@@ -291,23 +317,25 @@ final class FilterListUpdater: @unchecked Sendable {
                         lastModified: responseLastModified
                     )
                 }
-                return false
+                return .upToDate
             case .invalidContent:
                 await ConcurrentLogManager.shared.debug(
                     .filterUpdate, LocalizedStrings.text("Skipping update signal due to non-filter response body"),
                     metadata: ["filter": filter.name]
                 )
-                return false
+                return .failed("non-filter response body")
             case .unexpectedStatus:
                 throw URLError(.badServerResponse)
             @unknown default:
                 throw URLError(.badServerResponse)
             }
         } catch {
+            if Task.isCancelled { return .upToDate }
+            let described = LogErrorDescriber.describe(error)
             await ConcurrentLogManager.shared.debug(
                 .filterUpdate, LocalizedStrings.text("Conditional check failed"),
-                metadata: ["filter": filter.name, "error": LogErrorDescriber.describe(error)])
-            return false
+                metadata: ["filter": filter.name, "error": described])
+            return .failed(described)
         }
     }
 

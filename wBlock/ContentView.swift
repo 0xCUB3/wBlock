@@ -574,6 +574,7 @@ struct ContentView: View {
         }
     }
 
+    @ViewBuilder
     private var filtersView: some View {
         #if os(macOS)
         CompatibleNavigationStack(requiresNavigationView: false) {
@@ -584,7 +585,13 @@ struct ContentView: View {
             minHeight: 550, idealHeight: 720, maxHeight: .infinity
         )
         #else
-        filtersTabContent
+        if #available(iOS 18.0, *) {
+            filtersTabContent
+        } else {
+            CompatibleNavigationStack(requiresNavigationView: false) {
+                filtersTabContent
+            }
+        }
         #endif
     }
 
@@ -757,13 +764,20 @@ struct ContentView: View {
         #endif
     }
 
+    @ViewBuilder
     private var userscriptsView: some View {
         #if os(macOS)
         CompatibleNavigationStack(requiresNavigationView: false) {
             userscriptsTabContent
         }
         #else
-        userscriptsTabContent
+        if #available(iOS 18.0, *) {
+            userscriptsTabContent
+        } else {
+            CompatibleNavigationStack(requiresNavigationView: false) {
+                userscriptsTabContent
+            }
+        }
         #endif
     }
 

@@ -438,6 +438,7 @@ public actor SharedAutoUpdateManager {
         public let result: AutoUpdateCompletionResult
         public let checkedFilters: Int
         public let updatedFilters: Int
+        public let failedFilters: Int
         public let updatedScripts: Int
         public let failedScripts: Int
 
@@ -445,12 +446,14 @@ public actor SharedAutoUpdateManager {
             result: AutoUpdateCompletionResult,
             checkedFilters: Int,
             updatedFilters: Int,
+            failedFilters: Int = 0,
             updatedScripts: Int,
             failedScripts: Int
         ) {
             self.result = result
             self.checkedFilters = checkedFilters
             self.updatedFilters = updatedFilters
+            self.failedFilters = failedFilters
             self.updatedScripts = updatedScripts
             self.failedScripts = failedScripts
         }
@@ -1023,6 +1026,30 @@ public actor SharedAutoUpdateManager {
         return now - runStarted <= staleInterval
     }
 
+    /// Computes the next eligible auto-update timestamp after a run completes.
+    /// Runs with errors schedule a shorter retry delay. Non-forced partial runs
+    /// (for example, applying staged updates while other lists were not due) keep
+    /// an earlier upcoming schedule instead of pushing those skipped lists out by
+    /// another full interval.
+    public static func nextEligibleTimestamp(
+        existingNextEligible: Int64,
+        now: TimeInterval,
+        intervalSeconds: TimeInterval,
+        retryDelaySeconds: TimeInterval,
+        hadErrors: Bool,
+        hasSkippedFilters: Bool,
+        forced: Bool
+    ) -> Int64 {
+        let fullNext = Int64(now + intervalSeconds)
+        if hadErrors {
+            return Int64(now + min(intervalSeconds, retryDelaySeconds))
+        }
+        if !forced && hasSkippedFilters && TimeInterval(existingNextEligible) > now {
+            return min(existingNextEligible, fullNext)
+        }
+        return fullNext
+    }
+
     /// Whether a single filter list is due to be checked in a non-forced run.
     /// Lists checked within both their advertised expiry and the user's configured
     /// auto-update interval are skipped (for example, when resuming after a background
@@ -1470,21 +1497,20 @@ public actor SharedAutoUpdateManager {
                 }
 
                 let completionTime = Date().timeIntervalSince1970
-                let nextCheckInSeconds: Int
+                let existingNextEligible = await getAutoUpdateNextEligibleTime()
+                let nextEligible = Self.nextEligibleTimestamp(
+                    existingNextEligible: existingNextEligible,
+                    now: completionTime,
+                    intervalSeconds: interval * 3600,
+                    retryDelaySeconds: Self.retryDelaySeconds(intervalHours: interval),
+                    hadErrors: hadErrors,
+                    hasSkippedFilters: updateResult.skippedCount > 0,
+                    forced: shouldForce
+                )
+                let nextCheckInSeconds = max(0, Int(TimeInterval(nextEligible) - completionTime))
                 try requireFinalSaveBudget()
-                if hadErrors {
-                    let retryDelaySeconds = Self.retryDelaySeconds(intervalHours: interval)
-                    let nextEligibleTime = completionTime + retryDelaySeconds
-                    await ProtobufDataManager.shared.setAutoUpdateNextEligibleTime(Int64(nextEligibleTime))
-                    invalidateStatusCache()
-                    nextCheckInSeconds = Int(retryDelaySeconds)
-                } else {
-                    let scheduledSeconds = Int(interval * 3600)
-                    let nextEligibleTime = completionTime + Double(scheduledSeconds)
-                    await ProtobufDataManager.shared.setAutoUpdateNextEligibleTime(Int64(nextEligibleTime))
-                    invalidateStatusCache()
-                    nextCheckInSeconds = scheduledSeconds
-                }
+                await ProtobufDataManager.shared.setAutoUpdateNextEligibleTime(nextEligible)
+                invalidateStatusCache()
 
                 try requireUserScriptsBudget()
                 let scriptsResult = await autoUpdateUserScriptsIfNeeded()
@@ -1492,7 +1518,7 @@ public actor SharedAutoUpdateManager {
                     await ProtobufDataManager.shared.setAutoUpdateLastSuccessfulTime(Int64(Date().timeIntervalSince1970))
                 }
                 appendSharedLog(
-                    "No filter updates: checkErrors=\(hadErrors), reload=\(reloadStatus), userscripts +\(scriptsResult.updated)/-\(scriptsResult.failed), nextCheckIn=\(formatDurationSeconds(nextCheckInSeconds))"
+                    "No filter updates: checkErrors=\(hadErrors), skipped=\(updateResult.skippedCount), reload=\(reloadStatus), userscripts +\(scriptsResult.updated)/-\(scriptsResult.failed), nextCheckIn=\(formatDurationSeconds(nextCheckInSeconds))"
                 )
                 let durationMs = currentDurationMs()
                 appendTelemetry(
@@ -1502,6 +1528,7 @@ public actor SharedAutoUpdateManager {
                         "result": "no_filter_updates",
                         "forced": shouldForce ? "true" : "false",
                         "checked_filters": "\(updateResult.checkedCount)",
+                        "skipped_filters": "\(updateResult.skippedCount)",
                         "updated_filters": "0",
                         "error_count": "\(updateResult.errorCount)",
                         "reload_status": reloadStatus,
@@ -1517,6 +1544,7 @@ public actor SharedAutoUpdateManager {
                         result: .noFilterUpdates,
                         checkedFilters: updateResult.checkedCount,
                         updatedFilters: 0,
+                        failedFilters: updateResult.errorCount,
                         updatedScripts: scriptsResult.updated,
                         failedScripts: scriptsResult.failed
                     )
@@ -1622,15 +1650,18 @@ public actor SharedAutoUpdateManager {
                 await ProtobufDataManager.shared.setAutoUpdateLastSuccessfulTime(Int64(successTime))
             }
             if helperStagedUpdates || fullyApplied {
-                var nextEligibleTime = successTime + interval * 3600
-                if hadErrors {
-                    let retryDelaySeconds = Self.retryDelaySeconds(intervalHours: interval)
-                    nextEligibleTime = min(nextEligibleTime, successTime + retryDelaySeconds)
-                    nextCheckInSeconds = Int(retryDelaySeconds)
-                } else {
-                    nextCheckInSeconds = Int(interval * 3600)
-                }
-                await ProtobufDataManager.shared.setAutoUpdateNextEligibleTime(Int64(nextEligibleTime))
+                let existingNextEligible = await getAutoUpdateNextEligibleTime()
+                let nextEligible = Self.nextEligibleTimestamp(
+                    existingNextEligible: existingNextEligible,
+                    now: successTime,
+                    intervalSeconds: interval * 3600,
+                    retryDelaySeconds: Self.retryDelaySeconds(intervalHours: interval),
+                    hadErrors: hadErrors,
+                    hasSkippedFilters: updateResult.skippedCount > 0,
+                    forced: shouldForce
+                )
+                nextCheckInSeconds = max(0, Int(TimeInterval(nextEligible) - successTime))
+                await ProtobufDataManager.shared.setAutoUpdateNextEligibleTime(nextEligible)
             } else {
                 // A single-blocker background rebuild left other pending downloads unapplied;
                 // keep the schedule due so foreground catch-up finishes them.
@@ -1659,6 +1690,7 @@ public actor SharedAutoUpdateManager {
                     "result": helperStagedUpdates ? "staged_updates" : "applied_updates",
                     "forced": shouldForce ? "true" : "false",
                     "checked_filters": "\(updateResult.checkedCount)",
+                    "skipped_filters": "\(updateResult.skippedCount)",
                     "updated_filters": "\(updatedFilterSet.count)",
                     "error_count": "\(updateResult.errorCount)",
                     "scripts_updated": "\(scriptsResult.updated)",
@@ -1673,6 +1705,7 @@ public actor SharedAutoUpdateManager {
                     result: helperStagedUpdates ? .stagedUpdates : .appliedUpdates,
                     checkedFilters: updateResult.checkedCount,
                     updatedFilters: updatedFilterSet.count,
+                    failedFilters: updateResult.errorCount,
                     updatedScripts: scriptsResult.updated,
                     failedScripts: scriptsResult.failed
                 )
@@ -2013,6 +2046,7 @@ public actor SharedAutoUpdateManager {
         var hadErrors: Bool
         var errorCount: Int
         var checkedCount: Int
+        var skippedCount: Int
         /// Lists the extension left for the app to fetch, since they need `!#include` expansion.
         var deferredToAppCount: Int
     }
@@ -2145,7 +2179,8 @@ public actor SharedAutoUpdateManager {
 
         // Keep per-list failures in the shared log so a log export shows which lists failed.
         if !failures.isEmpty {
-            appendSharedLog("Filter checks failed (\(failures.count)): " + failures.joined(separator: "; "))
+            let noun = failures.count == 1 ? "filter" : "filters"
+            appendSharedLog("\(failures.count) \(noun) could not check for updates: " + failures.joined(separator: "; "))
         }
 
         await persistCheckProgress()
@@ -2156,6 +2191,7 @@ public actor SharedAutoUpdateManager {
             hadErrors: hadErrors,
             errorCount: errorCount,
             checkedCount: checkedCount,
+            skippedCount: max(0, remoteFilters.count - due.count),
             deferredToAppCount: deferredToAppCount
         )
     }

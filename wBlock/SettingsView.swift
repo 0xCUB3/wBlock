@@ -30,7 +30,7 @@ struct SettingsView: View {
     /// Short form of the schedule for the Next Update pill.
     @State private var nextUpdateValue = String(localized: "Waiting")
     @State private var isOverdue = false
-    @State private var scheduleRefreshTimer = ScheduleRefreshTimer()
+    @StateObject private var scheduleRefreshTimer = ScheduleRefreshTimer()
     #if os(macOS)
     @State private var launchAgentStatusLine = String(localized: "Checking background agent…")
     @State private var launchAgentNeedsApproval = false
@@ -918,7 +918,13 @@ struct SettingsView: View {
             settingsRootContent
         }
         #else
-        settingsRootContent
+        if #available(iOS 18.0, *) {
+            settingsRootContent
+        } else {
+            CompatibleNavigationStack {
+                settingsRootContent
+            }
+        }
         #endif
     }
 
@@ -1481,7 +1487,7 @@ extension SettingsView {
 /// Owns the settings schedule-refresh timer so it can be invalidated without
 /// relying on a SwiftUI value-type method capture staying alive.
 @MainActor
-private final class ScheduleRefreshTimer {
+private final class ScheduleRefreshTimer: ObservableObject {
     private var timer: Timer?
     private var onTick: (@MainActor () async -> Void)?
 

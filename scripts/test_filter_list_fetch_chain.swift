@@ -196,6 +196,44 @@ func waitUntil(_ condition: () -> Bool) async {
                 diffBaselineURL: baseline("1.1.2.0"), patches: FilterPatchCache())
             check(missing.response.statusCode == 304 && ChainProtocol.requests.count == 2, "missing patch falls back to conditional GET")
             check(ChainProtocol.requests.last?.value(forHTTPHeaderField: "If-None-Match") == "old", "fallback GET keeps validators")
+
+            // Rate limits (429) or server errors (503) on a patch within the 4*Diff-Expires
+            // validity window must NOT silently defer as 304; they must fall back to a full fetch.
+            let nowDate = Date()
+            let cal = Calendar(identifier: .gregorian)
+            let utc = TimeZone(identifier: "UTC")!
+            let comps = cal.dateComponents(in: utc, from: nowDate.addingTimeInterval(-3600))
+            let recentSlot = (comps.hour ?? 0) * 60 + (comps.minute ?? 0)
+            let recentPatch = "\(comps.year!).\(comps.month!).\(comps.day!).\(recentSlot)"
+            let recentBaseline = dir.appendingPathComponent(UUID().uuidString)
+            try? Data("! Diff-Path: ../patches/\(recentPatch).patch#a\n! Diff-Expires: 30 minutes\n||a.com^\n".utf8).write(to: recentBaseline)
+
+            reset([404])
+            let deferred404 = try await deltaFetch("recent404.txt", recentBaseline, FilterPatchCache())
+            check(deferred404.response.statusCode == 304 && ChainProtocol.requests.count == 1, "404 inside validity window defers as 304")
+
+            reset([429, 200], [Data(), Data("||fresh.com^\n".utf8)])
+            let rateLimited = try await deltaFetch("recent429.txt", recentBaseline, FilterPatchCache())
+            check(rateLimited.response.statusCode == 200 && String(decoding: rateLimited.data, as: UTF8.self) == "||fresh.com^\n" && ChainProtocol.requests.count == 2, "429 inside validity window falls back to full fetch")
+
+            reset([503, 200], [Data(), Data("||fresh503.com^\n".utf8)])
+            let serverError = try await deltaFetch("recent503.txt", recentBaseline, FilterPatchCache())
+            check(serverError.response.statusCode == 200 && String(decoding: serverError.data, as: UTF8.self) == "||fresh503.com^\n" && ChainProtocol.requests.count == 2, "503 inside validity window falls back to full fetch")
+
+            // A full fetch served from a lagging CDN whose body carries a Diff-Path for an
+            // already-published patch is brought forward in-memory in the same fetch.
+            let staleFullBody = Data("! Diff-Path: ../patches/1.1.9.0.patch#a\n||a.com^\n".utf8)
+            let (catchupPatch, caughtUpText) = patchBody("1.1.9.0")
+            reset([200, 200], [staleFullBody, catchupPatch])
+            let caughtUp = try await FilterListFetchChain.fetch(
+                session: session, primaryURL: URL(string: "https://cdn.example/thirdparties/easylist.txt")!,
+                fallbackURLs: [], retryDelay: 0, patches: FilterPatchCache())
+            check(caughtUp.response.statusCode == 200 && String(decoding: caughtUp.data, as: UTF8.self) == caughtUpText, "stale full fetch catches up via available patch")
+            check(caughtUp.response.value(forHTTPHeaderField: "ETag") == nil, "caught-up body drops pre-patch validators")
+            check(ChainProtocol.requests.map { $0.url!.absoluteString } == [
+                "https://cdn.example/thirdparties/easylist.txt",
+                "https://cdn.example/patches/1.1.9.0.patch"
+            ], "stale full fetch downloads list then its patch")
         } catch { check(false, "delta fetch threw \(error)") }
 
         // Patch downloads are reference-counted. A waiter that cancels while another

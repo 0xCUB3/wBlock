@@ -73,10 +73,13 @@ struct AppTabView<Filters: View, Userscripts: View, Settings: View, Accessory: V
         .frame(minWidth: MacTabWindow.minimumWidth, idealWidth: max(540, MacTabWindow.minimumWidth), minHeight: 550, idealHeight: 720)
     }
     #else
-    /// Hosts each tab's `NavigationStack` directly inside iOS 18+ `Tab` (and
-    /// `TabView` on older iOS) with no conditional wrapper around the stack so
-    /// iPadOS's floating tab bar merges cleanly with each tab's navigation bar
-    /// instead of pushing the toolbar and content down (#1162, #1168).
+    /// Hosts each tab's `NavigationStack` directly inside iOS 18+ `Tab` with no
+    /// conditional wrapper around the stack so iPadOS's floating tab bar merges
+    /// cleanly with each tab's navigation bar instead of pushing the toolbar and
+    /// content down (#1162, #1168). On iOS 15-17 there is no floating tab bar;
+    /// each tab owns its own `CompatibleNavigationStack` so Settings' modal and
+    /// file presentation modifiers stay outside `NavigationStack` and avoid the
+    /// iOS 17 push layout feedback loop.
     @ViewBuilder
     private var iosTabs: some View {
         if #available(iOS 18.0, *) {
@@ -97,30 +100,15 @@ struct AppTabView<Filters: View, Userscripts: View, Settings: View, Accessory: V
                     }
                 }
             }
-        } else if #available(iOS 16.0, *) {
-            TabView(selection: $selection.value) {
-                NavigationStack { filters }
-                    .tag(0)
-                    .tabItem { Label("Filters", systemImage: "shield.lefthalf.filled") }
-                NavigationStack { userscripts }
-                    .tag(1)
-                    .tabItem { Label(secondTabTitle, systemImage: "puzzlepiece.extension") }
-                NavigationStack { settings }
-                    .tag(2)
-                    .tabItem { Label("Settings", systemImage: "gear") }
-            }
         } else {
             TabView(selection: $selection.value) {
-                NavigationView { filters }
-                    .navigationViewStyle(StackNavigationViewStyle())
+                filters
                     .tag(0)
                     .tabItem { Label("Filters", systemImage: "shield.lefthalf.filled") }
-                NavigationView { userscripts }
-                    .navigationViewStyle(StackNavigationViewStyle())
+                userscripts
                     .tag(1)
                     .tabItem { Label(secondTabTitle, systemImage: "puzzlepiece.extension") }
-                NavigationView { settings }
-                    .navigationViewStyle(StackNavigationViewStyle())
+                settings
                     .tag(2)
                     .tabItem { Label("Settings", systemImage: "gear") }
             }
