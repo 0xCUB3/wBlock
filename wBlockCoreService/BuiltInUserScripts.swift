@@ -79,12 +79,34 @@ enum BuiltInUserScripts {
         "Makes websites dark by restyling their colors, from the Dark Reader project. Some sites may look off, since it doesn't include Dark Reader's site fixes."
     static let disableAMPURL = "https://userscripts.adtidy.org/release/disable-amp/1.0/disable-amp.user.js"
     static let disableAMPDescription = "Opens the publisher's regular page instead of its AMP version, from the AdGuard project."
+    static let redirectGuardName = "Cross-Site Redirect Protection"
+    static let redirectGuardURL =
+        "https://raw.githubusercontent.com/0xCUB3/wBlock-userscripts/main/packages/redirect-guard/dist/redirect-guard.user.js"
+    static let redirectGuardDescription =
+        "Blocks unsolicited cross-site redirects on Safari 26.2+ while allowing normal clicks, same-site navigation, and per-site exceptions."
     static let tubeCleanerDescription =
         "Blocks YouTube's ads and web player and plays videos in Safari's native player, with chapters, picture-in-picture, background playback, and audio-only mode. Includes SponsorBlock, which skips sponsored segments."
     static let playerCleanerDescription =
         "Blocks third-party video players on other sites and plays videos with Safari's native controls, adding auto PiP, background playback, subtitles, chapters, and Now Playing info."
 
-    static let definitions: [BuiltInUserScriptDefinition] = [
+    /// Navigation API (`window.navigation`) shipped in Safari 26.2.
+    static var supportsNavigationAPI: Bool {
+        if #available(iOS 26.2, macOS 26.2, *) {
+            return true
+        }
+        return false
+    }
+
+    static func isSupportedOnCurrentOS(url: URL?) -> Bool {
+        guard let source = url?.absoluteString else { return true }
+        if source == redirectGuardURL {
+            return supportsNavigationAPI
+        }
+        return true
+    }
+
+    static let definitions: [BuiltInUserScriptDefinition] = {
+        var list: [BuiltInUserScriptDefinition] = [
         BuiltInUserScriptDefinition(
             name: "Tube Cleaner",
             url: tubeCleanerURL,
@@ -210,7 +232,25 @@ enum BuiltInUserScripts {
             tier: .featured,
             basicGroup: .protection
         ),
-    ]
+        ]
+        if supportsNavigationAPI {
+            list.append(
+                BuiltInUserScriptDefinition(
+                    name: redirectGuardName,
+                    url: redirectGuardURL,
+                    isEnabledByDefault: false,
+                    description: redirectGuardDescription,
+                    displayRole: .blocking,
+                    isBeta: true,
+                    author: "wBlock",
+                    homepage: "https://github.com/0xCUB3/wBlock-userscripts",
+                    tier: .featured,
+                    basicGroup: .protection
+                )
+            )
+        }
+        return list
+    }()
 
     static let protectedURLs = Set(definitions.map(\.url))
     static let displayRoleByURL = Dictionary(uniqueKeysWithValues: definitions.compactMap { definition in

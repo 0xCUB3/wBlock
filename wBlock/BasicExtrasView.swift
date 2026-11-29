@@ -39,7 +39,7 @@ struct BasicExtrasView: View {
         case .reading:
             preferredOrder = ["Dark Reader", "Disable AMP", "Bypass Paywalls Clean"]
         case .protection:
-            preferredOrder = ["tinyShield", "AdGuard Popup Blocker", "AdGuard Extra"]
+            preferredOrder = ["tinyShield", "AdGuard Popup Blocker", "Cross-Site Redirect Protection", "AdGuard Extra"]
         }
 
         let langs = activeLanguageCodes
@@ -427,6 +427,9 @@ struct BasicExtrasView: View {
         }
         if script.name.localizedCaseInsensitiveContains("popup blocker") {
             return ("macwindow.badge.plus", .accentColor)
+        }
+        if script.name.localizedCaseInsensitiveContains("redirect protection") {
+            return ("arrow.uturn.backward.circle.fill", .accentColor)
         }
         if script.name.localizedCaseInsensitiveContains("adguard extra") {
             return ("sparkles", .accentColor)

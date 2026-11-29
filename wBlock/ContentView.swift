@@ -2477,6 +2477,14 @@ struct RuleCapacityPopoverView: View {
         filterManager.safariRuleCapacity
     }
 
+    private var enabledListCount: Int {
+        filterManager.filterLists.filter(\.isSelected).count
+    }
+
+    private var totalListCount: Int {
+        filterManager.filterLists.count
+    }
+
     /// Rules in the enabled source lists before Safari conversion. Conversion
     /// merges and drops rules Safari cannot express, so this is usually larger
     /// than the Safari total (#624).
@@ -2568,6 +2576,17 @@ struct RuleCapacityPopoverView: View {
                     total: totalUsed, capacity: totalCapacity
                 )
                 .frame(height: 8)
+
+                HStack {
+                    Text("Enabled Lists")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Text("\(enabledListCount.formatted()) / \(totalListCount.formatted())")
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
 
                 if sourceRules > 0 {
                     HStack {

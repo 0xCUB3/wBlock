@@ -2352,7 +2352,8 @@ public class UserScriptManager: ObservableObject {
 
         for restoredScript in restoredScripts {
             guard restoredScript.url?.absoluteString != BuiltInUserScripts.retiredYouTubeAdBlockURL,
-                  !isRetiredYouTubeClassicScript(restoredScript) else {
+                  !isRetiredYouTubeClassicScript(restoredScript),
+                  BuiltInUserScripts.isSupportedOnCurrentOS(url: restoredScript.url) else {
                 continue
             }
 
