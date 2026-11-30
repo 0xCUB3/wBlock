@@ -23,6 +23,7 @@ struct BasicExtrasView: View {
     @State private var selectedScriptSettings: ScriptActionSelection?
     @State private var selectedScriptPatterns: ScriptActionSelection?
     @State private var rememberedAlsoOnScriptIDs: Set<UUID> = BasicExtrasView.readRememberedAlsoOnScriptIDs()
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private static var sharedDefaults: UserDefaults {
         UserDefaults(suiteName: GroupIdentifier.shared.value) ?? .standard
@@ -220,10 +221,12 @@ struct BasicExtrasView: View {
     }
 
     private func groupSection(title: LocalizedStringKey, scripts: [UserScript], allowsRemove: Bool = false) -> some View {
-        Section(title) {
+        Section {
             ForEach(scripts) { script in
                 extraRow(script, allowsRemove: allowsRemove)
             }
+        } header: {
+            SectionHeaderText(title)
         }
     }
 
@@ -243,9 +246,8 @@ struct BasicExtrasView: View {
                 Button {
                     selectedScriptInfo = script
                 } label: {
-                    HStack(alignment: .top, spacing: 12) {
+                    HStack(alignment: .center, spacing: 12) {
                         badgeView(for: script, isOn: isEnabled, ringPhase: ringPhase)
-                            .padding(.top, 2)
 
                         VStack(alignment: .leading, spacing: 3) {
                             extraTitleView(name: script.localizedDisplayName, isBeta: isBeta, scriptID: script.id)
@@ -300,12 +302,12 @@ struct BasicExtrasView: View {
             if isEnabled {
                 inlineSettingsControls(for: script)
                     .padding(.leading, IconBadge.defaultSize + 12)
-                    .transition(.opacity.combined(with: .move(edge: .top)))
+                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .top)))
             }
         }
         .padding(.vertical, 2)
         .insetListRowSeparatorCompat(leading: IconBadge.defaultSize + 12)
-        .animation(.easeInOut(duration: 0.2), value: isEnabled)
+        .motion(.fade, value: isEnabled)
         .contextMenu {
             Button {
                 selectedScriptInfo = script

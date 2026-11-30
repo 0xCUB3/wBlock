@@ -15,6 +15,7 @@ struct ProgressBanners<Leading: View>: ViewModifier {
     @ObservedObject var applyProgress: ApplyChangesViewModel
     var hasLeading = true
     @ViewBuilder let leading: Leading
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private enum Banner { case apply, check, applied, noUpdates }
 
@@ -56,8 +57,8 @@ struct ProgressBanners<Leading: View>: ViewModifier {
                             bannerContent(banner, dismiss: dismiss ?? {})
                                 .id(banner)
                                 .transition(.asymmetric(
-                                    insertion: .opacity.animation(.easeOut(duration: 0.15).delay(0.1)),
-                                    removal: .opacity.animation(.easeIn(duration: 0.1))
+                                    insertion: .opacity.animation(Motion.micro.delay(0.1)),
+                                    removal: .opacity.animation(Motion.micro)
                                 ))
                         }
                         // A status card, not a bar: wide windows don't stretch it edge to edge.
@@ -71,17 +72,17 @@ struct ProgressBanners<Leading: View>: ViewModifier {
                         .background(FinishedResultDismissal(isActive: dismiss != nil) { dismiss?() })
                         #endif
                         .liquidGlassCompat(cornerRadius: 16)
-                        .contentShape(RoundedRectangle(cornerRadius: 16))
+                        .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                         // Keep taps on the card from reaching the content underneath.
                         .onTapGesture {}
-                        .transition(.move(edge: .top).combined(with: .opacity))
+                        .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
                     }
                 }
                 .padding(.horizontal, 12)
                 .padding(.top, 6)
             }
             .topBarCompat(isVisible: hasLeading) { leading }
-            .animation(.easeInOut(duration: 0.25), value: banner)
+            .motion(.fade, value: banner)
     }
 
     @ViewBuilder

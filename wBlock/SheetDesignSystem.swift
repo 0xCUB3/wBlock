@@ -8,6 +8,8 @@
 import SwiftUI
 #if os(iOS)
 import UIKit
+#elseif os(macOS)
+import AppKit
 #endif
 
 // MARK: - Design System Constants
@@ -15,6 +17,38 @@ import UIKit
 enum SheetDesign {
     static let contentHorizontalPadding: CGFloat = 20
 }
+
+#if os(macOS)
+extension View {
+    /// Clamps a macOS sheet's size to the host window so its footer actions
+    /// never overhang or get clipped below the window edge.
+    func macSheetSize(width: CGFloat, idealHeight: CGFloat, minHeight: CGFloat = 420) -> some View {
+        modifier(MacClampedSheetSizeModifier(width: width, idealHeight: idealHeight, minHeight: minHeight))
+    }
+}
+
+private struct MacClampedSheetSizeModifier: ViewModifier {
+    let width: CGFloat
+    let idealHeight: CGFloat
+    let minHeight: CGFloat
+
+    private var clampedSize: CGSize {
+        let host = NSApp.keyWindow?.sheetParent
+            ?? NSApp.mainWindow
+            ?? NSApp.keyWindow
+            ?? NSApp.windows.first(where: { $0.canBecomeMain && $0.sheetParent == nil && $0.frame.height >= 200 })
+        let hostSize = host?.contentLayoutRect.size
+        let maxHeight = hostSize.map { max(minHeight, $0.height - 24) } ?? idealHeight
+        let maxWidth = hostSize.map { max(400, $0.width - 32) } ?? width
+        return CGSize(width: min(width, maxWidth), height: min(idealHeight, maxHeight))
+    }
+
+    func body(content: Content) -> some View {
+        let size = clampedSize
+        content.frame(width: size.width, height: size.height)
+    }
+}
+#endif
 
 // MARK: - Reusable Sheet Close Button
 
@@ -155,6 +189,8 @@ private struct ExpandableInfoSheetDetentsModifier: ViewModifier {
     @Binding var isExpanded: Bool
     @State private var selectedDetent: PresentationDetent = .medium
     @State private var allowsDetentGestureExpand = false
+    @State private var detentSyncNonce = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func body(content: Content) -> some View {
         Group {
@@ -165,7 +201,7 @@ private struct ExpandableInfoSheetDetentsModifier: ViewModifier {
                 content
             }
         }
-        .background(SheetDetentSynchronizer(isExpanded: isExpanded))
+        .background(SheetDetentSynchronizer(isExpanded: isExpanded, syncNonce: detentSyncNonce))
         .presentationDetents([.medium, .large], selection: $selectedDetent)
         .presentationDragIndicator(.visible)
         .onAppear {
@@ -188,13 +224,14 @@ private struct ExpandableInfoSheetDetentsModifier: ViewModifier {
             if detent == .large, !isExpanded {
                 guard allowsDetentGestureExpand else {
                     selectedDetent = .medium
+                    detentSyncNonce += 1
                     return
                 }
-                withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {
+                withMotion(.layout, reduceMotion: reduceMotion) {
                     isExpanded = true
                 }
             } else if detent == .medium, isExpanded {
-                withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {
+                withMotion(.layout, reduceMotion: reduceMotion) {
                     isExpanded = false
                 }
             }
@@ -209,16 +246,19 @@ private struct ExpandableInfoSheetDetentsModifier: ViewModifier {
 @available(iOS 16.0, *)
 private struct SheetDetentSynchronizer: UIViewControllerRepresentable {
     let isExpanded: Bool
+    let syncNonce: Int
 
     final class Coordinator {
         var lastRequestedExpanded: Bool
-        init(isExpanded: Bool) {
+        var lastSyncNonce: Int
+        init(isExpanded: Bool, syncNonce: Int) {
             lastRequestedExpanded = isExpanded
+            lastSyncNonce = syncNonce
         }
     }
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(isExpanded: isExpanded)
+        Coordinator(isExpanded: isExpanded, syncNonce: syncNonce)
     }
 
     func makeUIViewController(context: Context) -> UIViewController {
@@ -229,8 +269,10 @@ private struct SheetDetentSynchronizer: UIViewControllerRepresentable {
     }
 
     func updateUIViewController(_ uiViewController: UIViewController, context: Context) {
-        guard context.coordinator.lastRequestedExpanded != isExpanded else { return }
+        guard context.coordinator.lastRequestedExpanded != isExpanded
+            || context.coordinator.lastSyncNonce != syncNonce else { return }
         context.coordinator.lastRequestedExpanded = isExpanded
+        context.coordinator.lastSyncNonce = syncNonce
         let target: UISheetPresentationController.Detent.Identifier = isExpanded ? .large : .medium
         DispatchQueue.main.async {
             var current: UIViewController? = uiViewController
@@ -352,11 +394,12 @@ struct SheetBottomToolbar<Content: View>: View {
     }
 
     var body: some View {
-        HStack(spacing: 16) {
+        HStack(spacing: 12) {
             content
         }
         .padding(.horizontal, SheetDesign.contentHorizontalPadding)
-        .padding(.vertical, 12)
+        .padding(.top, 12)
+        .padding(.bottom, SheetDesign.contentHorizontalPadding)
         .background(Color.clear)
     }
 }

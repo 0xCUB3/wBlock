@@ -19,6 +19,7 @@ struct SettingsView: View {
     @State private var isListNearTop = false
     #endif
     @Environment(\.openURL) private var openURL
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private static let autoUpdateIntervalPresets: [Double] = [1, 2, 4, 6, 12, 24, 48, 72, 168]
     static let reportIssueURL = URL(string: "https://github.com/0xCUB3/wBlock/issues/new?template=bug-report.yml")!
     static let featureRequestURL = URL(string: "https://github.com/0xCUB3/wBlock/issues/new?template=feature-request.yml")!
@@ -308,13 +309,12 @@ struct SettingsView: View {
             openSafariSettingsButton
         } header: {
             #if os(macOS)
-            if appMode == .advanced {
-                // The form draws a header without a card, so the pills ride here.
-                VStack(alignment: .leading, spacing: 16) {
-                    statusPills.frame(maxWidth: .infinity)
-                    sectionHeader(.general)
-                }
-            } else {
+            // Keep status pills visible in both modes with matching header bleed so
+            // cards align flush and toggling Show All Lists never shifts the switch.
+            VStack(alignment: .leading, spacing: 16) {
+                statusPills
+                    .frame(maxWidth: .infinity)
+                    .formHeaderBleed()
                 sectionHeader(.general)
             }
             #else
@@ -948,7 +948,7 @@ struct SettingsView: View {
                 }
                 .onChangeCompat(of: scrollTarget) { _, target in
                     guard let target else { return }
-                    withAnimation { proxy.scrollTo(target, anchor: Self.sectionScrollAnchor) }
+                    withMotion(.layout, reduceMotion: reduceMotion) { proxy.scrollTo(target, anchor: Self.sectionScrollAnchor) }
                     scrollTarget = nil
                 }
                 .onAppear {
@@ -968,7 +968,7 @@ struct SettingsView: View {
                     if deferStatusPillsSyncOnModeChange {
                         deferStatusPillsSyncOnModeChange = false
                         if isListNearTop, showsStatusPills != isAdvanced {
-                            withAnimation(.easeInOut(duration: 0.22)) {
+                            withMotion(.fade, reduceMotion: reduceMotion) {
                                 showsStatusPills = isAdvanced
                             }
                         }
@@ -996,7 +996,7 @@ struct SettingsView: View {
         .modifier(SettingsTopTrackingModifier(isNearTop: $isListNearTop) {
             let isAdvanced = (appMode == .advanced)
             if showsStatusPills != isAdvanced {
-                withAnimation(.easeInOut(duration: 0.22)) {
+                withMotion(.fade, reduceMotion: reduceMotion) {
                     showsStatusPills = isAdvanced
                 }
             }

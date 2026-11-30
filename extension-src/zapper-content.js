@@ -545,43 +545,49 @@
     const shadow = host.attachShadow({ mode: 'closed' });
     const uiStyle = document.createElement('style');
     uiStyle.textContent = `
-      #${UI_ROOT_ID} { all: initial; --wb-text: #1d1d1f; --wb-danger: rgb(229,72,77); --wb-danger-fill: rgba(229,72,77,0.16); --wb-panel: rgba(255,255,255,0.55); --wb-fill: rgba(120,120,128,0.14); --wb-menu: rgb(246,246,248); --wb-line: rgba(0,0,0,0.08); --wb-shadow: rgba(0,0,0,0.18); --wb-highlight: rgba(255,255,255,0.7); position: fixed; top: 50%; right: calc(10px + env(safe-area-inset-right, 0px)); transform: translateY(-50%); z-index: 2147483647; box-sizing: border-box; width: 108px; padding: 8px; border-radius: 22px; display: flex; flex-direction: column; gap: 6px; font-family: -apple-system, system-ui, sans-serif; font-size: 13px; line-height: 1.15; color: var(--wb-text) !important; background: var(--wb-panel); backdrop-filter: blur(24px) saturate(180%); -webkit-backdrop-filter: blur(24px) saturate(180%); border: 1px solid var(--wb-line); box-shadow: inset 0 1px 0 var(--wb-highlight), 0 10px 30px var(--wb-shadow); cursor: grab; touch-action: none; }
+      #${UI_ROOT_ID}, #${HIGHLIGHT_ID} { --wb-danger: rgb(215, 0, 21); --wb-danger-fill: rgba(215, 0, 21, 0.14); --wb-highlight-fill: rgba(215, 0, 21, 0.08); }
+      #${UI_ROOT_ID} { all: initial; --wb-text: #1d1d1f; --wb-danger: rgb(215, 0, 21); --wb-danger-fill: rgba(215, 0, 21, 0.14); --wb-panel: rgba(255, 255, 255, 0.78); --wb-fill: rgba(120, 120, 128, 0.14); --wb-menu: rgb(246, 246, 248); --wb-line: rgba(0, 0, 0, 0.08); --wb-shadow: rgba(0, 0, 0, 0.18); --wb-highlight: rgba(255, 255, 255, 0.75); --ease: cubic-bezier(0.2, 0.8, 0.2, 1); --dur-fade: 150ms; --dur-move: 250ms; position: fixed; top: 50%; right: calc(10px + env(safe-area-inset-right, 0px)); transform: translateY(-50%); z-index: 2147483647; box-sizing: border-box; width: 108px; padding: 8px; border-radius: 22px; display: flex; flex-direction: column; gap: 6px; font-family: -apple-system, system-ui, sans-serif; font-size: 13px; line-height: 1.15; color: var(--wb-text) !important; background: var(--wb-panel); backdrop-filter: blur(24px) saturate(180%); -webkit-backdrop-filter: blur(24px) saturate(180%); border: 1px solid var(--wb-line); box-shadow: inset 0 1px 0 var(--wb-highlight), 0 10px 30px var(--wb-shadow); cursor: grab; touch-action: none; }
       @media (prefers-color-scheme: dark) {
-        #${UI_ROOT_ID} { --wb-text: #f5f5f7; --wb-panel: rgba(36,36,40,0.82); --wb-fill: rgba(120,120,128,0.3); --wb-menu: rgb(44,44,48); --wb-line: rgba(255,255,255,0.12); --wb-shadow: rgba(0,0,0,0.4); --wb-highlight: rgba(255,255,255,0.14); --wb-danger: rgb(255,105,97); --wb-danger-fill: rgba(255,105,97,0.2); }
+        #${UI_ROOT_ID}, #${HIGHLIGHT_ID} { --wb-danger: rgb(255, 105, 97); --wb-danger-fill: rgba(255, 105, 97, 0.2); --wb-highlight-fill: rgba(255, 105, 97, 0.12); }
+        #${UI_ROOT_ID} { --wb-text: #f5f5f7; --wb-panel: rgba(36, 36, 40, 0.82); --wb-fill: rgba(120, 120, 128, 0.3); --wb-menu: rgb(44, 44, 48); --wb-line: rgba(255, 255, 255, 0.12); --wb-shadow: rgba(0, 0, 0, 0.4); --wb-highlight: rgba(255, 255, 255, 0.14); }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        #${UI_ROOT_ID} { --dur-move: 0ms; }
       }
       #${UI_ROOT_ID}.wblock-dragging { cursor: grabbing; }
       #${UI_ROOT_ID}.wblock-left { right: auto; left: calc(10px + env(safe-area-inset-left, 0px)); }
-      #${UI_ROOT_ID}.wblock-left .wblock-overflow { right: auto; left: calc(100% + 8px); }
+      #${UI_ROOT_ID}.wblock-left .wblock-overflow { right: auto; left: calc(100% + 8px); transform-origin: bottom left; }
       #${UI_ROOT_ID}.wblock-left #${TOAST_ID} { right: auto; left: 0; }
       #${UI_ROOT_ID}:focus { outline: none; }
-      #${UI_ROOT_ID} button { all: initial; appearance: none; cursor: pointer; display: flex; align-items: center; justify-content: center; box-sizing: border-box; min-width: 0; min-height: 34px; margin: 0; border: 0; border-radius: 12px; padding: 7px 6px; background: var(--wb-fill); color: var(--wb-text) !important; font: inherit; font-size: 13px; font-weight: 600; line-height: 1.15; text-align: center; overflow-wrap: anywhere; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
-      #${UI_ROOT_ID} button:active { filter: brightness(0.9); }
-      #${UI_ROOT_ID} button:disabled { opacity: 0.4; }
-      #${UI_ROOT_ID} .wblock-grip { width: 28px; height: 4px; margin: 0 auto 2px; border-radius: 2px; background: rgba(120,120,128,0.45); }
+      #${UI_ROOT_ID} button { all: initial; appearance: none; cursor: pointer; display: flex; align-items: center; justify-content: center; box-sizing: border-box; min-width: 0; min-height: 34px; margin: 0; border: 0; border-radius: 13px; padding: 7px 6px; background: var(--wb-fill); color: var(--wb-text) !important; font: inherit; font-size: 13px; font-weight: 600; line-height: 1.15; text-align: center; overflow-wrap: anywhere; touch-action: manipulation; -webkit-tap-highlight-color: transparent; transition: opacity var(--dur-fade) var(--ease), background-color var(--dur-fade) var(--ease); }
+      #${UI_ROOT_ID} button:active:not(:disabled) { opacity: 0.78; }
+      #${UI_ROOT_ID} button:focus-visible { outline: 2px solid AccentColor; outline-offset: 2px; }
+      #${UI_ROOT_ID} button:disabled { opacity: 0.4; cursor: default; }
+      #${UI_ROOT_ID} .wblock-grip { width: 28px; height: 4px; margin: 0 auto 2px; border-radius: 2px; background: rgba(120, 120, 128, 0.45); }
       #${UI_ROOT_ID} .wblock-hide { color: var(--wb-danger) !important; }
       #${UI_ROOT_ID} .wblock-hide.wblock-ready { background: var(--wb-danger-fill); }
       #${UI_ROOT_ID} .wblock-footer { position: relative; display: flex; align-items: center; justify-content: space-between; }
-      #${UI_ROOT_ID} .wblock-step { flex: 0 0 30px; width: 30px; min-height: 28px; padding: 0; background: transparent; }
+      #${UI_ROOT_ID} .wblock-step { flex: 0 0 30px; width: 30px; min-height: 28px; padding: 0; background: transparent; border-radius: 8px; }
+      #${UI_ROOT_ID} .wblock-step:active:not(:disabled) { background: var(--wb-fill); opacity: 1; }
       #${UI_ROOT_ID} .wblock-step svg { display: block; width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
-      #${UI_ROOT_ID} .wblock-overflow { display: flex; flex-direction: column; gap: 4px; position: absolute; right: calc(100% + 8px); bottom: 0; min-width: 170px; padding: 4px; border-radius: 14px; background: var(--wb-menu); border: 1px solid var(--wb-line); box-shadow: 0 8px 24px var(--wb-shadow); opacity: 0; transform: scale(0.97); transition: opacity 0.15s ease, transform 0.15s ease; pointer-events: none; }
+      #${UI_ROOT_ID} .wblock-overflow { display: flex; flex-direction: column; gap: 4px; position: absolute; right: calc(100% + 8px); bottom: 0; min-width: 170px; padding: 4px; border-radius: 14px; background: var(--wb-menu); border: 1px solid var(--wb-line); box-shadow: 0 8px 24px var(--wb-shadow); opacity: 0; transform: scale(0.97); transform-origin: bottom right; transition: opacity var(--dur-fade) var(--ease), transform var(--dur-move) var(--ease); pointer-events: none; }
       #${UI_ROOT_ID} .wblock-overflow.wblock-open { opacity: 1; transform: scale(1); pointer-events: auto; }
-      /* Its buttons and field reset pointer-events with all: initial, so the
-         closed menu shuts them off too; otherwise its invisible items took
-         taps and opened the selector field. */
-      #${UI_ROOT_ID} .wblock-overflow:not(.wblock-open) * { pointer-events: none; }
-      #${UI_ROOT_ID} .wblock-overflow button { width: 100%; justify-content: flex-start; text-align: left; min-height: 36px; padding: 8px 10px; border-radius: 9px; background: var(--wb-fill); border: 1px solid var(--wb-line); font-weight: 500; }
+      #${UI_ROOT_ID} .wblock-overflow button { width: 100%; justify-content: flex-start; text-align: left; min-height: 36px; padding: 8px 10px; border-radius: 9px; background: var(--wb-fill); border: 0; font-weight: 500; }
+      #${UI_ROOT_ID} .wblock-overflow button:focus-visible { outline-offset: -2px; }
       #${UI_ROOT_ID} .wblock-history { display: flex; gap: 4px; }
       #${UI_ROOT_ID} .wblock-history button { flex: 1 1 0; justify-content: center; text-align: center; }
-      #${UI_ROOT_ID} .wblock-rule-form { display: none; flex-direction: column; gap: 6px; padding: 4px; }
+      #${UI_ROOT_ID} .wblock-rule-form { display: none; flex-direction: column; gap: 6px; padding: 0; }
       #${UI_ROOT_ID} .wblock-overflow.wblock-editing > :not(.wblock-rule-form) { display: none; }
       #${UI_ROOT_ID} .wblock-overflow.wblock-editing .wblock-rule-form { display: flex; }
       /* iOS zooms the page into a focused field under 16px, so the field is
          16px drawn at 13px to match the panel. */
       #${UI_ROOT_ID} .wblock-rule-form input { all: initial; box-sizing: border-box; width: calc(100% / 0.8125); height: calc(34px / 0.8125); margin: 0 calc(-100% * 0.1875 / 0.8125) calc(34px - 34px / 0.8125) 0; padding: 0 11px; border-radius: 11px; background: var(--wb-fill); color: var(--wb-text); font: 16px -apple-system, system-ui, sans-serif; transform: scale(0.8125); transform-origin: 0 0; cursor: text; -webkit-user-select: text; user-select: text; }
+      #${UI_ROOT_ID} .wblock-rule-form input:focus-visible { outline: 2px solid AccentColor; outline-offset: -2px; }
       #${UI_ROOT_ID} .wblock-rule-form button { justify-content: center; text-align: center; background: var(--wb-fill); font-weight: 600; }
-      #${HIGHLIGHT_ID} { position: fixed; pointer-events: none; z-index: 2147483646; border: 2px solid rgb(229,72,77); border-radius: 8px; background: rgba(229,72,77,0.08); transform: translate3d(0,0,0); }
+      #${HIGHLIGHT_ID} { position: fixed; pointer-events: none; z-index: 2147483646; border: 2px solid var(--wb-danger); border-radius: 8px; background: var(--wb-highlight-fill); transform: translate3d(0,0,0); }
       #${TOAST_ID} { position: absolute; right: 0; bottom: calc(100% + 8px); display: none; pointer-events: none; }
       #${TOAST_ID} .wblock-toast-inner { width: max-content; max-width: 200px; padding: 8px 10px; border-radius: 12px; background: var(--wb-menu); color: var(--wb-text); font-size: 12px; line-height: 1.3; text-align: center; box-shadow: 0 8px 24px var(--wb-shadow); }
+      @supports (text-box: trim-both cap alphabetic) { #${UI_ROOT_ID} button { text-box: trim-both cap alphabetic; } }
     `.trim();
 
     const root = document.createElement('div');
@@ -609,6 +615,7 @@
     // --- Overflow menu (···) holds Undo and the custom rule prompt; it opens to the left ---
     const overflowMenu = document.createElement('div');
     overflowMenu.className = 'wblock-overflow';
+    overflowMenu.inert = true;
 
     const undoButton = uiButton(t('zapper_button_undo', undefined, 'Undo'), '', () => {
       closeOverflow();
@@ -661,16 +668,23 @@
     historyRow.append(undoButton, redoButton);
     overflowMenu.append(historyRow, manualButton, ruleForm);
 
+    function setOverflowOpen(open) {
+      overflowMenu.classList.toggle('wblock-open', open);
+      overflowMenu.inert = !open;
+      if (!open) {
+        overflowMenu.classList.remove('wblock-editing');
+        ruleInput.blur();
+      }
+    }
+
     function closeOverflow() {
-      overflowMenu.classList.remove('wblock-open', 'wblock-editing');
-      ruleInput.blur();
+      setOverflowOpen(false);
     }
 
     const footer = document.createElement('div');
     footer.className = 'wblock-footer';
     const moreButton = iconButton('M3 8h.01 M8 8h.01 M13 8h.01', t('zapper_button_more', undefined, 'More options'), () => {
-      if (overflowMenu.classList.contains('wblock-open')) closeOverflow();
-      else overflowMenu.classList.add('wblock-open');
+      setOverflowOpen(!overflowMenu.classList.contains('wblock-open'));
     });
     // Parent and child flank ··· so touch screens can step the selection
     // without growing the panel; the arrow keys do the same on a Mac.
@@ -768,7 +782,7 @@
       root.style.transition = 'none';
       placePanel(shift, offsetY);
       root.getBoundingClientRect();
-      root.style.transition = 'transform 0.3s cubic-bezier(0.2, 0.8, 0.2, 1)';
+      root.style.transition = 'transform var(--dur-move) var(--ease)';
       placePanel(0, offsetY);
     }
 

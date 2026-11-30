@@ -262,6 +262,6 @@ private struct CapsuleChrome: ViewModifier {
             .frame(height: SourceControlMetrics.size)
             .background(Capsule().fill(Color.secondary.opacity(isPressed ? 0.3 : 0.15)))
             .contentShape(Capsule())
-            .animation(.easeOut(duration: 0.1), value: isPressed)
+            .motion(.micro, value: isPressed)
     }
 }

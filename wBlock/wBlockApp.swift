@@ -176,8 +176,7 @@ struct wBlockApp: App {
                     set: { showAll in
                         let newMode: AppMode = showAll ? .advanced : .basic
                         guard newMode != appMode else { return }
-                        filterManager.flushBasicAutoApplyIfNeeded()
-                        appMode = newMode
+                        NotificationCenter.default.post(name: .wBlockSetAppModeRequest, object: newMode.rawValue)
                     }
                 ))
                 Button("Show Enabled Only") { post(.wBlockToggleEnabledOnlyRequest) }

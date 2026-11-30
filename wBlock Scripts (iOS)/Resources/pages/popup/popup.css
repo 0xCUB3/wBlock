@@ -5,7 +5,7 @@
    the values iOS uses for them. */
 :root {
   color-scheme: light dark;
-  --background: #ffffff;
+  --background: #f2f2f7;
   --group: #ffffff;
   --fill: rgba(120, 120, 128, 0.16);
   --separator: -apple-system-separator;
@@ -20,6 +20,22 @@
   --accent-soft: rgba(0, 122, 255, 0.14);
   --danger-soft: rgba(255, 59, 48, 0.14);
   --success-soft: rgba(52, 199, 89, 0.2);
+  --disabled-opacity: 0.4;
+  /* Unified motion tokens shared with Element Zapper. */
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --dur-fade: 150ms;
+  --dur-move: 250ms;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --dur-move: 0ms;
+  }
+
+  #resume-blocking[aria-busy="true"]::before,
+  #update-filters.is-running .icon-refresh {
+    animation: none;
+  }
 }
 
 @supports (color: AccentColor) {
@@ -76,6 +92,7 @@ html, body {
   -webkit-user-select: none;
   user-select: none;
   -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
 }
 
 body {
@@ -140,7 +157,7 @@ body {
   min-height: 0;
   overflow-y: auto;
   -webkit-overflow-scrolling: touch;
-  padding: 16px 12px 12px;
+  padding: 8px 12px 4px;
   box-sizing: border-box;
 }
 
@@ -171,10 +188,15 @@ body {
   margin: 0;
   padding: 0;
   border: 0;
-  border-radius: 9px;
+  border-radius: 8px;
   background: transparent;
   color: var(--accent);
   cursor: pointer;
+  transition: background-color var(--dur-fade) var(--ease);
+}
+
+.top > .icon-button:last-child {
+  margin-inline-end: -6px;
 }
 
 .icon-button svg {
@@ -184,11 +206,6 @@ body {
 
 .icon-button:active {
   background: var(--fill);
-}
-
-.icon-button:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
 }
 
 /* The status stays beside the host; a long host wraps in its own column, so
@@ -217,7 +234,7 @@ body {
   font-weight: 600;
   font-size: 15px;
   letter-spacing: -0.23px;
-  line-height: 1.2;
+  line-height: 20px;
   flex: 1 1 120px;
   min-width: 0;
   max-width: 100%;
@@ -226,12 +243,18 @@ body {
 }
 
 .pill {
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 22px;
+  line-height: 22px;
   font-size: 12px;
-  font-weight: 650;
+  font-weight: 600;
   letter-spacing: -0.08px;
-  padding: 4px 10px;
+  padding: 0 10px;
   border-radius: 999px;
-  border: 1px solid var(--separator);
+  border: 0;
   background: var(--fill);
   color: var(--text);
   white-space: nowrap;
@@ -239,22 +262,11 @@ body {
 
 .pill.is-active {
   background: var(--success-soft);
-  border-color: var(--success);
-}
-
-.pill.is-disabled {
-  background: var(--fill);
-  border-color: var(--separator);
-}
-
-.pill.is-neutral {
-  background: var(--fill);
-  border-color: var(--separator);
+  color: var(--text);
 }
 
 .pill.is-error {
   background: var(--danger-soft);
-  border-color: var(--danger);
   color: var(--danger);
 }
 
@@ -266,7 +278,10 @@ body {
   border: 0.5px solid var(--separator);
 }
 
-.section > * + * {
+/* Single hairline rule across direct rows, disclosure panels, and repeated list rows. */
+.section > * + *,
+.disclosure-panel,
+:is(.rule-row, .userscript-row) + :is(.rule-row, .userscript-row) {
   box-shadow: inset 0 0.5px 0 var(--separator);
 }
 
@@ -287,6 +302,7 @@ body {
 .label {
   font-size: 15px;
   font-weight: 400;
+  line-height: 20px;
   letter-spacing: -0.23px;
 }
 
@@ -306,12 +322,9 @@ body {
 .value {
   font-size: 15px;
   font-weight: 400;
+  line-height: 20px;
   color: var(--subtext);
   font-variant-numeric: tabular-nums;
-}
-
-#no-autoplay-section {
-  margin-top: 8px;
 }
 
 .row-trailing {
@@ -355,19 +368,38 @@ body {
   border: 0;
   border-radius: 15.5px;
   background: var(--switch-off);
-  background-image: radial-gradient(circle 13.5px at 15.5px 15.5px, #ffffff 13.5px, transparent 14.5px);
-  background-repeat: no-repeat;
-  transition: background-color 0.28s cubic-bezier(0.4, 0, 0.2, 1), background-position 0.28s cubic-bezier(0.4, 0, 0.2, 1);
+  transition: background-color var(--dur-fade) var(--ease);
   pointer-events: none;
 }
 
+.slider::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 27px;
+  height: 27px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.15), 0 0 0 0.5px rgba(0, 0, 0, 0.04);
+  transition: transform var(--dur-move) var(--ease);
+}
+
 .switch input:checked + .slider {
-  background: var(--switch-on);
-  background-image: radial-gradient(circle 13.5px at 35.5px 15.5px, #ffffff 13.5px, transparent 14.5px);
+  background-color: var(--switch-on);
+}
+
+.switch input:checked + .slider::after {
+  transform: translateX(20px);
+}
+
+.switch input:focus-visible + .slider {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 .switch input:disabled + .slider {
-  opacity: 0.46;
+  opacity: var(--disabled-opacity);
 }
 
 .paused-prompt {
@@ -381,7 +413,12 @@ body {
 .paused-prompt-title {
   font-size: 13px;
   font-weight: 600;
+  line-height: 18px;
   letter-spacing: -0.08px;
+}
+
+#resume-blocking {
+  border-radius: 10px;
 }
 
 #resume-blocking[aria-busy="true"] {
@@ -404,16 +441,6 @@ body {
 
 @keyframes resume-spin {
   to { transform: rotate(360deg); }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  #resume-blocking[aria-busy="true"]::before {
-    animation: none;
-  }
-
-  .slider {
-    transition: none;
-  }
 }
 
 .hint {
@@ -439,32 +466,39 @@ body {
   color: var(--text);
   font-size: 15px;
   font-weight: 400;
+  line-height: 20px;
   letter-spacing: -0.23px;
   text-align: start;
+  cursor: pointer;
+  transition: background-color var(--dur-fade) var(--ease);
 }
 
 .disclosure:active {
   background: var(--fill);
 }
 
+.disclosure:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
 .chevron {
-  width: 7px;
-  height: 7px;
-  border-right: 1.5px solid currentColor;
-  border-bottom: 1.5px solid currentColor;
-  opacity: 0.35;
-  transform: rotate(45deg);
-  transition: transform 0.2s ease-in-out;
+  width: 12px;
+  height: 12px;
+  flex: 0 0 auto;
+  opacity: 0.4;
+  transform: rotate(0deg);
+  transition: transform var(--dur-move) var(--ease);
 }
 
 .disclosure[aria-expanded="true"] .chevron {
-  transform: rotate(225deg);
+  transform: rotate(180deg);
 }
 
 .disclosure-panel {
   display: grid;
   grid-template-rows: 0fr;
-  transition: grid-template-rows 0.2s ease-in-out;
+  transition: grid-template-rows var(--dur-move) var(--ease);
 }
 
 .disclosure-panel.is-open {
@@ -478,13 +512,6 @@ body {
 .disclosure-panel-inner {
   min-height: 0;
   overflow: hidden;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .disclosure-panel,
-  .chevron {
-    transition: none;
-  }
 }
 
 .disclosure-meta {
@@ -512,10 +539,6 @@ body {
   margin-inline-end: 14px;
 }
 
-.disclosure-subrow {
-  box-shadow: inset 0 0.5px 0 var(--separator);
-}
-
 .rules {
   margin: 0;
   display: flex;
@@ -531,15 +554,16 @@ body {
   display: flex;
   align-items: center;
   gap: 8px;
-  min-height: 36px;
-  padding: 6px 8px 6px 14px;
-  box-shadow: inset 0 0.5px 0 var(--separator);
+  min-height: 44px;
+  padding: 0 3px 0 14px;
+  box-sizing: border-box;
 }
 
 .rule-text {
   flex: 1;
   min-width: 0;
   font-size: 12px;
+  line-height: 16px;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -548,20 +572,33 @@ body {
 
 .rule-delete {
   flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   appearance: none;
   border: 0;
   background: transparent;
   color: var(--subtext);
-  min-width: 34px;
-  min-height: 34px;
-  border-radius: 8px;
-  padding: 4px 6px;
-  font-size: 17px;
-  line-height: 1;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  padding: 0;
+  cursor: pointer;
+  transition: background-color var(--dur-fade) var(--ease);
+}
+
+.rule-delete svg {
+  width: 14px;
+  height: 14px;
+}
+
+.rule-delete:active {
+  background: var(--fill);
 }
 
 .rule-empty {
   font-size: 13px;
+  line-height: 18px;
   color: var(--subtext);
   padding: 10px 14px;
 }
@@ -586,6 +623,7 @@ body {
 
 .userscript-name {
   font-size: 15px;
+  line-height: 20px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -604,12 +642,18 @@ body {
   gap: 2px;
   text-align: left;
   white-space: normal;
-  line-height: 1.3;
+  line-height: 20px;
   min-height: 44px;
   padding: 8px 14px;
   border: 0;
   border-radius: 0;
   background: transparent;
+  cursor: pointer;
+  transition: background-color var(--dur-fade) var(--ease);
+}
+
+.command-btn:active {
+  background: var(--fill);
 }
 
 .command-list .command-btn + .command-btn {
@@ -619,22 +663,20 @@ body {
 .command-label {
   display: block;
   font-size: 15px;
+  line-height: 20px;
   font-weight: 400;
 }
 
 .command-meta {
   display: block;
   font-size: 12px;
+  line-height: 16px;
   font-weight: 400;
   color: var(--subtext);
 }
 
 .button-row {
   margin: 0;
-}
-
-.popup-actions {
-  margin: 4px 0 0;
 }
 
 .popup-action-row {
@@ -659,6 +701,7 @@ body {
   margin-top: 8px;
   min-height: 18px;
   font-size: 12px;
+  line-height: 16px;
   text-align: center;
   color: var(--subtext);
 }
@@ -694,28 +737,33 @@ body {
   to { transform: rotate(360deg); }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  #update-filters.is-running .icon-refresh {
-    animation: none;
-  }
-}
-
 .btn {
   flex: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   appearance: none;
   border: 0;
   border-radius: 8px;
-  min-height: 34px;
-  padding: 7px 12px;
+  height: 34px;
+  padding: 0 12px;
   font-size: 15px;
   font-weight: 590;
+  line-height: 20px;
   letter-spacing: -0.23px;
   background: var(--fill);
   color: var(--text);
+  cursor: pointer;
+  transition: opacity var(--dur-fade) var(--ease), background-color var(--dur-fade) var(--ease);
+}
+
+.btn:active:not(:disabled) {
+  opacity: 0.78;
 }
 
 .btn:disabled {
-  opacity: 0.45;
+  opacity: var(--disabled-opacity);
+  cursor: default;
 }
 
 button:focus-visible {
@@ -728,10 +776,6 @@ button:focus-visible {
   color: #ffffff;
 }
 
-.footer {
-  margin-top: 0;
-}
-
 .error {
   margin: 8px 0 0;
   padding: 8px 12px;
@@ -739,7 +783,13 @@ button:focus-visible {
   background: var(--danger-soft);
   font-size: 13px;
   font-weight: 590;
-  line-height: 1.3;
+  line-height: 18px;
   color: var(--danger);
 }
 
+@supports (text-box: trim-both cap alphabetic) {
+  .pill,
+  .btn {
+    text-box: trim-both cap alphabetic;
+  }
+}

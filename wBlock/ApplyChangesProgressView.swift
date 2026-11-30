@@ -109,7 +109,7 @@ struct ApplyChangesProgressView: View {
                 SheetHeader(title: "Logs") { showingLogs = false }
                 LogsView()
             }
-            .frame(width: 700, height: 500)
+            .macSheetSize(width: 700, idealHeight: 500)
             #endif
         }
         .onChangeCompat(of: viewModel.state.mode) { _, newMode in
@@ -165,7 +165,11 @@ struct ApplyChangesProgressView: View {
 
     @ViewBuilder
     private func fittedContent<Content: View>(@ViewBuilder content: () -> Content) -> some View {
-        let measured = content().padding(SheetDesign.contentHorizontalPadding).measureApplySheetPart(.content)
+        let measured = content()
+            .padding(.horizontal, SheetDesign.contentHorizontalPadding)
+            .padding(.top, 4)
+            .padding(.bottom, SheetDesign.contentHorizontalPadding)
+            .measureApplySheetPart(.content)
         if #available(iOS 16.0, macOS 13.0, *) {
             ViewThatFits(in: .vertical) {
                 measured.fixedSize(horizontal: false, vertical: true)
@@ -319,13 +323,18 @@ struct ApplyChangesProgressView: View {
 
     private func warningLink(_ message: String) -> some View {
         Button { showingLogs = true } label: {
-            HStack {
-                Label(message, systemImage: "exclamationmark.triangle.fill")
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.subheadline)
+                    .foregroundStyle(.orange)
+                    .accessibilityHidden(true)
+                Text(message)
+                    .font(.subheadline)
+                    .foregroundStyle(.primary)
+                    .multilineTextAlignment(.leading)
                     .fixedSize(horizontal: false, vertical: true)
-                Image(systemName: "chevron.right")
             }
-            .font(.caption)
-            .foregroundStyle(.orange)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityHint("View Logs")
@@ -375,7 +384,7 @@ struct ApplyChangesProgressView: View {
     }
 
     private var failureSummary: some View {
-        HStack(alignment: .top, spacing: 10) {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
             Image(systemName: "xmark.circle.fill")
                 .foregroundStyle(.red)
                 .imageScale(.large)
@@ -464,7 +473,6 @@ struct ApplyChangesProgressView: View {
     /// form's gray instead of sitting on white bands above and below it.
     private var sheetFill: SheetFill {
         #if os(iOS)
-        if #available(iOS 26.0, *), displayedMode != .review { return .clear }
         return .grouped
         #else
         return .clear

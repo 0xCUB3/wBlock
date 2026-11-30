@@ -81,7 +81,7 @@ struct SettingsPage<Content: View>: View {
 /// list animates its rows cleanly.
 func withSiteRowAnimation(_ body: () -> Void) {
     #if os(iOS)
-    withAnimation(.easeInOut(duration: 0.2), body)
+    withMotion(.fade, body)
     #else
     body()
     #endif

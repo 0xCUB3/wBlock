@@ -6,11 +6,180 @@
 //
 
 import SwiftUI
+#if os(macOS)
+import AppKit
+#elseif os(iOS)
+import UIKit
+#endif
+
+// MARK: - Surface Tokens
+
+extension Color {
+    /// The fill behind grouped rows. On iOS a flat 5% of the label color all
+    /// but vanished on dark mode's black pages, so it uses the system fill
+    /// for large shapes, which matches Settings cells in both appearances.
+    static var groupFill: Color {
+        #if os(iOS)
+        Color(uiColor: .tertiarySystemFill)
+        #else
+        Color.primary.opacity(0.05)
+        #endif
+    }
+}
+
+// MARK: - Unified Motion & Geometry Tokens
+
+/// Shared motion vocabulary across macOS, iOS, and iPadOS.
+/// Spatial curves (`layout`, `accent`) automatically downgrade to `fade` under
+/// Reduce Motion, and `spin` disables when `reduceMotion` is active.
+enum Motion {
+    enum Token {
+        case micro
+        case fade
+        case layout
+        case accent
+        case spin
+
+        var animation: Animation {
+            switch self {
+            case .micro: Motion.micro
+            case .fade: Motion.fade
+            case .layout: Motion.layout
+            case .accent: Motion.accent
+            case .spin: Motion.spin
+            }
+        }
+
+        func resolved(reduceMotion: Bool) -> Animation? {
+            guard reduceMotion else { return animation }
+            switch self {
+            case .micro, .fade: return Motion.fade
+            case .layout, .accent: return Motion.fade
+            case .spin: return nil
+            }
+        }
+    }
+
+    static let micro = Animation.easeOut(duration: 0.12)
+    static let fade = Animation.easeInOut(duration: 0.2)
+    static let layout = Animation.spring(response: 0.32, dampingFraction: 0.86)
+    static let accent = Animation.spring(response: 0.46, dampingFraction: 0.82)
+    static let spin = Animation.linear(duration: 1.05).repeatForever(autoreverses: false)
+}
+
+@discardableResult
+func withMotion<Result>(
+    _ token: Motion.Token,
+    reduceMotion: Bool = false,
+    _ body: () throws -> Result
+) rethrows -> Result {
+    try withAnimation(token.resolved(reduceMotion: reduceMotion), body)
+}
+
+private struct MotionAnimationModifier<V: Equatable>: ViewModifier {
+    let token: Motion.Token
+    let value: V
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        content.animation(token.resolved(reduceMotion: reduceMotion), value: value)
+    }
+}
+
+/// Platform-coherent continuous corner radius tokens enforcing `R_outer = R_inner + inset`.
+enum DesignRadius {
+    static var card: CGFloat {
+        #if os(iOS)
+        20
+        #else
+        14
+        #endif
+    }
+
+    static var tile: CGFloat {
+        #if os(iOS)
+        20
+        #else
+        18
+        #endif
+    }
+
+    static var control: CGFloat { 8 }
+
+    static func concentric(outer: CGFloat, inset: CGFloat) -> CGFloat {
+        max(0, outer - inset)
+    }
+}
+
+/// Unified section header typography across Basic, Advanced, and Settings.
+struct SectionHeaderText: View {
+    let title: LocalizedStringKey
+
+    init(_ title: LocalizedStringKey) {
+        self.title = title
+    }
+
+    var body: some View {
+        Text(title)
+            .font(.headline)
+            .foregroundStyle(.primary)
+            .textCase(nil)
+    }
+}
+
+extension View {
+    func motion<V: Equatable>(_ token: Motion.Token, value: V) -> some View {
+        modifier(MotionAnimationModifier(token: token, value: value))
+    }
+
+    /// Cancels macOS grouped-Form section header padding so header cards align
+    /// flush with the grouped cards below them.
+    @ViewBuilder
+    func formHeaderBleed() -> some View {
+        #if os(macOS)
+        self.padding(.horizontal, -10)
+        #else
+        self
+        #endif
+    }
+
+    /// Caps content width on regular-width iPadOS displays so rows stay comfortably
+    /// scannable instead of spanning 880+ pt edge-to-edge.
+    @ViewBuilder
+    func readableIPadContentWidth(maxWidth: CGFloat = 720) -> some View {
+        #if os(iOS)
+        modifier(ReadableIPadContentWidthModifier(maxWidth: maxWidth))
+        #else
+        self
+        #endif
+    }
+}
+
+#if os(iOS)
+private struct ReadableIPadContentWidthModifier: ViewModifier {
+    let maxWidth: CGFloat
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @State private var containerWidth: CGFloat = 0
+
+    func body(content: Content) -> some View {
+        if #available(iOS 17.0, *), horizontalSizeClass == .regular {
+            let margin = containerWidth > maxWidth + 40
+                ? ((containerWidth - maxWidth) / 2).rounded(.down)
+                : 20
+            content
+                .contentMargins(.horizontal, margin, for: .scrollContent)
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { containerWidth = $0 }
+        } else {
+            content
+        }
+    }
+}
+#endif
 
 extension View {
     @ViewBuilder
     func liquidGlassCompat(
-        cornerRadius: CGFloat = 12,
+        cornerRadius: CGFloat = DesignRadius.card,
         material: Material = .regularMaterial
     ) -> some View {
         #if os(iOS)
@@ -20,15 +189,11 @@ extension View {
             self.background(material, in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
                 .overlay {
                     RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                        .stroke(Color.white.opacity(0.12), lineWidth: 1)
+                        .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
                 }
         }
         #else
-        self.background(material, in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-            .overlay {
-                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .stroke(Color.white.opacity(0.12), lineWidth: 1)
-            }
+        self.background(Color.groupFill, in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
         #endif
     }
 }
@@ -445,7 +610,7 @@ struct InlineGlassSearchField: View {
                 .padding(.leading, 36)
                 .padding(.trailing, 8)
                 .opacity(isSettled || !text.isEmpty ? 1 : 0)
-                .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: isSettled)
+                .motion(.micro, value: isSettled)
             } else {
                 Color.clear.frame(width: fieldWidth + 44)
             }
@@ -473,12 +638,12 @@ struct InlineGlassSearchField: View {
                 .imageScale(.large)
                 .frame(width: 36, height: 36)
                 .opacity(isExpanded ? 0 : 1)
-                .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: isExpanded)
+                .motion(.micro, value: isExpanded)
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
         }
-        .animation(reduceMotion ? nil : .smooth(duration: Self.duration), value: isExpanded)
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: text.isEmpty)
+        .motion(.layout, value: isExpanded)
+        .motion(.fade, value: text.isEmpty)
         .frame(width: Self.expandedWidth, alignment: buttonEdge)
     }
 
@@ -492,7 +657,7 @@ struct InlineGlassSearchField: View {
                 .fixedSize()
                 .foregroundStyle(.secondary)
                 .opacity(isSettled ? 1 : 0)
-                .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: isSettled)
+                .motion(.micro, value: isSettled)
                 .frame(width: 20, height: 36)
                 .padding(.horizontal, 8)
                 .contentShape(Rectangle())
@@ -637,7 +802,7 @@ struct ToolbarSearchField: View {
         .frame(width: 200, height: fieldHeight)
         .contentShape(Rectangle())
         .background(ToolbarFieldFocuser(request: focusRequests))
-        .animation(.easeOut(duration: 0.15), value: text.isEmpty)
+        .motion(.micro, value: text.isEmpty)
     }
 
     private var fieldHeight: CGFloat {

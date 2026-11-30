@@ -1,0 +1,247 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { resolve, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const read = (rel) => readFileSync(resolve(root, rel), 'utf8');
+
+const failures = [];
+function check(name, cond, detail = '') {
+  if (!cond) failures.push(detail ? `${name}: ${detail}` : name);
+}
+
+// 1. Concentric corner geometry (R_outer == R_inner + inset) & continuous squircles
+{
+  const iconBadge = read('wBlock/IconBadge.swift');
+  check(
+    'IconBadge concentric ringCornerRadius',
+    iconBadge.includes('cornerRadius + ringOutset') && !iconBadge.includes('ringSize * 0.25'),
+    'IconBadge and DarkReaderSwatchBadge must compute ringCornerRadius = cornerRadius + ringOutset (not ringSize * 0.25)',
+  );
+  check(
+    'CoreTileBadge real destinationOut cutout mask',
+    iconBadge.includes('.blendMode(.destinationOut)') && !iconBadge.includes('cutoutBackground'),
+    'CoreTileBadge must use a destinationOut cutout mask instead of a painted cutoutBackground disc',
+  );
+
+  const basicFilters = read('wBlock/BasicFiltersView.swift');
+  check(
+    'CoreProtectionTile concentric macOS shape and matching hit shape',
+    !basicFilters.includes('RoundedRectangle(cornerRadius: 12, style: .continuous)\n                    .fill(cardBackground)')
+      && !basicFilters.includes('cutoutBackground:'),
+    'CoreProtectionTile macOS shape must use concentric radius matching its contentShape and drop cutoutBackground',
+  );
+
+  for (const rel of ['wBlock/OnboardingView.swift', 'wBlock/SelectionIndicator.swift', 'wBlock/StatCard.swift']) {
+    const src = read(rel);
+    const circularRect = /RoundedRectangle\(\s*cornerRadius:\s*[^,)]+\s*\)/g;
+    const matches = src.match(circularRect) || [];
+    check(
+      `${rel} uses continuous squircles only`,
+      matches.length === 0,
+      `found circular RoundedRectangle(cornerRadius:) without style: .continuous: ${matches.join(', ')}`,
+    );
+  }
+}
+
+// 2. Unified SwiftUI motion physics & Reduce Motion discipline
+{
+  const designSystem = read('wBlock/LiquidGlassDesignSystem.swift');
+  check(
+    'LiquidGlassDesignSystem defines unified Motion tokens',
+    designSystem.includes('enum Motion')
+      && designSystem.includes('static let micro')
+      && designSystem.includes('static let fade')
+      && designSystem.includes('static let layout')
+      && designSystem.includes('static let accent')
+      && designSystem.includes('static let spin'),
+    'Motion enum with micro/fade/layout/accent/spin tokens must be defined in LiquidGlassDesignSystem.swift',
+  );
+  check(
+    'LiquidGlassDesignSystem removes macOS white-stroke halo hack',
+    !designSystem.includes('.stroke(Color.white.opacity(0.12)'),
+    'Remove macOS Color.white.opacity(0.12) border stroke from liquidGlassCompat',
+  );
+
+  // Key refactored UI files should use Motion tokens instead of stray raw easeInOut/spring durations.
+  const swiftFiles = [
+    'wBlock/BasicFiltersView.swift',
+    'wBlock/BasicExtrasView.swift',
+    'wBlock/ProtectionHero.swift',
+    'wBlock/OnboardingView.swift',
+    'wBlock/SettingsView.swift',
+    'wBlock/ApplyProgressField.swift',
+    'wBlock/SheetDesignSystem.swift',
+    'wBlock/FilterInfoView.swift',
+    'wBlock/ContentInfoMetadata.swift',
+    'wBlock/LogsView.swift',
+    'wBlock/ContentSettingsView.swift',
+    'wBlock/SourceViewerControls.swift',
+  ];
+  const rawAnimPattern = /\.(?:easeInOut|easeOut|easeIn)\s*\(\s*duration:|\.spring\s*\(\s*response:|\.smooth\s*\(\s*duration:/g;
+  for (const rel of swiftFiles) {
+    const src = read(rel);
+    const hits = src.match(rawAnimPattern) || [];
+    check(
+      `${rel} uses unified Motion tokens`,
+      hits.length === 0,
+      `found ${hits.length} raw animation curve(s): ${hits.slice(0, 4).join(', ')}`,
+    );
+  }
+}
+
+// 3. macOS/iOS Sheet sizing, UX state graph, and copy integrity
+{
+  const sheetDS = read('wBlock/SheetDesignSystem.swift');
+  check(
+    'SheetDesignSystem provides macSheetSize clamping helper',
+    sheetDS.includes('func macSheetSize('),
+    'Add macSheetSize(width:idealHeight:) to clamp macOS sheets to host window height',
+  );
+
+  const upgradeNotice = read('wBlock/UpgradeNoticeView.swift');
+  check(
+    'UpgradeNoticeView has no stale Show All Filter Lists footer or Settings -> Advanced copy',
+    !upgradeNotice.includes('Show All Filter Lists at the bottom')
+      && !upgradeNotice.includes('Settings → Advanced'),
+    'UpgradeNoticeView must reference Settings -> General ("Show All Lists"), not removed UI',
+  );
+  check(
+    'UpgradeNoticeView routes mode switch through unified notification',
+    !upgradeNotice.includes('appMode = appMode == .basic')
+      && upgradeNotice.includes('.wBlockSetAppModeRequest'),
+    'UpgradeNoticeView must post .wBlockSetAppModeRequest instead of mutating appMode directly',
+  );
+
+  const wBlockApp = read('wBlock/wBlockApp.swift');
+  check(
+    'wBlockApp menu toggle routes mode switch through unified notification',
+    !wBlockApp.includes('appMode = newMode')
+      && wBlockApp.includes('.wBlockSetAppModeRequest'),
+    'wBlockApp menu bar Show All Lists toggle must post .wBlockSetAppModeRequest',
+  );
+
+  const contentView = read('wBlock/ContentView.swift');
+  check(
+    'Basic mode rule-limit presentation does not use an unclosable macOS .sheet',
+    !contentView.includes('.sheet(isPresented: $showingBasicRuleLimitSheet)'),
+    'Use .infoPresentation for Basic rule-limit capacity detail on macOS',
+  );
+
+  const onboarding = read('wBlock/OnboardingView.swift');
+  check(
+    'OnboardingView uses OnboardingFlowReducer',
+    onboarding.includes('OnboardingFlowReducer') && !onboarding.includes('HStack(alignment: .top, spacing: 12)'),
+    'OnboardingView must use OnboardingFlowReducer and .firstTextBaseline header counter alignment',
+  );
+}
+
+// 4. Extension Popup CSS/HTML/JS & Element Zapper optical, concentricity, motion, and a11y invariants
+{
+  const popupCSS = read('wBlock Scripts (iOS)/Resources/pages/popup/popup.css');
+  const popupHTML = read('wBlock Scripts (iOS)/Resources/pages/popup/popup.html');
+  const popupJS = read('wBlock Scripts (iOS)/Resources/pages/popup/popup.js');
+
+  check(
+    'popup.css defines unified motion custom properties',
+    popupCSS.includes('--ease:') && popupCSS.includes('--dur-fade:') && popupCSS.includes('--dur-move:'),
+    'popup.css must define --ease, --dur-fade, --dur-move',
+  );
+  check(
+    'popup.css has no Material easing or stray ease-in-out',
+    !popupCSS.includes('cubic-bezier(0.4, 0, 0.2, 1)') && !popupCSS.includes('ease-in-out'),
+    'Replace Material curve and ease-in-out in popup.css with var(--ease)',
+  );
+  check(
+    'popup.css switch knob animates transform via ::after pseudo-element',
+    popupCSS.includes('.slider::after')
+      && popupCSS.includes('translateX(20px)')
+      && !popupCSS.includes('radial-gradient(circle 13.5px'),
+    'Use .slider::after with translateX(20px) so the switch knob slides smoothly instead of jumping',
+  );
+  check(
+    'popup.css provides visible keyboard focus rings for switches and inset disclosure rings',
+    popupCSS.includes('.switch input:focus-visible + .slider')
+      && popupCSS.includes('.disclosure:focus-visible')
+      && popupCSS.includes('outline-offset: -2px'),
+    'Add focus-visible ring for switches and inset focus-visible ring for disclosures',
+  );
+  check(
+    'popup.css supports text-box optical trim for cap-height centering',
+    popupCSS.includes('text-box: trim-both cap alphabetic') || popupCSS.includes('text-box-trim: trim-both'),
+    'Add progressive @supports text-box cap-height centering in popup.css',
+  );
+  check(
+    'popup.css keeps light-mode grouped card contrast',
+    popupCSS.includes('--background: #f2f2f7;'),
+    'Use grouped canvas #f2f2f7 behind #ffffff cards in light mode',
+  );
+  check(
+    'popup.html uses centered SVG chevrons and even Zapper dash pathLength',
+    popupHTML.includes('pathLength="36"') && /<svg[^>]*class="chevron"/.test(popupHTML),
+    'Use centered 16x16 SVG chevrons and pathLength="36" on Zapper dashed icon',
+  );
+  check(
+    'popup.js reads disclosure transition duration from computed CSS instead of hardcoding DISCLOSURE_DURATION_MS',
+    !popupJS.includes('DISCLOSURE_DURATION_MS') && popupJS.includes('transitionDuration'),
+    'Drive disclosure hide timeout from getComputedStyle(panel).transitionDuration',
+  );
+
+  const zapperSrc = read('extension-src/zapper-content.js');
+  const zapperShipped = read('wBlock Scripts (iOS)/Resources/zapper-content.js');
+  check(
+    'zapper-content.js concentric radii (22 - 1 - 8 = 13px panel buttons; 14 - 1 - 4 = 9px overflow)',
+    zapperSrc.includes('border-radius: 13px;') && zapperSrc.includes('.wblock-rule-form { display: none; flex-direction: column; gap: 6px; padding: 0; }'),
+    'Panel buttons must use 13px radius and rule-form padding 0 for exact concentricity',
+  );
+  check(
+    'zapper-content.js unified motion tokens and reduced-motion guard',
+    zapperSrc.includes('--ease:')
+      && zapperSrc.includes('--dur-move:')
+      && zapperSrc.includes('prefers-reduced-motion: reduce')
+      && zapperSrc.includes('var(--dur-move) var(--ease)'),
+    'Zapper must use shared CSS motion tokens and respect prefers-reduced-motion',
+  );
+  check(
+    'zapper-content.js keyboard accessibility (inert overflow menu + focus-visible ring)',
+    zapperSrc.includes('overflowMenu.inert') && zapperSrc.includes(':focus-visible'),
+    'Zapper must toggle overflowMenu.inert and restore :focus-visible outline under all: initial',
+  );
+  check(
+    'zapper-content.js light-mode danger contrast >= 4.5:1',
+    zapperSrc.includes('rgb(215,0,21)') || zapperSrc.includes('rgb(215, 0, 21)'),
+    'Light-mode danger color must meet WCAG AA contrast (>= 4.5:1)',
+  );
+  check(
+    'shipped Resources/zapper-content.js is in sync with extension-src/zapper-content.js',
+    zapperShipped.includes('border-radius:13px') || zapperShipped.includes('border-radius: 13px'),
+    'Re-run scripts/minify-extension-js.sh after editing extension-src/zapper-content.js',
+  );
+}
+
+// 5. CodeMirror & ZapperViewController polish
+{
+  const cm = read('wBlock/Resources/CodeMirror/codemirror.html');
+  check(
+    'codemirror.html uses Apple system colors and hover media guard',
+    cm.includes('-apple-system-label') && cm.includes('@media (hover: hover)'),
+    'Use Apple system label colors and @media (hover: hover) in codemirror.html',
+  );
+
+  const zapperVC = read('wBlock Zapper (iOS)/ZapperViewController.swift');
+  check(
+    'ZapperViewController guards duplicate alerts and avoids dark-mode white flash',
+    zapperVC.includes('presentedViewController == nil')
+      && zapperVC.includes('isOpaque = false')
+      && zapperVC.includes('estimatedProgress'),
+    'Guard showUnavailable, set webView.isOpaque = false, and show loading progress in ZapperViewController.swift',
+  );
+}
+
+if (failures.length > 0) {
+  console.error(`Design-engineering verifier failed (${failures.length} checks):`);
+  for (const f of failures) console.error(`  - ${f}`);
+  process.exit(1);
+}
+console.log('Design-engineering verifier passed (all invariants satisfied).');

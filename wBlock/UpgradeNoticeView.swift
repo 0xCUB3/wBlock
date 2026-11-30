@@ -31,12 +31,12 @@ struct UpgradeNoticeView: View {
             ? (
                 "rectangle.split.2x1",
                 "A simpler wBlock",
-                "wBlock now opens with a simpler layout, with a few switches in place of the long list. It uses the same engine, and every list and userscript you had on is still on. To see the full list view, tap Show All Filter Lists at the bottom of Filters or turn on Show All Lists in Settings → Advanced."
+                "wBlock now opens with a simpler layout, with a few switches in place of the long list. It uses the same engine, and every list and userscript you had on is still on. Turn on Show All Lists in Settings → General anytime, or choose Show All Lists below."
             )
             : (
                 "rectangle.split.2x1",
                 "A simpler layout option",
-                "wBlock has a new simpler layout with a few switches in place of the long list. You have custom lists or userscripts, so wBlock kept showing all your lists and nothing moved. Try the simpler layout below or toggle Show All Lists anytime in Settings → Advanced."
+                "wBlock has a new simpler layout with a few switches in place of the long list. You have custom lists or userscripts, so wBlock kept showing all your lists and nothing moved. Try the simpler layout below or toggle Show All Lists anytime in Settings → General."
             )
 
         return [
@@ -55,9 +55,10 @@ struct UpgradeNoticeView: View {
     }
 
     private func switchToAlternateMode() {
-        appMode = appMode == .basic ? .advanced : .basic
+        let nextMode: AppMode = appMode == .basic ? .advanced : .basic
         UpgradeNotice.markSeen()
         dismiss()
+        NotificationCenter.default.post(name: .wBlockSetAppModeRequest, object: nextMode.rawValue)
     }
 
     var body: some View {
@@ -121,7 +122,7 @@ struct UpgradeNoticeView: View {
             }
         }
         #if os(macOS)
-        .frame(width: 480, height: 560)
+        .macSheetSize(width: 480, idealHeight: 560)
         #endif
     }
 }
