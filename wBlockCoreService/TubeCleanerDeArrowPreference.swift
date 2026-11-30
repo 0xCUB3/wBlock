@@ -32,6 +32,7 @@ public enum TubeCleanerDeArrowPreference {
         public var hideShorts = false
         public var disableAutoplay = false
         public var disableStableVolume = false
+        public var disableAmbientMode = false
 
         public init() {}
 
@@ -51,6 +52,7 @@ public enum TubeCleanerDeArrowPreference {
             hideShorts = try value(.hideShorts, defaults.hideShorts)
             disableAutoplay = try value(.disableAutoplay, defaults.disableAutoplay)
             disableStableVolume = try value(.disableStableVolume, defaults.disableStableVolume)
+            disableAmbientMode = try value(.disableAmbientMode, defaults.disableAmbientMode)
         }
 
         public var allEnabled: Bool {
@@ -58,6 +60,7 @@ public enum TubeCleanerDeArrowPreference {
             features.hideShorts = false
             features.disableAutoplay = false
             features.disableStableVolume = false
+            features.disableAmbientMode = false
             return features == Features()
         }
         public var disabledCount: Int {

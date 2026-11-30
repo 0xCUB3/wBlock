@@ -1529,6 +1529,7 @@ struct TubeCleanerFeaturesPicker: View {
             Toggle("Hide Shorts", isOn: $features.hideShorts)
             Toggle("Disable Autoplay", isOn: $features.disableAutoplay)
             Toggle("Disable Stable Volume", isOn: $features.disableStableVolume)
+            Toggle("Disable Ambient Mode", isOn: $features.disableAmbientMode)
         } label: {
             UserScriptSettingsPill(title: Text(summary), systemImage: "slider.horizontal.3")
         }
