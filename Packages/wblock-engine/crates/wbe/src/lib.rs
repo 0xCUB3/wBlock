@@ -4,6 +4,7 @@
 
 pub mod apply;
 pub mod ast;
+pub(crate) mod cancel;
 pub mod compile;
 pub mod normalize;
 pub mod parse;

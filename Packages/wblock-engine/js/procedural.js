@@ -17,6 +17,11 @@
   // Pseudo-classes that depend only on tree shape and the selectors they wrap.
   const STRUCTURAL = /^(?:not|is|where|has|matches|nth-(?:last-)?(?:child|of-type)|(?:first|last|only)-(?:child|of-type)|root|scope)$/;
 
+  const now = () => (typeof performance !== 'undefined' && typeof performance.now === 'function' ? performance.now() : Date.now());
+  const SHADOW_POLL_MIN_MS = 1000;
+  const SHADOW_POLL_MAX_MS = 8000;
+  const THROTTLE_MAX_MS = 500;
+
   const state = {
     filters: [],
     marks: new Map(), // element -> attribute names set by the last pass
@@ -24,10 +29,19 @@
     styleEl: null,
     observe: true,
     queued: false,
+    timer: null,
+    raf: null,
+    lastPassAt: 0,
+    lastPassCost: 0,
     cleanups: [],
     shadowRoots: new Set(),
     shadowStyles: new Map(),
+    shadowProbes: [],
     shadowWatch: false,
+    shadowPollTimer: null,
+    shadowPollDelay: SHADOW_POLL_MIN_MS,
+    observed: false,
+    observedRoots: new Set(),
     deps: null,
   };
 
@@ -83,10 +97,20 @@
     return false;
   };
 
+  const hasElementNode = (list) => {
+    if (!list) return false;
+    for (let i = 0; i < list.length; i++) if (list[i].nodeType === 1) return true;
+    return false;
+  };
+
   // Attribute and text records outside the tracked dependencies cannot change a result.
   const relevant = (r) => {
     const { deps } = state;
-    if (r.type === 'childList' || deps.any) return true;
+    if (deps.any) return true;
+    if (r.type === 'childList') {
+      if (deps.text) return true;
+      return hasElementNode(r.addedNodes) || hasElementNode(r.removedNodes);
+    }
     if (r.type === 'characterData') return deps.text;
     const name = r.attributeName;
     if (deps.attrs.has(name)) return true;
@@ -105,7 +129,10 @@
   };
 
   const observer = new MutationObserver((records) => {
-    if (records.some(relevant)) schedule();
+    if (records.some(relevant)) {
+      if (state.shadowWatch) state.shadowPollDelay = SHADOW_POLL_MIN_MS;
+      schedule();
+    }
   });
 
   const token = () => 'data-wbe-' + Math.random().toString(36).slice(2, 10);
@@ -267,13 +294,69 @@
     return [...discard];
   };
 
-  const shadow = (arg) => {
-    if (!state.shadowWatch) {
-      // Attaching a root to an existing host is not a document mutation.
-      const timer = setInterval(() => { if (state.observe) schedule(); }, 1000);
-      state.cleanups.push(() => clearInterval(timer));
-      state.shadowWatch = true;
+  const clearShadowPoll = () => {
+    if (state.shadowPollTimer !== null) {
+      clearTimeout(state.shadowPollTimer);
+      state.shadowPollTimer = null;
     }
+  };
+
+  const shadowRootsNeedPass = () => {
+    for (const root of state.shadowRoots) {
+      if (!root.host.isConnected) return true;
+    }
+    for (const probe of state.shadowProbes) {
+      try {
+        for (const el of probe()) {
+          const root = el.shadowRoot;
+          if (root && !state.shadowRoots.has(root)) return true;
+        }
+      } catch {
+        // Ignore transient probe errors; pass() handles dead filters.
+      }
+    }
+    return false;
+  };
+
+  const scheduleShadowPoll = () => {
+    if (!state.shadowWatch || !state.observe || state.shadowPollTimer !== null) return;
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+    state.shadowPollTimer = setTimeout(() => {
+      state.shadowPollTimer = null;
+      if (!state.shadowWatch || !state.observe) return;
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      if (shadowRootsNeedPass()) {
+        state.shadowPollDelay = SHADOW_POLL_MIN_MS;
+        schedule();
+      } else {
+        state.shadowPollDelay = Math.min(state.shadowPollDelay * 2, SHADOW_POLL_MAX_MS);
+      }
+      scheduleShadowPoll();
+    }, state.shadowPollDelay);
+  };
+
+  const startShadowWatch = () => {
+    if (state.shadowWatch) return;
+    state.shadowWatch = true;
+    state.shadowPollDelay = SHADOW_POLL_MIN_MS;
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') {
+        clearShadowPoll();
+      } else if (state.shadowWatch && state.observe) {
+        state.shadowPollDelay = SHADOW_POLL_MIN_MS;
+        scheduleShadowPoll();
+      }
+    };
+    if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+      document.addEventListener('visibilitychange', onVisibility);
+      state.cleanups.push(() => document.removeEventListener('visibilitychange', onVisibility));
+    }
+    state.cleanups.push(clearShadowPoll);
+    scheduleShadowPoll();
+  };
+
+  const shadow = (arg) => {
+    startShadowWatch();
     return expand(el => {
       const root = el.shadowRoot;
       if (!root) return [];
@@ -417,11 +500,31 @@
       ? PSEUDO_ELEMENT.exec(last.arg.trim())?.[0] : undefined;
     if (pseudo) selector = [...selector.slice(0, -1), { ...last, arg: last.arg.trim().slice(0, -pseudo.length) }];
     const compiled = { dead: false, run: compileSelector(selector), act: compileAction(action, pseudo) };
+    // Record each shadow host prefix so the shadow poll inspects only hosts instead
+    // of running a full procedural pass on every interval.
+    if (Array.isArray(selector)) {
+      let lastShadow = -1;
+      for (let i = 0; i < selector.length; i++) if (selector[i]?.type === 'shadow') lastShadow = i;
+      if (lastShadow > 0) {
+        try {
+          state.shadowProbes.push(compileSelector(selector.slice(0, lastShadow)));
+        } catch {
+          // Prefix compilation failure falls back to scanning document elements.
+          state.shadowProbes.push(() => Array.from(document.querySelectorAll('*')));
+        }
+      } else if (lastShadow === 0) {
+        state.shadowProbes.push(() => Array.from(document.querySelectorAll('*')));
+      }
+    }
     trackAction(action);
     return compiled;
   };
 
   const pass = () => {
+    if (state.styleEl && !state.styleEl.isConnected) {
+      const parent = document.head || document.documentElement;
+      if (parent) parent.append(state.styleEl);
+    }
     const next = new Map();
     const mark = (el, attr) => {
       const root = el.getRootNode();
@@ -464,46 +567,111 @@
     }
   };
 
-  // Disconnecting first drops the records caused by our own attribute and style writes.
-  const sync = () => {
+  const ensureObserved = (forceReset = false) => {
+    if (!state.observe) {
+      if (state.observed) {
+        observer.disconnect();
+        state.observed = false;
+        state.observedRoots.clear();
+      }
+      return;
+    }
+    let rootsChanged = forceReset || !state.observed;
+    if (!rootsChanged) {
+      for (const root of state.shadowRoots) {
+        if (root.host.isConnected && !state.observedRoots.has(root)) {
+          rootsChanged = true;
+          break;
+        }
+      }
+    }
+    if (!rootsChanged) {
+      for (const root of state.observedRoots) {
+        if (!state.shadowRoots.has(root) || !root.host.isConnected) {
+          rootsChanged = true;
+          break;
+        }
+      }
+    }
+    if (!rootsChanged) return;
     observer.disconnect();
+    state.observedRoots.clear();
+    try {
+      const options = observeOptions();
+      observer.observe(document, options);
+      for (const root of state.shadowRoots) {
+        if (root.host.isConnected) {
+          observer.observe(root, options);
+          state.observedRoots.add(root);
+        }
+      }
+      state.observed = true;
+    } catch {
+      state.observed = false;
+      // Non-HTML or disconnected documents may reject MutationObserver.
+    }
+  };
+
+  // Discards records caused by our own attribute and style writes without
+  // tearing down the observer when the watched roots and options have not changed.
+  const sync = (forceReobserve = false) => {
+    const started = now();
     try {
       pass();
     } catch {
       // Keep the page usable; the next mutation retries.
     } finally {
-      if (state.observe) {
-        try {
-          const options = observeOptions();
-          observer.observe(document, options);
-          for (const root of state.shadowRoots) if (root.host.isConnected) observer.observe(root, options);
-        } catch {
-          // Non-HTML or disconnected documents may reject MutationObserver.
-        }
-      }
+      observer.takeRecords();
+      ensureObserved(forceReobserve);
+      state.lastPassCost = Math.max(0, now() - started);
+      state.lastPassAt = now();
     }
   };
 
-  // Batch bursts of mutations into one pass per frame, or 100 ms if frames are paused.
+  const clearScheduledPass = () => {
+    state.queued = false;
+    if (state.timer !== null) {
+      clearTimeout(state.timer);
+      state.timer = null;
+    }
+    if (state.raf !== null && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(state.raf);
+      state.raf = null;
+    }
+  };
+
+  // Batch bursts of mutations into one pass per frame (or 100 ms if frames are
+  // paused), throttled so passes use at most ~10% of wall time (capped at 500 ms).
   const schedule = () => {
     if (state.queued) return;
     state.queued = true;
     const go = () => {
       if (!state.queued) return;
-      state.queued = false;
-      sync();
+      clearScheduledPass();
+      sync(false);
     };
-    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(go);
-    setTimeout(go, 100);
+    const cooldown = Math.min(state.lastPassCost * 9, THROTTLE_MAX_MS);
+    const wait = state.lastPassAt > 0 ? Math.max(0, state.lastPassAt + cooldown - now()) : 0;
+    if (wait > 0) {
+      state.timer = setTimeout(go, Math.ceil(wait));
+      return;
+    }
+    if (typeof requestAnimationFrame === 'function') state.raf = requestAnimationFrame(go);
+    state.timer = setTimeout(go, 100);
   };
 
   const apply = (filters, options) => {
+    clearScheduledPass();
     for (const cleanup of state.cleanups) cleanup();
     state.cleanups = [];
     state.shadowWatch = false;
+    state.shadowPollDelay = SHADOW_POLL_MIN_MS;
+    state.shadowProbes = [];
     state.shadowRoots.clear();
     state.filters = [];
     state.deps = newDeps();
+    state.lastPassAt = 0;
+    state.lastPassCost = 0;
     for (const json of filters || []) {
       try {
         state.filters.push(compileFilter(json));
@@ -512,7 +680,8 @@
       }
     }
     state.observe = options?.observe !== false;
-    sync();
+    sync(true);
+    if (state.shadowWatch) scheduleShadowPoll();
   };
 
   globalThis.wbeProcedural = { apply };

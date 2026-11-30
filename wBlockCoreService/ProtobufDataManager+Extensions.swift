@@ -208,9 +208,9 @@ extension ProtobufDataManager {
             for id in rawIDs {
                 data.userScriptDisabledHosts.removeValue(forKey: id)
                 data.userScriptAllowedHosts.removeValue(forKey: id)
-                data.autoUpdate.scriptLastChecked.removeValue(forKey: id)
             }
         }
+        await removeScriptLastChecked(ids: rawIDs)
         if saved { UserScriptManager.invalidateDocumentStartExecutionCache() }
         return saved
     }

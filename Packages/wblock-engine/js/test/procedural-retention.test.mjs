@@ -8,15 +8,34 @@ for (const file of ['../procedural.js', '../../../../wBlock Scripts (iOS)/Resour
     for (const matching of [false, true]) {
       test(`${file}: detached shadow roots are released, action=${action?.type || 'hide'}, matching=${matching}`, () => {
         const dom = new JSDOM('<!doctype html><body></body>', { runScripts: 'outside-only' });
-        const w = dom.window, sets = [], frames = [];
-        let tick;
+        const w = dom.window, sets = [], frames = [], timers = new Map();
+        let nextTimerId = 1;
+        let pollTick;
         w.Set = class extends w.Set { constructor(...args) { super(...args); sets.push(this); } };
-        w.requestAnimationFrame = fn => frames.push(fn);
-        w.setTimeout = () => 1;
-        w.setInterval = fn => { tick = fn; return 1; };
+        w.requestAnimationFrame = fn => { frames.push(fn); return frames.length; };
+        w.cancelAnimationFrame = () => {};
+        w.setTimeout = (fn, delay = 0) => {
+          const id = nextTimerId++;
+          if (delay >= 1000) {
+            pollTick = () => { timers.delete(id); fn(); };
+          }
+          timers.set(id, { fn, delay });
+          return id;
+        };
+        w.clearTimeout = id => { timers.delete(id); };
+        w.setInterval = fn => { pollTick = fn; return 1; };
         w.clearInterval = () => {};
         w.eval(readFileSync(new URL(file, import.meta.url), 'utf8'));
-        const flush = () => { tick(); while (frames.length) frames.shift()(); };
+        const flush = () => {
+          if (pollTick) pollTick();
+          while (frames.length) frames.shift()();
+          for (const [id, entry] of Array.from(timers)) {
+            if (entry.delay < 1000) {
+              timers.delete(id);
+              entry.fn();
+            }
+          }
+        };
         const rules = [JSON.stringify({ selector: [
           { type: 'css-selector', arg: '.host' }, { type: 'shadow', arg: '.ad' },
         ], action })];

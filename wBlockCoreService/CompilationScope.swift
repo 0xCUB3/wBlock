@@ -6,6 +6,11 @@ internal import WBEngine
 /// compute everything themselves.
 final class CompilationScope: @unchecked Sendable {
     @TaskLocal static var current: CompilationScope?
+    let cancellation = WBEngine.Cancellation()
+
+    func cancel() {
+        cancellation.cancel()
+    }
 
     /// Blockers compiled at once. Past freezes, watchdog kills, and Safari
     /// compiler crashes came from memory and time pressure on phones,

@@ -1829,7 +1829,8 @@ www.youtube.com#%#//scriptlet('trusted-youtube-backoff-recovery')
             savedPlanFingerprint(rulesFilename: rulesFilename, containerURL: containerURL)
         }
         let compiled: WBEngine.Compiled
-        if let fresh = try plan.compileTarget(targetIndex, extras: extrasJSON, knownFingerprint: knownFingerprint) {
+        let scopeCancellation = CompilationScope.current?.cancellation
+        if let fresh = try plan.compileTarget(targetIndex, extras: extrasJSON, knownFingerprint: knownFingerprint, cancellation: scopeCancellation) {
             compiled = fresh
         } else {
             guard let reuse else { preconditionFailure("the engine matches a fingerprint only when one was known") }
@@ -1850,7 +1851,7 @@ www.youtube.com#%#//scriptlet('trusted-youtube-backoff-recovery')
                 }
                 return outcome
             } catch where !(error is CancellationError) {
-                guard let rebuilt = try plan.compileTarget(targetIndex, extras: extrasJSON, knownFingerprint: nil) else {
+                guard let rebuilt = try plan.compileTarget(targetIndex, extras: extrasJSON, knownFingerprint: nil, cancellation: scopeCancellation) else {
                     preconditionFailure("the engine must compile when knownFingerprint is nil")
                 }
                 compiled = rebuilt
@@ -2208,7 +2209,10 @@ www.youtube.com#%#//scriptlet('trusted-youtube-backoff-recovery')
             var planRequest = request
             planRequest["known_targets"] = knownTargets
             let planRequestData = try JSONSerialization.data(withJSONObject: planRequest)
-            return try WBEngine.Plan(requestJSON: String(decoding: planRequestData, as: UTF8.self))
+            return try WBEngine.Plan(
+                requestJSON: String(decoding: planRequestData, as: UTF8.self),
+                cancellation: CompilationScope.current?.cancellation
+            )
         }
         let plan = try CompilationScope.current.map { try $0.memoized(planKey, makePlan) } ?? makePlan()
         return EnginePlanInputs(plan: plan, targetIndex: targetIndex, requestJSON: requestJSON, extrasJSON: extrasJSON,
@@ -2382,7 +2386,12 @@ www.youtube.com#%#//scriptlet('trusted-youtube-backoff-recovery')
             let extrasJSON = ownRules.isEmpty
                 ? baseInputs.extrasJSON
                 : try serializedEngineExtras(ownRules: ownRules, carveOuts: carveOuts)
-            guard let compiled = try baseInputs.plan.compileTarget(index, extras: extrasJSON, knownFingerprint: nil) else {
+            guard let compiled = try baseInputs.plan.compileTarget(
+                index,
+                extras: extrasJSON,
+                knownFingerprint: nil,
+                cancellation: CompilationScope.current?.cancellation
+            ) else {
                 throw CocoaError(.fileReadCorruptFile)
             }
             let empty = compiled.stats.nativeRules == 0

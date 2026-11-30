@@ -13,6 +13,32 @@ public enum WBEngine {
         }
     }
 
+    static func lastError() -> Error {
+        wbe_last_error_is_cancelled() ? CancellationError() : EngineError.last()
+    }
+
+    /// Cooperative cancellation token shared across threads into Rust plan/compile calls.
+    public final class Cancellation: @unchecked Sendable {
+        fileprivate let handle: OpaquePointer
+
+        public init() {
+            handle = wbe_cancel_new()!
+        }
+
+        deinit {
+            wbe_cancel_free(handle)
+        }
+
+        public func cancel() {
+            wbe_cancel(handle)
+        }
+    }
+
+    /// Caps total worker threads per process (`0` restores automatic core count).
+    public static func setMaxThreads(_ maxThreads: Int) {
+        wbe_set_max_threads(max(0, maxThreads))
+    }
+
     /// Changes whenever the engine's outputs change for the same input.
     public static var outputVersion: UInt32 { wbe_output_version() }
 
@@ -66,8 +92,10 @@ public enum WBEngine {
         /// The engine's message for `capacity`, nil when the plan fits.
         public let capacityMessage: String?
 
-        public init(requestJSON: String) throws {
-            guard let raw = wbe_plan_new(Self.withFileKeys(requestJSON)) else { throw EngineError.last() }
+        public init(requestJSON: String, cancellation: Cancellation? = nil) throws {
+            guard let raw = wbe_plan_new(Self.withFileKeys(requestJSON), cancellation?.handle) else {
+                throw WBEngine.lastError()
+            }
             // `raw` has no owner until `handle` is set, and a throw here skips
             // `deinit`, so it is freed on that path.
             let capacity: Capacity?
@@ -139,14 +167,19 @@ public enum WBEngine {
         /// Compiles the blocker unless `knownFingerprint` is the fingerprint its
         /// output has now (`compiled.stats.fingerprint`); then nil, and nothing
         /// was compiled.
-        public func compileTarget(_ target: Int, extras: String, knownFingerprint: UInt64?) throws -> Compiled? {
+        public func compileTarget(
+            _ target: Int,
+            extras: String,
+            knownFingerprint: UInt64?,
+            cancellation: Cancellation? = nil
+        ) throws -> Compiled? {
             guard target >= 0 else {
                 throw EngineError(errorDescription: "target index out of bounds")
             }
             guard let result = wbe_plan_compile_target(
-                handle, target, extras, knownFingerprint != nil, knownFingerprint ?? 0
+                handle, target, extras, knownFingerprint != nil, knownFingerprint ?? 0, cancellation?.handle
             ) else {
-                throw EngineError.last()
+                throw WBEngine.lastError()
             }
             if wbe_compile_unchanged(result) {
                 wbe_compile_free(result)

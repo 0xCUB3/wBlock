@@ -800,9 +800,9 @@ extension AppFilterManager {
         }
 
         #if os(iOS)
-        let isConversionCancelled = { ApplyCancellation.isCancelled || Task.isCancelled }
+        let isConversionCancelled: @Sendable () -> Bool = { ApplyCancellation.isCancelled || Task.isCancelled }
         #else
-        let isConversionCancelled = { Task.isCancelled }
+        let isConversionCancelled: @Sendable () -> Bool = { Task.isCancelled }
         #endif
         let compilationRequests = platformTargets.map { targetInfo in
             SharedAutoUpdateManager.TargetCompilationRequest(

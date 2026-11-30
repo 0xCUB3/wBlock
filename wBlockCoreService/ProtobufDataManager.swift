@@ -399,21 +399,6 @@ private func mergePersistedChanges(
     let base = previous.autoUpdate, theirs = persisted.autoUpdate
     mergeField(&autoUpdate.enabled, baseline: base.enabled, persisted: theirs.enabled)
     mergeField(&autoUpdate.intervalHours, baseline: base.intervalHours, persisted: theirs.intervalHours)
-    mergeField(&autoUpdate.lastCheckTime, baseline: base.lastCheckTime, persisted: theirs.lastCheckTime)
-    mergeField(&autoUpdate.lastSuccessfulTime, baseline: base.lastSuccessfulTime, persisted: theirs.lastSuccessfulTime)
-    mergeField(&autoUpdate.nextEligibleTime, baseline: base.nextEligibleTime, persisted: theirs.nextEligibleTime)
-    mergeField(&autoUpdate.forceNext, baseline: base.forceNext, persisted: theirs.forceNext)
-    mergeField(&autoUpdate.isRunning, baseline: base.isRunning, persisted: theirs.isRunning)
-    mergeField(&autoUpdate.runningSinceTimestamp, baseline: base.runningSinceTimestamp, persisted: theirs.runningSinceTimestamp)
-    mergeMap(&autoUpdate.filterEtags, baseline: base.filterEtags, persisted: theirs.filterEtags)
-    mergeMap(&autoUpdate.filterLastModified, baseline: base.filterLastModified, persisted: theirs.filterLastModified)
-    mergeMap(&autoUpdate.filterLastChecked, baseline: base.filterLastChecked, persisted: theirs.filterLastChecked)
-    mergeMap(&autoUpdate.scriptLastChecked, baseline: base.scriptLastChecked, persisted: theirs.scriptLastChecked)
-    mergeField(&autoUpdate.bgAppRefresh, baseline: base.bgAppRefresh, persisted: theirs.bgAppRefresh)
-    mergeField(&autoUpdate.bgProcessing, baseline: base.bgProcessing, persisted: theirs.bgProcessing)
-    mergeField(&autoUpdate.silentPush, baseline: base.silentPush, persisted: theirs.silentPush)
-    mergeField(&autoUpdate.lastForegroundCatchUpTime, baseline: base.lastForegroundCatchUpTime, persisted: theirs.lastForegroundCatchUpTime)
-    mergeField(&autoUpdate.lastForegroundCatchUpReason, baseline: base.lastForegroundCatchUpReason, persisted: theirs.lastForegroundCatchUpReason)
     mergeField(&autoUpdate.backgroundAgentDisabled, baseline: base.backgroundAgentDisabled, persisted: theirs.backgroundAgentDisabled)
     mergeField(&autoUpdate.unknownFields, baseline: base.unknownFields, persisted: theirs.unknownFields)
     snapshot.autoUpdate = autoUpdate
@@ -551,6 +536,9 @@ private actor ProtobufDiskStore {
         var workingData = current.appData
 
         let mutationResult = mutate(&workingData)
+        if AutoUpdateStateStore.exists(in: dataURL.deletingLastPathComponent()) {
+            AutoUpdateStateStore.stripVolatileFields(from: &workingData)
+        }
         let updatedRawData = try workingData.serializedData()
         AppDataDecodeCache.shared.remember(updatedRawData, appData: workingData)
         let currentVersion = dataVersion(for: versionURL)
@@ -611,6 +599,9 @@ private actor ProtobufDiskStore {
             )
         }
 
+        if AutoUpdateStateStore.exists(in: dataURL.deletingLastPathComponent()) {
+            AutoUpdateStateStore.stripVolatileFields(from: &mergedSnapshot)
+        }
         let rawData = try mergedSnapshot.serializedData()
         AppDataDecodeCache.shared.remember(rawData, appData: mergedSnapshot)
         if !current.recoveredFromBackup, current.rawData == rawData {
@@ -804,7 +795,24 @@ private actor ProtobufDiskStore {
             for url in [dataURL, backupURL, versionURL, corruptURL] where fileExists(at: url) {
                 try fileManager.removeItem(at: url)
             }
+            try AutoUpdateStateStore.reset(in: dataURL.deletingLastPathComponent())
         }
+    }
+
+    func autoUpdateStamp(in directory: URL) -> AutoUpdateStateStore.Stamp? {
+        AutoUpdateStateStore.stamp(in: directory)
+    }
+
+    func readAutoUpdateState(in directory: URL) -> (state: AutoUpdateStateStore.State, stamp: AutoUpdateStateStore.Stamp)? {
+        AutoUpdateStateStore.read(in: directory)
+    }
+
+    func mutateAutoUpdateState(
+        in directory: URL,
+        seed: @Sendable () -> AutoUpdateStateStore.State,
+        _ body: @Sendable (inout AutoUpdateStateStore.State) -> Void
+    ) throws -> (state: AutoUpdateStateStore.State, stamp: AutoUpdateStateStore.Stamp?, didWrite: Bool) {
+        try AutoUpdateStateStore.mutate(in: directory, seed: seed, body)
     }
 }
 
@@ -949,8 +957,8 @@ public class ProtobufDataManager: ObservableObject {
         appDataChanges(\.settings.isForeignFiltersExpanded)
 
     /// Every stored Last-Modified header and each change to them.
-    public private(set) lazy var filterLastModifiedChanges =
-        appDataChanges(\.autoUpdate.filterLastModified)
+    public private(set) lazy var filterLastModifiedChanges: AnyPublisher<[String: String], Never> =
+        $autoUpdateState.map(\.filterLastModified).removeDuplicates().eraseToAnyPublisher()
 
     private func appDataChanges<Value: Equatable>(
         _ keyPath: KeyPath<Wblock_Data_AppData, Value>
@@ -1024,84 +1032,84 @@ public class ProtobufDataManager: ObservableObject {
 
     /// Last auto-update check time (Unix timestamp)
     public var autoUpdateLastCheckTime: Int64 {
-        appData.autoUpdate.lastCheckTime
+        autoUpdateState.lastCheckTime
     }
 
     @MainActor
     public func setAutoUpdateLastCheckTime(_ value: Int64) async {
-        await updateData { $0.autoUpdate.lastCheckTime = value }
+        await updateAutoUpdateState { $0.lastCheckTime = value }
     }
 
     /// Last successful auto-update time (Unix timestamp)
     public var autoUpdateLastSuccessfulTime: Int64 {
-        appData.autoUpdate.lastSuccessfulTime
+        autoUpdateState.lastSuccessfulTime
     }
 
     @MainActor
     public func setAutoUpdateLastSuccessfulTime(_ value: Int64) async {
-        await updateData { $0.autoUpdate.lastSuccessfulTime = value }
+        await updateAutoUpdateState { $0.lastSuccessfulTime = value }
     }
 
     /// Next eligible auto-update time (Unix timestamp)
     public var autoUpdateNextEligibleTime: Int64 {
-        appData.autoUpdate.nextEligibleTime
+        autoUpdateState.nextEligibleTime
     }
 
     @MainActor
     public func setAutoUpdateNextEligibleTime(_ value: Int64) async {
-        await updateData { $0.autoUpdate.nextEligibleTime = value }
+        await updateAutoUpdateState { $0.nextEligibleTime = value }
     }
 
     /// Force next auto-update
     public var autoUpdateForceNext: Bool {
-        appData.autoUpdate.forceNext
+        autoUpdateState.forceNext
     }
 
     @MainActor
     public func setAutoUpdateForceNext(_ value: Bool) async {
-        await updateData { $0.autoUpdate.forceNext = value }
+        await updateAutoUpdateState { $0.forceNext = value }
     }
 
     /// Indicates if auto-update is currently running
     public var autoUpdateIsRunning: Bool {
-        appData.autoUpdate.isRunning
+        autoUpdateState.isRunning
     }
 
     /// When the running flag was last set or refreshed (Unix timestamp), 0 when clear.
     public var autoUpdateRunningSinceTimestamp: Int64 {
-        appData.autoUpdate.runningSinceTimestamp
+        autoUpdateState.runningSinceTimestamp
     }
 
     @MainActor
     public func setAutoUpdateIsRunning(_ value: Bool) async {
         let nowTimestamp = Int64(Date().timeIntervalSince1970)
-        await updateDataImmediately { data in
+        await updateAutoUpdateState { state in
             // When the flag isn't actually changing, only refresh the heartbeat timestamp.
-            guard data.autoUpdate.isRunning != value else {
+            guard state.isRunning != value else {
                 if value {
-                    data.autoUpdate.runningSinceTimestamp = nowTimestamp
+                    state.runningSinceTimestamp = nowTimestamp
                 } else {
-                    data.autoUpdate.runningSinceTimestamp = 0
+                    state.runningSinceTimestamp = 0
                 }
                 return
             }
-            data.autoUpdate.isRunning = value
-            data.autoUpdate.runningSinceTimestamp = value ? nowTimestamp : 0
+            state.isRunning = value
+            state.runningSinceTimestamp = value ? nowTimestamp : 0
         }
     }
 
     /// Get ETag for a specific filter UUID
     public func getFilterEtag(_ uuid: String) -> String? {
-        appData.autoUpdate.filterEtags[uuid]
+        autoUpdateState.filterEtags[uuid]
     }
 
     /// Get Last-Modified header for a specific filter UUID
     public func getFilterLastModified(_ uuid: String) -> String? {
-        appData.autoUpdate.filterLastModified[uuid]
+        autoUpdateState.filterLastModified[uuid]
     }
 
     /// Every stored Last-Modified header, keyed by filter UUID string.
-    public var filterLastModified: [String: String] { appData.autoUpdate.filterLastModified }
+    public var filterLastModified: [String: String] { autoUpdateState.filterLastModified }
 
     /// Sets both ETag and Last-Modified validators for a filter in a single write.
     @MainActor
@@ -1111,7 +1119,7 @@ public class ProtobufDataManager: ObservableObject {
 
     /// Unix time of the last successful conditional check for a filter UUID.
     public func getFilterLastChecked(_ uuid: String) -> Int64? {
-        guard let value = appData.autoUpdate.filterLastChecked[uuid], value > 0 else { return nil }
+        guard let value = autoUpdateState.filterLastChecked[uuid], value > 0 else { return nil }
         return value
     }
 
@@ -1120,16 +1128,16 @@ public class ProtobufDataManager: ObservableObject {
     @MainActor
     public func setFilterLastChecked(_ times: [String: Int64]) async {
         guard !times.isEmpty else { return }
-        await updateData { data in
+        await updateAutoUpdateState { state in
             for (uuid, time) in times {
-                data.autoUpdate.filterLastChecked[uuid] = time
+                state.filterLastChecked[uuid] = time
             }
         }
     }
 
     /// Unix time of the last successful update check for a userscript UUID.
     public func getScriptLastChecked(_ uuid: String) -> Int64? {
-        guard let value = appData.autoUpdate.scriptLastChecked[uuid], value > 0 else { return nil }
+        guard let value = autoUpdateState.scriptLastChecked[uuid], value > 0 else { return nil }
         return value
     }
 
@@ -1138,9 +1146,19 @@ public class ProtobufDataManager: ObservableObject {
     @MainActor
     public func setScriptLastChecked(_ times: [String: Int64]) async {
         guard !times.isEmpty else { return }
-        await updateData { data in
+        await updateAutoUpdateState { state in
             for (uuid, time) in times {
-                data.autoUpdate.scriptLastChecked[uuid] = time
+                state.scriptLastChecked[uuid] = time
+            }
+        }
+    }
+
+    @MainActor
+    func removeScriptLastChecked(ids: Set<String>) async {
+        guard !ids.isEmpty else { return }
+        await updateAutoUpdateState { state in
+            for id in ids {
+                state.scriptLastChecked.removeValue(forKey: id)
             }
         }
     }
@@ -1152,22 +1170,22 @@ public class ProtobufDataManager: ObservableObject {
         checkedTimes: [String: Int64]
     ) async {
         guard !validators.isEmpty || !checkedTimes.isEmpty else { return }
-        await updateDataImmediately { data in
+        await updateAutoUpdateState { state in
             for (uuid, update) in validators {
                 if let etag = update.etag {
-                    data.autoUpdate.filterEtags[uuid] = etag
+                    state.filterEtags[uuid] = etag
                 } else {
-                    data.autoUpdate.filterEtags.removeValue(forKey: uuid)
+                    state.filterEtags.removeValue(forKey: uuid)
                 }
 
                 if let lastModified = update.lastModified {
-                    data.autoUpdate.filterLastModified[uuid] = lastModified
+                    state.filterLastModified[uuid] = lastModified
                 } else {
-                    data.autoUpdate.filterLastModified.removeValue(forKey: uuid)
+                    state.filterLastModified.removeValue(forKey: uuid)
                 }
             }
             for (uuid, time) in checkedTimes {
-                data.autoUpdate.filterLastChecked[uuid] = time
+                state.filterLastChecked[uuid] = time
             }
         }
     }
@@ -1176,18 +1194,18 @@ public class ProtobufDataManager: ObservableObject {
     @MainActor
     public func setFilterValidators(_ updates: [String: (etag: String?, lastModified: String?)]) async {
         guard !updates.isEmpty else { return }
-        await updateDataImmediately { data in
+        await updateAutoUpdateState { state in
             for (uuid, update) in updates {
                 if let etag = update.etag {
-                    data.autoUpdate.filterEtags[uuid] = etag
+                    state.filterEtags[uuid] = etag
                 } else {
-                    data.autoUpdate.filterEtags.removeValue(forKey: uuid)
+                    state.filterEtags.removeValue(forKey: uuid)
                 }
 
                 if let lastModified = update.lastModified {
-                    data.autoUpdate.filterLastModified[uuid] = lastModified
+                    state.filterLastModified[uuid] = lastModified
                 } else {
-                    data.autoUpdate.filterLastModified.removeValue(forKey: uuid)
+                    state.filterLastModified.removeValue(forKey: uuid)
                 }
             }
         }
@@ -1195,10 +1213,10 @@ public class ProtobufDataManager: ObservableObject {
 
     public var autoUpdateDiagnostics: AutoUpdateDiagnosticsSnapshot {
         AutoUpdateDiagnosticsSnapshot(
-            bgAppRefresh: backgroundTaskDiagnosticsSnapshot(from: appData.autoUpdate.bgAppRefresh),
-            bgProcessing: backgroundTaskDiagnosticsSnapshot(from: appData.autoUpdate.bgProcessing),
-            lastForegroundCatchUpTime: appData.autoUpdate.lastForegroundCatchUpTime,
-            lastForegroundCatchUpReason: appData.autoUpdate.lastForegroundCatchUpReason
+            bgAppRefresh: backgroundTaskDiagnosticsSnapshot(from: autoUpdateState.bgAppRefresh),
+            bgProcessing: backgroundTaskDiagnosticsSnapshot(from: autoUpdateState.bgProcessing),
+            lastForegroundCatchUpTime: autoUpdateState.lastForegroundCatchUpTime,
+            lastForegroundCatchUpReason: autoUpdateState.lastForegroundCatchUpReason
         )
     }
 
@@ -1247,9 +1265,9 @@ public class ProtobufDataManager: ObservableObject {
     @MainActor
     public func recordAutoUpdateForegroundCatchUp(reason: AutoUpdateDiagnosticResult) async {
         let timestamp = Self.currentUnixTimestamp()
-        await updateData { data in
-            data.autoUpdate.lastForegroundCatchUpTime = timestamp
-            data.autoUpdate.lastForegroundCatchUpReason = reason.rawValue
+        await updateAutoUpdateState { state in
+            state.lastForegroundCatchUpTime = timestamp
+            state.lastForegroundCatchUpReason = reason.rawValue
         }
     }
 
@@ -1274,15 +1292,57 @@ public class ProtobufDataManager: ObservableObject {
     @MainActor
     private func updateBackgroundTaskDiagnostics(
         _ kind: AutoUpdateDiagnosticTaskKind,
-        mutate: (inout Wblock_Data_BackgroundTaskDiagnostics) -> Void
+        mutate: @escaping @Sendable (inout Wblock_Data_BackgroundTaskDiagnostics) -> Void
     ) async {
-        await updateData { data in
+        await updateAutoUpdateState { state in
             switch kind {
             case .appRefresh:
-                mutate(&data.autoUpdate.bgAppRefresh)
+                mutate(&state.bgAppRefresh)
             case .processing:
-                mutate(&data.autoUpdate.bgProcessing)
+                mutate(&state.bgProcessing)
             }
+        }
+    }
+
+    @MainActor
+    private func updateAutoUpdateState(
+        _ body: @escaping @Sendable (inout Wblock_Data_AutoUpdateMetadata) -> Void
+    ) async {
+        let generation = storageGeneration
+        let directory = getDataDirectoryURL()
+        let seedSnapshot = appData.autoUpdate
+        do {
+            let outcome = try await diskStore.mutateAutoUpdateState(
+                in: directory,
+                seed: { seedSnapshot },
+                body
+            )
+            guard storageGeneration == generation else { return }
+            autoUpdateState = outcome.state
+            lastLoadedAutoUpdateStamp = outcome.stamp
+        } catch {
+            guard storageGeneration == generation else { return }
+            // Keep in-memory state responsive even if the sidecar lock fails transiently.
+            var fallback = autoUpdateState
+            body(&fallback)
+            autoUpdateState = AutoUpdateStateStore.volatileCopy(from: fallback)
+            logger.error("⚠️ Failed to persist auto-update sidecar: \(error.localizedDescription)")
+        }
+    }
+
+    @MainActor
+    private func refreshAutoUpdateStateFromDiskIfNeeded(forceRead: Bool = false) async {
+        let directory = getDataDirectoryURL()
+        let currentStamp = await diskStore.autoUpdateStamp(in: directory)
+        if !forceRead, currentStamp == lastLoadedAutoUpdateStamp {
+            return
+        }
+        if let loaded = await diskStore.readAutoUpdateState(in: directory) {
+            autoUpdateState = loaded.state
+            lastLoadedAutoUpdateStamp = loaded.stamp
+        } else {
+            autoUpdateState = AutoUpdateStateStore.volatileCopy(from: appData.autoUpdate)
+            lastLoadedAutoUpdateStamp = nil
         }
     }
 
@@ -1685,6 +1745,7 @@ public class ProtobufDataManager: ObservableObject {
     
     // MARK: - Published Properties
     @Published var appData = Wblock_Data_AppData()
+    @Published private(set) var autoUpdateState = Wblock_Data_AutoUpdateMetadata()
 
     @Published public private(set) var isLoading = true
     @Published public private(set) var lastError: Error?
@@ -1701,6 +1762,7 @@ public class ProtobufDataManager: ObservableObject {
     private let dataVersionFileName = "wblock_data.version"
     private var lastLoadedDataFileModificationDate: Date?
     private var lastLoadedDataVersion: Int64 = 0
+    private var lastLoadedAutoUpdateStamp: AutoUpdateStateStore.Stamp?
     private var initialLoadTask: Task<Void, Never>?
     /// Incremented before reset starts. Every asynchronous writer validates this token both
     /// before disk I/O and before publishing its result.
@@ -1709,6 +1771,7 @@ public class ProtobufDataManager: ObservableObject {
     /// Returns the most recent app data snapshot from disk if available; otherwise, returns the in-memory value.
     /// This helps avoid clobbering concurrent writes from other processes that share the app group file.
     func latestAppDataSnapshot(forceReadFromDisk: Bool = false) async -> Wblock_Data_AppData {
+        await refreshAutoUpdateStateFromDiskIfNeeded(forceRead: forceReadFromDisk)
         let currentModDate = await diskStore.modificationDate(for: dataFileURL)
         let currentVersion = await diskStore.dataVersion(for: dataVersionFileURL)
 
@@ -1748,6 +1811,7 @@ public class ProtobufDataManager: ObservableObject {
     /// Returns `true` when in-memory state was refreshed.
     @discardableResult
     public func refreshFromDiskIfModified(forceRead: Bool = false) async -> Bool {
+        await refreshAutoUpdateStateFromDiskIfNeeded(forceRead: forceRead)
         guard let currentModDate = await diskStore.modificationDate(for: dataFileURL) else {
             return false
         }
@@ -2035,7 +2099,8 @@ public class ProtobufDataManager: ObservableObject {
 
             await recoverAfterLoadFailure()
         }
-        
+
+        await refreshAutoUpdateStateFromDiskIfNeeded(forceRead: true)
         isLoading = false
     }
     
@@ -2095,6 +2160,8 @@ public class ProtobufDataManager: ObservableObject {
         lastSavedData = nil
         lastLoadedDataFileModificationDate = nil
         lastLoadedDataVersion = 0
+        autoUpdateState = Wblock_Data_AutoUpdateMetadata()
+        lastLoadedAutoUpdateStamp = nil
         let storageResetResult = await UserScriptStorageManager.shared.reset()
         guard storageGeneration == resetGeneration else { return false }
         let storageResetError = storageResetResult.ok

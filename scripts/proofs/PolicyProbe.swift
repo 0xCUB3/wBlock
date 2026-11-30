@@ -36,6 +36,20 @@ final class ResumeCount: @unchecked Sendable { var count = 0 }
       let url = "https://example.com/item"
       func urls(_ e: Values, _ key: String) -> Set<String> { e.b(key) ? [url] : [] }
       switch suite {
+      case "cloudSyncSchema":
+        return values.map { e -> Values in
+          let result = CloudSyncSchemaPolicy.evaluate(
+            remoteSchemaVersion: e.b("hasSchema") ? e.n("remoteSchema") : nil,
+            remoteMinReaderSchema: e.b("hasMinReader") ? e.n("remoteMinReader") : nil,
+            maxSupported: e.n("maxSupported")
+          )
+          switch result {
+          case .compatible:
+            return ["requiresUpdate": false, "blockingVersion": 0]
+          case .requiresAppUpdate(let version):
+            return ["requiresUpdate": true, "blockingVersion": version]
+          }
+        }
       case "menus":
         return values.map { e -> Values in
           let source =

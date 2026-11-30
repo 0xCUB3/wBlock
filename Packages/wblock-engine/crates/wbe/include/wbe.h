@@ -26,18 +26,30 @@
 extern "C" {
 #endif
 
+typedef struct WbeCancel WbeCancel;
 typedef struct WbeCompileResult WbeCompileResult;
 typedef struct WbeEngine WbeEngine;
 typedef struct WbePlan WbePlan;
 
 const char *wbe_last_error(void);
+/* True when the calling thread's last failed wbe call stopped due to cancellation. */
+bool wbe_last_error_is_cancelled(void);
+
+/* Cooperative cancellation handle shared across threads. */
+WbeCancel *wbe_cancel_new(void);
+void wbe_cancel(const WbeCancel *cancel);
+void wbe_cancel_free(WbeCancel *cancel);
+
+/* Caps total threads per process (0 restores automatic core count). */
+void wbe_set_max_threads(size_t max_threads);
 
 /* Changes whenever the engine's outputs change for the same input. */
 uint32_t wbe_output_version(void);
 
 /* PlanRequest JSON contains safari, lists, targets, and optional cosmetics.
- * Each list may provide text or a UTF-8 file path. The plan owns its inputs. */
-WbePlan *wbe_plan_new(const char *request_json);
+ * Each list may provide text or a UTF-8 file path. The plan owns its inputs.
+ * cancel may be NULL. */
+WbePlan *wbe_plan_new(const char *request_json, const WbeCancel *cancel);
 /* When the packing exceeds the limits, these return the capacity JSON
  * {"rules":L,"bytes":B,"slots":[{"rules":r,"bytes":b},..]} (slots in target
  * order) and the message for it; otherwise NULL. An over-capacity plan still
@@ -48,11 +60,13 @@ const char *wbe_plan_capacity_message(const WbePlan *plan);
 /* extras_json is an array of {"text":..., "trusted":...}. The result's
  * stats JSON additionally contains admitted counts keyed by list ID. */
 /* Compiles blocker `target` unless has_known_fingerprint and its fingerprint is
- * known_fingerprint; then wbe_compile_unchanged is true and nothing was compiled. */
+ * known_fingerprint; then wbe_compile_unchanged is true and nothing was compiled.
+ * cancel may be NULL. */
 WbeCompileResult *wbe_plan_compile_target(const WbePlan *plan, size_t target,
                                           const char *extras_json,
                                           bool has_known_fingerprint,
-                                          uint64_t known_fingerprint);
+                                          uint64_t known_fingerprint,
+                                          const WbeCancel *cancel);
 bool wbe_compile_unchanged(const WbeCompileResult *result);
 /* The fingerprint wbe_plan_compile_target compares with a known one for blocker
  * `target` compiled with extras_json. On an invalid target or extras it returns

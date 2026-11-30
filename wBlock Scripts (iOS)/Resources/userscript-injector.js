@@ -1,1687 +1,80 @@
-/**
- * wBlock Userscript Injector
- * Injects and manages userscripts from the native app
- */
-
-(() => {
-
-try {
-    const cfHost = typeof location !== 'undefined' && typeof location.hostname === 'string' ? location.hostname : '';
-    const cfPath = typeof location !== 'undefined' && typeof location.pathname === 'string' ? location.pathname : '';
-    if (cfHost === 'challenges.cloudflare.com' || cfHost.endsWith('.challenges.cloudflare.com') || cfPath.startsWith('/cdn-cgi/challenge')) {
-        return;
-    }
-} catch (_) {}
-
-// iOS Safari keeps a frame alive while an extension event still holds its
-// listener, so detach on pagehide or iframe-heavy pages run out of memory (#861).
-const listenWhileShown = (event, listener) => {
-    event.addListener(listener);
-    window.addEventListener('pagehide', () => event.removeListener(listener));
-    window.addEventListener('pageshow', (e) => { if (e.persisted) event.addListener(listener); });
-};
-
-// Debug logging flag - set to false to disable verbose console output
-var WBLOCK_DEBUG_LOGGING = false;
-var WBLOCK_WARM_START_CACHE_KEY = '__wblock_warm_start_v1';
-var WBLOCK_WARM_START_LEASE_MS = 30 * 60 * 1000;
-var WBLOCK_WARM_START_MAX_SCRIPTS = 4;
-var WBLOCK_WARM_START_MAX_BYTES = 2 * 1024 * 1024;
-var WBLOCK_DARK_READER_URL = 'https://raw.githubusercontent.com/0xCUB3/wBlock-userscripts/main/packages/dark-reader/dist/dark-reader.user.js';
-
-// The warm-start cache lives in localStorage so a brand-new tab still gets the
-// before-first-paint injection of eligible document-start scripts; the old
-// sessionStorage cache was per-tab, which left the first navigation of every
-// new tab on the slow native path. The trust model is unchanged: both stores
-// are page-writable, the cache carries no bridge secrets, page-world entries
-// only ever gain page authority, and content-world entries (Dark Reader) still
-// require the digest check plus native validation before executing. The legacy
-// sessionStorage entry is read as a fallback once and cleared on write.
-function readWarmStartCache() {
-    var raw = null;
-    try { raw = localStorage.getItem(WBLOCK_WARM_START_CACHE_KEY); } catch (_) {}
-    if (raw !== null) return raw;
-    try { raw = sessionStorage.getItem(WBLOCK_WARM_START_CACHE_KEY); } catch (_) {}
-    return raw;
-}
-function writeWarmStartCache(serialized) {
-    try { localStorage.setItem(WBLOCK_WARM_START_CACHE_KEY, serialized); } catch (_) {}
-    try { sessionStorage.removeItem(WBLOCK_WARM_START_CACHE_KEY); } catch (_) {}
-}
-function removeWarmStartCache() {
-    try { localStorage.removeItem(WBLOCK_WARM_START_CACHE_KEY); } catch (_) {}
-    try { sessionStorage.removeItem(WBLOCK_WARM_START_CACHE_KEY); } catch (_) {}
-}
-
-var wBlockLog = (...args) => {
-    if (WBLOCK_DEBUG_LOGGING) {
-        console.log(...args);
-    }
-};
-
-var wBlockWarn = (...args) => {
-    if (WBLOCK_DEBUG_LOGGING) {
-        console.warn(...args);
-    }
-};
-
-var wBlockError = (...args) => {
-    // Always log errors
-    console.error(...args);
-};
-
-// Escape a string for safe embedding inside a JavaScript string literal.
-// Handles backslash, single/double quotes, backticks, newlines, and template
-// literal interpolation sequences so that userscript metadata with special
-// characters never produces malformed generated JavaScript.
-function escapeForJS(str) {
-    if (typeof str !== 'string') return '';
-    return str
-        .replace(/\\/g, '\\\\')
-        .replace(/'/g, "\\'")
-        .replace(/"/g, '\\"')
-        .replace(/`/g, '\\`')
-        .replace(/\n/g, '\\n')
-        .replace(/\r/g, '\\r')
-        .replace(/\$\{/g, '\\${');
-}
-
-// Page hooks may share these playback preferences, never a general GM capability.
-const TUBE_SETTINGS_KEY = 'wblock.tubeCleaner.sponsorBlock';
-const TUBE_QUALITY_KEY = 'wblock.tubeCleaner.quality';
-const TUBE_QUALITY_VALUES = new Set(['auto', 'hd2160', 'hd1440', 'hd1080', 'hd720', 'large', 'medium', 'small', 'tiny']);
-function boundedTubeQuality(raw) {
-    return typeof raw === 'string' && TUBE_QUALITY_VALUES.has(raw) ? raw : null;
-}
-function isTubeCleanerPageScript(script) {
-    return script && script.isLocal === false
-        && script.sourceURL === 'https://raw.githubusercontent.com/0xCUB3/wBlock-userscripts/main/packages/tube-cleaner/dist/tube-cleaner.user.js'
-        && /(^|\.)youtube\.com$/i.test(location.hostname) && location.protocol === 'https:'
-        && (script.grant || []).every(grant => ['none', 'unsafewindow', 'gm_info', 'gm.info',
-            'gm_getvalue', 'gm.getvalue', 'gm_setvalue', 'gm.setvalue'].includes(String(grant).toLowerCase()));
-}
-function usesPageOnlyNetwork(script) {
-    const grants = (script.grant || []).map(grant => String(grant).toLowerCase());
-    // Loaders such as Vencord need page globals, but their public downloads do
-    // not need extension authority. Keep normal page CSP/CORS checks intact.
-    return script.injectInto !== 'content' && grants.includes('unsafewindow')
-        && grants.every(grant => ['none', 'unsafewindow', 'gm_info', 'gm.info', 'gm_xmlhttprequest', 'gm.xmlhttprequest'].includes(grant));
-}
-// AdGuard Popup Blocker patches page globals (window.open, click) and exports its
-// options API there, so it must run in MAIN. Its page storage persists only bounded
-// allow/silence lists, and ordinary pages may change only their own host.
-const POPUP_BLOCKER_URLS = new Set(['release', 'beta'].map(channel =>
-    `https://userscripts.adtidy.org/${channel}/popup-blocker/2.5/popupblocker.user.js`));
-const POPUP_BLOCKER_ID = /^[A-Za-z0-9+/=]{1,64}$/;
-function isPopupBlockerPageScript(script) {
-    return script && script.isLocal === false && POPUP_BLOCKER_URLS.has(script.sourceURL)
-        && (script.grant || []).every(grant => ['unsafewindow', 'gm_getvalue', 'gm_setvalue', 'gm_deletevalue',
-            'gm_listvalues', 'gm_getresourceurl'].includes(String(grant).toLowerCase()));
-}
-function isPopupBlockerOptionsPage() {
-    return location.protocol === 'https:' && location.hostname === 'popupblocker.adguard.com'
-        && /\/options\.html$/.test(location.pathname || '');
-}
-function popupBlockerHosts(value) {
-    if (typeof value !== 'string' || value.length > 65536) return null;
-    return [...new Set(value.toLowerCase().split(','))].filter(host => /^[a-z0-9.-]{1,253}$/.test(host)).slice(0, 2000);
-}
-function popupBlockerStorage(snapshot) {
-    const state = {};
-    for (const key of ['allowed', 'silenced', '#id']) {
-        try {
-            const value = JSON.parse((snapshot || {})[key]);
-            if (key === '#id' ? typeof value === 'string' && POPUP_BLOCKER_ID.test(value) : popupBlockerHosts(value)) {
-                state[key] = key === '#id' ? value : popupBlockerHosts(value).join(',');
-            }
-        } catch (_) { /* Missing or malformed values start empty. */ }
-    }
-    return state;
-}
-function pageStorageSnapshot(script) {
-    // No arbitrary stored value is exposed to the page.
-    if (isTubeCleanerPageScript(script)) {
-        const state = {};
-        const snapshot = script.storageSnapshot || {};
-        try {
-            const parsed = boundedTubeSettings(JSON.parse(snapshot[TUBE_SETTINGS_KEY]));
-            if (parsed) state[TUBE_SETTINGS_KEY] = JSON.stringify(parsed);
-        } catch (_) { /* Fall through without SponsorBlock snapshot. */ }
-        try {
-            const quality = boundedTubeQuality(JSON.parse(snapshot[TUBE_QUALITY_KEY]));
-            if (quality) state[TUBE_QUALITY_KEY] = JSON.stringify(quality);
-        } catch (_) { /* Fall through without quality snapshot. */ }
-        return state;
-    }
-    if (!isPopupBlockerPageScript(script)) return {};
-    // Version 3 skips migrations, which would delete and rewrite every key.
-    return Object.fromEntries([['ver', '3'], ...Object.entries(popupBlockerStorage(script.storageSnapshot))]
-        .map(([key, value]) => [key, JSON.stringify(value)]));
-}
-function requiresIsolatedGM(script) {
-    return !isTubeCleanerPageScript(script) && !isPopupBlockerPageScript(script) && !usesPageOnlyNetwork(script) && (script.grant || []).some(grant => {
-        const name = String(grant).toLowerCase();
-        return name.startsWith('gm') && name !== 'gm_info' && name !== 'gm.info';
-    });
-}
-function boundedTubeSettings(value) {
-    if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
-    const keys = ['enabled', 'showNotice', 'minimumDuration', 'modes', 'excludedChannels'];
-    if (Object.keys(value).some(key => !keys.includes(key))) return null;
-    if (typeof value.enabled !== 'boolean' || typeof value.showNotice !== 'boolean'
-        || !Number.isFinite(value.minimumDuration) || value.minimumDuration < 0 || value.minimumDuration > 86400
-        || !value.modes || typeof value.modes !== 'object' || Array.isArray(value.modes)
-        || !Array.isArray(value.excludedChannels) || value.excludedChannels.length > 200) return null;
-    const categories = ['sponsor', 'selfpromo', 'interaction', 'intro', 'outro', 'preview', 'filler', 'music_offtopic'];
-    if (Object.keys(value.modes).some(key => !categories.includes(key))) return null;
-    const modes = {};
-    for (const key of categories) {
-        if (!['auto', 'ask', 'off'].includes(value.modes[key])) return null;
-        modes[key] = value.modes[key];
-    }
-    if (value.excludedChannels.some(id => typeof id !== 'string' || id.length >= 200)) return null;
-    return { enabled: value.enabled, showNotice: value.showNotice, minimumDuration: value.minimumDuration,
-        modes, excludedChannels: value.excludedChannels.slice() };
-}
-
-// Best-effort CSP nonce detection for script-tag injection on strict CSP pages
-var wBlockCachedCspNonce = null;
-function getCspNonce() {
-    if (wBlockCachedCspNonce) return wBlockCachedCspNonce;
-    try {
-        const el = document.querySelector('script[nonce]');
-        const nonce = el ? (el.nonce || el.getAttribute('nonce') || '') : '';
-        if (nonce) {
-            wBlockCachedCspNonce = nonce;
-        }
-        return nonce || '';
-    } catch (e) {
-        return '';
-    }
-}
-
-// Avoid inspecting frameElement. Safari logs cross-origin access errors even when
-// they are caught, and content scripts run in ad iframes with cross-origin parents.
-// Page-context injection already verifies execution with a DOM side effect.
-function isSandboxedWithoutScripts() {
-    return false;
-}
-
-// Prevent multiple executions of this entire script in the same context
-if (window.wBlockUserscriptInjectorHasRun) {
-    wBlockLog('[wBlock] Userscript injector already ran in this frame.');
-} else {
-    window.wBlockUserscriptInjectorHasRun = true;
-    wBlockLog('[wBlock] Initializing Userscript Injector for this frame.');
-
-    // Userscript execution engine
-    class UserScriptEngine {
-        constructor() {
-            this.injectedScripts = new Set();
-            this.injectingScripts = new Map();
-            this.scriptInjections = new Map(); // execution key -> settled promise of its latest injection
-            this.pendingScripts = []; // Scripts waiting for document to be ready
-            this.messageListenerAttached = false; // Ensure listener is attached only once
-            this.extensionContextAvailable = false;
-            this.extensionContextUnavailableLogged = false;
-            this.pendingNativeRequests = new Map(); // requestId -> { resolve, reject, timeoutId }
-            this.pageMenuBridgeElements = new Map(); // bridgeId -> script element
-            this.contentMenuCommandCallbacks = new Map(); // bridgeId -> Map(commandId, callback)
-            this.registeredMenuCommands = new Map(); // bridgeId -> Map(commandId, descriptor)
-            this.pendingMenuInvocations = new Map(); // requestId -> { resolve, timeoutId }
-            this.scriptPayloadPromises = new Map(); // scriptId -> Promise<hydrated script>
-            this.warmStartValidationPromises = new Map(); // script key -> native validation promise
-            this.validationPrefetches = new Map(); // execution key -> { url, promise } for cold-path scripts
-            this.documentStartRequestGeneration = 0;
-            this.documentRootPromise = null; // earliest safe page-world injection point
-            this.rydPrefetchEnabled = false;
-            this.menuCommandSequence = 0;
-            // Short, even steps: a failure that clears after 2 s should not
-            // wait for an 8 s slot. The old 0.5/1.5/4/8 s ladder turned four
-            // quick failures into a 14 s late injection (#991).
-            this.userScriptRequestRetryDelays = [250, 500, 1000, 1000, 1000, 1000, 2000, 2000, 2000, 2000, 2000];
-            this.pageHidden = false;
-            window.addEventListener('pagehide', () => {
-                this.pageHidden = true;
-                this.invalidatePendingScripts();
-            });
-            window.addEventListener('pageshow', (event) => {
-                if (!event.persisted) return;
-                this.pageHidden = false;
-                this.requestUserScripts();
-            });
-            wBlockLog('[wBlock] UserScriptEngine constructor called.');
-            this.init();
-        }
-
-        init() {
-            wBlockLog('[wBlock] UserScriptEngine init.');
-            // Listen for response from native app before making any requests.
-            // On Safari App Extensions, responses can arrive very quickly and be missed
-            // if the listener isn't attached yet.
-            this.setupMessageListener();
-            if (!this.extensionContextAvailable) return;
-
-            // Validate cached permissions before executing, with no native bridge privileges.
-            const warmStartValidationDispatch = this.loadWarmStartScripts();
-            if (warmStartValidationDispatch) {
-                warmStartValidationDispatch
-                    .catch(error => wBlockWarn('[wBlock] Warm-start integrity check failed:', error))
-                    .finally(() => this.requestUserScripts());
-            } else {
-                this.requestUserScripts();
-            }
-        }
-
-        invalidatePendingScripts() {
-            this.pendingScripts = [];
-            this.scriptPayloadPromises.clear();
-            this.warmStartValidationPromises.clear();
-            this.validationPrefetches.clear();
-            this.injectingScripts.clear();
-            this.scriptInjections.clear();
-            return ++this.documentStartRequestGeneration;
-        }
-
-        invalidateDocumentStartSessionCache() {
-            // Revoke privileges and every in-flight result from the previous
-            // generation, then fetch one new authoritative result. Completed
-            // execution keys stay intact so scripts are never hot-run twice.
-            const generation = this.invalidatePendingScripts();
-            this.tubeCleanerSettingsScript = null;
-            this.popupBlockerScript = null;
-            this.pendingPageWrites?.clear();
-            this.requestUserScripts(0, generation);
-        }
-
-        waitForDocumentRoot() {
-            if (document.documentElement) {
-                return Promise.resolve(document.documentElement);
-            }
-            if (this.documentRootPromise) {
-                return this.documentRootPromise;
-            }
-
-            // Safari can run a document_start content script before the parser has
-            // created <html>. The engine and native request should still start now;
-            // only the final <script>/<style> insertion needs to wait. Observing the
-            // Document resolves at the first parser mutation, well before
-            // DOMContentLoaded and before page scripts in <head> execute.
-            this.documentRootPromise = new Promise((resolve) => {
-                let observer = null;
-                const finishIfReady = () => {
-                    if (!document.documentElement) return false;
-                    if (observer) observer.disconnect();
-                    resolve(document.documentElement);
-                    return true;
-                };
-
-                if (finishIfReady()) return;
-                if (typeof MutationObserver !== 'undefined') {
-                    observer = new MutationObserver(finishIfReady);
-                    observer.observe(document, { childList: true });
-                    finishIfReady(); // close the check/observe race
-                } else {
-                    document.addEventListener('DOMContentLoaded', finishIfReady, { once: true });
-                }
-            });
-            return this.documentRootPromise;
-        }
-
-        inlinePageScriptsCanRun() {
-            const marker = `data-wblock-inline-${Math.random().toString(36).slice(2)}`;
-            const probe = document.createElement('script');
-            probe.textContent = `document.documentElement.setAttribute('${marker}', '1')`;
-            document.documentElement.appendChild(probe);
-            probe.remove();
-            const executed = document.documentElement.getAttribute(marker) === '1';
-            document.documentElement.removeAttribute(marker);
-            return executed;
-        }
-
-        waitForCspNonce(timeoutMs = 1500) {
-            const currentNonce = getCspNonce();
-            if (currentNonce) return Promise.resolve(currentNonce);
-            return new Promise(resolve => {
-                const finish = () => {
-                    const nonce = getCspNonce();
-                    if (!nonce) return false;
-                    observer.disconnect();
-                    clearTimeout(timeoutId);
-                    resolve(nonce);
-                    return true;
-                };
-                const observer = new MutationObserver(finish);
-                observer.observe(document, { childList: true, subtree: true });
-                const timeoutId = setTimeout(() => {
-                    observer.disconnect();
-                    resolve('');
-                }, timeoutMs);
-                finish();
-            });
-        }
-
-        setupStorageBridge() {
-            this.tubeCleanerSettingsScript = null;
-            this.popupBlockerScript = null;
-            this.pendingPageWrites = new Map();
-            this.pageWritesFlushing = false;
-            window.addEventListener('message', event => {
-                if (event.source !== window || !event.data) return;
-                const write = event.data.type === 'wblock:tube-preferences' ? this.tubePreferenceWrite(event.data)
-                    : event.data.type === 'wblock:popup-blocker-storage' ? this.popupBlockerWrite(event.data) : null;
-                if (!write) return;
-                // These values are intentionally page-writable, like localStorage.
-                // Coalesce floods; the page cannot choose an action, script or identity.
-                this.pendingPageWrites.set(write.key, { ...write, generation: this.documentStartRequestGeneration });
-                if (!this.pageWritesFlushing) this.flushPageWrites();
-            });
-        }
-
-        tubePreferenceWrite(data) {
-            const script = this.tubeCleanerSettingsScript;
-            if (!script || !isTubeCleanerPageScript(script)) return null;
-            if (Object.prototype.hasOwnProperty.call(data, 'quality') && !Object.prototype.hasOwnProperty.call(data, 'settings')) {
-                const quality = boundedTubeQuality(data.quality);
-                return quality ? { script, key: TUBE_QUALITY_KEY, rawValue: JSON.stringify(quality) } : null;
-            }
-            const settings = boundedTubeSettings(data.settings);
-            return settings ? { script, key: TUBE_SETTINGS_KEY, rawValue: JSON.stringify(settings) } : null;
-        }
-
-        popupBlockerWrite(data) {
-            const script = this.popupBlockerScript;
-            if (!script || !isPopupBlockerPageScript(script) || typeof data.rawValue !== 'string') return null;
-            let value;
-            try { value = JSON.parse(data.rawValue); } catch (_) { return null; }
-            const state = this.popupBlockerState;
-            if (data.key === '#id') {
-                // The instance ID is generated once and never replaced.
-                if (state['#id'] || typeof value !== 'string' || !POPUP_BLOCKER_ID.test(value)) return null;
-                state['#id'] = value;
-            } else if (data.key === 'allowed' || data.key === 'silenced') {
-                const hosts = popupBlockerHosts(value);
-                if (!hosts) return null;
-                if (isPopupBlockerOptionsPage()) {
-                    state[data.key] = hosts.join(',');
-                } else {
-                    const host = location.hostname.toLowerCase();
-                    const others = popupBlockerHosts(state[data.key] || '').filter(entry => entry !== host);
-                    state[data.key] = (hosts.includes(host) ? [...others, host] : others).join(',');
-                }
-            } else {
-                return null;
-            }
-            return { script, key: data.key, rawValue: JSON.stringify(state[data.key]) };
-        }
-
-        async flushPageWrites() {
-            this.pageWritesFlushing = true;
-            try {
-                for (let next; (next = this.pendingPageWrites.values().next().value);) {
-                    this.pendingPageWrites.delete(next.key);
-                    if (next.generation !== this.documentStartRequestGeneration) continue;
-                    try {
-                        await this.sendNativeRequest('setUserScriptStorageValue', {
-                            scriptId: next.script.id, key: next.key, rawValue: next.rawValue
-                        });
-                    } catch (_) { /* Page-local settings still work offline. */ }
-                    await new Promise(resolve => setTimeout(resolve, 250));
-                }
-            } finally {
-                this.pageWritesFlushing = false;
-            }
-        }
-
-        setupMenuCommandBridge() {
-            window.__wBlockMenuCommandBridge = {
-                registerMenuCommand: (bridgeId, commandId, details, callback) => {
-                    if (typeof callback !== 'function') return;
-
-                    let callbacks = this.contentMenuCommandCallbacks.get(bridgeId);
-                    if (!callbacks) {
-                        callbacks = new Map();
-                        this.contentMenuCommandCallbacks.set(bridgeId, callbacks);
-                    }
-                    callbacks.set(commandId, callback);
-                    this.registerMenuCommandDescriptor(bridgeId, commandId, details);
-                },
-                unregisterMenuCommand: (bridgeId, commandId) => {
-                    const callbacks = this.contentMenuCommandCallbacks.get(bridgeId);
-                    if (callbacks) {
-                        callbacks.delete(commandId);
-                        if (callbacks.size === 0) {
-                            this.contentMenuCommandCallbacks.delete(bridgeId);
-                        }
-                    }
-                    this.unregisterMenuCommandDescriptor(bridgeId, commandId);
-                }
-            };
-            window.__wBlockUserscriptMenuState = this.getRegisteredMenuCommands();
-
-            window.addEventListener('pagehide', () => {
-                this.pageMenuBridgeElements.clear();
-                this.contentMenuCommandCallbacks.clear();
-                this.registeredMenuCommands.clear();
-                window.__wBlockUserscriptMenuState = [];
-                this.syncMenuCommandsToBackground();
-            }, { once: true });
-        }
-
-        registerMenuCommandDescriptor(bridgeId, commandId, details = {}) {
-            if (typeof bridgeId !== 'string' || typeof commandId !== 'string') {
-                return;
-            }
-
-            const bridgeCommands = this.registeredMenuCommands.get(bridgeId) || new Map();
-            const existing = bridgeCommands.get(commandId);
-            bridgeCommands.set(commandId, {
-                bridgeId,
-                commandId,
-                caption: typeof details.caption === 'string' ? details.caption : '',
-                title: typeof details.title === 'string' ? details.title : '',
-                accessKey: typeof details.accessKey === 'string' ? details.accessKey : '',
-                scriptName: typeof details.scriptName === 'string' ? details.scriptName : '',
-                sortOrder: existing ? existing.sortOrder : (++this.menuCommandSequence)
-            });
-            this.registeredMenuCommands.set(bridgeId, bridgeCommands);
-            this.syncMenuCommandsToBackground();
-        }
-
-        unregisterMenuCommandDescriptor(bridgeId, commandId) {
-            if (typeof bridgeId !== 'string' || typeof commandId !== 'string') {
-                return;
-            }
-
-            const bridgeCommands = this.registeredMenuCommands.get(bridgeId);
-            if (!bridgeCommands) {
-                return;
-            }
-
-            bridgeCommands.delete(commandId);
-            if (bridgeCommands.size === 0) {
-                this.registeredMenuCommands.delete(bridgeId);
-            }
-            this.syncMenuCommandsToBackground();
-        }
-
-        syncMenuCommandsToBackground() {
-            const commands = this.getRegisteredMenuCommands();
-            window.__wBlockUserscriptMenuState = commands;
-
-            if (!(typeof browser !== 'undefined' && browser.runtime && browser.runtime.sendMessage)) {
-                return;
-            }
-
-            browser.runtime.sendMessage({
-                action: 'wblock:menu:updateFrameCommands',
-                commands
-            }).catch((error) => {
-                wBlockWarn('[wBlock] Failed to sync menu commands to background:', error);
-            });
-        }
-
-        attachPageMenuCommandBridge(scriptElement, script) {
-            const bridgeId = script && script.menuBridgeId;
-            if (!bridgeId || !scriptElement) {
-                return;
-            }
-
-            scriptElement.setAttribute('data-wblock-menu-bridge', bridgeId);
-            this.pageMenuBridgeElements.set(bridgeId, scriptElement);
-            scriptElement.addEventListener('wblock-gm-menu-register', (event) => {
-                const detail = event && event.detail ? event.detail : {};
-                if (detail.bridgeId !== bridgeId || typeof detail.commandId !== 'string' || typeof detail.caption !== 'string') {
-                    return;
-                }
-                this.registerMenuCommandDescriptor(bridgeId, detail.commandId, detail);
-            });
-
-            scriptElement.addEventListener('wblock-gm-menu-unregister', (event) => {
-                const detail = event && event.detail ? event.detail : {};
-                if (detail.bridgeId !== bridgeId || typeof detail.commandId !== 'string') {
-                    return;
-                }
-                this.unregisterMenuCommandDescriptor(bridgeId, detail.commandId);
-            });
-
-            scriptElement.addEventListener('wblock-gm-menu-invoke-result', (event) => {
-                const detail = event && event.detail ? event.detail : {};
-                if (detail.bridgeId !== bridgeId || typeof detail.requestId !== 'string') {
-                    return;
-                }
-
-                const pending = this.pendingMenuInvocations.get(detail.requestId);
-                if (!pending) {
-                    return;
-                }
-
-                this.pendingMenuInvocations.delete(detail.requestId);
-                clearTimeout(pending.timeoutId);
-                pending.resolve({
-                    ok: detail.success !== false,
-                    error: typeof detail.error === 'string' ? detail.error : ''
-                });
-            });
-        }
-
-        getRegisteredMenuCommands() {
-            const commands = [];
-            this.registeredMenuCommands.forEach((bridgeCommands) => {
-                bridgeCommands.forEach((descriptor) => {
-                    commands.push(descriptor);
-                });
-            });
-
-            commands.sort((left, right) => left.sortOrder - right.sortOrder);
-            return commands.map(({ bridgeId, commandId, caption, title, accessKey, scriptName, sortOrder }) => ({
-                bridgeId,
-                commandId,
-                caption,
-                title,
-                accessKey,
-                scriptName,
-                sortOrder
-            }));
-        }
-
-        async invokeMenuCommand(bridgeId, commandId) {
-            if (typeof bridgeId !== 'string' || typeof commandId !== 'string') {
-                return { ok: false, error: 'Invalid menu command request' };
-            }
-
-            const contentCallbacks = this.contentMenuCommandCallbacks.get(bridgeId);
-            if (contentCallbacks && contentCallbacks.has(commandId)) {
-                try {
-                    await Promise.resolve(contentCallbacks.get(commandId)());
-                    return { ok: true, error: '' };
-                } catch (error) {
-                    return {
-                        ok: false,
-                        error: error && error.message ? error.message : String(error)
-                    };
-                }
-            }
-
-            const bridgeElement = this.pageMenuBridgeElements.get(bridgeId);
-            if (!bridgeElement) {
-                return { ok: false, error: 'Menu command not found' };
-            }
-
-            const requestId = this.generateRequestId('gmmenuinvoke');
-            return await new Promise((resolve) => {
-                const timeoutId = setTimeout(() => {
-                    this.pendingMenuInvocations.delete(requestId);
-                    resolve({ ok: false, error: 'Menu command timed out' });
-                }, 15000);
-
-                this.pendingMenuInvocations.set(requestId, { resolve, timeoutId });
-                bridgeElement.dispatchEvent(new CustomEvent('wblock-gm-menu-invoke', {
-                    detail: { bridgeId, commandId, requestId }
-                }));
-            });
-        }
-
-
-
-        generateRequestId(prefix) {
-            return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-        }
-
-        // Unique identifiers for popup commands and isolated runtime streams.
-        // These are not authentication for messages from the page.
-        generateSecret(prefix) {
-            const bytes = new Uint8Array(16);
-            if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
-                crypto.getRandomValues(bytes);
-            } else {
-                for (let i = 0; i < bytes.length; i += 1) {
-                    bytes[i] = Math.floor(Math.random() * 256);
-                }
-            }
-            let hex = '';
-            for (let i = 0; i < bytes.length; i += 1) {
-                hex += bytes[i].toString(16).padStart(2, '0');
-            }
-            return `${prefix}-${hex}`;
-        }
-
-        async sendNativeRequest(action, payload = {}) {
-            if (action === 'getUserScripts' && globalThis.__wblockFrameInitialization) {
-                const initialization = globalThis.__wblockFrameInitialization;
-                delete globalThis.__wblockFrameInitialization;
-                const response = await initialization;
-                // No reply at all is asked again below, directly.
-                if (response) return { userScripts: response.userScripts || [],
-                    error: response.userScriptsError || response.error };
-            }
-            const requestId = payload.requestId || this.generateRequestId(action);
-            const messagePayload = { ...payload, requestId };
-
-            if (typeof browser !== 'undefined' && browser.runtime && browser.runtime.sendMessage) {
-                const reply = await browser.runtime.sendMessage({ action, ...messagePayload });
-                // Safari resolves with undefined when no background listener
-                // answered, as on the first page of a profile whose background
-                // has not loaded yet. The background answers every request, so
-                // this is a failure to retry, never an empty script list.
-                if (reply === undefined) throw new Error(`[wBlock] No reply from the background: ${action}`);
-                return reply;
-            }
-
-            if (typeof safari !== 'undefined' && safari.extension && safari.extension.dispatchMessage) {
-                return await new Promise((resolve, reject) => {
-                    const timeoutMs = (typeof action === 'string' && action.includes('Chunk')) ? 120000 : 15000;
-                    const timeoutId = setTimeout(() => {
-                        this.pendingNativeRequests.delete(requestId);
-                        reject(new Error(`[wBlock] Native request timeout: ${action}`));
-                    }, timeoutMs);
-
-                    this.pendingNativeRequests.set(requestId, { resolve, reject, timeoutId });
-                    safari.extension.dispatchMessage(action, messagePayload);
-                });
-            }
-
-            throw new Error('[wBlock] No suitable messaging API found for native requests.');
-        }
-
-        getPreferredChunkSize() {
-            // 32 KB chunks were too conservative and forced dozens of native round-trips
-            // for large scripts. 512 KB keeps chunked hydration bounded without making
-            // individual native messages unusually large.
-            return 512 * 1024; // bytes, before base64 expansion
-        }
-
-        base64ToBytes(base64) {
-            const binary = atob(base64);
-            const bytes = new Uint8Array(binary.length);
-            for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
-            return bytes;
-        }
-
-        concatBytes(arrays) {
-            const totalLength = arrays.reduce((sum, arr) => sum + arr.length, 0);
-            const out = new Uint8Array(totalLength);
-            let offset = 0;
-            for (const arr of arrays) {
-                out.set(arr, offset);
-                offset += arr.length;
-            }
-            return out;
-        }
-
-        async fetchTextFromChunks(action, params) {
-            const decoder = new TextDecoder('utf-8');
-            const chunkSize = this.getPreferredChunkSize();
-            const first = await this.sendNativeRequest(action, { ...params, chunkIndex: 0, chunkSize });
-            if (first && first.error) throw new Error(first.error);
-
-            const totalChunks = (first && typeof first.totalChunks === 'number') ? first.totalChunks : 1;
-            if (!Number.isInteger(totalChunks) || totalChunks < 1 || totalChunks > 256) {
-                throw new Error('Invalid userscript chunk response');
-            }
-            const payloadRevision = first && first.payloadRevision;
-            if (!Number.isSafeInteger(payloadRevision) || payloadRevision < 0) {
-                throw new Error('Missing userscript payload revision');
-            }
-
-            const chunks = new Array(totalChunks);
-            if (!first || typeof first.chunk !== 'string') {
-                throw new Error('Missing userscript chunk data');
-            }
-            chunks[0] = first.chunk;
-
-            // Read remaining chunks concurrently, with six workers per transfer.
-            // Responses are assembled by index regardless of completion order.
-            const maxConcurrentChunkRequests = 6;
-            let nextChunkIndex = 1;
-            const fetchChunkWorker = async () => {
-                for (;;) {
-                    const i = nextChunkIndex++;
-                    if (i >= totalChunks) return;
-                    const resp = await this.sendNativeRequest(action, { ...params, chunkIndex: i, chunkSize, payloadRevision });
-                    if (resp && resp.error) throw new Error(resp.error);
-                    if (!resp || typeof resp.chunk !== 'string') {
-                        throw new Error('Missing userscript chunk data');
-                    }
-                    chunks[i] = resp.chunk;
-                }
-            };
-            const workerCount = Math.min(maxConcurrentChunkRequests, Math.max(0, totalChunks - 1));
-            const workers = [];
-            for (let w = 0; w < workerCount; w++) {
-                workers.push(fetchChunkWorker());
-            }
-            await Promise.all(workers);
-
-            const byteArrays = chunks.map(c => this.base64ToBytes(c));
-            return decoder.decode(this.concatBytes(byteArrays));
-        }
-
-        async ensureScriptPayload(script) {
-            if (script && typeof script.content === 'string' && script.content.length > 0) {
-                // Hydrated payload may already include content/resources.
-                if (script.resources == null && script.resourceContents != null) {
-                    script.resources = script.resourceContents;
-                }
-                return script;
-            }
-
-            if (!script || !script.id) {
-                throw new Error('Userscript descriptor missing id');
-            }
-
-            if (this.scriptPayloadPromises.has(script.id)) {
-                return await this.scriptPayloadPromises.get(script.id);
-            }
-
-            const payloadPromise = (async () => {
-                const chunkParams = {
-                    scriptId: script.id,
-                    payloadRevision: script.payloadRevision
-                };
-                // Native validates the page URL and revision for the first request.
-                // Repeat the URL on every request so a chunk cannot cross pages.
-                chunkParams.url = window.location.href;
-                const content = await this.fetchTextFromChunks('getUserScriptContentChunk', chunkParams);
-                const resourceNames = Array.isArray(script.resourceNames) ? script.resourceNames : [];
-                const resources = {};
-                for (const resourceName of resourceNames) {
-                    resources[resourceName] = await this.fetchTextFromChunks('getUserScriptResourceChunk', {
-                        ...chunkParams,
-                        resourceName
-                    });
-                }
-
-                return { ...script, content, resources };
-            })();
-
-            this.scriptPayloadPromises.set(script.id, payloadPromise);
-            try {
-                return await payloadPromise;
-            } catch (error) {
-                this.scriptPayloadPromises.delete(script.id);
-                throw error;
-            }
-        }
-
-        setupDocumentEventListeners() {
-            if (this.documentEventsReady) return;
-            this.documentEventsReady = true;
-            // Listen for document ready states to inject pending scripts
-            if (document.readyState !== 'complete') {
-                wBlockLog('[wBlock] Waiting for document readiness.');
-                
-                document.addEventListener('DOMContentLoaded', () => {
-                    wBlockLog('[wBlock] DOMContentLoaded event fired, retrying pending scripts.');
-                    this.retryPendingScripts();
-                });
-                
-                window.addEventListener('load', () => {
-                    wBlockLog('[wBlock] Window load event fired, retrying pending scripts.');
-                    this.retryPendingScripts();
-                });
-
-                if (!document.body && typeof MutationObserver !== 'undefined') {
-                    const bodyObserver = new MutationObserver(() => {
-                        if (!document.body) return;
-                        bodyObserver.disconnect();
-                        wBlockLog('[wBlock] document.body appeared, retrying pending scripts.');
-                        this.retryPendingScripts();
-                    });
-                    bodyObserver.observe(document.documentElement || document, { childList: true, subtree: true });
-                }
-            } else {
-                wBlockLog(`[wBlock] Document already ready (${document.readyState}), no need for event listeners.`);
-            }
-        }
-
-        async retryPendingScripts() {
-            if (this.pendingScripts.length === 0) {
-                wBlockLog('[wBlock] No pending scripts to retry.');
-                return;
-            }
-
-            wBlockLog(`[wBlock] Retrying ${this.pendingScripts.length} pending scripts...`);
-            const scriptsToRetry = [...this.pendingScripts];
-            this.pendingScripts = [];
-            for (const script of scriptsToRetry) {
-                await this.injectUserScript(script);
-            }
-        }
-        scriptMatchesCurrentURL(script) {
-            try {
-                const pageURL = new URL(window.location.href);
-                const host = pageURL.hostname.toLowerCase();
-                if (Object.prototype.hasOwnProperty.call(script, 'allowedHosts')
-                    && (!Array.isArray(script.allowedHosts) || !script.allowedHosts.some(value => {
-                        const allowed = String(value).trim().toLowerCase();
-                        return allowed && (host === allowed || host.endsWith('.' + allowed));
-                    }))) return false;
-                const disabled = Array.isArray(script.disabledHosts) ? script.disabledHosts : [];
-                if (disabled.some(value => {
-                    const blocked = String(value).trim().toLowerCase();
-                    return blocked && (host === blocked || host.endsWith('.' + blocked));
-                })) return false;
-
-                return (Array.isArray(script.matches) ? script.matches : []).some(pattern => {
-                    const match = String(pattern).match(/^([^:]+):\/\/([^/]+)(\/.*)$/);
-                    if (!match) return false;
-                    const scheme = match[1].toLowerCase();
-                    const schemeMatches = scheme === '*'
-                        ? pageURL.protocol === 'http:' || pageURL.protocol === 'https:'
-                        : pageURL.protocol === scheme + ':';
-                    if (!schemeMatches) return false;
-
-                    const hostPattern = match[2].toLowerCase();
-                    const hostMatches = hostPattern === '*'
-                        || hostPattern === host
-                        || (hostPattern.startsWith('*.')
-                            && (host === hostPattern.slice(2) || host.endsWith('.' + hostPattern.slice(2))));
-                    if (!hostMatches) return false;
-
-                    const pathPattern = match[3].replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*');
-                    return new RegExp('^' + pathPattern + '$').test(pageURL.pathname + pageURL.search + pageURL.hash);
-                });
-            } catch (_) { return false; }
-        }
-
-        isWarmStartEligible(script) {
-            if (!script || script.isEnabled !== true) return false;
-            if (script.runAt !== 'document-start'
-                || script.noframes === true && window !== window.top) return false;
-            if (script.kind === 'style') return this.isStyleWarmStartEligible(script);
-            const isRemote = script.isLocal === false && /^https:\/\//i.test(script.sourceURL || '');
-            // Cached page scripts retain page authority only, even after validation.
-            const isPageWarmStart = script.injectInto === 'page' && (isRemote || script.isLocal === true);
-            const isDarkReaderContentWarmStart = isRemote
-                && script.injectInto === 'content'
-                && script.sourceURL === WBLOCK_DARK_READER_URL
-                && typeof script.contentDigest === 'string'
-                && /^[0-9a-f]{64}$/.test(script.contentDigest);
-            if (!isPageWarmStart && !isDarkReaderContentWarmStart) return false;
-            if (isPageWarmStart && requiresIsolatedGM(script)) return false;
-            if (typeof script.content !== 'string' || !script.content) return false;
-            if (!this.scriptMatchesCurrentURL(script)) return false;
-            if ((script.includes || []).length || (script.excludes || []).length || (script.excludeMatches || []).length) return false;
-            if ((script.resourceNames || []).length || (script.resourceURLs || []).length
-                || script.resources && Object.keys(script.resources).length
-                || Object.prototype.hasOwnProperty.call(script, 'storageSnapshot')) return false;
-            if (script.storageBridgeId || script.menuBridgeId || script.xhrBridgeId || script.portBridgeId) return false;
-            const safeGrants = new Set(['none', 'unsafewindow', 'gm_info', 'gm.info']);
-            // Content-world GM_xmlhttpRequest holds no secret; the background
-            // checks each request against native policy for this script and page.
-            if (usesPageOnlyNetwork(script) || isDarkReaderContentWarmStart) {
-                safeGrants.add('gm_xmlhttprequest'); safeGrants.add('gm.xmlhttprequest');
-            }
-            const grants = Array.isArray(script.grant) ? script.grant : [];
-            return grants.every(grant => safeGrants.has(String(grant).toLowerCase()));
-        }
-
-        // Cached CSS needs both a matching digest and current site permission.
-        isStyleWarmStartEligible(style) {
-            if (typeof style.content !== 'string' || !style.content) return false;
-            if (typeof style.contentDigest !== 'string' || !/^[0-9a-f]{64}$/.test(style.contentDigest)) return false;
-            if (!this.scriptMatchesCurrentURL(style)) return false;
-            if ((style.includes || []).length || (style.excludes || []).length || (style.excludeMatches || []).length) return false;
-            return true;
-        }
-
-        loadWarmStartScripts() {
-            try {
-                const raw = readWarmStartCache();
-                if (!raw) return null;
-                // A UTF-16 unit is at most 3 UTF-8 bytes; encode only near the limit.
-                if (raw.length * 3 > WBLOCK_WARM_START_MAX_BYTES
-                    && new TextEncoder().encode(raw).length > WBLOCK_WARM_START_MAX_BYTES) {
-                    removeWarmStartCache();
-                    return;
-                }
-                const cache = JSON.parse(raw);
-                const age = cache && Number.isFinite(cache.savedAt) ? Date.now() - cache.savedAt : -1;
-                const readable = cache && cache.version === 1 && Array.isArray(cache.scripts);
-                // The guard is plain CSS, so it needs no trust and outlives the lease.
-                const darkReader = readable && cache.scripts.find(script => script && script.isEnabled === true
-                    && script.sourceURL === WBLOCK_DARK_READER_URL && this.scriptMatchesCurrentURL(script));
-                if (darkReader) this.showDarkReaderGuard(darkReader);
-                if (!readable || age < 0 || age > WBLOCK_WARM_START_LEASE_MS) {
-                    removeWarmStartCache();
-                    return;
-                }
-                const scripts = cache.scripts
-                    .filter(script => this.isWarmStartEligible(script))
-                    .slice(0, WBLOCK_WARM_START_MAX_SCRIPTS)
-                    .map(script => {
-                        const {
-                            storageBridgeId, menuBridgeId, xhrBridgeId, portBridgeId,
-                            storageSnapshot, __wblockWarmStart, ...cached
-                        } = script;
-                        return { ...cached, __wblockWarmStart: true };
-                    });
-                if (scripts.length) {
-                    const validationDispatch = this.prepareWarmStartValidations(scripts);
-                    this.injectUserScripts(scripts);
-                    return validationDispatch;
-                }
-            } catch (error) {
-                wBlockWarn('[wBlock] Warm-start cache rejected:', error);
-                removeWarmStartCache();
-            }
-            return null;
-        }
-
-        // Dark Reader waits on native validation, which lands well after first
-        // paint. Paint the root dark meanwhile (#973). The guard goes just before
-        // Dark Reader runs, since its adapter installs its own and must not
-        // measure ours, or once this load turns out not to run it.
-        showDarkReaderGuard(script) {
-            if (window !== window.top) return;
-            const followsSystem = !String(script.content).startsWith('const __wblockDarkReaderFollowsSystemAppearance = false;');
-            if (followsSystem && !(typeof matchMedia === 'function' && matchMedia('(prefers-color-scheme: dark)').matches)) return;
-            const guard = document.createElement('style');
-            // Dark Reader's own fallback, so the page looks the same once it takes over.
-            guard.textContent = 'html { color-scheme: dark !important; } html, body, body :not(iframe) { background-color: #181a1b !important; border-color: #776e62 !important; color: #e8e6e3 !important; }';
-            this.darkReaderGuard = guard;
-            this.waitForDocumentRoot().then(root => {
-                if (this.darkReaderGuard === guard) root.appendChild(guard);
-            });
-            setTimeout(() => this.removeDarkReaderGuard(), 3000);
-        }
-
-        removeDarkReaderGuard(script) {
-            if (!this.darkReaderGuard || script && script.sourceURL !== WBLOCK_DARK_READER_URL) return;
-            this.darkReaderGuard.remove();
-            this.darkReaderGuard = null;
-        }
-
-        async warmStartContentDigest(content) {
-            if (typeof crypto === 'undefined' || !crypto.subtle || typeof crypto.subtle.digest !== 'function') {
-                return null;
-            }
-            const bytes = new TextEncoder().encode(content);
-            const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
-            return Array.from(digest, byte => byte.toString(16).padStart(2, '0')).join('');
-        }
-
-        prepareWarmStartValidations(scripts) {
-            const validationDispatches = [];
-            for (const script of scripts) {
-                if (!this.isWarmStartEligible(script)) continue;
-                const key = this.scriptExecutionKey(script);
-                let markDispatched;
-                const dispatched = new Promise(resolve => { markDispatched = resolve; });
-                const validation = (async () => {
-                    try {
-                        if (script.injectInto === 'content' || script.kind === 'style') {
-                            const actualDigest = await this.warmStartContentDigest(script.content);
-                            if (actualDigest !== script.contentDigest) return { ok: false, error: 'userscript-integrity-mismatch' };
-                        }
-                        const nativeValidation = this.requestScriptValidation(script);
-                        markDispatched();
-                        return await nativeValidation;
-                    } finally {
-                        markDispatched();
-                    }
-                })();
-                this.warmStartValidationPromises.set(key, validation);
-                validationDispatches.push(dispatched);
-            }
-            return validationDispatches.length > 0 ? Promise.all(validationDispatches) : null;
-        }
-
-        persistWarmStartScripts(scripts) {
-            try {
-                // Serialize and measure each script once; the cache is the
-                // JSON of { version, savedAt, scripts } built from these parts.
-                const savedAt = Date.now();
-                const head = JSON.stringify({ version: 1, savedAt, scripts: [] }).slice(0, -2);
-                const encoder = new TextEncoder();
-                const parts = [];
-                let bytes = encoder.encode(head).length + 2;
-                for (const script of scripts) {
-                    if (parts.length >= WBLOCK_WARM_START_MAX_SCRIPTS) break;
-                    if (!this.isWarmStartEligible(script)) continue;
-                    const {
-                        storageBridgeId, menuBridgeId, xhrBridgeId, portBridgeId,
-                        storageSnapshot, __wblockWarmStart, ...cached
-                    } = script;
-                    const part = JSON.stringify(cached);
-                    const partBytes = encoder.encode(part).length + (parts.length > 0 ? 1 : 0);
-                    if (bytes + partBytes <= WBLOCK_WARM_START_MAX_BYTES) {
-                        parts.push(part);
-                        bytes += partBytes;
-                    }
-                }
-                // Every frame lands here. A page with nothing to cache keeps no
-                // entry, and an unchanged cache is rewritten only to renew its
-                // lease, at most once a minute.
-                const previous = readWarmStartCache();
-                if (parts.length === 0) {
-                    if (previous !== null) removeWarmStartCache();
-                    return;
-                }
-                const scriptsJSON = parts.join(',') + ']}';
-                const previousAt = previous && /^\{"version":1,"savedAt":(\d+),"scripts":\[/.exec(previous);
-                if (previousAt && savedAt - previousAt[1] >= 0 && savedAt - previousAt[1] < 60 * 1000
-                    && previous.length === previousAt[0].length + scriptsJSON.length
-                    && previous.endsWith(scriptsJSON)) return;
-                writeWarmStartCache(head + scriptsJSON);
-            } catch (_) { /* page storage is optional */ }
-        }
-
-        requestUserScripts(attempt = 0, generation = this.documentStartRequestGeneration) {
-            if (this.pageHidden || generation !== this.documentStartRequestGeneration) return;
-            const url = window.location.href;
-            wBlockLog(`[wBlock] Requesting userscripts for URL: ${url}`);
-
-            this.sendNativeRequest('getUserScripts', {
-                url,
-                includeContent: true,
-                // Keep ordinary scripts within one chunk-sized response. Native grants
-                // document-start scripts a larger allowance so timing-critical shims arrive
-                // inline (no chunked round-trips) and can run before the page's own code.
-                maxInlineContentBytes: 512 * 1024
-            })
-                .then((response) => {
-                    if (generation !== this.documentStartRequestGeneration) return;
-                    if (response && response.error) {
-                        throw new Error(response.error);
-                    }
-
-                    const scripts = response && response.userScripts ? response.userScripts : [];
-                    this.persistWarmStartScripts(scripts);
-                    if (!scripts.some(script => script && script.sourceURL === WBLOCK_DARK_READER_URL)) this.removeDarkReaderGuard();
-                    this.enableReturnYouTubeDislikePrefetch(scripts);
-                    if (scripts.length === 0) wBlockLog('[wBlock] No userscripts found in getUserScripts response.');
-                    this.injectUserScripts(scripts, generation);
-                })
-                .catch((error) => {
-                    this.retryUserScriptRequest(attempt, error, generation);
-                });
-        }
-
-        enableReturnYouTubeDislikePrefetch(scripts) {
-            if (this.rydPrefetchEnabled || typeof fetch !== 'function') return;
-            const hasRYD = scripts.some((script) =>
-                script && script.name === 'Return YouTube Dislike'
-                    && /^https:\/\/raw\.githubusercontent\.com\/Anarios\/return-youtube-dislike\//i.test(script.sourceURL || '')
-            );
-            if (!hasRYD) return;
-
-            this.rydPrefetchEnabled = true;
-            const prefetchCurrentVideo = () => setTimeout(() => this.prefetchReturnYouTubeDislike(), 0);
-            document.addEventListener('yt-navigate-start', prefetchCurrentVideo, true);
-            this.prefetchReturnYouTubeDislike();
-        }
-
-        prefetchReturnYouTubeDislike() {
-            const pageURL = new URL(window.location.href);
-            if (!/(^|\.)youtube\.com$/i.test(pageURL.hostname) || pageURL.hostname === 'music.youtube.com') return;
-            const videoId = pageURL.pathname.startsWith('/shorts/')
-                ? pageURL.pathname.split('/')[2]
-                : pageURL.searchParams.get('v');
-            if (!/^[A-Za-z0-9_-]{11}$/.test(videoId || '')) return;
-
-            const url = `https://returnyoutubedislikeapi.com/votes?videoId=${encodeURIComponent(videoId)}`;
-            fetch(url).then(response => response.text()).catch(() => {});
-        }
-
-        retryUserScriptRequest(attempt, error, generation = this.documentStartRequestGeneration) {
-            const delay = this.userScriptRequestRetryDelays[attempt];
-            if (typeof delay !== 'number') {
-                wBlockError('[wBlock] Failed to request userscripts:', error);
-                return;
-            }
-            wBlockError(`[wBlock] Userscript request ${attempt + 1} failed, retrying in ${delay} ms:`, error);
-
-            setTimeout(() => {
-                if (generation === this.documentStartRequestGeneration) {
-                    this.requestUserScripts(attempt + 1, generation);
-                }
-            }, delay);
-        }
-
-        setupMessageListener() {
-            if (this.messageListenerAttached) {
-                wBlockLog('[wBlock] Message listener already attached.');
-                return;
-            }
-            wBlockLog('[wBlock] Setting up message listener.');
-
-            if (typeof browser !== 'undefined' && browser.runtime && browser.runtime.onMessage) {
-                wBlockLog('[wBlock] Using browser.runtime.onMessage for listening.');
-                listenWhileShown(browser.runtime.onMessage, (message, sender, sendResponse) => {
-                    wBlockLog('[wBlock] Received message via browser.runtime.onMessage:', message);
-
-                    if (message && message.type === 'wblock:pageSupportProbe') {
-                        return Promise.resolve({
-                            ok: true,
-                            host: typeof location !== 'undefined' ? location.hostname : '',
-                            protocol: typeof location !== 'undefined' ? location.protocol : '',
-                        });
-                    }
-
-                    if (message && message.type === 'wblock:clearDocumentStartSessionCache') {
-                        this.invalidateDocumentStartSessionCache();
-                        return Promise.resolve({ ok: true });
-                    }
-
-                    if (message && message.type === 'wblock:menu:invokeCommand') {
-                        return this.invokeMenuCommand(message.bridgeId, message.commandId);
-                    }
-
-                    if (message && message.type === 'wblock:menu:syncState') {
-                        this.syncMenuCommandsToBackground();
-                        return Promise.resolve({ ok: true });
-                    }
-
-                    if (message && message.type === 'wblock:gm-port-message') {
-                        // Isolated wrappers receive this directly from runtime.onMessage.
-                        return Promise.resolve({ ok: true });
-                    }
-
-                    let scriptsToInject = null;
-                    if (message && message.userScripts) {
-                        scriptsToInject = message.userScripts;
-                    } else if (message && message.payload && message.payload.userScripts) {
-                        scriptsToInject = message.payload.userScripts;
-                    }
-
-                    if (scriptsToInject) {
-                        wBlockLog('[wBlock] Extracted userscripts from message (browser.runtime.onMessage):', scriptsToInject);
-                        this.injectUserScripts(scriptsToInject);
-                    } else {
-                        wBlockLog('[wBlock] No userscripts found in received message (browser.runtime.onMessage).');
-                    }
-
-                });
-                this.messageListenerAttached = true;
-                this.extensionContextAvailable = true;
-                wBlockLog('[wBlock] browser.runtime.onMessage listener attached.');
-            } else if (typeof safari !== 'undefined' && safari.extension && typeof safari.self !== 'undefined' && safari.self.addEventListener) {
-                wBlockLog('[wBlock] Using safari.self.addEventListener for listening.');
-                safari.self.addEventListener('message', (event) => {
-                    wBlockLog('[wBlock] Received message via safari.self.addEventListener:', event.name, event.message);
-                    const requestId = event.message && event.message.requestId;
-                    if (requestId && this.pendingNativeRequests.has(requestId)) {
-                        const pending = this.pendingNativeRequests.get(requestId);
-                        this.pendingNativeRequests.delete(requestId);
-                        if (pending && pending.timeoutId) clearTimeout(pending.timeoutId);
-                        pending.resolve(event.message);
-                        return;
-                    }
-                    if (event.name === 'wblock:clearDocumentStartSessionCache') {
-                        this.invalidateDocumentStartSessionCache();
-                        return;
-                    }
-                    let scriptsToInject = null;
-                    if ((event.name === 'getUserScripts' || event.name === 'requestUserScripts') && event.message && event.message.userScripts) {
-                        scriptsToInject = event.message.userScripts;
-                    } else if (event.name === 'requestRules' && event.message && event.message.payload && event.message.payload.userScripts) {
-                        scriptsToInject = event.message.payload.userScripts;
-                    }
-
-                    if (scriptsToInject) {
-                        wBlockLog('[wBlock] Extracted userscripts from message (safari.self.addEventListener):', scriptsToInject);
-                        this.injectUserScripts(scriptsToInject);
-                    } else {
-                        wBlockLog('[wBlock] No userscripts found in received message (safari.self.addEventListener).');
-                    }
-                }, false);
-                this.messageListenerAttached = true;
-                this.extensionContextAvailable = true;
-                wBlockLog('[wBlock] safari.self.addEventListener listener attached.');
-            } else {
-                if (!this.extensionContextUnavailableLogged) {
-                    this.extensionContextUnavailableLogged = true;
-                    wBlockWarn('[wBlock] Extension context is unavailable in this frame.');
-                }
-            }
-        }
-
-        injectUserScripts(userScripts, generation = this.documentStartRequestGeneration) {
-            if (this.pageHidden || generation !== this.documentStartRequestGeneration) return;
-            wBlockLog('[wBlock] injectUserScripts called with:', userScripts);
-            if (!Array.isArray(userScripts)) {
-                wBlockWarn('[wBlock] injectUserScripts called with non-array:', userScripts);
-                return;
-            }
-            if (userScripts.length === 0) {
-                wBlockLog('[wBlock] No userscripts to inject.');
-                return;
-            }
-            const runAtPriority = { 'document-start': 0, 'document-body': 1, 'document-end': 2, 'document-idle': 3 };
-            const orderedScripts = [...userScripts].sort((left, right) => {
-                const leftPriority = runAtPriority[left && left.runAt] ?? 2;
-                const rightPriority = runAtPriority[right && right.runAt] ?? 2;
-                return leftPriority - rightPriority;
-            });
-
-            // Hydrate payloads and dispatch native execution validation for every
-            // script up front. The ordered loop below still executes
-            // scripts one at a time, but their native round-trips overlap instead of
-            // serializing, so a queued script no longer loses the race against the
-            // page's own code just because other scripts are enabled (issue #537).
-            orderedScripts
-                .filter(script => script && script.id)
-                .forEach(script => {
-                    this.ensureScriptPayload(script)
-                        .then(fullScript => this.prefetchScriptValidation(fullScript))
-                        .catch(error => {
-                            wBlockWarn(`[wBlock] Failed to preload userscript payload for ${script.name}:`, error);
-                        });
-                });
-
-            // Await each script: payload hydration and execution must preserve native order.
-            const runInOrder = async () => {
-                for (const script of orderedScripts) {
-                    if (generation !== this.documentStartRequestGeneration) return;
-                    await this.injectUserScript(script, generation);
-                }
-            };
-            runInOrder().catch(error => wBlockWarn('[wBlock] Ordered userscript injection failed:', error));
-        }
-
-        scriptExecutionKey(script) {
-            return script && script.id ? String(script.id) : String(script && script.name || '');
-        }
-
-        async injectUserScript(script, generation = this.documentStartRequestGeneration) {
-            if (generation !== this.documentStartRequestGeneration) return;
-            if (!script || !script.name) {
-                wBlockWarn('[wBlock] Attempted to inject invalid script object:', script);
-                return;
-            }
-            wBlockLog(`[wBlock] Processing userscript: ${script.name}`);
-
-            const executionKey = this.scriptExecutionKey(script);
-            if (this.injectedScripts.has(executionKey)) {
-                wBlockLog(`[wBlock] Userscript ${script.name} already injected. Skipping.`);
-                return;
-            }
-            // A copy of this script may still be in flight, usually a warm-start
-            // copy waiting on native validation. Run after it, not instead of
-            // it: native rejects a copy cached under an earlier native host
-            // (first page after Safari starts), and this one must then run.
-            const previous = this.scriptInjections.get(executionKey);
-            const injection = (async () => {
-                await previous;
-                if (generation !== this.documentStartRequestGeneration || this.injectedScripts.has(executionKey)) return;
-                await this.injectSingleScriptAsync(script, generation);
-            })();
-            this.scriptInjections.set(executionKey, injection.catch(() => {}));
-            await injection;
-        }
-
-        requestScriptValidation(script) {
-            if (!this.pendingValidations) {
-                this.pendingValidations = [];
-                queueMicrotask(async () => {
-                    const pending = this.pendingValidations;
-                    this.pendingValidations = null;
-                    for (let offset = 0; offset < pending.length; offset += 256) {
-                        const batch = pending.slice(offset, offset + 256);
-                        try {
-                            const reply = await this.sendNativeRequest('validateUserScriptExecutions', {
-                                scripts: batch.map(entry => entry.request)
-                            });
-                            batch.forEach((entry, index) => entry.resolve(reply?.results?.[index] || { ok: false }));
-                        } catch (error) {
-                            batch.forEach(entry => entry.reject(error));
-                        }
-                    }
-                });
-            }
-            return new Promise((resolve, reject) => this.pendingValidations.push({ resolve, reject, request: {
-                scriptId: script.id,
-                payloadRevision: script.payloadRevision,
-                ...(typeof script.contentDigest === 'string' && script.contentDigest.length > 0
-                    ? { contentDigest: script.contentDigest } : {})
-            }}));
-        }
-
-        prefetchScriptValidation(script) {
-            if (!script || !script.id || script.__wblockWarmStart === true) return;
-            if (!Number.isSafeInteger(script.payloadRevision) || script.payloadRevision < 0) return;
-            const executionKey = this.scriptExecutionKey(script);
-            if (this.injectedScripts.has(executionKey)) return;
-            const url = window.location.href;
-            const existing = this.validationPrefetches.get(executionKey);
-            if (existing && existing.url === url && existing.payloadRevision === script.payloadRevision) return;
-            const promise = this.requestScriptValidation(script);
-            // The outcome is consumed (or the request retried) in
-            // validateScriptForExecution; never surface an unhandled rejection here.
-            promise.catch(() => {});
-            this.validationPrefetches.set(executionKey, { url, payloadRevision: script.payloadRevision, promise });
-        }
-
-        async validateScriptForExecution(script, generation) {
-            if (!script || !script.id || !Number.isSafeInteger(script.payloadRevision) || script.payloadRevision < 0) {
-                return false;
-            }
-            const executionKey = this.scriptExecutionKey(script);
-            const warmValidation = script.__wblockWarmStart === true
-                ? this.warmStartValidationPromises.get(executionKey)
-                : null;
-            let result;
-            if (warmValidation) {
-                result = await warmValidation;
-            } else {
-                const prefetched = this.validationPrefetches.get(executionKey);
-                this.validationPrefetches.delete(executionKey);
-                if (prefetched && prefetched.url === window.location.href
-                    && prefetched.payloadRevision === script.payloadRevision) {
-                    try {
-                        result = await prefetched.promise;
-                    } catch (_) {
-                        result = await this.requestScriptValidation(script);
-                    }
-                } else {
-                    result = await this.requestScriptValidation(script);
-                }
-            }
-            if (!result || result.ok !== true) {
-                if (result && result.error) wBlockLog(`[wBlock] Native execution validation rejected ${script.name}: ${result.error}`);
-                // The script list changed after native sent this copy. Ask for
-                // the current one, once: a copy from that request never asks again.
-                if (result && result.error === 'userscript-state-changed' && script.__wblockWarmStart !== true
-                    && generation === this.documentStartRequestGeneration
-                    && generation !== this.stateChangeRetryGeneration) {
-                    this.stateChangeRetryGeneration = generation + 1;
-                    this.invalidateDocumentStartSessionCache();
-                }
-                return false;
-            }
-            return true;
-        }
-
-        injectSingleScript(script, generation = this.documentStartRequestGeneration) {
-            this.injectSingleScriptAsync(script, generation).catch((error) => {
-                wBlockError(`[wBlock] Failed to inject userscript ${script && script.name ? script.name : 'unknown'}:`, error);
-            });
-        }
-
-        async injectSingleScriptAsync(script, generation = this.documentStartRequestGeneration) {
-            if (generation !== this.documentStartRequestGeneration) return;
-            // Check @noframes directive - skip if in iframe
-            if (script.noframes && window !== window.top) {
-                wBlockLog(`[wBlock] Skipping ${script.name} in iframe due to @noframes directive`);
-                return;
-            }
-            // Userstyles bypass the userscript machinery entirely: the payload is
-            // ready-to-apply CSS, so inject a <style> element and stop.
-            if (script.kind === 'style') {
-                const executionKey = this.scriptExecutionKey(script);
-                if (this.injectedScripts.has(executionKey) || this.injectingScripts.get(executionKey) === generation) {
-                    return;
-                }
-                this.injectingScripts.set(executionKey, generation);
-                try {
-                    const fullStyle = await this.ensureScriptPayload(script);
-                    if (generation !== this.documentStartRequestGeneration) return;
-                    const css = typeof fullStyle.content === 'string' ? fullStyle.content : '';
-                    if (css.length > 0) {
-                        await this.waitForDocumentRoot();
-                        if (generation !== this.documentStartRequestGeneration) return;
-                        const validated = await this.validateScriptForExecution(fullStyle, generation);
-                        if (generation !== this.documentStartRequestGeneration || !validated) return;
-                        this.injectStyleElement(fullStyle, css);
-                        if (generation === this.documentStartRequestGeneration) {
-                            this.injectedScripts.add(executionKey);
-                        }
-                    }
-                } finally {
-                    if (this.injectingScripts.get(executionKey) === generation) {
-                        this.injectingScripts.delete(executionKey);
-                    }
-                }
-                return;
-            }
-
-            if (!this.shouldRunScript(script)) {
-                // Add to pending scripts if it's not ready to run
-                if (!this.pendingScripts.some(s => s.name === script.name)) {
-                    wBlockLog(`[wBlock] Adding ${script.name} to pending scripts list.`);
-                    this.pendingScripts.push(script);
-                    this.setupDocumentEventListeners();
-                }
-                return;
-            }
-
-            const executionKey = this.scriptExecutionKey(script);
-            this.injectingScripts.set(executionKey, generation);
-            const warmStart = script.__wblockWarmStart === true;
-            if (warmStart) {
-                // The warm-start cache belongs to the page. Strip every bridge field
-                // before the first await. Cached page code receives no native capability.
-                delete script.storageBridgeId;
-                delete script.menuBridgeId;
-                delete script.xhrBridgeId;
-                delete script.portBridgeId;
-                delete script.storageSnapshot;
-            }
-            try {
-                if (script.runAt === 'document-idle' && typeof requestIdleCallback === 'function') {
-                    await new Promise(resolve => requestIdleCallback(resolve, { timeout: 1000 }));
-                    if (generation !== this.documentStartRequestGeneration) return;
-                }
-                const fullScript = await this.ensureScriptPayload(script);
-                if (generation !== this.documentStartRequestGeneration) return;
-                if (warmStart) fullScript.storageSnapshot = {};
-                if (!warmStart && fullScript.id && !fullScript.menuBridgeId) {
-                    fullScript.menuBridgeId = this.generateSecret('gmmenu');
-                }
-                // Token used to namespace this script's GM runtime ports so other
-                // page scripts cannot guess the channel name and spoof port
-                // messages (see channelNameForPort in the wrapper).
-                if (!warmStart && !fullScript.portBridgeId) {
-                    fullScript.portBridgeId = this.generateSecret('gmport');
-                }
-
-                const injectInto = requiresIsolatedGM(fullScript) ? 'content' : (fullScript.injectInto || 'page');
-                if (injectInto !== 'content') {
-                    // No secret, arbitrary storage snapshot or native capability enters MAIN.
-                    delete fullScript.storageBridgeId;
-                    delete fullScript.xhrBridgeId;
-                    delete fullScript.portBridgeId;
-                }
-                wBlockLog(`[wBlock] Injecting userscript: ${fullScript.name} (mode: ${injectInto})`);
-
-                // Page-world injection requires an element parent. Start fetching
-                // document-start scripts immediately, but wait only until <html>
-                // exists—not until DOMContentLoaded—before appending the wrapper.
-                if (injectInto !== 'content') {
-                    await this.waitForDocumentRoot();
-                    if (generation !== this.documentStartRequestGeneration) return;
-                    if (fullScript.runAt === 'document-start' && !getCspNonce()) {
-                        if (fullScript.wblockWaitForCspNonce || !this.inlinePageScriptsCanRun()) {
-                            await this.waitForCspNonce();
-                        }
-                    }
-                }
-
-                if (generation !== this.documentStartRequestGeneration) return;
-                // Cached code must obey current site permissions before it runs, too.
-                const validated = await this.validateScriptForExecution(fullScript, generation);
-                if (generation !== this.documentStartRequestGeneration || !validated) return;
-                // Styles and scripts waiting for their run-at phase need no GM bridges.
-                if (!this.scriptRuntimeReady) {
-                    this.scriptRuntimeReady = true;
-                    this.setupMenuCommandBridge();
-                    this.setupStorageBridge();
-                }
-                this.removeDarkReaderGuard(fullScript);
-                if (!warmStart && injectInto !== 'content' && isTubeCleanerPageScript(fullScript)) {
-                    this.tubeCleanerSettingsScript = fullScript;
-                }
-                if (!warmStart && injectInto !== 'content' && isPopupBlockerPageScript(fullScript)) {
-                    this.popupBlockerScript = fullScript;
-                    this.popupBlockerState = popupBlockerStorage(fullScript.storageSnapshot);
-                }
-                if (injectInto === 'content') {
-                    // Execute directly in content script context (CSP-safe)
-                    this.injectInContentContext(fullScript);
-                } else if (injectInto === 'auto') {
-                    // Try page context first, fall back to content if CSP blocks
-                    if (!this.tryInjectInPageContext(fullScript)) {
-                        wBlockLog(`[wBlock] Page injection blocked (likely CSP), falling back to content context for ${fullScript.name}`);
-                        this.injectInContentContext(fullScript);
-                    }
-                } else {
-                    // Default: page context
-                    this.injectInPageContext(fullScript);
-                }
-
-                if (generation === this.documentStartRequestGeneration) {
-                    this.injectedScripts.add(executionKey);
-                    wBlockLog(`[wBlock] Successfully injected and registered userscript: ${fullScript.name} at ${fullScript.runAt || 'document-end'}`);
-                }
-            } finally {
-                if (this.injectingScripts.get(executionKey) === generation) {
-                    this.injectingScripts.delete(executionKey);
-                }
-            }
-        }
-
-        // Page context injection (default behavior - via <script> tag)
-        injectInPageContext(script) {
-            if (isSandboxedWithoutScripts()) {
-                wBlockLog(`[wBlock] Skipping page-context injection in sandboxed frame (no allow-scripts): ${script.name}`);
-                return;
-            }
-            const scriptElement = document.createElement('script');
-            scriptElement.textContent = this.wrapUserScript(script, 'page');
-            scriptElement.setAttribute('data-userscript', script.name);
-            scriptElement.setAttribute('type', 'text/javascript');
-            const nonce = getCspNonce();
-            if (nonce) {
-                scriptElement.nonce = nonce;
-            }
-            if (script.menuBridgeId) {
-                this.attachPageMenuCommandBridge(scriptElement, script);
-            }
-            (document.head || document.documentElement).appendChild(scriptElement);
-            scriptElement.remove();
-            wBlockLog(`[wBlock] Injected ${script.name} in page context via <script> tag`);
-        }
-
-        // Try page context, return false if CSP blocks
-        tryInjectInPageContext(script) {
-            try {
-                if (isSandboxedWithoutScripts()) {
-                    return false;
-                }
-                // Test if we can inject a script tag (CSP check).
-                // NOTE: In WebExtension/Safari extension isolated worlds, `window` is not shared
-                // with the page context, so use a DOM side-effect to detect execution.
-                const testElement = document.createElement('script');
-                const testId = `__wblock_csp_test_${Date.now()}`;
-                testElement.textContent = `try{document.documentElement && document.documentElement.setAttribute('${testId}','1');}catch(e){}`;
-                const nonce = getCspNonce();
-                if (nonce) {
-                    testElement.nonce = nonce;
-                }
-                (document.head || document.documentElement).appendChild(testElement);
-
-                // Check if the script actually executed
-                const executed = document.documentElement && document.documentElement.getAttribute(testId) === '1';
-                testElement.remove();
-                try { document.documentElement && document.documentElement.removeAttribute(testId); } catch (e) {}
-
-                if (executed) {
-                    this.injectInPageContext(script);
-                    return true;
-                }
-                return false;
-            } catch (e) {
-                wBlockLog(`[wBlock] CSP test failed for ${script.name}: ${e.message}`);
-                return false;
-            }
-        }
-
-        // Content script context injection (CSP-safe, runs in extension context)
-        injectInContentContext(script) {
-            try {
-                const wrappedCode = this.wrapUserScript(script, 'content');
-                // Execute directly in the content script context using Function constructor
-                const executeScript = new Function('__wblockContext', wrappedCode);
-                executeScript(script);
-                wBlockLog(`[wBlock] Injected ${script.name} in content context (CSP-safe)`);
-            } catch (error) {
-                wBlockError(`[wBlock] Content context execution failed for ${script.name}:`, error);
-            }
-        }
-
-        // Userstyle injection: CSS applied through a <style> element. Works under any
-        // CSP (style-src does not block extension-inserted inline styles in Safari
-        // content-script worlds the way script-src blocks scripts) and applies before
-        // first paint when injected at document_start.
-        injectStyleElement(style, css) {
-            const styleElement = document.createElement('style');
-            styleElement.textContent = css;
-            styleElement.setAttribute('data-wblock-userstyle', style.name || '');
-            (document.head || document.documentElement).appendChild(styleElement);
-            wBlockLog(`[wBlock] Injected userstyle ${style.name} (${css.length} chars)`);
-            return styleElement;
-        }
-
-        shouldRunScript(script) {
-            const runAt = script.runAt || 'document-end'; 
-            const readyState = document.readyState;
-            let shouldRun = false;
-
-            wBlockLog(`[wBlock] Checking shouldRunScript for ${script.name}: runAt='${runAt}', document.readyState='${readyState}'`);
-
-            switch (runAt) {
-                case 'document-start':
-                    shouldRun = true; 
-                    break;
-                case 'document-end':
-                    shouldRun = readyState === 'interactive' || readyState === 'complete';
-                    break;
-                case 'document-body':
-                    shouldRun = !!document.body;
-                    break;
-                case 'document-idle':
-                    shouldRun = readyState === 'complete';
-                    break;
-                default:
-                    wBlockWarn(`[wBlock] Unknown runAt value: '${runAt}' for script ${script.name}. Defaulting to document-end behavior.`);
-                    shouldRun = readyState === 'interactive' || readyState === 'complete';
-                    break;
-            }
-            
-            if (!shouldRun) {
-                wBlockLog(`[wBlock] Userscript ${script.name} will NOT run at this time (runAt: '${runAt}', readyState: '${readyState}').`);
-            } else {
-                wBlockLog(`[wBlock] Userscript ${script.name} WILL run at this time (runAt: '${runAt}', readyState: '${readyState}').`);
-            }
-            return shouldRun;
-        }
-
-        wrapUserScript(script, context = 'page') {
-            // Serialize resources and shared storage state for injection
-            const resourcesJSON = script.resources ? JSON.stringify(script.resources) : '{}';
-            const isContentContext = context === 'content';
-            const storageSnapshotJSON = JSON.stringify(isContentContext ? script.storageSnapshot || {} : pageStorageSnapshot(script));
-            const exposePageGlobals = !isContentContext && isPopupBlockerPageScript(script);
-            const exposeGMGlobals = isContentContext || exposePageGlobals;
-            const exposeGMGlobalsPrefix = exposePageGlobals
-                ? `if (location.hostname === 'popupblocker.adguard.com' && location.pathname.endsWith('/options.html')) {`
-                : '';
-            const exposeGMGlobalsSuffix = exposePageGlobals ? '}' : '';
-
-            // In content context, unsafeWindow is just the content script's window (no page JS access)
-            // In page context, we try to access the real page window
-            // As in Tampermonkey, a sandboxed script sees unsafeWindow only when it grants it.
-            // Scripts such as KISS Translator feature-detect it and otherwise bridge to the
-            // page themselves; an isolated-window stand-in silently breaks that bridge.
-            const grants = (script.grant || []).map(grant => String(grant).toLowerCase());
-            const definesUnsafeWindow = !isContentContext || grants.includes('unsafewindow')
-                || grants.every(grant => grant === 'none');
-            const unsafeWindowCode = isContentContext
-                ? (definesUnsafeWindow ? `// Content context: unsafeWindow is the content script's window (no page JS access)
-    const unsafeWindow = window;` : '')
-                : `// Get reference to the actual page window (not the isolated extension context)
+/*! Generated artifact — do not edit. Edit extension-src/userscript-injector.js and run scripts/minify-extension-js.sh */
+(()=>{try{const i=typeof location<"u"&&typeof location.hostname=="string"?location.hostname:"",l=typeof location<"u"&&typeof location.pathname=="string"?location.pathname:"";if(i==="challenges.cloudflare.com"||i.endsWith(".challenges.cloudflare.com")||l.startsWith("/cdn-cgi/challenge"))return}catch{}const F=(i,l)=>{i.addListener(l),window.addEventListener("pagehide",()=>i.removeListener(l)),window.addEventListener("pageshow",e=>{e.persisted&&i.addListener(l)})};var I=!1,k="__wblock_warm_start_v1",
+z=1800*1e3,E=4,L=2*1024*1024,C="https://raw.githubusercontent.com/0xCUB3/wBlock-userscripts/main/packages/dark-reader/dist/dark-reader.user.js";function U(){var i=null;try{i=localStorage.getItem(k)}catch{}if(i!==null)return i;try{i=sessionStorage.getItem(k)}catch{}return i}function K(i){try{localStorage.setItem(k,i)}catch{}try{sessionStorage.removeItem(k)}catch{}}function v(){try{localStorage.removeItem(k)}catch{}try{sessionStorage.removeItem(k)}catch{}}var c=(...i)=>{I&&console.log(...i)},p=(...i)=>{
+I&&console.warn(...i)},_=(...i)=>{console.error(...i)};function m(i){return typeof i!="string"?"":i.replace(/\\/g,"\\\\").replace(/'/g,"\\'").replace(/"/g,'\\"').replace(/`/g,"\\`").replace(/\n/g,"\\n").replace(/\r/g,"\\r").replace(/\$\{/g,"\\${")}const G="wblock.tubeCleaner.sponsorBlock",q="wblock.tubeCleaner.quality",H=new Set(["auto","hd2160","hd1440","hd1080","hd720","large","medium","small","tiny"]);function N(i){return typeof i=="string"&&H.has(i)?i:null}function M(i){return i&&i.isLocal===
+!1&&i.sourceURL==="https://raw.githubusercontent.com/0xCUB3/wBlock-userscripts/main/packages/tube-cleaner/dist/tube-cleaner.user.js"&&/(^|\.)youtube\.com$/i.test(location.hostname)&&location.protocol==="https:"&&(i.grant||[]).every(l=>["none","unsafewindow","gm_info","gm.info","gm_getvalue","gm.getvalue","gm_setvalue","gm.setvalue"].includes(String(l).toLowerCase()))}function V(i){const l=(i.grant||[]).map(e=>String(e).toLowerCase());return i.injectInto!=="content"&&l.includes("unsafewindow")&&l.
+every(e=>["none","unsafewindow","gm_info","gm.info","gm_xmlhttprequest","gm.xmlhttprequest"].includes(e))}const J=new Set(["release","beta"].map(i=>`https://userscripts.adtidy.org/${i}/popup-blocker/2.5/popupblocker.user.js`)),T=/^[A-Za-z0-9+/=]{1,64}$/;function b(i){return i&&i.isLocal===!1&&J.has(i.sourceURL)&&(i.grant||[]).every(l=>["unsafewindow","gm_getvalue","gm_setvalue","gm_deletevalue","gm_listvalues","gm_getresourceurl"].includes(String(l).toLowerCase()))}function Y(){return location.protocol===
+"https:"&&location.hostname==="popupblocker.adguard.com"&&/\/options\.html$/.test(location.pathname||"")}function x(i){return typeof i!="string"||i.length>65536?null:[...new Set(i.toLowerCase().split(","))].filter(l=>/^[a-z0-9.-]{1,253}$/.test(l)).slice(0,2e3)}function j(i){const l={};for(const e of["allowed","silenced","#id"])try{const t=JSON.parse((i||{})[e]);(e==="#id"?typeof t=="string"&&T.test(t):x(t))&&(l[e]=e==="#id"?t:x(t).join(","))}catch{}return l}function Q(i){if(M(i)){const l={},e=i.
+storageSnapshot||{};try{const t=W(JSON.parse(e[G]));t&&(l[G]=JSON.stringify(t))}catch{}try{const t=N(JSON.parse(e[q]));t&&(l[q]=JSON.stringify(t))}catch{}return l}return b(i)?Object.fromEntries([["ver","3"],...Object.entries(j(i.storageSnapshot))].map(([l,e])=>[l,JSON.stringify(e)])):{}}function A(i){return!M(i)&&!b(i)&&!V(i)&&(i.grant||[]).some(l=>{const e=String(l).toLowerCase();return e.startsWith("gm")&&e!=="gm_info"&&e!=="gm.info"})}function W(i){if(!i||typeof i!="object"||Array.isArray(i))
+return null;const l=["enabled","showNotice","minimumDuration","modes","excludedChannels"];if(Object.keys(i).some(n=>!l.includes(n))||typeof i.enabled!="boolean"||typeof i.showNotice!="boolean"||!Number.isFinite(i.minimumDuration)||i.minimumDuration<0||i.minimumDuration>86400||!i.modes||typeof i.modes!="object"||Array.isArray(i.modes)||!Array.isArray(i.excludedChannels)||i.excludedChannels.length>200)return null;const e=["sponsor","selfpromo","interaction","intro","outro","preview","filler","musi\
+c_offtopic"];if(Object.keys(i.modes).some(n=>!e.includes(n)))return null;const t={};for(const n of e){if(!["auto","ask","off"].includes(i.modes[n]))return null;t[n]=i.modes[n]}return i.excludedChannels.some(n=>typeof n!="string"||n.length>=200)?null:{enabled:i.enabled,showNotice:i.showNotice,minimumDuration:i.minimumDuration,modes:t,excludedChannels:i.excludedChannels.slice()}}var P=null;function R(){if(P)return P;try{const i=document.querySelector("script[nonce]"),l=i&&(i.nonce||i.getAttribute(
+"nonce"))||"";return l&&(P=l),l||""}catch{return""}}function O(){return!1}if(window.wBlockUserscriptInjectorHasRun)c("[wBlock] Userscript injector already ran in this frame.");else{window.wBlockUserscriptInjectorHasRun=!0,c("[wBlock] Initializing Userscript Injector for this frame.");class i{constructor(){this.injectedScripts=new Set,this.injectingScripts=new Map,this.scriptInjections=new Map,this.pendingScripts=[],this.messageListenerAttached=!1,this.extensionContextAvailable=!1,this.extensionContextUnavailableLogged=
+!1,this.pendingNativeRequests=new Map,this.pageMenuBridgeElements=new Map,this.contentMenuCommandCallbacks=new Map,this.registeredMenuCommands=new Map,this.pendingMenuInvocations=new Map,this.scriptPayloadPromises=new Map,this.warmStartValidationPromises=new Map,this.validationPrefetches=new Map,this.documentStartRequestGeneration=0,this.documentRootPromise=null,this.rydPrefetchEnabled=!1,this.menuCommandSequence=0,this.userScriptRequestRetryDelays=[250,500,1e3,1e3,1e3,1e3,2e3,2e3,2e3,2e3,2e3],this.
+pageHidden=!1,window.addEventListener("pagehide",()=>{this.pageHidden=!0,this.invalidatePendingScripts()}),window.addEventListener("pageshow",e=>{e.persisted&&(this.pageHidden=!1,this.requestUserScripts())}),c("[wBlock] UserScriptEngine constructor called."),this.init()}init(){if(c("[wBlock] UserScriptEngine init."),this.setupMessageListener(),!this.extensionContextAvailable)return;const e=this.loadWarmStartScripts();e?e.catch(t=>p("[wBlock] Warm-start integrity check failed:",t)).finally(()=>this.
+requestUserScripts()):this.requestUserScripts()}invalidatePendingScripts(){return this.pendingScripts=[],this.scriptPayloadPromises.clear(),this.warmStartValidationPromises.clear(),this.validationPrefetches.clear(),this.injectingScripts.clear(),this.scriptInjections.clear(),++this.documentStartRequestGeneration}invalidateDocumentStartSessionCache(){const e=this.invalidatePendingScripts();this.tubeCleanerSettingsScript=null,this.popupBlockerScript=null,this.pendingPageWrites?.clear(),this.requestUserScripts(
+0,e)}waitForDocumentRoot(){return document.documentElement?Promise.resolve(document.documentElement):this.documentRootPromise?this.documentRootPromise:(this.documentRootPromise=new Promise(e=>{let t=null;const n=()=>document.documentElement?(t&&t.disconnect(),e(document.documentElement),!0):!1;n()||(typeof MutationObserver<"u"?(t=new MutationObserver(n),t.observe(document,{childList:!0}),n()):document.addEventListener("DOMContentLoaded",n,{once:!0}))}),this.documentRootPromise)}inlinePageScriptsCanRun(){
+const e=`data-wblock-inline-${Math.random().toString(36).slice(2)}`,t=document.createElement("script");t.textContent=`document.documentElement.setAttribute('${e}', '1')`,document.documentElement.appendChild(t),t.remove();const n=document.documentElement.getAttribute(e)==="1";return document.documentElement.removeAttribute(e),n}waitForCspNonce(e=1500){const t=R();return t?Promise.resolve(t):new Promise(n=>{const o=()=>{const a=R();return a?(r.disconnect(),clearTimeout(s),n(a),!0):!1},r=new MutationObserver(
+o);r.observe(document,{childList:!0,subtree:!0});const s=setTimeout(()=>{r.disconnect(),n("")},e);o()})}setupStorageBridge(){this.tubeCleanerSettingsScript=null,this.popupBlockerScript=null,this.pendingPageWrites=new Map,this.pageWritesFlushing=!1,window.addEventListener("message",e=>{if(e.source!==window||!e.data)return;const t=e.data.type==="wblock:tube-preferences"?this.tubePreferenceWrite(e.data):e.data.type==="wblock:popup-blocker-storage"?this.popupBlockerWrite(e.data):null;t&&(this.pendingPageWrites.
+set(t.key,{...t,generation:this.documentStartRequestGeneration}),this.pageWritesFlushing||this.flushPageWrites())})}tubePreferenceWrite(e){const t=this.tubeCleanerSettingsScript;if(!t||!M(t))return null;if(Object.prototype.hasOwnProperty.call(e,"quality")&&!Object.prototype.hasOwnProperty.call(e,"settings")){const o=N(e.quality);return o?{script:t,key:q,rawValue:JSON.stringify(o)}:null}const n=W(e.settings);return n?{script:t,key:G,rawValue:JSON.stringify(n)}:null}popupBlockerWrite(e){const t=this.
+popupBlockerScript;if(!t||!b(t)||typeof e.rawValue!="string")return null;let n;try{n=JSON.parse(e.rawValue)}catch{return null}const o=this.popupBlockerState;if(e.key==="#id"){if(o["#id"]||typeof n!="string"||!T.test(n))return null;o["#id"]=n}else if(e.key==="allowed"||e.key==="silenced"){const r=x(n);if(!r)return null;if(Y())o[e.key]=r.join(",");else{const s=location.hostname.toLowerCase(),a=x(o[e.key]||"").filter(u=>u!==s);o[e.key]=(r.includes(s)?[...a,s]:a).join(",")}}else return null;return{script:t,
+key:e.key,rawValue:JSON.stringify(o[e.key])}}async flushPageWrites(){this.pageWritesFlushing=!0;try{for(let e;e=this.pendingPageWrites.values().next().value;)if(this.pendingPageWrites.delete(e.key),e.generation===this.documentStartRequestGeneration){try{await this.sendNativeRequest("setUserScriptStorageValue",{scriptId:e.script.id,key:e.key,rawValue:e.rawValue})}catch{}await new Promise(t=>setTimeout(t,250))}}finally{this.pageWritesFlushing=!1}}setupMenuCommandBridge(){window.__wBlockMenuCommandBridge=
+{registerMenuCommand:(e,t,n,o)=>{if(typeof o!="function")return;let r=this.contentMenuCommandCallbacks.get(e);r||(r=new Map,this.contentMenuCommandCallbacks.set(e,r)),r.set(t,o),this.registerMenuCommandDescriptor(e,t,n)},unregisterMenuCommand:(e,t)=>{const n=this.contentMenuCommandCallbacks.get(e);n&&(n.delete(t),n.size===0&&this.contentMenuCommandCallbacks.delete(e)),this.unregisterMenuCommandDescriptor(e,t)}},window.__wBlockUserscriptMenuState=this.getRegisteredMenuCommands(),window.addEventListener(
+"pagehide",()=>{this.pageMenuBridgeElements.clear(),this.contentMenuCommandCallbacks.clear(),this.registeredMenuCommands.clear(),window.__wBlockUserscriptMenuState=[],this.syncMenuCommandsToBackground()},{once:!0})}registerMenuCommandDescriptor(e,t,n={}){if(typeof e!="string"||typeof t!="string")return;const o=this.registeredMenuCommands.get(e)||new Map,r=o.get(t);o.set(t,{bridgeId:e,commandId:t,caption:typeof n.caption=="string"?n.caption:"",title:typeof n.title=="string"?n.title:"",accessKey:typeof n.
+accessKey=="string"?n.accessKey:"",scriptName:typeof n.scriptName=="string"?n.scriptName:"",sortOrder:r?r.sortOrder:++this.menuCommandSequence}),this.registeredMenuCommands.set(e,o),this.syncMenuCommandsToBackground()}unregisterMenuCommandDescriptor(e,t){if(typeof e!="string"||typeof t!="string")return;const n=this.registeredMenuCommands.get(e);n&&(n.delete(t),n.size===0&&this.registeredMenuCommands.delete(e),this.syncMenuCommandsToBackground())}syncMenuCommandsToBackground(){const e=this.getRegisteredMenuCommands();
+window.__wBlockUserscriptMenuState=e,typeof browser<"u"&&browser.runtime&&browser.runtime.sendMessage&&browser.runtime.sendMessage({action:"wblock:menu:updateFrameCommands",commands:e}).catch(t=>{p("[wBlock] Failed to sync menu commands to background:",t)})}attachPageMenuCommandBridge(e,t){const n=t&&t.menuBridgeId;!n||!e||(e.setAttribute("data-wblock-menu-bridge",n),this.pageMenuBridgeElements.set(n,e),e.addEventListener("wblock-gm-menu-register",o=>{const r=o&&o.detail?o.detail:{};r.bridgeId!==
+n||typeof r.commandId!="string"||typeof r.caption!="string"||this.registerMenuCommandDescriptor(n,r.commandId,r)}),e.addEventListener("wblock-gm-menu-unregister",o=>{const r=o&&o.detail?o.detail:{};r.bridgeId!==n||typeof r.commandId!="string"||this.unregisterMenuCommandDescriptor(n,r.commandId)}),e.addEventListener("wblock-gm-menu-invoke-result",o=>{const r=o&&o.detail?o.detail:{};if(r.bridgeId!==n||typeof r.requestId!="string")return;const s=this.pendingMenuInvocations.get(r.requestId);s&&(this.
+pendingMenuInvocations.delete(r.requestId),clearTimeout(s.timeoutId),s.resolve({ok:r.success!==!1,error:typeof r.error=="string"?r.error:""}))}))}getRegisteredMenuCommands(){const e=[];return this.registeredMenuCommands.forEach(t=>{t.forEach(n=>{e.push(n)})}),e.sort((t,n)=>t.sortOrder-n.sortOrder),e.map(({bridgeId:t,commandId:n,caption:o,title:r,accessKey:s,scriptName:a,sortOrder:u})=>({bridgeId:t,commandId:n,caption:o,title:r,accessKey:s,scriptName:a,sortOrder:u}))}async invokeMenuCommand(e,t){
+if(typeof e!="string"||typeof t!="string")return{ok:!1,error:"Invalid menu command request"};const n=this.contentMenuCommandCallbacks.get(e);if(n&&n.has(t))try{return await Promise.resolve(n.get(t)()),{ok:!0,error:""}}catch(s){return{ok:!1,error:s&&s.message?s.message:String(s)}}const o=this.pageMenuBridgeElements.get(e);if(!o)return{ok:!1,error:"Menu command not found"};const r=this.generateRequestId("gmmenuinvoke");return await new Promise(s=>{const a=setTimeout(()=>{this.pendingMenuInvocations.
+delete(r),s({ok:!1,error:"Menu command timed out"})},15e3);this.pendingMenuInvocations.set(r,{resolve:s,timeoutId:a}),o.dispatchEvent(new CustomEvent("wblock-gm-menu-invoke",{detail:{bridgeId:e,commandId:t,requestId:r}}))})}generateRequestId(e){return`${e}-${Date.now()}-${Math.random().toString(36).slice(2)}`}generateSecret(e){const t=new Uint8Array(16);if(typeof crypto<"u"&&typeof crypto.getRandomValues=="function")crypto.getRandomValues(t);else for(let o=0;o<t.length;o+=1)t[o]=Math.floor(Math.
+random()*256);let n="";for(let o=0;o<t.length;o+=1)n+=t[o].toString(16).padStart(2,"0");return`${e}-${n}`}async sendNativeRequest(e,t={}){if(e==="getUserScripts"&&globalThis.__wblockFrameInitialization){const r=globalThis.__wblockFrameInitialization;delete globalThis.__wblockFrameInitialization;const s=await r;if(s)return{userScripts:s.userScripts||[],error:s.userScriptsError||s.error}}const n=t.requestId||this.generateRequestId(e),o={...t,requestId:n};if(typeof browser<"u"&&browser.runtime&&browser.
+runtime.sendMessage){const r=await browser.runtime.sendMessage({action:e,...o});if(r===void 0)throw new Error(`[wBlock] No reply from the background: ${e}`);return r}if(typeof safari<"u"&&safari.extension&&safari.extension.dispatchMessage)return await new Promise((r,s)=>{const a=typeof e=="string"&&e.includes("Chunk")?12e4:15e3,u=setTimeout(()=>{this.pendingNativeRequests.delete(n),s(new Error(`[wBlock] Native request timeout: ${e}`))},a);this.pendingNativeRequests.set(n,{resolve:r,reject:s,timeoutId:u}),
+safari.extension.dispatchMessage(e,o)});throw new Error("[wBlock] No suitable messaging API found for native requests.")}getPreferredChunkSize(){return 512*1024}base64ToBytes(e){const t=atob(e),n=new Uint8Array(t.length);for(let o=0;o<t.length;o++)n[o]=t.charCodeAt(o);return n}concatBytes(e){const t=e.reduce((r,s)=>r+s.length,0),n=new Uint8Array(t);let o=0;for(const r of e)n.set(r,o),o+=r.length;return n}async fetchTextFromChunks(e,t){const n=new TextDecoder("utf-8"),o=this.getPreferredChunkSize(),
+r=await this.sendNativeRequest(e,{...t,chunkIndex:0,chunkSize:o});if(r&&r.error)throw new Error(r.error);const s=r&&typeof r.totalChunks=="number"?r.totalChunks:1;if(!Number.isInteger(s)||s<1||s>256)throw new Error("Invalid userscript chunk response");const a=r&&r.payloadRevision;if(!Number.isSafeInteger(a)||a<0)throw new Error("Missing userscript payload revision");const u=new Array(s);if(!r||typeof r.chunk!="string")throw new Error("Missing userscript chunk data");u[0]=r.chunk;const d=6;let f=1;
+const h=async()=>{for(;;){const g=f++;if(g>=s)return;const y=await this.sendNativeRequest(e,{...t,chunkIndex:g,chunkSize:o,payloadRevision:a});if(y&&y.error)throw new Error(y.error);if(!y||typeof y.chunk!="string")throw new Error("Missing userscript chunk data");u[g]=y.chunk}},B=Math.min(d,Math.max(0,s-1)),S=[];for(let g=0;g<B;g++)S.push(h());await Promise.all(S);const w=u.map(g=>this.base64ToBytes(g));return n.decode(this.concatBytes(w))}async ensureScriptPayload(e){if(e&&typeof e.content=="str\
+ing"&&e.content.length>0)return e.resources==null&&e.resourceContents!=null&&(e.resources=e.resourceContents),e;if(!e||!e.id)throw new Error("Userscript descriptor missing id");if(this.scriptPayloadPromises.has(e.id))return await this.scriptPayloadPromises.get(e.id);const t=(async()=>{const n={scriptId:e.id,payloadRevision:e.payloadRevision};n.url=window.location.href;const o=await this.fetchTextFromChunks("getUserScriptContentChunk",n),r=Array.isArray(e.resourceNames)?e.resourceNames:[],s={};for(const a of r)
+s[a]=await this.fetchTextFromChunks("getUserScriptResourceChunk",{...n,resourceName:a});return{...e,content:o,resources:s}})();this.scriptPayloadPromises.set(e.id,t);try{return await t}catch(n){throw this.scriptPayloadPromises.delete(e.id),n}}setupDocumentEventListeners(){if(!this.documentEventsReady)if(this.documentEventsReady=!0,document.readyState!=="complete"){if(c("[wBlock] Waiting for document readiness."),document.addEventListener("DOMContentLoaded",()=>{c("[wBlock] DOMContentLoaded event\
+ fired, retrying pending scripts."),this.retryPendingScripts()}),window.addEventListener("load",()=>{c("[wBlock] Window load event fired, retrying pending scripts."),this.retryPendingScripts()}),!document.body&&typeof MutationObserver<"u"){const e=new MutationObserver(()=>{document.body&&(e.disconnect(),c("[wBlock] document.body appeared, retrying pending scripts."),this.retryPendingScripts())});e.observe(document.documentElement||document,{childList:!0,subtree:!0})}}else c(`[wBlock] Document al\
+ready ready (${document.readyState}), no need for event listeners.`)}async retryPendingScripts(){if(this.pendingScripts.length===0){c("[wBlock] No pending scripts to retry.");return}c(`[wBlock] Retrying ${this.pendingScripts.length} pending scripts...`);const e=[...this.pendingScripts];this.pendingScripts=[];for(const t of e)await this.injectUserScript(t)}scriptMatchesCurrentURL(e){try{const t=new URL(window.location.href),n=t.hostname.toLowerCase();return Object.prototype.hasOwnProperty.call(e,
+"allowedHosts")&&(!Array.isArray(e.allowedHosts)||!e.allowedHosts.some(r=>{const s=String(r).trim().toLowerCase();return s&&(n===s||n.endsWith("."+s))}))||(Array.isArray(e.disabledHosts)?e.disabledHosts:[]).some(r=>{const s=String(r).trim().toLowerCase();return s&&(n===s||n.endsWith("."+s))})?!1:(Array.isArray(e.matches)?e.matches:[]).some(r=>{const s=String(r).match(/^([^:]+):\/\/([^/]+)(\/.*)$/);if(!s)return!1;const a=s[1].toLowerCase();if(!(a==="*"?t.protocol==="http:"||t.protocol==="https:":
+t.protocol===a+":"))return!1;const d=s[2].toLowerCase();if(!(d==="*"||d===n||d.startsWith("*.")&&(n===d.slice(2)||n.endsWith("."+d.slice(2)))))return!1;const h=s[3].replace(/[.+?^${}()|[\]\\]/g,"\\$&").replace(/\*/g,".*");return new RegExp("^"+h+"$").test(t.pathname+t.search+t.hash)})}catch{return!1}}isWarmStartEligible(e){if(!e||e.isEnabled!==!0||e.runAt!=="document-start"||e.noframes===!0&&window!==window.top)return!1;if(e.kind==="style")return this.isStyleWarmStartEligible(e);const t=e.isLocal===
+!1&&/^https:\/\//i.test(e.sourceURL||""),n=e.injectInto==="page"&&(t||e.isLocal===!0),o=t&&e.injectInto==="content"&&e.sourceURL===C&&typeof e.contentDigest=="string"&&/^[0-9a-f]{64}$/.test(e.contentDigest);if(!n&&!o||n&&A(e)||typeof e.content!="string"||!e.content||!this.scriptMatchesCurrentURL(e)||(e.includes||[]).length||(e.excludes||[]).length||(e.excludeMatches||[]).length||(e.resourceNames||[]).length||(e.resourceURLs||[]).length||e.resources&&Object.keys(e.resources).length||Object.prototype.
+hasOwnProperty.call(e,"storageSnapshot")||e.storageBridgeId||e.menuBridgeId||e.xhrBridgeId||e.portBridgeId)return!1;const r=new Set(["none","unsafewindow","gm_info","gm.info"]);return(V(e)||o)&&(r.add("gm_xmlhttprequest"),r.add("gm.xmlhttprequest")),(Array.isArray(e.grant)?e.grant:[]).every(a=>r.has(String(a).toLowerCase()))}isStyleWarmStartEligible(e){return!(typeof e.content!="string"||!e.content||typeof e.contentDigest!="string"||!/^[0-9a-f]{64}$/.test(e.contentDigest)||!this.scriptMatchesCurrentURL(
+e)||(e.includes||[]).length||(e.excludes||[]).length||(e.excludeMatches||[]).length)}loadWarmStartScripts(){try{const e=U();if(!e)return null;if(e.length*3>L&&new TextEncoder().encode(e).length>L){v();return}const t=JSON.parse(e),n=t&&Number.isFinite(t.savedAt)?Date.now()-t.savedAt:-1,o=t&&t.version===1&&Array.isArray(t.scripts),r=o&&t.scripts.find(a=>a&&a.isEnabled===!0&&a.sourceURL===C&&this.scriptMatchesCurrentURL(a));if(r&&this.showDarkReaderGuard(r),!o||n<0||n>z){v();return}const s=t.scripts.
+filter(a=>this.isWarmStartEligible(a)).slice(0,E).map(a=>{const{storageBridgeId:u,menuBridgeId:d,xhrBridgeId:f,portBridgeId:h,storageSnapshot:B,__wblockWarmStart:S,...w}=a;return{...w,__wblockWarmStart:!0}});if(s.length){const a=this.prepareWarmStartValidations(s);return this.injectUserScripts(s),a}}catch(e){p("[wBlock] Warm-start cache rejected:",e),v()}return null}showDarkReaderGuard(e){if(window!==window.top||!String(e.content).startsWith("const __wblockDarkReaderFollowsSystemAppearance = fal\
+se;")&&!(typeof matchMedia=="function"&&matchMedia("(prefers-color-scheme: dark)").matches))return;const n=document.createElement("style");n.textContent="html { color-scheme: dark !important; } html, body, body :not(iframe) { background-color: #181a1b !important; border-color: #776e62 !important; color: #e8e6e3 !important; }",this.darkReaderGuard=n,this.waitForDocumentRoot().then(o=>{this.darkReaderGuard===n&&o.appendChild(n)}),setTimeout(()=>this.removeDarkReaderGuard(),3e3)}removeDarkReaderGuard(e){
+!this.darkReaderGuard||e&&e.sourceURL!==C||(this.darkReaderGuard.remove(),this.darkReaderGuard=null)}async warmStartContentDigest(e){if(typeof crypto>"u"||!crypto.subtle||typeof crypto.subtle.digest!="function")return null;const t=new TextEncoder().encode(e),n=new Uint8Array(await crypto.subtle.digest("SHA-256",t));return Array.from(n,o=>o.toString(16).padStart(2,"0")).join("")}prepareWarmStartValidations(e){const t=[];for(const n of e){if(!this.isWarmStartEligible(n))continue;const o=this.scriptExecutionKey(
+n);let r;const s=new Promise(u=>{r=u}),a=(async()=>{try{if((n.injectInto==="content"||n.kind==="style")&&await this.warmStartContentDigest(n.content)!==n.contentDigest)return{ok:!1,error:"userscript-integrity-mismatch"};const u=this.requestScriptValidation(n);return r(),await u}finally{r()}})();this.warmStartValidationPromises.set(o,a),t.push(s)}return t.length>0?Promise.all(t):null}persistWarmStartScripts(e){try{const t=Date.now(),n=JSON.stringify({version:1,savedAt:t,scripts:[]}).slice(0,-2),o=new TextEncoder,
+r=[];let s=o.encode(n).length+2;for(const f of e){if(r.length>=E)break;if(!this.isWarmStartEligible(f))continue;const{storageBridgeId:h,menuBridgeId:B,xhrBridgeId:S,portBridgeId:w,storageSnapshot:g,__wblockWarmStart:y,...X}=f,$=JSON.stringify(X),D=o.encode($).length+(r.length>0?1:0);s+D<=L&&(r.push($),s+=D)}const a=U();if(r.length===0){a!==null&&v();return}const u=r.join(",")+"]}",d=a&&/^\{"version":1,"savedAt":(\d+),"scripts":\[/.exec(a);if(d&&t-d[1]>=0&&t-d[1]<60*1e3&&a.length===d[0].length+u.
+length&&a.endsWith(u))return;K(n+u)}catch{}}requestUserScripts(e=0,t=this.documentStartRequestGeneration){if(this.pageHidden||t!==this.documentStartRequestGeneration)return;const n=window.location.href;c(`[wBlock] Requesting userscripts for URL: ${n}`),this.sendNativeRequest("getUserScripts",{url:n,includeContent:!0,maxInlineContentBytes:512*1024}).then(o=>{if(t!==this.documentStartRequestGeneration)return;if(o&&o.error)throw new Error(o.error);const r=o&&o.userScripts?o.userScripts:[];this.persistWarmStartScripts(
+r),r.some(s=>s&&s.sourceURL===C)||this.removeDarkReaderGuard(),this.enableReturnYouTubeDislikePrefetch(r),r.length===0&&c("[wBlock] No userscripts found in getUserScripts response."),this.injectUserScripts(r,t)}).catch(o=>{this.retryUserScriptRequest(e,o,t)})}enableReturnYouTubeDislikePrefetch(e){if(this.rydPrefetchEnabled||typeof fetch!="function"||!e.some(o=>o&&o.name==="Return YouTube Dislike"&&/^https:\/\/raw\.githubusercontent\.com\/Anarios\/return-youtube-dislike\//i.test(o.sourceURL||"")))
+return;this.rydPrefetchEnabled=!0;const n=()=>setTimeout(()=>this.prefetchReturnYouTubeDislike(),0);document.addEventListener("yt-navigate-start",n,!0),this.prefetchReturnYouTubeDislike()}prefetchReturnYouTubeDislike(){const e=new URL(window.location.href);if(!/(^|\.)youtube\.com$/i.test(e.hostname)||e.hostname==="music.youtube.com")return;const t=e.pathname.startsWith("/shorts/")?e.pathname.split("/")[2]:e.searchParams.get("v");if(!/^[A-Za-z0-9_-]{11}$/.test(t||""))return;const n=`https://retur\
+nyoutubedislikeapi.com/votes?videoId=${encodeURIComponent(t)}`;fetch(n).then(o=>o.text()).catch(()=>{})}retryUserScriptRequest(e,t,n=this.documentStartRequestGeneration){const o=this.userScriptRequestRetryDelays[e];if(typeof o!="number"){_("[wBlock] Failed to request userscripts:",t);return}_(`[wBlock] Userscript request ${e+1} failed, retrying in ${o} ms:`,t),setTimeout(()=>{n===this.documentStartRequestGeneration&&this.requestUserScripts(e+1,n)},o)}setupMessageListener(){if(this.messageListenerAttached){
+c("[wBlock] Message listener already attached.");return}c("[wBlock] Setting up message listener."),typeof browser<"u"&&browser.runtime&&browser.runtime.onMessage?(c("[wBlock] Using browser.runtime.onMessage for listening."),F(browser.runtime.onMessage,(e,t,n)=>{if(c("[wBlock] Received message via browser.runtime.onMessage:",e),e&&e.type==="wblock:pageSupportProbe")return Promise.resolve({ok:!0,host:typeof location<"u"?location.hostname:"",protocol:typeof location<"u"?location.protocol:""});if(e&&
+e.type==="wblock:clearDocumentStartSessionCache")return this.invalidateDocumentStartSessionCache(),Promise.resolve({ok:!0});if(e&&e.type==="wblock:menu:invokeCommand")return this.invokeMenuCommand(e.bridgeId,e.commandId);if(e&&e.type==="wblock:menu:syncState")return this.syncMenuCommandsToBackground(),Promise.resolve({ok:!0});if(e&&e.type==="wblock:gm-port-message")return Promise.resolve({ok:!0});let o=null;e&&e.userScripts?o=e.userScripts:e&&e.payload&&e.payload.userScripts&&(o=e.payload.userScripts),
+o?(c("[wBlock] Extracted userscripts from message (browser.runtime.onMessage):",o),this.injectUserScripts(o)):c("[wBlock] No userscripts found in received message (browser.runtime.onMessage).")}),this.messageListenerAttached=!0,this.extensionContextAvailable=!0,c("[wBlock] browser.runtime.onMessage listener attached.")):typeof safari<"u"&&safari.extension&&typeof safari.self<"u"&&safari.self.addEventListener?(c("[wBlock] Using safari.self.addEventListener for listening."),safari.self.addEventListener(
+"message",e=>{c("[wBlock] Received message via safari.self.addEventListener:",e.name,e.message);const t=e.message&&e.message.requestId;if(t&&this.pendingNativeRequests.has(t)){const o=this.pendingNativeRequests.get(t);this.pendingNativeRequests.delete(t),o&&o.timeoutId&&clearTimeout(o.timeoutId),o.resolve(e.message);return}if(e.name==="wblock:clearDocumentStartSessionCache"){this.invalidateDocumentStartSessionCache();return}let n=null;(e.name==="getUserScripts"||e.name==="requestUserScripts")&&e.
+message&&e.message.userScripts?n=e.message.userScripts:e.name==="requestRules"&&e.message&&e.message.payload&&e.message.payload.userScripts&&(n=e.message.payload.userScripts),n?(c("[wBlock] Extracted userscripts from message (safari.self.addEventListener):",n),this.injectUserScripts(n)):c("[wBlock] No userscripts found in received message (safari.self.addEventListener).")},!1),this.messageListenerAttached=!0,this.extensionContextAvailable=!0,c("[wBlock] safari.self.addEventListener listener atta\
+ched.")):this.extensionContextUnavailableLogged||(this.extensionContextUnavailableLogged=!0,p("[wBlock] Extension context is unavailable in this frame."))}injectUserScripts(e,t=this.documentStartRequestGeneration){if(this.pageHidden||t!==this.documentStartRequestGeneration)return;if(c("[wBlock] injectUserScripts called with:",e),!Array.isArray(e)){p("[wBlock] injectUserScripts called with non-array:",e);return}if(e.length===0){c("[wBlock] No userscripts to inject.");return}const n={"document-sta\
+rt":0,"document-body":1,"document-end":2,"document-idle":3},o=[...e].sort((s,a)=>{const u=n[s&&s.runAt]??2,d=n[a&&a.runAt]??2;return u-d});o.filter(s=>s&&s.id).forEach(s=>{this.ensureScriptPayload(s).then(a=>this.prefetchScriptValidation(a)).catch(a=>{p(`[wBlock] Failed to preload userscript payload for ${s.name}:`,a)})}),(async()=>{for(const s of o){if(t!==this.documentStartRequestGeneration)return;await this.injectUserScript(s,t)}})().catch(s=>p("[wBlock] Ordered userscript injection failed:",
+s))}scriptExecutionKey(e){return e&&e.id?String(e.id):String(e&&e.name||"")}async injectUserScript(e,t=this.documentStartRequestGeneration){if(t!==this.documentStartRequestGeneration)return;if(!e||!e.name){p("[wBlock] Attempted to inject invalid script object:",e);return}c(`[wBlock] Processing userscript: ${e.name}`);const n=this.scriptExecutionKey(e);if(this.injectedScripts.has(n)){c(`[wBlock] Userscript ${e.name} already injected. Skipping.`);return}const o=this.scriptInjections.get(n),r=(async()=>{
+await o,!(t!==this.documentStartRequestGeneration||this.injectedScripts.has(n))&&await this.injectSingleScriptAsync(e,t)})();this.scriptInjections.set(n,r.catch(()=>{})),await r}requestScriptValidation(e){return this.pendingValidations||(this.pendingValidations=[],queueMicrotask(async()=>{const t=this.pendingValidations;this.pendingValidations=null;for(let n=0;n<t.length;n+=256){const o=t.slice(n,n+256);try{const r=await this.sendNativeRequest("validateUserScriptExecutions",{scripts:o.map(s=>s.request)});
+o.forEach((s,a)=>s.resolve(r?.results?.[a]||{ok:!1}))}catch(r){o.forEach(s=>s.reject(r))}}})),new Promise((t,n)=>this.pendingValidations.push({resolve:t,reject:n,request:{scriptId:e.id,payloadRevision:e.payloadRevision,...typeof e.contentDigest=="string"&&e.contentDigest.length>0?{contentDigest:e.contentDigest}:{}}}))}prefetchScriptValidation(e){if(!e||!e.id||e.__wblockWarmStart===!0||!Number.isSafeInteger(e.payloadRevision)||e.payloadRevision<0)return;const t=this.scriptExecutionKey(e);if(this.
+injectedScripts.has(t))return;const n=window.location.href,o=this.validationPrefetches.get(t);if(o&&o.url===n&&o.payloadRevision===e.payloadRevision)return;const r=this.requestScriptValidation(e);r.catch(()=>{}),this.validationPrefetches.set(t,{url:n,payloadRevision:e.payloadRevision,promise:r})}async validateScriptForExecution(e,t){if(!e||!e.id||!Number.isSafeInteger(e.payloadRevision)||e.payloadRevision<0)return!1;const n=this.scriptExecutionKey(e),o=e.__wblockWarmStart===!0?this.warmStartValidationPromises.
+get(n):null;let r;if(o)r=await o;else{const s=this.validationPrefetches.get(n);if(this.validationPrefetches.delete(n),s&&s.url===window.location.href&&s.payloadRevision===e.payloadRevision)try{r=await s.promise}catch{r=await this.requestScriptValidation(e)}else r=await this.requestScriptValidation(e)}return!r||r.ok!==!0?(r&&r.error&&c(`[wBlock] Native execution validation rejected ${e.name}: ${r.error}`),r&&r.error==="userscript-state-changed"&&e.__wblockWarmStart!==!0&&t===this.documentStartRequestGeneration&&
+t!==this.stateChangeRetryGeneration&&(this.stateChangeRetryGeneration=t+1,this.invalidateDocumentStartSessionCache()),!1):!0}injectSingleScript(e,t=this.documentStartRequestGeneration){this.injectSingleScriptAsync(e,t).catch(n=>{_(`[wBlock] Failed to inject userscript ${e&&e.name?e.name:"unknown"}:`,n)})}async injectSingleScriptAsync(e,t=this.documentStartRequestGeneration){if(t!==this.documentStartRequestGeneration)return;if(e.noframes&&window!==window.top){c(`[wBlock] Skipping ${e.name} in ifr\
+ame due to @noframes directive`);return}if(e.kind==="style"){const r=this.scriptExecutionKey(e);if(this.injectedScripts.has(r)||this.injectingScripts.get(r)===t)return;this.injectingScripts.set(r,t);try{const s=await this.ensureScriptPayload(e);if(t!==this.documentStartRequestGeneration)return;const a=typeof s.content=="string"?s.content:"";if(a.length>0){if(await this.waitForDocumentRoot(),t!==this.documentStartRequestGeneration)return;const u=await this.validateScriptForExecution(s,t);if(t!==this.
+documentStartRequestGeneration||!u)return;this.injectStyleElement(s,a),t===this.documentStartRequestGeneration&&this.injectedScripts.add(r)}}finally{this.injectingScripts.get(r)===t&&this.injectingScripts.delete(r)}return}if(!this.shouldRunScript(e)){this.pendingScripts.some(r=>r.name===e.name)||(c(`[wBlock] Adding ${e.name} to pending scripts list.`),this.pendingScripts.push(e),this.setupDocumentEventListeners());return}const n=this.scriptExecutionKey(e);this.injectingScripts.set(n,t);const o=e.
+__wblockWarmStart===!0;o&&(delete e.storageBridgeId,delete e.menuBridgeId,delete e.xhrBridgeId,delete e.portBridgeId,delete e.storageSnapshot);try{if(e.runAt==="document-idle"&&typeof requestIdleCallback=="function"&&(await new Promise(u=>requestIdleCallback(u,{timeout:1e3})),t!==this.documentStartRequestGeneration))return;const r=await this.ensureScriptPayload(e);if(t!==this.documentStartRequestGeneration)return;o&&(r.storageSnapshot={}),!o&&r.id&&!r.menuBridgeId&&(r.menuBridgeId=this.generateSecret(
+"gmmenu")),!o&&!r.portBridgeId&&(r.portBridgeId=this.generateSecret("gmport"));const s=A(r)?"content":r.injectInto||"page";if(s!=="content"&&(delete r.storageBridgeId,delete r.xhrBridgeId,delete r.portBridgeId),c(`[wBlock] Injecting userscript: ${r.name} (mode: ${s})`),s!=="content"){if(await this.waitForDocumentRoot(),t!==this.documentStartRequestGeneration)return;r.runAt==="document-start"&&!R()&&(r.wblockWaitForCspNonce||!this.inlinePageScriptsCanRun())&&await this.waitForCspNonce()}if(t!==this.
+documentStartRequestGeneration)return;const a=await this.validateScriptForExecution(r,t);if(t!==this.documentStartRequestGeneration||!a)return;this.scriptRuntimeReady||(this.scriptRuntimeReady=!0,this.setupMenuCommandBridge(),this.setupStorageBridge()),this.removeDarkReaderGuard(r),!o&&s!=="content"&&M(r)&&(this.tubeCleanerSettingsScript=r),!o&&s!=="content"&&b(r)&&(this.popupBlockerScript=r,this.popupBlockerState=j(r.storageSnapshot)),s==="content"?this.injectInContentContext(r):s==="auto"?this.
+tryInjectInPageContext(r)||(c(`[wBlock] Page injection blocked (likely CSP), falling back to content context for ${r.name}`),this.injectInContentContext(r)):this.injectInPageContext(r),t===this.documentStartRequestGeneration&&(this.injectedScripts.add(n),c(`[wBlock] Successfully injected and registered userscript: ${r.name} at ${r.runAt||"document-end"}`))}finally{this.injectingScripts.get(n)===t&&this.injectingScripts.delete(n)}}injectInPageContext(e){if(O()){c(`[wBlock] Skipping page-context i\
+njection in sandboxed frame (no allow-scripts): ${e.name}`);return}const t=document.createElement("script");t.textContent=this.wrapUserScript(e,"page"),t.setAttribute("data-userscript",e.name),t.setAttribute("type","text/javascript");const n=R();n&&(t.nonce=n),e.menuBridgeId&&this.attachPageMenuCommandBridge(t,e),(document.head||document.documentElement).appendChild(t),t.remove(),c(`[wBlock] Injected ${e.name} in page context via <script> tag`)}tryInjectInPageContext(e){try{if(O())return!1;const t=document.
+createElement("script"),n=`__wblock_csp_test_${Date.now()}`;t.textContent=`try{document.documentElement && document.documentElement.setAttribute('${n}','1');}catch(e){}`;const o=R();o&&(t.nonce=o),(document.head||document.documentElement).appendChild(t);const r=document.documentElement&&document.documentElement.getAttribute(n)==="1";t.remove();try{document.documentElement&&document.documentElement.removeAttribute(n)}catch{}return r?(this.injectInPageContext(e),!0):!1}catch(t){return c(`[wBlock] \
+CSP test failed for ${e.name}: ${t.message}`),!1}}injectInContentContext(e){try{const t=this.wrapUserScript(e,"content");new Function("__wblockContext",t)(e),c(`[wBlock] Injected ${e.name} in content context (CSP-safe)`)}catch(t){_(`[wBlock] Content context execution failed for ${e.name}:`,t)}}injectStyleElement(e,t){const n=document.createElement("style");return n.textContent=t,n.setAttribute("data-wblock-userstyle",e.name||""),(document.head||document.documentElement).appendChild(n),c(`[wBlock\
+] Injected userstyle ${e.name} (${t.length} chars)`),n}shouldRunScript(e){const t=e.runAt||"document-end",n=document.readyState;let o=!1;switch(c(`[wBlock] Checking shouldRunScript for ${e.name}: runAt='${t}', document.readyState='${n}'`),t){case"document-start":o=!0;break;case"document-end":o=n==="interactive"||n==="complete";break;case"document-body":o=!!document.body;break;case"document-idle":o=n==="complete";break;default:p(`[wBlock] Unknown runAt value: '${t}' for script ${e.name}. Defaulti\
+ng to document-end behavior.`),o=n==="interactive"||n==="complete";break}return c(o?`[wBlock] Userscript ${e.name} WILL run at this time (runAt: '${t}', readyState: '${n}').`:`[wBlock] Userscript ${e.name} will NOT run at this time (runAt: '${t}', readyState: '${n}').`),o}wrapUserScript(e,t="page"){const n=e.resources?JSON.stringify(e.resources):"{}",o=t==="content",r=JSON.stringify(o?e.storageSnapshot||{}:Q(e)),s=!o&&b(e),a=o||s,u=s?"if (location.hostname === 'popupblocker.adguard.com' && locat\
+ion.pathname.endsWith('/options.html')) {":"",d=s?"}":"",f=(e.grant||[]).map(w=>String(w).toLowerCase()),h=!o||f.includes("unsafewindow")||f.every(w=>w==="none"),B=o?h?`// Content context: unsafeWindow is the content script's window (no page JS access)
+    const unsafeWindow = window;`:"":`// Get reference to the actual page window (not the isolated extension context)
     // This is the real unsafeWindow that can access page variables
     const unsafeWindow = (function() {
         try {
@@ -1695,16 +88,12 @@ if (window.wBlockUserscriptInjectorHasRun) {
             wBlockWarn('[wBlock] Could not access page context, falling back to regular window');
             return window;
         }
-    })();`;
-
-            const strictModeDirective = isContentContext ? "'use strict';" : '';
-
-            return `
-// wBlock Userscript Wrapper for: ${escapeForJS(script.name)} (${context} context)
+    })();`,S=o?"'use strict';":"";return`
+// wBlock Userscript Wrapper for: ${m(e.name)} (${t} context)
 (function() {
-    ${strictModeDirective}
+    ${S}
     // Debug logging helpers - wrapper-private names avoid collisions with userscript globals.
-    var __wBlockDebugLogging = ${WBLOCK_DEBUG_LOGGING};
+    var __wBlockDebugLogging = ${I};
     var wBlockLog = (...args) => {
         if (__wBlockDebugLogging) {
             console.log(...args);
@@ -1721,23 +110,23 @@ if (window.wBlockUserscriptInjectorHasRun) {
         console.error(...args);
     };
 
-    wBlockLog('[wBlock UserScript] Executing: ${escapeForJS(script.name)} in ${context} context');
+    wBlockLog('[wBlock UserScript] Executing: ${m(e.name)} in ${t} context');
 
     // Store resources for this script
-    const scriptResources = ${resourcesJSON};
+    const scriptResources = ${n};
 
     // Storage change listeners registry
     const storageListeners = new Map(); // key -> Map(listenerId, callback)
     const pendingStorageRequests = new Map(); // requestId -> { onFailure, timeoutId }
     const menuCommandCallbacks = new Map(); // commandId -> callback
     let listenerIdCounter = 0;
-    const storageBridgeId = ${isContentContext ? "__wblockContext.storageBridgeId || ''" : "''"};
-    const menuBridgeId = ${isContentContext ? "__wblockContext.menuBridgeId || ''" : "document.currentScript?.getAttribute('data-wblock-menu-bridge') || ''"};
-    const xhrBridgeId = ${isContentContext ? "__wblockContext.xhrBridgeId || ''" : "''"};
-    const portBridgeId = ${isContentContext ? "__wblockContext.portBridgeId || ''" : "''"};
-    const pageMenuBridgeElement = ${isContentContext ? 'null' : 'document.currentScript'};
-    const contentMenuBridge = ${isContentContext ? 'window.__wBlockMenuCommandBridge' : 'null'};
-    const scriptStorageState = Object.assign({}, ${storageSnapshotJSON});
+    const storageBridgeId = ${o?"__wblockContext.storageBridgeId || ''":"''"};
+    const menuBridgeId = ${o?"__wblockContext.menuBridgeId || ''":"document.currentScript?.getAttribute('data-wblock-menu-bridge') || ''"};
+    const xhrBridgeId = ${o?"__wblockContext.xhrBridgeId || ''":"''"};
+    const portBridgeId = ${o?"__wblockContext.portBridgeId || ''":"''"};
+    const pageMenuBridgeElement = ${o?"null":"document.currentScript"};
+    const contentMenuBridge = ${o?"window.__wBlockMenuCommandBridge":"null"};
+    const scriptStorageState = Object.assign({}, ${r});
     const runtimePorts = new Map(); // portName -> Set(port)
 
     const makeRuntimeEvent = () => {
@@ -1812,7 +201,7 @@ if (window.wBlockUserscriptInjectorHasRun) {
         return true;
     };
 
-    ${isContentContext ? `
+    ${o?`
     if (typeof browser !== 'undefined' && browser.runtime && browser.runtime.onMessage) {
         const onPortMessage = (data) => {
             if (!data || data.type !== 'wblock:gm-port-message') return;
@@ -1822,7 +211,7 @@ if (window.wBlockUserscriptInjectorHasRun) {
         window.addEventListener('pagehide', () => browser.runtime.onMessage.removeListener(onPortMessage));
         window.addEventListener('pageshow', (e) => { if (e.persisted) browser.runtime.onMessage.addListener(onPortMessage); });
     }
-    ` : ''}
+    `:""}
 
     const resolveUserscriptRequestURL = (url) => {
         try {
@@ -1918,7 +307,7 @@ if (window.wBlockUserscriptInjectorHasRun) {
             caption: typeof details.caption === 'string' ? details.caption : String(details.caption ?? ''),
             title: typeof details.title === 'string' ? details.title : '',
             accessKey: typeof details.accessKey === 'string' ? details.accessKey : '',
-            scriptName: '${escapeForJS(script.name || 'Unknown Script')}'
+            scriptName: '${m(e.name||"Unknown Script")}'
         };
 
         if (contentMenuBridge && kind === 'register' && typeof contentMenuBridge.registerMenuCommand === 'function') {
@@ -1945,7 +334,7 @@ if (window.wBlockUserscriptInjectorHasRun) {
         ));
     };
 
-    ${isContentContext ? `` : `
+    ${o?"":`
     if (pageMenuBridgeElement) {
         pageMenuBridgeElement.addEventListener('wblock-gm-menu-invoke', (event) => {
             const detail = event && event.detail ? event.detail : {};
@@ -1978,7 +367,7 @@ if (window.wBlockUserscriptInjectorHasRun) {
     }
     `}
 
-    ${isContentContext ? `` : `
+    ${o?"":`
     window.addEventListener('message', (event) => {
         if (event.source !== window) return;
         const data = event.data;
@@ -2003,10 +392,10 @@ if (window.wBlockUserscriptInjectorHasRun) {
             return;
         }
 
-        ${isContentContext ? `
+        ${o?`
         const message = {
             action: kind === 'set' ? 'setUserScriptStorageValue' : 'deleteUserScriptStorageValue',
-            scriptId: '${escapeForJS(script.id || '')}',
+            scriptId: '${m(e.id||"")}',
             key: key
         };
         if (kind === 'set') {
@@ -2031,8 +420,8 @@ if (window.wBlockUserscriptInjectorHasRun) {
         if (typeof onFailure === 'function') {
             onFailure('No messaging API available for GM storage persistence');
         }
-        ` : `
-        ${isTubeCleanerPageScript(script) ? `
+        `:`
+        ${M(e)?`
         if (kind === 'set' && key === 'wblock.tubeCleaner.sponsorBlock') {
             try { window.postMessage({ type: 'wblock:tube-preferences', settings: JSON.parse(rawValue) }, '*'); }
             catch (_) { /* Invalid preference updates have no native effect. */ }
@@ -2043,12 +432,12 @@ if (window.wBlockUserscriptInjectorHasRun) {
             catch (_) { /* Invalid preference updates have no native effect. */ }
             return;
         }
-        ` : ''}
-        ${isPopupBlockerPageScript(script) ? `
+        `:""}
+        ${b(e)?`
         // The content world decides what persists; deletes only run in migrations.
         if (kind === 'set') window.postMessage({ type: 'wblock:popup-blocker-storage', key, rawValue }, '*');
         return;
-        ` : ''}
+        `:""}
         if (!storageBridgeId) {
             if (typeof onFailure === 'function') {
                 onFailure('Missing GM storage bridge identifier');
@@ -2109,10 +498,10 @@ if (window.wBlockUserscriptInjectorHasRun) {
         if (trimmedValue.startsWith('<svg')) {
             return 'image/svg+xml';
         }
-        if (/(^|\\n)\s*(?:const|let|var|function|class|export|import)\b/.test(trimmedValue) || trimmedValue.includes('=>')) {
+        if (/(^|\\n)s*(?:const|let|var|function|class|export|import)\b/.test(trimmedValue) || trimmedValue.includes('=>')) {
             return 'text/javascript';
         }
-        if (/(^|\\n)\s*[@.#a-zA-Z0-9_-]+\s*\{/.test(trimmedValue) || /:\s*[^;]+;/.test(trimmedValue)) {
+        if (/(^|\\n)s*[@.#a-zA-Z0-9_-]+s*{/.test(trimmedValue) || /:s*[^;]+;/.test(trimmedValue)) {
             return 'text/css';
         }
         return 'text/plain';
@@ -2128,7 +517,7 @@ if (window.wBlockUserscriptInjectorHasRun) {
     };
 
     const decodeDataUrlText = (dataUrl) => {
-        const match = String(dataUrl || '').match(/^data:([^;,]+)?(?:;charset=[^;,]+)?(;base64)?,([\s\S]*)$/i);
+        const match = String(dataUrl || '').match(/^data:([^;,]+)?(?:;charset=[^;,]+)?(;base64)?,([sS]*)$/i);
         if (!match) {
             return undefined;
         }
@@ -2175,24 +564,24 @@ if (window.wBlockUserscriptInjectorHasRun) {
         return 'data:' + mimeType + ';charset=utf-8,' + encodeURIComponent(resourceValue);
     };
 
-    ${unsafeWindowCode}
+    ${B}
 
     const GM = {
         info: {
             script: {
-                name: '${escapeForJS(script.name || 'Unknown Script')}',
-                version: '${escapeForJS(script.version || '1.0.0')}',
-                description: '${escapeForJS(script.description || '')}',
-                namespace: '${escapeForJS(script.namespace || 'wblock')}',
-                updateURL: '${escapeForJS(script.updateURL || '')}',
-                downloadURL: '${escapeForJS(script.downloadURL || '')}'
+                name: '${m(e.name||"Unknown Script")}',
+                version: '${m(e.version||"1.0.0")}',
+                description: '${m(e.description||"")}',
+                namespace: '${m(e.namespace||"wblock")}',
+                updateURL: '${m(e.updateURL||"")}',
+                downloadURL: '${m(e.downloadURL||"")}'
             },
-            scriptUpdateURL: '${escapeForJS(script.updateURL || '')}',
-            scriptDownloadURL: '${escapeForJS(script.downloadURL || '')}',
+            scriptUpdateURL: '${m(e.updateURL||"")}',
+            scriptDownloadURL: '${m(e.downloadURL||"")}',
             scriptHandler: 'wBlock Injector',
             version: '0.2.0'
         },
-        log: function(...args) { wBlockLog('[UserScript:${escapeForJS(script.name)}]', ...args); },
+        log: function(...args) { wBlockLog('[UserScript:${m(e.name)}]', ...args); },
 
         // Greasemonkey API implementations backed by shared per-userscript storage
         getValue: function(key, defaultValue) {
@@ -2675,7 +1064,7 @@ if (window.wBlockUserscriptInjectorHasRun) {
             };
 
             const requestPayload = {
-                scriptId: '${escapeForJS(script.id || '')}',
+                scriptId: '${m(e.id||"")}',
                 url: resolveUserscriptRequestURL(details.url),
                 method: method,
                 headers: details.headers || {},
@@ -2697,7 +1086,7 @@ if (window.wBlockUserscriptInjectorHasRun) {
 
             dispatchLoadStart();
 
-            ${isContentContext ? `
+            ${o?`
             // Content context: send directly via browser.runtime.sendMessage
             (async () => {
                 try {
@@ -2716,7 +1105,7 @@ if (window.wBlockUserscriptInjectorHasRun) {
             })();
 
             return { abort: function() { wBlockLog('[wBlock] GM_xmlhttpRequest abort called'); onFail('GM_xmlhttpRequest aborted', 'onabort'); } };
-            ` : `
+            `:`
             // MAIN has ordinary page network authority only. CSP and CORS still
             // apply, and no extension credentials, ports or native headers exist.
             const pageAbort = typeof AbortController === 'function' ? new AbortController() : null;
@@ -2737,7 +1126,7 @@ if (window.wBlockUserscriptInjectorHasRun) {
             return GM.xmlhttpRequest(details);
         },
 
-        ${definesUnsafeWindow ? 'unsafeWindow: unsafeWindow' : ''}
+        ${h?"unsafeWindow: unsafeWindow":""}
     };
 
     const __wBlockLegacyGM = {
@@ -2846,8 +1235,8 @@ if (window.wBlockUserscriptInjectorHasRun) {
     const GM_registerMenuCommand = GM.registerMenuCommand;
     const GM_unregisterMenuCommand = GM.unregisterMenuCommand;
 
-    ${exposeGMGlobals ? `
-    ${exposeGMGlobalsPrefix}
+    ${a?`
+    ${u}
     // Expose GM globals where the page can read them. Content-context scripts keep
     // these in the isolated world; AdGuard Popup Blocker's options page polls for
     // page-visible GM_* functions to decide whether the userscript is installed.
@@ -2874,34 +1263,22 @@ if (window.wBlockUserscriptInjectorHasRun) {
     window.GM_xmlHttpRequest = GM_xmlHttpRequest;
     window.GM_registerMenuCommand = GM_registerMenuCommand;
     window.GM_unregisterMenuCommand = GM_unregisterMenuCommand;
-    ${exposeGMGlobalsSuffix}
-    ` : ``}
+    ${d}
+    `:""}
 
     var __wBlockRunUserScript = function() {
-        ${script.content}
+        ${e.content}
     };
 
     try {
         __wBlockRunUserScript();
-        wBlockLog('[wBlock UserScript] Finished executing: ${escapeForJS(script.name)}');
+        wBlockLog('[wBlock UserScript] Finished executing: ${m(e.name)}');
     } catch (error) {
-        wBlockError('[wBlock UserScript Execution Error] in ${escapeForJS(script.name)}:', error);
+        wBlockError('[wBlock UserScript Execution Error] in ${m(e.name)}:', error);
         wBlockError('[wBlock UserScript Error Stack]:', error.stack);
 
         // Show a console warning for userscript errors
-        wBlockWarn('[wBlock] Error in userscript "${escapeForJS(script.name)}": ' + (error && error.message ? error.message : String(error)));
+        wBlockWarn('[wBlock] Error in userscript "${m(e.name)}": ' + (error && error.message ? error.message : String(error)));
     }
 })();
-        `;
-        }
-    }
-
-    // Start native lookup immediately even when Safari runs us before the parser
-    // has created <html>. waitForDocumentRoot() gates only the final DOM insertion.
-    new UserScriptEngine();
-}
-
-// Ensure that if this script is injected multiple times (e.g. in iframes),
-// each frame gets its own engine, but a single frame doesn't run it multiple times.
-// The window.wBlockUserscriptInjectorHasRun flag handles the single-frame case.
-})();
+        `}}new i}})();

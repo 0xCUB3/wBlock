@@ -5,7 +5,7 @@ import { mkdtempSync, readFileSync, writeFileSync, rmSync, readdirSync, existsSy
 import { tmpdir, homedir } from "node:os";
 import { join, resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { decisions, uploadRule, revisionRule, railRule, gateRule, infoRule, headlessGateRule, headlessOps, pauseRule, popupRule, swipeRule, verifyProofs } from "./policies.mjs";
+import { decisions, uploadRule, revisionRule, railRule, gateRule, infoRule, headlessGateRule, headlessOps, pauseRule, popupRule, swipeRule, sidecarRule, verifyProofs } from "./policies.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url)),
   root = resolve(here, "../..");
@@ -116,6 +116,15 @@ for (const e of flags(["present", "same", "blank"])) decision("importReview", [e
         for (const retry of [10, 50])
           values.push({ ...e, existing, now: 100, interval, retry });
   decision("partialSchedule", values);
+}
+{
+  const values = [];
+  for (const hasSchema of [false, true])
+    for (const remoteSchema of [6, 7, 8, 9])
+      for (const hasMinReader of [false, true])
+        for (const remoteMinReader of [6, 7, 8, 9])
+          values.push({ hasSchema, remoteSchema, hasMinReader, remoteMinReader, maxSupported: 7 });
+  decision("cloudSyncSchema", values);
 }
 for (const e of flags(["globalOn", "onlySelected", "inExcluded", "inSelected", "targetOn", "hasCompiled", "compiledAllows"])) {
   decision("cosmeticSite", [e]);

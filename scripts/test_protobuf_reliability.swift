@@ -122,9 +122,9 @@ struct ProtobufReliabilityTests {
         edited.append(inserted)
         let userSave = await editor.updateFilterLists(edited)
         expect(userSave, "user edits while compilation is suspended")
-        // An unrelated write refreshes the background process's baseline. A
-        // whole-list save would now mistake the old category for an explicit edit.
-        await background.setFilterValidators(filter.id.uuidString, etag: "new", lastModified: nil)
+        // An unrelated write to wblock_data.pb refreshes the background process's baseline.
+        // A whole-list save would now mistake the old category for an explicit edit.
+        _ = await background.setBlockedRequestCountEnabled(true)
         expect(background.getFilterLists()[0].category == .privacy, "background baseline sees user edit")
         let admissionBaseline = downloaded
         downloaded[0].uniqueRuleCount = 7
@@ -193,7 +193,7 @@ struct ProtobufReliabilityTests {
         await foreground.updateFilterLists(downloaded)
         let expected = foreground.getFilterLists()[0]
         // This refresh must not turn an old operation snapshot into an explicit edit.
-        await background.setFilterValidators(old.id.uuidString, etag: "refresh", lastModified: nil)
+        _ = await background.setBlockedRequestCountEnabled(true)
         let saved = await background.updateFilterMetadata(baseline, baseline: baseline)
         expect(saved, "unchanged metadata save")
         await foreground.refreshFromDiskIfModified(forceRead: true)

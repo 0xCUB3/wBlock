@@ -739,10 +739,12 @@ impl Plan {
     /// overflows, the wide blocker's blocks are split over the fewest blockers
     /// whose measured sizes fit. Failing that, the shard assignments compile.
     fn pack(&mut self) -> Result<(), Capacity> {
+        crate::cancel::check();
         if self.limits.rules == 0 {
             return Ok(());
         }
         let mut sizes = self.sizes();
+        crate::cancel::check();
         if sizes.iter().all(|s| s.within(&self.limits)) {
             return Ok(());
         }
@@ -751,11 +753,13 @@ impl Plan {
         if self.split_wide(&mut budget) {
             return Ok(());
         }
+        crate::cancel::check();
         // The original shard assignments can split blocks the wide optimization
         // keeps together. Compile that valid fallback before declaring failure.
         self.wide = None;
         self.duplicates = self.duplicate_rules();
         sizes = self.sizes();
+        crate::cancel::check();
         if sizes.iter().all(|s| s.within(&self.limits)) {
             return Ok(());
         }
@@ -1221,6 +1225,7 @@ impl Plan {
     /// `target`'s blocker compiled from its lists and `extras`, given the
     /// `fingerprint` and replicated rules `fingerprinted` returned for them.
     fn compile_with(&self, target: usize, extras: &[Extra], fingerprint: u64, replicated: Vec<Rule>) -> TargetOutput {
+        crate::cancel::check();
         let segment_list = self.segment_list(target);
         let scans = self.scans(target);
 

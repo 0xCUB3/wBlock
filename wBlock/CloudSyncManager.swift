@@ -5,8 +5,21 @@ import os.log
 import Security
 import wBlockCoreService
 
-private enum CloudSyncError: Error {
+private enum CloudSyncError: Error, LocalizedError {
     case cloudKitUnavailable
+    case unsupportedSchemaVersion(Int)
+
+    var errorDescription: String? {
+        switch self {
+        case .cloudKitUnavailable:
+            return LocalizedStrings.text("iCloud Sync is unavailable on this device.", comment: "iCloud sync unavailable error")
+        case .unsupportedSchemaVersion:
+            return LocalizedStrings.text(
+                "This iCloud sync data was created by a newer version of wBlock. Update wBlock on this device to sync.",
+                comment: "iCloud sync newer schema error"
+            )
+        }
+    }
 }
 
 private enum CloudSyncErrorPolicy {
@@ -110,6 +123,9 @@ final class CloudSyncManager: ObservableObject {
     private var pendingSyncTask: Task<Void, Never>?
     private var hasPendingLocalSave: Bool = false
     private var isApplyingRemoteChanges: Bool = false
+    private var cachedSyncBase: SyncPayload?
+    private var hasLoadedSyncBase = false
+    private var lastSyncedTriggerFingerprint: String?
 
     private struct LocalMutationRevisionSnapshot: Equatable {
         let filterSelection: UInt64
@@ -449,7 +465,9 @@ final class CloudSyncManager: ObservableObject {
             let localPayloadBaseline = stableLocal.payload
             let localMutationBaseline = stableLocal.baseline
             guard let record = try await fetchRecord() else { return false }
-            guard let payload = try decodePayload(from: record) else { return false }
+            try ensureRemoteSchemaCompatible(record)
+            guard let payload = try await decodePayload(from: record) else { return false }
+            try ensureRemotePayloadSchemaCompatible(payload)
 
             if isSyncing { return false }
             isSyncing = true
@@ -602,7 +620,81 @@ final class CloudSyncManager: ObservableObject {
             guard let self else { return }
             await self.dataManager.waitUntilLoaded()
             await self.userScriptManager.waitUntilReady()
+            if self.pendingRemoteScriptAdditions().isEmpty,
+               let lastFingerprint = self.lastSyncedTriggerFingerprint,
+               self.localSyncTriggerFingerprint() == lastFingerprint {
+                self.hasPendingLocalSave = false
+                return
+            }
             self.scheduleUpload(trigger: "LocalSave")
+        }
+    }
+
+    /// Lightweight metadata + file-stamp fingerprint for gating spurious
+    /// `didSaveData` triggers (such as rule-count or apply-progress saves)
+    /// without reading inline filter lists or local userscript bodies.
+    private func localSyncTriggerFingerprint() -> String {
+        let storage = CloudSyncFilterStorageAdapter(filterManager: filterManager, dataManager: dataManager)
+        let filterSummary = storage.filterLists.map { list -> String in
+            var stamp = ""
+            if let inlineID = Self.inlineUserListID(from: list.url.absoluteString),
+               let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: GroupIdentifier.shared.value) {
+                let path = container.appendingPathComponent("custom_\(inlineID.uuidString).txt").path
+                var info = stat()
+                if stat(path, &info) == 0 {
+                    stamp = "\(info.st_ino):\(info.st_size):\(info.st_mtimespec.tv_sec):\(info.st_mtimespec.tv_nsec)"
+                }
+            }
+            return "\(list.url.absoluteString)|\(list.name)|\(list.description)|\(list.category.rawValue)|\(list.isSelected)|\(list.isCustom)|\(list.updatesAutomatically)|\(list.excludedSites.joined(separator: ","))|\(list.selectedSites.joined(separator: ","))|\(list.onlySelectedSites)|\(stamp)"
+        }.sorted().joined(separator: ";")
+
+        let cosmeticSites = CosmeticFilteringPreference.sites()
+        let disabledZapper = Set(dataManager.getDisabledZapperDomains())
+        let parts: [String] = [
+            dataManager.selectedBlockingLevel,
+            String(dataManager.isBadgeCounterEnabled),
+            String(dataManager.autoUpdateEnabled),
+            String(dataManager.autoUpdateIntervalHours),
+            String(dataManager.getUserScriptShowEnabledOnly()),
+            String(dataManager.isBlockedRequestCountEnabled),
+            dataManager.getExcludedDefaultUserScriptURLs().sorted().joined(separator: ","),
+            dataManager.getWhitelistedDomains().sorted().joined(separator: ","),
+            dataManager.filterDisabledSites.sorted().joined(separator: ","),
+            String(dataManager.isNoAutoplayEnabled),
+            dataManager.noAutoplayAllowedSites.sorted().joined(separator: ","),
+            dataManager.noAutoplayBlockedSites.sorted().joined(separator: ","),
+            String(dataManager.isGlobalPrivacyControlEnabled),
+            dataManager.userScriptsDisabledSites.sorted().joined(separator: ","),
+            String(cosmeticSites.includesGeneric),
+            String(cosmeticSites.onlySelectedSites),
+            cosmeticSites.excludedSites.sorted().joined(separator: ","),
+            (cosmeticSites.selectedSites ?? []).sorted().joined(separator: ","),
+            dataManager.getZapperDomains().sorted().map { "\($0):\(disabledZapper.contains($0)):\(dataManager.getZapperRules(forHost: $0).joined(separator: ","))" }.joined(separator: ";"),
+            String(userScriptManager.localMutationRevision),
+            String(describing: TubeCleanerDeArrowPreference.features()),
+            String(describing: TubeCleanerDeArrowPreference.settings()),
+            String(describing: PlayerCleanerPreference.features()),
+            ListDisplayOrder.saved(ListDisplayOrder.filtersKey).base64EncodedString(),
+            ListDisplayOrder.saved(ListDisplayOrder.scriptsKey).base64EncodedString(),
+            filterSummary
+        ]
+        return DigestSupport.sha256Hex(Data(parts.joined(separator: "\n").utf8))
+    }
+
+    private func ensureRemoteSchemaCompatible(_ record: CKRecord) throws {
+        let compatibility = CloudSyncSchemaPolicy.evaluate(
+            remoteSchemaVersion: record["schemaVersion"] as? Int,
+            remoteMinReaderSchema: record["minReaderSchema"] as? Int
+        )
+        if case .requiresAppUpdate(let remoteVersion) = compatibility {
+            throw CloudSyncError.unsupportedSchemaVersion(remoteVersion)
+        }
+    }
+
+    private func ensureRemotePayloadSchemaCompatible(_ payload: SyncPayload) throws {
+        let compatibility = CloudSyncSchemaPolicy.evaluate(remoteSchemaVersion: payload.schemaVersion)
+        if case .requiresAppUpdate(let remoteVersion) = compatibility {
+            throw CloudSyncError.unsupportedSchemaVersion(remoteVersion)
         }
     }
 
@@ -725,17 +817,21 @@ final class CloudSyncManager: ObservableObject {
 
             var record: CKRecord
             if remoteConfirmedUnchanged {
+                if let prefetchedRemoteRecord { try ensureRemoteSchemaCompatible(prefetchedRemoteRecord) }
                 record = prefetchedRemoteRecord ?? CKRecord(recordType: recordType, recordID: recordID)
             } else {
                 // Check metadata first so we skip downloading the payload asset when remote
                 // still matches our sync base.
-                let metadata = try await fetchRecord(desiredKeys: ["contentHash", "updatedAt", "schemaVersion"])
-                let base = loadSyncBase()
+                let metadata = try await fetchRecord(desiredKeys: ["contentHash", "updatedAt", "schemaVersion", "minReaderSchema"])
+                if let metadata { try ensureRemoteSchemaCompatible(metadata) }
+                let base = await loadSyncBaseAsync()
                 let remoteHash = metadata?["contentHash"] as? String
                 if !replacingRemote, let metadata, base == nil || remoteHash != base?.contentHash {
                     let fullRecord = try await fetchRecord() ?? metadata
+                    try ensureRemoteSchemaCompatible(fullRecord)
                     record = fullRecord
-                    if let remotePayload = try? decodePayload(from: fullRecord) {
+                    if let remotePayload = try? await decodePayload(from: fullRecord) {
+                        try ensureRemotePayloadSchemaCompatible(remotePayload)
                         if let base, remotePayload.contentHash != base.contentHash {
                             setStatus(.downloading)
                             try await applyRemotePayload(
@@ -762,14 +858,16 @@ final class CloudSyncManager: ObservableObject {
                 payload = try await stableLocalPayloadAndMutationBaseline().payload
             }
 
-            let payloadURL = try await applyPayloadFields(payload, to: &record)
-            defer { try? FileManager.default.removeItem(at: payloadURL) }
+            let encoded = try await applyPayloadFields(payload, to: &record)
+            defer { try? FileManager.default.removeItem(at: encoded.url) }
 
-            let savedPayload = try await saveRecordWithConflictResolution(record, payload: payload)
+            let saved = try await saveRecordWithConflictResolution(record, payload: payload, encodedData: encoded.data)
+            let savedPayload = saved.payload
             acknowledgeRemoteScriptAdditions(additionsForUpload, syncedPayload: savedPayload)
             markDisplayOrdersSynced(savedPayload)
 
-            saveSyncBase(savedPayload)
+            saveSyncBase(savedPayload, preencodedData: saved.encodedData)
+            lastSyncedTriggerFingerprint = localSyncTriggerFingerprint()
             defaults.set(savedPayload.contentHash, forKey: Keys.lastUploadedHash)
             defaults.set(Date().timeIntervalSince1970, forKey: Keys.lastUploadedAt)
             defaults.set(Date().timeIntervalSince1970, forKey: Keys.lastSyncAt)
@@ -813,7 +911,7 @@ final class CloudSyncManager: ObservableObject {
             let localPayload = stableLocal.payload
             let localMutationBaseline = stableLocal.baseline
 
-            guard let remoteMetadata = try await fetchRecord(desiredKeys: ["contentHash", "updatedAt", "schemaVersion"]) else {
+            guard let remoteMetadata = try await fetchRecord(desiredKeys: ["contentHash", "updatedAt", "schemaVersion", "minReaderSchema"]) else {
                 setStatus(.uploading)
                 await uploadLatestPayload(
                     trigger: "\(trigger)-NoRemote",
@@ -824,6 +922,7 @@ final class CloudSyncManager: ObservableObject {
                 )
                 return
             }
+            try ensureRemoteSchemaCompatible(remoteMetadata)
 
             let remoteContentHash = remoteMetadata["contentHash"] as? String
             if let remoteContentHash, remoteContentHash == localPayload.contentHash {
@@ -835,7 +934,7 @@ final class CloudSyncManager: ObservableObject {
             // wall-clock stamps: a device that only drifted while idle (an expired tombstone,
             // an app update) stamps its stale snapshot as newest (#995). Without a base there
             // is no telling a local edit from staleness, so iCloud wins.
-            let base = loadSyncBase()
+            let base = await loadSyncBaseAsync()
             if let base, let remoteContentHash, remoteContentHash == base.contentHash {
                 setStatus(.uploading)
                 await uploadLatestPayload(
@@ -848,8 +947,7 @@ final class CloudSyncManager: ObservableObject {
                 return
             }
 
-            guard let remoteRecord = try await fetchRecord(),
-                  let remotePayload = try decodePayload(from: remoteRecord) else {
+            guard let remoteRecord = try await fetchRecord() else {
                 setStatus(.uploading)
                 await uploadLatestPayload(
                     trigger: "\(trigger)-BadRemote",
@@ -860,6 +958,19 @@ final class CloudSyncManager: ObservableObject {
                 )
                 return
             }
+            try ensureRemoteSchemaCompatible(remoteRecord)
+            guard let remotePayload = try await decodePayload(from: remoteRecord) else {
+                setStatus(.uploading)
+                await uploadLatestPayload(
+                    trigger: "\(trigger)-BadRemote",
+                    withinSyncSession: true,
+                    prefetchedLocalPayload: localPayload,
+                    prefetchedRemoteRecord: remoteMetadata,
+                    remoteConfirmedUnchanged: true
+                )
+                return
+            }
+            try ensureRemotePayloadSchemaCompatible(remotePayload)
             if remotePayload.contentHash == localPayload.contentHash {
                 markUpToDate(from: localPayload, acknowledging: additionsAtStart)
                 return
@@ -2158,8 +2269,12 @@ final class CloudSyncManager: ObservableObject {
 
     private func buildPayloadRefreshingSnapshot() async throws -> SyncPayload {
         let content = try await buildPayloadContent()
-        let contentData = try? sortedJSONEncoder.encode(content)
-        let contentHash = contentData.map { DigestSupport.sha256Hex($0) } ?? ""
+        let contentHash = await Task.detached(priority: .utility) { () -> String in
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.sortedKeys]
+            guard let data = try? encoder.encode(content) else { return "" }
+            return DigestSupport.sha256Hex(data)
+        }.value
 
         if !contentHash.isEmpty, contentHash != defaults.string(forKey: Keys.lastLocalHash) {
             defaults.set(contentHash, forKey: Keys.lastLocalHash)
@@ -2171,7 +2286,7 @@ final class CloudSyncManager: ObservableObject {
 
         let updatedAt = defaults.double(forKey: Keys.lastLocalUpdatedAt)
         return SyncPayload(
-            schemaVersion: 7,
+            schemaVersion: CloudSyncSchemaPolicy.currentSchemaVersion,
             updatedAt: max(0, updatedAt),
             contentHash: contentHash,
             settings: content.settings,
@@ -2521,56 +2636,72 @@ final class CloudSyncManager: ObservableObject {
     private func saveRecordWithConflictResolution(
         _ record: CKRecord,
         payload: SyncPayload,
+        encodedData: Data,
         maxConflictRetries: Int = 2
-    ) async throws -> SyncPayload {
+    ) async throws -> (payload: SyncPayload, encodedData: Data) {
         var tempURLs: [URL] = []
         defer { tempURLs.forEach { try? FileManager.default.removeItem(at: $0) } }
 
         var currentRecord = record
         var currentPayload = payload
+        var currentEncodedData = encodedData
         var conflictRetries = 0
 
         while true {
             do {
                 _ = try await saveRecord(currentRecord)
-                return currentPayload
+                return (currentPayload, currentEncodedData)
             } catch let ckError as CKError where ckError.code == .serverRecordChanged {
                 guard conflictRetries < maxConflictRetries,
                       let serverRecord = ckError.serverRecord else {
                     throw ckError
                 }
+                try ensureRemoteSchemaCompatible(serverRecord)
                 conflictRetries += 1
                 logger.info("Server record changed; reconciling definitions and retrying save (attempt \(conflictRetries, privacy: .public) of \(maxConflictRetries, privacy: .public))")
-                if let serverPayload = try? decodePayload(from: serverRecord) {
+                if let serverPayload = try? await decodePayload(from: serverRecord) {
+                    try ensureRemotePayloadSchemaCompatible(serverPayload)
                     refreshSharedUserScriptEnabledStates(from: serverPayload)
                     await reconcileMissingDefinitionsIfNeeded(from: serverPayload)
                 }
                 currentPayload = try await buildPayloadRefreshingSnapshot()
                 var mutableRecord = serverRecord
-                let payloadURL = try await applyPayloadFields(currentPayload, to: &mutableRecord)
-                tempURLs.append(payloadURL)
+                let encoded = try await applyPayloadFields(currentPayload, to: &mutableRecord)
+                tempURLs.append(encoded.url)
+                currentEncodedData = encoded.data
                 currentRecord = mutableRecord
             }
         }
     }
 
-    private func applyPayloadFields(_ payload: SyncPayload, to record: inout CKRecord) async throws -> URL {
-        let data = try sortedJSONEncoder.encode(payload)
-        let tempURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("wblock-sync-\(UUID().uuidString).json")
-        try data.write(to: tempURL, options: .atomic)
+    private nonisolated static func encodePayloadOffMain(_ payload: SyncPayload) throws -> Data {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        return try encoder.encode(payload)
+    }
+
+    private func applyPayloadFields(_ payload: SyncPayload, to record: inout CKRecord) async throws -> (url: URL, data: Data) {
+        let (tempURL, data) = try await Task.detached(priority: .utility) { () throws -> (URL, Data) in
+            let data = try Self.encodePayloadOffMain(payload)
+            let tempURL = FileManager.default.temporaryDirectory
+                .appendingPathComponent("wblock-sync-\(UUID().uuidString).json")
+            try data.write(to: tempURL, options: .atomic)
+            return (tempURL, data)
+        }.value
 
         record["schemaVersion"] = payload.schemaVersion as CKRecordValue
         record["updatedAt"] = Date(timeIntervalSince1970: payload.updatedAt) as CKRecordValue
         record["contentHash"] = payload.contentHash as CKRecordValue
         record["payload"] = CKAsset(fileURL: tempURL)
-        return tempURL
+        return (tempURL, data)
     }
 
-    private func decodePayload(from record: CKRecord) throws -> SyncPayload? {
+    private func decodePayload(from record: CKRecord) async throws -> SyncPayload? {
         guard let asset = record["payload"] as? CKAsset, let url = asset.fileURL else { return nil }
-        let data = try Data(contentsOf: url)
-        return try JSONDecoder().decode(SyncPayload.self, from: data)
+        return try await Task.detached(priority: .utility) {
+            let data = try Data(contentsOf: url)
+            return try JSONDecoder().decode(SyncPayload.self, from: data)
+        }.value
     }
 
     // MARK: - Status
@@ -2608,6 +2739,7 @@ final class CloudSyncManager: ObservableObject {
     /// userscript name as known-synced, and surfaces the up-to-date status.
     private func markUpToDate(from localPayload: SyncPayload, acknowledging additions: [String: String] = [:]) {
         saveSyncBase(localPayload)
+        lastSyncedTriggerFingerprint = localSyncTriggerFingerprint()
         acknowledgeRemoteScriptAdditions(additions, syncedPayload: localPayload)
         markDisplayOrdersSynced(localPayload)
         setLastSyncedLocalUserScriptNames(localUserScriptNames(in: localPayload))
@@ -2667,7 +2799,7 @@ final class CloudSyncManager: ObservableObject {
 
     /// The payload this device and iCloud last agreed on. It is the common ancestor that
     /// tells a local edit apart from a device that is only behind.
-    private static var syncBaseURL: URL? {
+    private nonisolated static var syncBaseURL: URL? {
         guard let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else {
             return nil
         }
@@ -2677,19 +2809,51 @@ final class CloudSyncManager: ObservableObject {
     }
 
     private func loadSyncBase() -> SyncPayload? {
-        guard let url = Self.syncBaseURL, let data = try? Data(contentsOf: url) else { return nil }
-        return try? JSONDecoder().decode(SyncPayload.self, from: data)
+        if hasLoadedSyncBase { return cachedSyncBase }
+        guard let url = Self.syncBaseURL, let data = try? Data(contentsOf: url) else {
+            hasLoadedSyncBase = true
+            cachedSyncBase = nil
+            return nil
+        }
+        let decoded = try? JSONDecoder().decode(SyncPayload.self, from: data)
+        hasLoadedSyncBase = true
+        cachedSyncBase = decoded
+        return decoded
     }
 
-    private func saveSyncBase(_ payload: SyncPayload?) {
-        guard let url = Self.syncBaseURL else { return }
+    private func loadSyncBaseAsync() async -> SyncPayload? {
+        if hasLoadedSyncBase { return cachedSyncBase }
+        let decoded = await Task.detached(priority: .utility) { () -> SyncPayload? in
+            guard let url = Self.syncBaseURL, let data = try? Data(contentsOf: url) else { return nil }
+            return try? JSONDecoder().decode(SyncPayload.self, from: data)
+        }.value
+        hasLoadedSyncBase = true
+        cachedSyncBase = decoded
+        return decoded
+    }
+
+    private func saveSyncBase(_ payload: SyncPayload?, preencodedData: Data? = nil) {
+        hasLoadedSyncBase = true
         guard let payload, !payload.contentHash.isEmpty else {
-            try? FileManager.default.removeItem(at: url)
+            cachedSyncBase = nil
+            lastSyncedTriggerFingerprint = nil
+            Task.detached(priority: .utility) {
+                guard let url = Self.syncBaseURL else { return }
+                try? FileManager.default.removeItem(at: url)
+            }
             return
         }
-        guard let data = try? sortedJSONEncoder.encode(payload) else { return }
-        if let existing = try? Data(contentsOf: url), existing == data { return }
-        try? data.write(to: url, options: .atomic)
+        if cachedSyncBase?.contentHash == payload.contentHash, preencodedData == nil {
+            cachedSyncBase = payload
+            return
+        }
+        cachedSyncBase = payload
+        Task.detached(priority: .utility) {
+            guard let url = Self.syncBaseURL else { return }
+            guard let data = preencodedData ?? (try? Self.encodePayloadOffMain(payload)) else { return }
+            if let existing = try? Data(contentsOf: url), existing == data { return }
+            try? data.write(to: url, options: .atomic)
+        }
     }
 
     private func loadSharedUserScriptEnabledStates() -> [String: Bool] {
@@ -2964,9 +3128,9 @@ final class CloudSyncManager: ObservableObject {
     }
 }
 
-private struct SyncPayload: Codable {
+private struct SyncPayload: Codable, Sendable {
     /// Where a list applies: every site except `excludedSites`, or only `selectedSites`.
-    struct SiteScope: Codable, Equatable {
+    struct SiteScope: Codable, Equatable, Sendable {
         var excludedSites: [String]
         var selectedSites: [String]
         var onlySelectedSites: Bool
@@ -2987,13 +3151,13 @@ private struct SyncPayload: Codable {
 
     /// Cosmetic site scope in the shape of `CosmeticFilteringPreference.Sites`. Generic
     /// rules travel as `genericCosmeticFilteringEnabled`.
-    struct CosmeticSites: Codable, Equatable {
+    struct CosmeticSites: Codable, Equatable, Sendable {
         var selectedSites: [String]?
         var excludedSites: [String]
         var onlySelectedSites: Bool
     }
 
-    struct Settings: Codable {
+    struct Settings: Codable, Sendable {
         let selectedBlockingLevel: String
         let isBadgeCounterEnabled: Bool
         let autoUpdateEnabled: Bool
@@ -3006,7 +3170,7 @@ private struct SyncPayload: Codable {
         var isBlockedRequestCountEnabled: Bool? = nil
     }
 
-    struct CustomFilterList: Codable {
+    struct CustomFilterList: Codable, Sendable {
         let url: String
         let name: String
         let description: String?
@@ -3042,7 +3206,7 @@ private struct SyncPayload: Codable {
         }
     }
 
-    struct Filters: Codable {
+    struct Filters: Codable, Sendable {
         /// All non-custom filters known on the uploading device. Used to avoid cross-platform
         /// state overrides for platform-only filters when syncing.
         var knownURLs: [String]?
@@ -3082,7 +3246,7 @@ private struct SyncPayload: Codable {
 
     typealias LocalUserScript = CloudSyncLocalUserScript
 
-    struct UserScripts: Codable {
+    struct UserScripts: Codable, Sendable {
         let remote: [RemoteUserScript]
         let local: [LocalUserScript]
         /// Optional additive identity tombstones; absent in legacy payloads.
@@ -3093,7 +3257,7 @@ private struct SyncPayload: Codable {
         var order: [String]? = nil
     }
 
-    struct Content: Codable {
+    struct Content: Codable, Sendable {
         let settings: Settings
         let filters: Filters
         let userScripts: UserScripts

@@ -314,35 +314,155 @@ impl Emitted {
     }
 }
 
-/// `body(i)` for every `i < count`, on all cores, results in order. Indices
-/// are handed out one at a time, so uneven items still balance.
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::OnceLock;
+
+/// Live helper threads across the process. The calling thread always does work;
+/// extra helpers come from this budget so nested parallel loops degrade inline
+/// instead of multiplying OS threads.
+static HELPERS: AtomicUsize = AtomicUsize::new(0);
+/// 0 means automatic (`available_parallelism() - 1`); positive values clamp total
+/// threads to `limit` (so `limit - 1` helpers).
+static MAX_THREADS: AtomicUsize = AtomicUsize::new(0);
+static DETECTED_CORES: OnceLock<usize> = OnceLock::new();
+
+fn helper_limit() -> usize {
+    let configured = MAX_THREADS.load(Ordering::Relaxed);
+    let total = if configured > 0 {
+        configured
+    } else {
+        *DETECTED_CORES.get_or_init(|| {
+            std::thread::available_parallelism().map_or(4, |n| n.get())
+        })
+    };
+    total.saturating_sub(1)
+}
+
+/// Overrides the process-wide thread ceiling (`0` restores automatic core count).
+pub(crate) fn set_max_threads(max_threads: usize) {
+    MAX_THREADS.store(max_threads, Ordering::Relaxed);
+}
+
+struct Permits(usize);
+
+impl Permits {
+    fn take(desired: usize) -> Self {
+        if desired == 0 {
+            return Self(0);
+        }
+        let limit = helper_limit();
+        let mut current = HELPERS.load(Ordering::Relaxed);
+        loop {
+            let available = limit.saturating_sub(current);
+            let granted = desired.min(available);
+            if granted == 0 {
+                return Self(0);
+            }
+            match HELPERS.compare_exchange_weak(
+                current,
+                current + granted,
+                Ordering::AcqRel,
+                Ordering::Relaxed,
+            ) {
+                Ok(_) => return Self(granted),
+                Err(actual) => current = actual,
+            }
+        }
+    }
+}
+
+impl Drop for Permits {
+    fn drop(&mut self) {
+        if self.0 > 0 {
+            HELPERS.fetch_sub(self.0, Ordering::AcqRel);
+        }
+    }
+}
+
+/// `body(i)` for every `i < count`, bounded by the process-wide helper budget,
+/// results in order. Indices are handed out one at a time, so uneven items still
+/// balance, and nested calls degrade inline without blocking.
 pub(crate) fn parallel_indices<R: Send>(count: usize, body: impl Fn(usize) -> R + Sync) -> Vec<R> {
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    let threads = std::thread::available_parallelism()
-        .map_or(4, |n| n.get())
-        .min(count.max(1));
+    if count == 0 {
+        return Vec::new();
+    }
+    crate::cancel::check();
+
+    let permits = Permits::take(count.saturating_sub(1));
+    if permits.0 == 0 {
+        let mut out = Vec::with_capacity(count);
+        for i in 0..count {
+            crate::cancel::check();
+            out.push(body(i));
+        }
+        return out;
+    }
+
+    let token = crate::cancel::current();
     let next = AtomicUsize::new(0);
+    let mut panic_payload: Option<Box<dyn std::any::Any + Send>> = None;
     let done: Vec<(usize, R)> = std::thread::scope(|scope| {
-        let handles: Vec<_> = (0..threads)
+        let handles: Vec<_> = (0..permits.0)
             .map(|_| {
-                let (body, next) = (&body, &next);
+                let (body, next, token) = (&body, &next, token.clone());
                 scope.spawn(move || {
-                    let mut done = Vec::new();
-                    loop {
-                        let i = next.fetch_add(1, Ordering::Relaxed);
-                        if i >= count {
-                            break done;
+                    crate::cancel::with_token(token, || {
+                        let mut done = Vec::new();
+                        loop {
+                            if crate::cancel::is_cancelled() {
+                                break done;
+                            }
+                            let i = next.fetch_add(1, Ordering::Relaxed);
+                            if i >= count {
+                                break done;
+                            }
+                            done.push((i, body(i)));
                         }
-                        done.push((i, body(i)));
-                    }
+                    })
                 })
             })
             .collect();
-        handles
-            .into_iter()
-            .flat_map(|h| h.join().expect("worker thread"))
-            .collect()
+
+        // Calling thread participates in the same work-stealing loop.
+        let mut local = Vec::new();
+        let local_result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            loop {
+                if crate::cancel::is_cancelled() {
+                    break;
+                }
+                let i = next.fetch_add(1, Ordering::Relaxed);
+                if i >= count {
+                    break;
+                }
+                local.push((i, body(i)));
+            }
+        }));
+        if let Err(payload) = local_result {
+            if !payload.is::<crate::cancel::Cancelled>() {
+                panic_payload = Some(payload);
+            }
+        }
+
+        let mut all = local;
+        for handle in handles {
+            match handle.join() {
+                Ok(chunk) => all.extend(chunk),
+                Err(payload) => {
+                    if !payload.is::<crate::cancel::Cancelled>() && panic_payload.is_none() {
+                        panic_payload = Some(payload);
+                    }
+                }
+            }
+        }
+        all
     });
+    drop(permits);
+
+    if let Some(payload) = panic_payload {
+        std::panic::resume_unwind(payload);
+    }
+    crate::cancel::check();
+
     let mut slots: Vec<Option<R>> = (0..count).map(|_| None).collect();
     for (i, r) in done {
         slots[i] = Some(r);
@@ -456,11 +576,40 @@ where
     let mut runtime = Vec::new();
     let mut tiered = Vec::new();
     let cosmetic: Vec<&CosmeticRule> = others.cosmetic.iter().collect();
-    let (mut emitted, network_stats, page_exceptions) = std::thread::scope(|scope| {
-        let worker = scope.spawn(|| network::compile_units(ctx, units, &unit, opts.safari));
+    crate::cancel::check();
+    let permits = Permits::take(1);
+    let (mut emitted, network_stats, page_exceptions) = if permits.0 > 0 {
+        let token = crate::cancel::current();
+        let unit_ref = &unit;
+        let outcome = std::thread::scope(|scope| {
+            let worker = scope.spawn(move || {
+                crate::cancel::with_token(token, || network::compile_units(ctx, units, unit_ref, opts.safari))
+            });
+            let cosmetic_result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                cosmetic::compile(&cosmetic, opts, &mut tiered, &mut runtime, &mut stats);
+            }));
+            let worker_result = worker.join();
+            (cosmetic_result, worker_result)
+        });
+        drop(permits);
+        match outcome {
+            (Ok(()), Ok(net)) => net,
+            (Err(p), Ok(_)) | (Ok(()), Err(p)) => std::panic::resume_unwind(p),
+            (Err(p1), Err(p2)) => {
+                if !p1.is::<crate::cancel::Cancelled>() {
+                    std::panic::resume_unwind(p1)
+                } else {
+                    std::panic::resume_unwind(p2)
+                }
+            }
+        }
+    } else {
+        let net = network::compile_units(ctx, units, &unit, opts.safari);
+        crate::cancel::check();
         cosmetic::compile(&cosmetic, opts, &mut tiered, &mut runtime, &mut stats);
-        worker.join().expect("network compiler thread")
-    });
+        net
+    };
+    crate::cancel::check();
     // Compiled, the cosmetic rules and hides are not held through the rest.
     drop(cosmetic);
     drop(others.cosmetic);
@@ -474,11 +623,53 @@ where
     }
     stats.runtime_rules = runtime.len() as u64;
 
+    crate::cancel::check();
     let webkit = emitted.into_webkit(seen, network_front);
     stats.native_rules = webkit.rules() as u64;
     CompileOutput {
         webkit,
         runtime,
         stats,
+    }
+}
+
+#[cfg(test)]
+mod thread_budget_tests {
+    use super::*;
+    use std::sync::atomic::AtomicUsize;
+
+    #[test]
+    fn nested_parallel_indices_respects_budget_and_matches_serial() {
+        let peak = AtomicUsize::new(0);
+        let result = parallel_indices(8, |outer| {
+            let live = HELPERS.load(Ordering::Relaxed);
+            peak.fetch_max(live, Ordering::Relaxed);
+            parallel_indices(16, |inner| {
+                let live_inner = HELPERS.load(Ordering::Relaxed);
+                peak.fetch_max(live_inner, Ordering::Relaxed);
+                outer * 100 + inner
+            })
+        });
+        let expected: Vec<Vec<usize>> = (0..8)
+            .map(|o| (0..16).map(|i| o * 100 + i).collect())
+            .collect();
+        assert_eq!(result, expected);
+        assert!(peak.load(Ordering::Relaxed) <= helper_limit());
+    }
+
+    #[test]
+    fn permits_always_release_on_panic() {
+        // Exercise Permits directly + parallel_indices panic unwinding without
+        // assuming no sibling cargo test is concurrently holding permits.
+        let panicked = std::panic::catch_unwind(|| {
+            parallel_indices(8, |i| {
+                if i == 3 {
+                    panic!("deliberate test panic");
+                }
+                i
+            })
+        });
+        assert!(panicked.is_err());
+        assert!(HELPERS.load(Ordering::Relaxed) <= helper_limit());
     }
 }

@@ -2659,52 +2659,77 @@ public actor SharedAutoUpdateManager {
         onResult: ((TargetCompilationResult) async -> Void)? = nil
     ) async -> [TargetCompilationResult] {
         var results: [TargetCompilationResult] = []
-        await CompilationScope.$current.withValue(CompilationScope()) {
-        await boundedConcurrentForEach(requests, maxConcurrent: CompilationScope.targetCapacity(interactive: interactive), operation: { request in
-            let started = Date()
-            func result(
-                outcome: ContentBlockerService.ContentBlockerTargetOutcome? = nil,
-                failureDescription: String? = nil,
-                sizeLimitError: ContentBlockerService.ContentBlockerSizeLimitError? = nil,
-                budgetExpired: Int? = nil
-            ) -> TargetCompilationResult {
-                TargetCompilationResult(
-                    target: request.target, outcome: outcome,
-                    failureDescription: failureDescription, sizeLimitError: sizeLimitError, budgetExpired: budgetExpired,
-                    durationMs: Int(Date().timeIntervalSince(started) * 1000)
-                )
+        let scope = CompilationScope()
+        let earliestDeadline = requests.compactMap { req -> Date? in
+            req.deadline.map { $0.addingTimeInterval(-req.minimumTime) }
+        }.min()
+        let watcher = Task.detached(priority: .utility) {
+            while !Task.isCancelled {
+                if let earliestDeadline, Date() >= earliestDeadline {
+                    scope.cancel()
+                    return
+                }
+                if requests.contains(where: { $0.isCancelled() }) {
+                    scope.cancel()
+                    return
+                }
+                try? await Task.sleep(nanoseconds: 100_000_000)
             }
-            if let deadline = request.deadline, deadline.timeIntervalSinceNow < request.minimumTime {
-                return result(budgetExpired: max(0, Int(deadline.timeIntervalSinceNow.rounded(.down))))
+        }
+        defer { watcher.cancel() }
+        await withTaskCancellationHandler {
+            await CompilationScope.$current.withValue(scope) {
+                await boundedConcurrentForEach(requests, maxConcurrent: CompilationScope.targetCapacity(interactive: interactive), operation: { request in
+                    let started = Date()
+                    func result(
+                        outcome: ContentBlockerService.ContentBlockerTargetOutcome? = nil,
+                        failureDescription: String? = nil,
+                        sizeLimitError: ContentBlockerService.ContentBlockerSizeLimitError? = nil,
+                        budgetExpired: Int? = nil
+                    ) -> TargetCompilationResult {
+                        TargetCompilationResult(
+                            target: request.target, outcome: outcome,
+                            failureDescription: failureDescription, sizeLimitError: sizeLimitError, budgetExpired: budgetExpired,
+                            durationMs: Int(Date().timeIntervalSince(started) * 1000)
+                        )
+                    }
+                    if let deadline = request.deadline, deadline.timeIntervalSinceNow < request.minimumTime {
+                        return result(budgetExpired: max(0, Int(deadline.timeIntervalSinceNow.rounded(.down))))
+                    }
+                    if request.isCancelled() || Task.isCancelled { return result() }
+                    do {
+                        let outcome = try ContentBlockerService.compileTargetRules(
+                            filters: request.filters,
+                            orderedSelectedFilters: request.orderedFilters,
+                            targetInfo: request.target,
+                            allTargets: request.allTargets,
+                            disabledSites: request.disabledSites,
+                            extraRulesText: request.extraRulesText,
+                            groupIdentifier: GroupIdentifier.shared.value,
+                            isCancelled: { request.isCancelled() || Task.isCancelled }
+                        )
+                        // A conversion frees tens of megabytes in small allocations that
+                        // malloc keeps dirty; hand the empty pages back before the next.
+                        malloc_zone_pressure_relief(nil, 0)
+                        return result(outcome: outcome)
+                    } catch is CancellationError {
+                        if let deadline = request.deadline, deadline.timeIntervalSinceNow < request.minimumTime {
+                            return result(budgetExpired: max(0, Int(deadline.timeIntervalSinceNow.rounded(.down))))
+                        }
+                        return result()
+                    } catch {
+                        return result(
+                            failureDescription: LogErrorDescriber.describe(error),
+                            sizeLimitError: error as? ContentBlockerService.ContentBlockerSizeLimitError
+                        )
+                    }
+                }, onResult: { result in
+                    results.append(result)
+                    await onResult?(result)
+                })
             }
-            if request.isCancelled() || Task.isCancelled { return result() }
-            do {
-                let outcome = try ContentBlockerService.compileTargetRules(
-                    filters: request.filters,
-                    orderedSelectedFilters: request.orderedFilters,
-                    targetInfo: request.target,
-                    allTargets: request.allTargets,
-                    disabledSites: request.disabledSites,
-                    extraRulesText: request.extraRulesText,
-                    groupIdentifier: GroupIdentifier.shared.value,
-                    isCancelled: { request.isCancelled() || Task.isCancelled }
-                )
-                // A conversion frees tens of megabytes in small allocations that
-                // malloc keeps dirty; hand the empty pages back before the next.
-                malloc_zone_pressure_relief(nil, 0)
-                return result(outcome: outcome)
-            } catch is CancellationError {
-                return result()
-            } catch {
-                return result(
-                    failureDescription: LogErrorDescriber.describe(error),
-                    sizeLimitError: error as? ContentBlockerService.ContentBlockerSizeLimitError
-                )
-            }
-        }, onResult: { result in
-            results.append(result)
-            await onResult?(result)
-        })
+        } onCancel: {
+            scope.cancel()
         }
         return results
     }

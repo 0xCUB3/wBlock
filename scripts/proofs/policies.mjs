@@ -321,6 +321,68 @@ decision('cosmeticSite', booleans('globalOn','onlySelected','inExcluded','inSele
     e => ({fullApply: e.targetOn}),
   ]);
 
+// CloudSyncSchemaPolicy: refuse remote records whose minReaderSchema or schemaVersion
+// exceeds this build's maxSupported, so older clients never apply or overwrite newer schemas.
+decision('cloudSyncSchema', {hasSchema:bool, remoteSchema:nat, hasMinReader:bool, remoteMinReader:nat, maxSupported:nat},
+  ({hasSchema, remoteSchema, hasMinReader, remoteMinReader, maxSupported}) => {
+    const minBlocks = hasMinReader.and(remoteMinReader.gt(maxSupported));
+    const schemaBlocks = hasSchema.and(remoteSchema.gt(maxSupported));
+    const requiresUpdate = minBlocks.or(schemaBlocks);
+    const blockingVersion = when(minBlocks, remoteMinReader, when(schemaBlocks, remoteSchema, 0));
+    return {requiresUpdate, blockingVersion};
+  }, m => [
+    m.law('minReaderSchema above maxSupported always requires update', ({hasMinReader,remoteMinReader,maxSupported}) => hasMinReader.and(remoteMinReader.gt(maxSupported)), (o,e) => o.requiresUpdate.and(o.blockingVersion.eq(e.remoteMinReader))),
+    m.law('schemaVersion above maxSupported always requires update', ({hasSchema,remoteSchema,maxSupported}) => hasSchema.and(remoteSchema.gt(maxSupported)), o => o.requiresUpdate),
+    m.law('absent or supported versions stay compatible', ({hasSchema,remoteSchema,hasMinReader,remoteMinReader,maxSupported}) => hasMinReader.and(remoteMinReader.gt(maxSupported)).not().and(hasSchema.and(remoteSchema.gt(maxSupported)).not()), o => o.requiresUpdate.not().and(o.blockingVersion.eq(0))),
+  ], [
+    e => ({requiresUpdate: e.hasSchema.and(e.remoteSchema.gt(e.maxSupported))}),
+    e => ({requiresUpdate: e.hasMinReader.and(e.remoteMinReader.gt(e.maxSupported))}),
+    e => ({requiresUpdate: yes}),
+  ]);
+
+// Auto-update sidecar migration state machine:
+// ops: 0 = volatileWriteNew(val), 1 = volatileWriteOld(val), 2 = organicPbWrite, 3 = reset.
+export const sidecar = rule('auto-update sidecar migration')
+  .inputs({op:upTo(3), val:nat})
+  .state({sidecarExists:bool.from(false), sidecarVal:0, pbVal:0, pbVersion:0, seededCount:0, latestNewVal:0});
+function sidecarStep(e, broken = false) {
+  const isNew = e.op.eq(0);
+  const isOld = e.op.eq(1);
+  const isOrganic = e.op.eq(2);
+  const isReset = e.op.eq(3);
+  const nextVal = e.val.plus(1);
+  const seededNow = isNew.and(e.sidecarExists.not());
+  const nextSidecarExists = when(isReset, no, when(isNew, yes, e.sidecarExists));
+  const nextSidecarVal = when(isReset, 0, when(isNew, nextVal, e.sidecarVal));
+  const nextPbVal = when(isReset, 0,
+    when(isOld, nextVal,
+      when(isOrganic, when(broken === 'noStrip' ? no : e.sidecarExists, 0, e.pbVal), e.pbVal)));
+  const nextPbVersion = when(isReset, 0,
+    when(isOrganic.or(isOld).or(broken === 'bumpOnVolatile' ? isNew : no), e.pbVersion.plus(1), e.pbVersion));
+  const nextSeededCount = when(isReset, 0,
+    when(broken === 'doubleSeed' ? isNew : seededNow, e.seededCount.plus(1), e.seededCount));
+  const nextLatestNewVal = when(isReset, 0, when(isNew, nextVal, e.latestNewVal));
+  return {
+    sidecarExists: nextSidecarExists,
+    sidecarVal: nextSidecarVal,
+    pbVal: nextPbVal,
+    pbVersion: nextPbVersion,
+    seededCount: nextSeededCount,
+    latestNewVal: nextLatestNewVal,
+  };
+}
+export const sidecarRule = sidecar.step(e => sidecarStep(e, false));
+const sidecarInvariants = [
+  sidecarRule.law('seededCount equals 1 iff sidecar exists', s => s.seededCount.eq(when(s.sidecarExists, 1, 0))),
+  sidecarRule.law('sidecar is seeded at most once per cycle', s => s.seededCount.atMost(1)),
+  sidecarRule.law('once sidecar exists, effective read matches latest new write', s => s.sidecarExists.implies(s.sidecarVal.eq(s.latestNewVal))),
+];
+const sidecarSteps = [
+  sidecarRule.stepLaw('new volatile write never bumps pbVersion', (b, a) => a.pbVersion.eq(b.pbVersion), e => e.op.eq(0)),
+  sidecarRule.stepLaw('organic pb write strips volatile pbVal when sidecar exists', (b, a) => b.sidecarExists.implies(a.pbVal.eq(0)), e => e.op.eq(2)),
+  sidecarRule.stepLaw('old volatile write cannot overwrite sidecar value', (b, a) => b.sidecarExists.implies(a.sidecarVal.eq(b.sidecarVal)), e => e.op.eq(1)),
+];
+
 export const upload = rule('deferred uploads').inputs({take:bool,syncing:bool,trigger:nat}).state({pending:0,kind:0,value:0});
 const uploadStep = ({take,syncing,trigger,pending}) => ({
   pending:when(take,0,when(syncing,trigger.plus(1),pending)), kind:when(take,2,when(syncing,1,0)),
@@ -750,7 +812,7 @@ const swipeSteps = [
 ];
 
 export function verifyProofs() {
-  for (const [r, invariants, steps] of [[uploadRule,[],uploadLaws],[revisionRule,[],revisionLaws],[railRule,railLaws,railSteps],[gateRule,gateLaws,gateSteps],[infoRule,infoInvariants,infoSteps],[headlessGateRule,headlessInvariants,headlessSteps],[pauseRule,pauseLaws,pauseSteps],[popupRule,popupInvariants,popupSteps],[swipeRule,swipeInvariants,swipeSteps]]) {
+  for (const [r, invariants, steps] of [[uploadRule,[],uploadLaws],[revisionRule,[],revisionLaws],[railRule,railLaws,railSteps],[gateRule,gateLaws,gateSteps],[infoRule,infoInvariants,infoSteps],[headlessGateRule,headlessInvariants,headlessSteps],[pauseRule,pauseLaws,pauseSteps],[popupRule,popupInvariants,popupSteps],[swipeRule,swipeInvariants,swipeSteps],[sidecarRule,sidecarInvariants,sidecarSteps]]) {
     verdict(proveSteps(r,invariants,steps,{search:false}), invariants.length + steps.length); checked(r.crossCheck(invariants,steps,{rand:draw}));
   }
   for (const [r,invariants,steps] of [
@@ -796,6 +858,12 @@ export function verifyProofs() {
     assert.equal(v.proven, false, `swipe ${b} mutation escaped`);
     assert.equal(v.stuck, 'sat', JSON.stringify(v));
     assert.ok(v.witness || v.run, 'swipe mutation must have counterexample evidence'); mutations++;
+  }
+  for (const b of ['noStrip', 'bumpOnVolatile', 'doubleSeed']) {
+    const v = proveSteps(sidecar.step(e => sidecarStep(e, b)), sidecarInvariants, sidecarSteps, { search: false });
+    assert.equal(v.proven, false, `sidecar ${b} mutation escaped`);
+    assert.equal(v.stuck, 'sat', JSON.stringify(v));
+    assert.ok(v.witness || v.run, 'sidecar mutation must have counterexample evidence'); mutations++;
   }
   return {proven,mutations,concrete};
 }

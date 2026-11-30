@@ -1246,12 +1246,12 @@ for (const kind of ['script', 'style']) {
 {
   const probe = buildContentScriptSandbox(null, []);
   probe.__wblockFrameInitialization = Promise.resolve({userScripts:[fakeScript]});
-  vm.createContext(probe); vm.runInContext(source.replace("new UserScriptEngine();", "globalThis.__engine = new UserScriptEngine();"), probe);
+  vm.createContext(probe); vm.runInContext(source, probe);
   await tick(); await tick();
   check('combined startup avoids a separate userscript lookup', !probe.__sentMessages.some(m => m.action === 'getUserScripts'));
   check('combined startup retains native execution validation', probe.__sentMessages.some(m => m.action === 'validateUserScriptExecutions'));
   check('combined startup is consumed only once', !probe.__wblockFrameInitialization);
-  vm.runInContext("__engine.invalidateDocumentStartSessionCache()", probe);
+  await probe.__onMessage({ type: 'wblock:clearDocumentStartSessionCache' });
   await tick();
   check('invalidation requests fresh userscripts after combined startup', probe.__sentMessages.some(m => m.action === 'getUserScripts'));
 }

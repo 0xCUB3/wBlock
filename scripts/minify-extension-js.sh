@@ -115,6 +115,8 @@ check_absent() {
 minify_one "${SRC_DIR}/background.js" "background"
 minify_one "${SRC_DIR}/content.js" "content"
 minify_one "${SRC_DIR}/no-autoplay-gate.js" "no-autoplay-gate"
+minify_one "${SRC_DIR}/userscript-injector.js" "userscript-injector"
+minify_one "${SRC_DIR}/zapper-content.js" "zapper-content"
 minify_one "${ENGINE_JS_DIR}/procedural.js" "procedural"
 
 # One file per uBO scriptlet, generated from the engine's resources.

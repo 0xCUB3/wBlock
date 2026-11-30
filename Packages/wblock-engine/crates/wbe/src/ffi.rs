@@ -5,11 +5,42 @@
 
 use crate::apply::{Extra, Plan, PlanRequest};
 use crate::ast::SourceRef;
+use crate::cancel::CancelToken;
 use crate::runtime::Engine;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::ffi::{c_char, CStr, CString};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::ptr;
+
+pub struct WbeCancel(CancelToken);
+
+#[no_mangle]
+pub extern "C" fn wbe_cancel_new() -> *mut WbeCancel {
+    Box::into_raw(Box::new(WbeCancel(CancelToken::new())))
+}
+
+/// # Safety
+/// `cancel` must be NULL or a live pointer from `wbe_cancel_new`.
+#[no_mangle]
+pub unsafe extern "C" fn wbe_cancel(cancel: *const WbeCancel) {
+    if let Some(token) = cancel.as_ref() {
+        token.0.cancel();
+    }
+}
+
+/// # Safety
+/// `cancel` must be NULL or a live pointer from `wbe_cancel_new`, not yet freed.
+#[no_mangle]
+pub unsafe extern "C" fn wbe_cancel_free(cancel: *mut WbeCancel) {
+    if !cancel.is_null() {
+        drop(Box::from_raw(cancel));
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn wbe_set_max_threads(max_threads: usize) {
+    crate::compile::set_max_threads(max_threads);
+}
 
 pub struct WbeCompileResult {
     webkit: CString,
@@ -24,34 +55,41 @@ pub struct WbeCompileResult {
 pub struct WbePlan(Plan, Option<(CString, CString)>);
 
 #[no_mangle]
-pub unsafe extern "C" fn wbe_plan_new(request_json: *const c_char) -> *mut WbePlan {
+pub unsafe extern "C" fn wbe_plan_new(
+    request_json: *const c_char,
+    cancel: *const WbeCancel,
+) -> *mut WbePlan {
+    let token = cancel.as_ref().map(|c| c.0.clone());
     guard(ptr::null_mut(), || {
-        let request: PlanRequest = serde_json::from_str(cstr(request_json, "request_json")?)
-            .map_err(|error| error.to_string())?;
-        for target in &request.targets {
-            if target
-                .lists
-                .iter()
-                .any(|list| list.list >= request.lists.len())
-            {
-                return Err("target list index out of bounds".into());
+        crate::cancel::with_token(token, || {
+            crate::cancel::check();
+            let request: PlanRequest = serde_json::from_str(cstr(request_json, "request_json")?)
+                .map_err(|error| error.to_string())?;
+            for target in &request.targets {
+                if target
+                    .lists
+                    .iter()
+                    .any(|list| list.list >= request.lists.len())
+                {
+                    return Err("target list index out of bounds".into());
+                }
+                if target.lists.iter().any(|list| {
+                    list.shard
+                        .is_some_and(|(index, count)| count == 0 || index >= count)
+                }) {
+                    return Err("invalid target shard".into());
+                }
             }
-            if target.lists.iter().any(|list| {
-                list.shard
-                    .is_some_and(|(index, count)| count == 0 || index >= count)
-            }) {
-                return Err("invalid target shard".into());
-            }
-        }
-        let plan = Plan::try_new(request)?;
-        let capacity = match plan.capacity() {
-            Some(capacity) => {
-                let json = serde_json::to_string(capacity).map_err(|error| error.to_string())?;
-                Some((to_c(json)?, to_c(capacity.message())?))
-            }
-            None => None,
-        };
-        Ok(Box::into_raw(Box::new(WbePlan(plan, capacity))))
+            let plan = Plan::try_new(request)?;
+            let capacity = match plan.capacity() {
+                Some(capacity) => {
+                    let json = serde_json::to_string(capacity).map_err(|error| error.to_string())?;
+                    Some((to_c(json)?, to_c(capacity.message())?))
+                }
+                None => None,
+            };
+            Ok(Box::into_raw(Box::new(WbePlan(plan, capacity))))
+        })
     })
 }
 
@@ -91,40 +129,45 @@ pub unsafe extern "C" fn wbe_plan_compile_target(
     extras_json: *const c_char,
     has_known_fingerprint: bool,
     known_fingerprint: u64,
+    cancel: *const WbeCancel,
 ) -> *mut WbeCompileResult {
+    let token = cancel.as_ref().map(|c| c.0.clone());
     guard(ptr::null_mut(), || {
-        let plan = plan.as_ref().ok_or("plan is NULL")?;
-        if target >= plan.0.target_count() {
-            return Err("target index out of bounds".into());
-        }
-        let extras: Vec<Extra> = serde_json::from_str(cstr(extras_json, "extras_json")?)
-            .map_err(|error| error.to_string())?;
-        let known = has_known_fingerprint.then_some(known_fingerprint);
-        let Some(compiled) = plan.0.compile_unless(target, &extras, known) else {
-            return Ok(Box::into_raw(Box::new(WbeCompileResult {
-                webkit: CString::default(),
-                runtime: CString::default(),
-                stats: CString::default(),
-                unchanged: true,
-            })));
-        };
-        // An over-capacity plan still compiles each target, so its sizes can be
-        // measured; callers must not ship its output (see wbe_plan_capacity_json).
-        if plan.1.is_none() {
-            plan.0.check_output(&compiled.output)?;
-        }
-        let mut stats =
-            serde_json::to_value(&compiled.output.stats).map_err(|error| error.to_string())?;
-        stats["admitted"] =
-            serde_json::to_value(compiled.admitted).map_err(|error| error.to_string())?;
-        // A string: JSON readers may round integers above 2^53.
-        stats["fingerprint"] = compiled.fingerprint.to_string().into();
-        Ok(Box::into_raw(Box::new(WbeCompileResult {
-            webkit: to_c(compiled.output.webkit.into_string())?,
-            runtime: to_c(compiled.output.runtime.join("\n"))?,
-            stats: to_c(stats.to_string())?,
-            unchanged: false,
-        })))
+        crate::cancel::with_token(token, || {
+            crate::cancel::check();
+            let plan = plan.as_ref().ok_or("plan is NULL")?;
+            if target >= plan.0.target_count() {
+                return Err("target index out of bounds".into());
+            }
+            let extras: Vec<Extra> = serde_json::from_str(cstr(extras_json, "extras_json")?)
+                .map_err(|error| error.to_string())?;
+            let known = has_known_fingerprint.then_some(known_fingerprint);
+            let Some(compiled) = plan.0.compile_unless(target, &extras, known) else {
+                return Ok(Box::into_raw(Box::new(WbeCompileResult {
+                    webkit: CString::default(),
+                    runtime: CString::default(),
+                    stats: CString::default(),
+                    unchanged: true,
+                })));
+            };
+            // An over-capacity plan still compiles each target, so its sizes can be
+            // measured; callers must not ship its output (see wbe_plan_capacity_json).
+            if plan.1.is_none() {
+                plan.0.check_output(&compiled.output)?;
+            }
+            let mut stats =
+                serde_json::to_value(&compiled.output.stats).map_err(|error| error.to_string())?;
+            stats["admitted"] =
+                serde_json::to_value(compiled.admitted).map_err(|error| error.to_string())?;
+            // A string: JSON readers may round integers above 2^53.
+            stats["fingerprint"] = compiled.fingerprint.to_string().into();
+            Ok(Box::into_raw(Box::new(WbeCompileResult {
+                webkit: to_c(compiled.output.webkit.into_string())?,
+                runtime: to_c(compiled.output.runtime.join("\n"))?,
+                stats: to_c(stats.to_string())?,
+                unchanged: false,
+            })))
+        })
     })
 }
 
@@ -178,6 +221,7 @@ pub unsafe extern "C" fn wbe_plan_free(plan: *mut WbePlan) {
 
 thread_local! {
     static LAST_ERROR: RefCell<CString> = RefCell::new(CString::default());
+    static LAST_CANCELLED: Cell<bool> = const { Cell::new(false) };
 }
 
 fn set_error(msg: &str) {
@@ -187,17 +231,28 @@ fn set_error(msg: &str) {
 
 fn guard<T>(failed: T, f: impl FnOnce() -> Result<T, String>) -> T {
     set_error("");
+    LAST_CANCELLED.with(|c| c.set(false));
     match catch_unwind(AssertUnwindSafe(f)) {
         Ok(Ok(value)) => value,
         Ok(Err(msg)) => {
             set_error(&msg);
             failed
         }
-        Err(_) => {
-            set_error("wbe: internal panic");
+        Err(payload) => {
+            if payload.is::<crate::cancel::Cancelled>() {
+                LAST_CANCELLED.with(|c| c.set(true));
+                set_error("cancelled");
+            } else {
+                set_error("wbe: internal panic");
+            }
             failed
         }
     }
+}
+
+#[no_mangle]
+pub extern "C" fn wbe_last_error_is_cancelled() -> bool {
+    LAST_CANCELLED.with(|c| c.get())
 }
 
 /// # Safety
@@ -474,15 +529,15 @@ mod tests {
             let invalid = c(
                 r#"{"safari":[18,0],"lists":[{"id":"list","text":"||example.com^"}],"targets":[{"slot":1,"lists":[{"list":0,"shard":[0,0]}]}]}"#,
             );
-            assert!(wbe_plan_new(invalid.as_ptr()).is_null());
+            assert!(wbe_plan_new(invalid.as_ptr(), ptr::null()).is_null());
             assert!(last_error().contains("invalid target shard"));
 
             let request = c(
                 r#"{"safari":[18,0],"lists":[{"id":"list","text":"||example.com^"}],"targets":[{"slot":1,"lists":[{"list":0}]}]}"#,
             );
-            let plan = wbe_plan_new(request.as_ptr());
+            let plan = wbe_plan_new(request.as_ptr(), ptr::null());
             assert!(!plan.is_null(), "{}", last_error());
-            let result = wbe_plan_compile_target(plan, 0, c("[]").as_ptr(), false, 0);
+            let result = wbe_plan_compile_target(plan, 0, c("[]").as_ptr(), false, 0, ptr::null());
             assert!(!result.is_null(), "{}", last_error());
             assert!(!wbe_compile_unchanged(result));
             let stats = CStr::from_ptr(wbe_compile_stats_json(result))
@@ -493,11 +548,11 @@ mod tests {
             // The fingerprint the output was compiled with leaves nothing to compile.
             let fingerprint: u64 = stats["fingerprint"].as_str().unwrap().parse().unwrap();
             wbe_compile_free(result);
-            let result = wbe_plan_compile_target(plan, 0, c("[]").as_ptr(), true, fingerprint);
+            let result = wbe_plan_compile_target(plan, 0, c("[]").as_ptr(), true, fingerprint, ptr::null());
             assert!(!result.is_null(), "{}", last_error());
             assert!(wbe_compile_unchanged(result));
             wbe_compile_free(result);
-            assert!(wbe_plan_compile_target(plan, 1, c("[]").as_ptr(), false, 0).is_null());
+            assert!(wbe_plan_compile_target(plan, 1, c("[]").as_ptr(), false, 0, ptr::null()).is_null());
             assert!(last_error().contains("target index out of bounds"));
             wbe_plan_free(plan);
         }
@@ -509,11 +564,11 @@ mod tests {
             let request = c(
                 r#"{"safari":[18,0],"lists":[{"id":"list","text":"||fingerprint.example^"}],"targets":[{"slot":1,"lists":[{"list":0}]}]}"#,
             );
-            let plan = wbe_plan_new(request.as_ptr());
+            let plan = wbe_plan_new(request.as_ptr(), ptr::null());
             assert!(!plan.is_null(), "{}", last_error());
             let fingerprint = wbe_plan_target_fingerprint(plan, 0, c("[]").as_ptr());
             assert_ne!(fingerprint, 0, "{}", last_error());
-            let result = wbe_plan_compile_target(plan, 0, c("[]").as_ptr(), false, 0);
+            let result = wbe_plan_compile_target(plan, 0, c("[]").as_ptr(), false, 0, ptr::null());
             let stats = CStr::from_ptr(wbe_compile_stats_json(result)).to_str().unwrap();
             let stats: serde_json::Value = serde_json::from_str(stats).unwrap();
             assert_eq!(stats["fingerprint"], fingerprint.to_string());
@@ -539,7 +594,7 @@ mod tests {
                 "targets": [{"slot": 1, "lists": [{"list": 0}]}, {"slot": 2, "lists": []}]
             }).to_string());
             // Three blocks cannot fit two blockers of one rule each; two could.
-            let plan = wbe_plan_new(request("||one.example^\n||two.example^\n||three.example^").as_ptr());
+            let plan = wbe_plan_new(request("||one.example^\n||two.example^\n||three.example^").as_ptr(), ptr::null());
             assert!(!plan.is_null(), "{}", last_error());
             let capacity = CStr::from_ptr(wbe_plan_capacity_json(plan)).to_str().unwrap();
             let capacity: serde_json::Value = serde_json::from_str(capacity).unwrap();
@@ -551,17 +606,17 @@ mod tests {
             let message = CStr::from_ptr(wbe_plan_capacity_message(plan)).to_str().unwrap();
             assert!(message.contains("exceeds content blocker budgets"), "{message}");
             // Measuring an over-capacity selection still compiles each target.
-            let result = wbe_plan_compile_target(plan, 0, c("[]").as_ptr(), false, 0);
+            let result = wbe_plan_compile_target(plan, 0, c("[]").as_ptr(), false, 0, ptr::null());
             assert!(!result.is_null(), "{}", last_error());
             wbe_compile_free(result);
             wbe_plan_free(plan);
 
             let request = c(r#"{"safari":[18,0],"limits":{"rules":1},"lists":[{"id":"list","text":"||one.example^"}],"targets":[{"slot":1,"lists":[{"list":0}]}]}"#);
-            let plan = wbe_plan_new(request.as_ptr());
+            let plan = wbe_plan_new(request.as_ptr(), ptr::null());
             assert!(!plan.is_null(), "{}", last_error());
             assert!(wbe_plan_capacity_json(plan).is_null());
             let extras = c(r#"[{"text":"||two.example^"}]"#);
-            assert!(wbe_plan_compile_target(plan, 0, extras.as_ptr(), false, 0).is_null());
+            assert!(wbe_plan_compile_target(plan, 0, extras.as_ptr(), false, 0, ptr::null()).is_null());
             assert!(last_error().contains("capacity exceeded"));
             wbe_plan_free(plan);
         }
@@ -573,13 +628,13 @@ mod tests {
             let request = c(
                 r#"{"safari":[18,0],"lists":[{"id":"list","text":"||example.com^"}],"targets":[{"slot":1,"lists":[{"list":0}]},{"slot":2,"lists":[{"list":0}]}]}"#,
             );
-            let plan = wbe_plan_new(request.as_ptr());
+            let plan = wbe_plan_new(request.as_ptr(), ptr::null());
             assert!(!plan.is_null(), "{}", last_error());
             let shared = &*plan;
             std::thread::scope(|scope| {
                 for target in 0..2 {
                     scope.spawn(move || {
-                        let result = wbe_plan_compile_target(shared, target, c("[]").as_ptr(), false, 0);
+                        let result = wbe_plan_compile_target(shared, target, c("[]").as_ptr(), false, 0, ptr::null());
                         assert!(!result.is_null(), "{}", last_error());
                         let stats = CStr::from_ptr(wbe_compile_stats_json(result))
                             .to_str()
@@ -592,6 +647,36 @@ mod tests {
                 }
             });
             wbe_plan_free(plan);
+        }
+    }
+
+    #[test]
+    fn cancelled_token_aborts_plan_and_compile_cleanly() {
+        unsafe {
+            let request = c(
+                r#"{"safari":[18,0],"lists":[{"id":"list","text":"||cancel.example^\n||other.example^"}],"targets":[{"slot":1,"lists":[{"list":0}]}]}"#,
+            );
+            let cancel = wbe_cancel_new();
+            wbe_cancel(cancel);
+            assert!(wbe_plan_new(request.as_ptr(), cancel).is_null());
+            assert!(wbe_last_error_is_cancelled());
+
+            // Fresh plan without cancellation still compiles identically (caches intact).
+            let plan = wbe_plan_new(request.as_ptr(), ptr::null());
+            assert!(!plan.is_null(), "{}", last_error());
+            assert!(!wbe_last_error_is_cancelled());
+
+            // Pre-cancelled target compile stops cleanly and sets cancelled flag.
+            assert!(wbe_plan_compile_target(plan, 0, c("[]").as_ptr(), false, 0, cancel).is_null());
+            assert!(wbe_last_error_is_cancelled());
+
+            // Uncancelled compile on the same plan still succeeds.
+            let result = wbe_plan_compile_target(plan, 0, c("[]").as_ptr(), false, 0, ptr::null());
+            assert!(!result.is_null(), "{}", last_error());
+            assert!(!wbe_last_error_is_cancelled());
+            wbe_compile_free(result);
+            wbe_plan_free(plan);
+            wbe_cancel_free(cancel);
         }
     }
 }
