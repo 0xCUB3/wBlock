@@ -353,7 +353,7 @@ public enum RemoveParamDNRRuleGenerator {
     /// their file is emptied.
     private static let generationLock = NSLock()
     /// Serializes writers across processes. The app and the extension can both save.
-    private static let saveLockFilename = ".remove-param-dnr-rules.lock"
+    static let saveLockFilename = ".remove-param-dnr-rules.lock"
     private static let saveLockTimeoutSeconds: TimeInterval = 5
 
     public static func saveRules(
@@ -364,6 +364,28 @@ public enum RemoveParamDNRRuleGenerator {
         regexRedirects: [RegexRedirectPreference.Rule]? = nil,
         containerURL explicitContainerURL: URL? = nil
     ) throws -> Summary {
+        try saveRules(
+            for: filters,
+            disabledSites: disabledSites,
+            blockedCount: blockedCount,
+            groupIdentifier: groupIdentifier,
+            regexRedirects: regexRedirects,
+            containerURL: explicitContainerURL,
+            suspension: SuspensionGuard.shared,
+            beforeCommit: nil
+        )
+    }
+
+    static func saveRules(
+        for filters: [FilterList],
+        disabledSites: [String],
+        blockedCount: Bool,
+        groupIdentifier: String,
+        regexRedirects: [RegexRedirectPreference.Rule]? = nil,
+        containerURL explicitContainerURL: URL? = nil,
+        suspension: SuspensionGuard?,
+        beforeCommit: (() -> Void)? = nil
+    ) throws -> Summary {
         generationLock.lock()
         defer { generationLock.unlock() }
         guard let containerURL = explicitContainerURL ?? FileManager.default.containerURL(
@@ -372,40 +394,37 @@ public enum RemoveParamDNRRuleGenerator {
             throw CocoaError(.fileNoSuchFile)
         }
         let resolvedRegexRedirects = regexRedirects ?? RegexRedirectPreference.rules(groupIdentifier: groupIdentifier)
-        return try FileLock.withLock(
-            at: containerURL.appendingPathComponent(saveLockFilename, isDirectory: false),
-            timeout: saveLockTimeoutSeconds
-        ) {
-            try saveRulesLocked(
-                for: filters,
-                disabledSites: disabledSites,
-                blockedCount: blockedCount,
-                regexRedirects: resolvedRegexRedirects,
-                containerURL: containerURL
-            )
-        }
-    }
+        let lockURL = containerURL.appendingPathComponent(saveLockFilename, isDirectory: false)
 
-    private static func saveRulesLocked(
-        for filters: [FilterList],
-        disabledSites: [String],
-        blockedCount: Bool,
-        regexRedirects: [RegexRedirectPreference.Rule],
-        containerURL: URL
-    ) throws -> Summary {
+        // Extract filter lines, generate rules, and encode JSON outside the app
+        // group flock so iOS cannot suspend the process while a file lock is
+        // held across multi-second CPU/IO work (0xDEAD10CC).
         let inputKey = generationInputKey(
             for: filters,
             disabledSites: disabledSites,
             blockedCount: blockedCount,
-            regexRedirects: regexRedirects,
+            regexRedirects: resolvedRegexRedirects,
             containerURL: containerURL
         )
         if let saved = savedGeneration(containerURL: containerURL), saved.inputKey == inputKey,
            rulesFilesExist(containerURL: containerURL) {
-            // The rules are unchanged. Carve-outs also depend on the redirect status
-            // file, which changes without any input here, so they are rechecked.
-            let carveOuts = saveRedirectCarveOutLines(saved.carveOutLines, containerURL: containerURL)
-            return saved.summary.withRedirectCarveOuts(carveOuts)
+            if let reused = try FileLock.withLock(
+                at: lockURL,
+                timeout: saveLockTimeoutSeconds,
+                suspension: suspension,
+                { () -> Summary? in
+                    guard let current = savedGeneration(containerURL: containerURL),
+                          current.inputKey == inputKey,
+                          rulesFilesExist(containerURL: containerURL)
+                    else { return nil }
+                    // The rules are unchanged. Carve-outs also depend on the redirect status
+                    // file, which changes without any input here, so they are rechecked.
+                    let carveOuts = saveRedirectCarveOutLines(current.carveOutLines, containerURL: containerURL)
+                    return current.summary.withRedirectCarveOuts(carveOuts)
+                }
+            ) {
+                return reused
+            }
         }
 
         let extracted = extractedDNRSourceRules(
@@ -413,51 +432,83 @@ public enum RemoveParamDNRRuleGenerator {
             containerURL: containerURL,
             includeBlockedCount: blockedCount
         )
-
         let generated = generateRules(
             from: extracted.removeParam,
             redirectSources: extracted.redirectSources,
             scopedRedirectSources: extracted.scopedRedirectSources,
-            regexRedirects: regexRedirects,
+            regexRedirects: resolvedRegexRedirects,
             disabledSites: disabledSites
         )
-        try? FileManager.default.removeItem(at: containerURL.appendingPathComponent(generationStateFilename))
-        try FilterArtifactStorage.write(JSONEncoder().encode(extracted.pageRules), to: containerURL.appendingPathComponent(pageRulesFilename))
-        try saveRules(generated.rules, containerURL: containerURL)
         let blockedCountRules = blockedCount
             ? generateBlockedCountRules(from: extracted.blockedCount, disabledSites: disabledSites)
             : []
-        try saveBlockedCountRules(blockedCountRules, containerURL: containerURL)
         let carveOutLines = generated.rules.compactMap(carveOutLine)
-        let carveOuts = saveRedirectCarveOutLines(carveOutLines, containerURL: containerURL)
-        let summary = Summary(
-            generatedRules: generated.summary.generatedRules,
-            removeParamRules: generated.summary.removeParamRules,
-            exceptionRules: generated.summary.exceptionRules,
-            skippedRules: generated.summary.skippedRules,
-            truncatedRules: generated.summary.truncatedRules,
-            disabledSiteAllowRules: generated.summary.disabledSiteAllowRules,
-            resourceRedirectRules: generated.summary.resourceRedirectRules,
-            redirectCarveOuts: carveOuts,
-            version: generated.summary.version
-        )
-        // Written last: a generation that stopped midway has no state to match.
-        saveGeneration(SavedGeneration(
-            schema: generationSchema, inputKey: inputKey, summary: summary, carveOutLines: carveOutLines
-        ), containerURL: containerURL)
-        os_log(
-            .info,
-            "Saved %d DNR rules (%d source removeparam, %d exceptions, %d skipped, %d truncated, %d disabled-site allow rules, %d resource redirects, %d native carve-outs, %d blocked-count rules)",
-            summary.generatedRules,
-            summary.removeParamRules,
-            summary.exceptionRules,
-            summary.skippedRules,
-            summary.truncatedRules,
-            summary.disabledSiteAllowRules,
-            summary.resourceRedirectRules,
-            summary.redirectCarveOuts,
-            blockedCountRules.count
-        )
+
+        let pageRulesData = try JSONEncoder().encode(extracted.pageRules)
+        let sortedEncoder = JSONEncoder()
+        sortedEncoder.outputFormatting = [.sortedKeys]
+        let rulesData = try sortedEncoder.encode(generated.rules)
+        let blockedCountData = try sortedEncoder.encode(blockedCountRules)
+
+        beforeCommit?()
+
+        let (summary, didWrite) = try FileLock.withLock(
+            at: lockURL,
+            timeout: saveLockTimeoutSeconds,
+            suspension: suspension
+        ) { () -> (Summary, Bool) in
+            try? FileManager.default.removeItem(
+                at: containerURL.appendingPathComponent(legacyExtractionCacheFilename)
+            )
+            if let cacheData = extracted.cacheData {
+                try? FilterArtifactStorage.write(
+                    cacheData,
+                    to: containerURL.appendingPathComponent(extractionCacheFilename)
+                )
+            }
+            if let current = savedGeneration(containerURL: containerURL),
+               current.inputKey == inputKey,
+               rulesFilesExist(containerURL: containerURL) {
+                let carveOuts = saveRedirectCarveOutLines(current.carveOutLines, containerURL: containerURL)
+                return (current.summary.withRedirectCarveOuts(carveOuts), false)
+            }
+            try? FileManager.default.removeItem(at: containerURL.appendingPathComponent(generationStateFilename))
+            try FilterArtifactStorage.write(pageRulesData, to: containerURL.appendingPathComponent(pageRulesFilename))
+            try FilterArtifactStorage.write(rulesData, to: containerURL.appendingPathComponent(rulesFilename))
+            try FilterArtifactStorage.write(blockedCountData, to: containerURL.appendingPathComponent(blockedCountRulesFilename))
+            let carveOuts = saveRedirectCarveOutLines(carveOutLines, containerURL: containerURL)
+            let summary = Summary(
+                generatedRules: generated.summary.generatedRules,
+                removeParamRules: generated.summary.removeParamRules,
+                exceptionRules: generated.summary.exceptionRules,
+                skippedRules: generated.summary.skippedRules,
+                truncatedRules: generated.summary.truncatedRules,
+                disabledSiteAllowRules: generated.summary.disabledSiteAllowRules,
+                resourceRedirectRules: generated.summary.resourceRedirectRules,
+                redirectCarveOuts: carveOuts,
+                version: generated.summary.version
+            )
+            // Written last: a generation that stopped midway has no state to match.
+            saveGeneration(SavedGeneration(
+                schema: generationSchema, inputKey: inputKey, summary: summary, carveOutLines: carveOutLines
+            ), containerURL: containerURL)
+            return (summary, true)
+        }
+        if didWrite {
+            os_log(
+                .info,
+                "Saved %d DNR rules (%d source removeparam, %d exceptions, %d skipped, %d truncated, %d disabled-site allow rules, %d resource redirects, %d native carve-outs, %d blocked-count rules)",
+                summary.generatedRules,
+                summary.removeParamRules,
+                summary.exceptionRules,
+                summary.skippedRules,
+                summary.truncatedRules,
+                summary.disabledSiteAllowRules,
+                summary.resourceRedirectRules,
+                summary.redirectCarveOuts,
+                blockedCountRules.count
+            )
+        }
         return summary
     }
 
@@ -555,10 +606,7 @@ public enum RemoveParamDNRRuleGenerator {
         for filters: [FilterList],
         containerURL: URL,
         includeBlockedCount: Bool
-    ) -> (removeParam: String, redirectSources: [String], scopedRedirectSources: Set<Int>, blockedCount: String, pageRules: [PageRule]) {
-        try? FileManager.default.removeItem(
-            at: containerURL.appendingPathComponent(legacyExtractionCacheFilename)
-        )
+    ) -> (removeParam: String, redirectSources: [String], scopedRedirectSources: Set<Int>, blockedCount: String, pageRules: [PageRule], cacheData: Data?) {
         let cacheURL = containerURL.appendingPathComponent(extractionCacheFilename)
         var cache: [String: ExtractionEntry] = [:]
         if let data = try? Data(contentsOf: cacheURL),
@@ -629,11 +677,9 @@ public enum RemoveParamDNRRuleGenerator {
             }
         }
 
-        if cacheChanged || updated.count != cache.count {
-            if let data = try? JSONEncoder().encode(updated) {
-                try? FilterArtifactStorage.write(data, to: cacheURL)
-            }
-        }
+        let cacheData: Data? = (cacheChanged || updated.count != cache.count)
+            ? (try? JSONEncoder().encode(updated))
+            : nil
         let active = Set(activeRulesText(allLines).components(separatedBy: .newlines).compactMap(parseRule).map { ruleKey($0) })
         pageRules.removeAll { !active.contains(ruleKey($0.rule)) }
         combined = combined.components(separatedBy: .newlines).filter { line in
@@ -641,7 +687,7 @@ public enum RemoveParamDNRRuleGenerator {
             return rule.isException || rule.options.contains("important") ||
                 (!scopedExceptions.contains("") && !scopedExceptions.contains(rule.removeParamValue ?? ""))
         }.joined(separator: "\n")
-        return (combined, redirectSources, scopedRedirectSources, blockedCount, pageRules)
+        return (combined, redirectSources, scopedRedirectSources, blockedCount, pageRules, cacheData)
     }
 
     /// Scans lists in parallel on macOS. Phones scan one at a time, since each
@@ -686,11 +732,14 @@ public enum RemoveParamDNRRuleGenerator {
         generationLock.lock()
         defer { generationLock.unlock() }
         let rules: [DeclarativeRule] = []
-        try saveRules(rules, containerURL: containerURL)
-        try FilterArtifactStorage.write(Data("[]".utf8), to: containerURL.appendingPathComponent(pageRulesFilename))
-        _ = saveRedirectCarveOutLines([], containerURL: containerURL)
-        try saveBlockedCountRules([], containerURL: containerURL)
-        try? FileManager.default.removeItem(at: containerURL.appendingPathComponent(generationStateFilename))
+        let lockURL = containerURL.appendingPathComponent(saveLockFilename, isDirectory: false)
+        try FileLock.withLock(at: lockURL, timeout: saveLockTimeoutSeconds) {
+            try saveRules(rules, containerURL: containerURL)
+            try FilterArtifactStorage.write(Data("[]".utf8), to: containerURL.appendingPathComponent(pageRulesFilename))
+            _ = saveRedirectCarveOutLines([], containerURL: containerURL)
+            try saveBlockedCountRules([], containerURL: containerURL)
+            try? FileManager.default.removeItem(at: containerURL.appendingPathComponent(generationStateFilename))
+        }
         return Summary(
             generatedRules: 0,
             removeParamRules: 0,

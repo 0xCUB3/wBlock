@@ -412,6 +412,25 @@ struct RedirectDNRRuleTests {
         let emittedRaw = customGenerated.rules.first { $0.action.redirect?.regexSubstitution == #"https://new.example/\2/\1"# }
         expect(emittedRaw != nil, "raw regex redirect mixes \\2 and $1 cleanly")
         expectEqual(emittedRaw?.condition.resourceTypes, nil, "all-requests redirect leaves resourceTypes nil")
+
+        // Regression test: host-less `$redirect` directives with `.com` domains must NOT
+        // collide on the bare `"com"` TLD with thousands of unrelated `.com` plain exceptions.
+        let directiveDomains = (["imdb.com"] + (1...30).map { "stream-\($0).com" }).joined(separator: "|")
+        var tldLines = [
+            "*$media,redirect=noopmp3-0.1s,domain=\(directiveDomains),3p",
+            "@@||media-imdb.com^$media,domain=imdb.com",
+            "@@||sub-media.example^$media,domain=m.imdb.com"
+        ]
+        for i in 0..<1500 {
+            tldLines.append("@@||cdn-\(i).example.com^$media,domain=unrelated-\(i).com|other-\(i).com")
+        }
+        let tldSource = tldLines.joined(separator: "\n")
+        let tldStart = Date()
+        let tldGenerated = RemoveParamDNRRuleGenerator.generateRules(from: "", redirectSources: [tldSource])
+        let tldElapsed = Date().timeIntervalSince(tldStart)
+        let tldAllows = tldGenerated.rules.filter { $0.action.type == "allow" }
+        expectEqual(tldAllows.count, 2, "only imdb.com and m.imdb.com exceptions emit allow rules (no bare TLD collisions)")
+        expect(tldElapsed < 2.0, "host-less redirect domain matching completes without bare-TLD blowup (took \(tldElapsed)s)")
     }
 
     static func expect(_ condition: Bool, _ message: String) {

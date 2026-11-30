@@ -206,6 +206,101 @@ struct FileLockSuspensionTest {
         contendedHolder.unlock()
         expect(system.waitForActivities(0), "typed error tests leave no activity open")
 
+        // Serial performExpiringActivity queue (mirrors iOS Foundation's serial queue):
+        // a long-lived SuspensionShield and nested FileLocks share ONE activity so
+        // locks inside apply or auto-update never deadlock behind the shield.
+        final class SerialSystem: @unchecked Sendable {
+            private let queue = DispatchQueue(label: "test.serial.expiring-activity")
+            let condition = NSCondition()
+            var bodies: [@Sendable (Bool) -> Void] = []
+            var openActivities = 0
+            var totalStarted = 0
+            var noBackgroundTime = false
+
+            func begin(_ body: @escaping @Sendable (Bool) -> Void) {
+                condition.lock()
+                let expiredAtOnce = noBackgroundTime
+                bodies.append(body)
+                openActivities += 1
+                totalStarted += 1
+                condition.unlock()
+                queue.async { [self] in
+                    body(expiredAtOnce)
+                    condition.lock(); openActivities -= 1; condition.broadcast(); condition.unlock()
+                }
+            }
+
+            func expire() {
+                condition.lock()
+                let body = bodies.last!
+                openActivities += 1
+                condition.unlock()
+                Thread.detachNewThread { [self] in
+                    body(true)
+                    condition.lock(); openActivities -= 1; condition.broadcast(); condition.unlock()
+                }
+            }
+
+            func waitForActivities(_ count: Int, timeout: TimeInterval = 2) -> Bool {
+                condition.lock(); defer { condition.unlock() }
+                let deadline = Date().addingTimeInterval(timeout)
+                while openActivities != count { if !condition.wait(until: deadline) { return false } }
+                return true
+            }
+        }
+
+        let serialSystem = SerialSystem()
+        let sharedGuard = SuspensionGuard(startTimeout: 0.5, maxStartTimeout: 0.5, beginActivity: serialSystem.begin)
+        let shieldExpirations = Counter()
+        let shield = SuspensionShield(reason: "apply", suspension: sharedGuard) {
+            shieldExpirations.increment()
+        }
+        expect(!shield.isExpired, "shield starts active")
+        expect(serialSystem.totalStarted == 1, "shield opens one activity")
+
+        // Nested FileLock.withLock and a nested SuspensionShield must succeed immediately
+        // on the serial queue without submitting a second expiring activity.
+        let nestedShieldExpirations = Counter()
+        let nestedShield = SuspensionShield(reason: "nested", suspension: sharedGuard) {
+            nestedShieldExpirations.increment()
+        }
+        let nestedLockResult: Int = try! FileLock.withLock(at: lockFileURL, timeout: 0.5, suspension: sharedGuard) { 42 }
+        expect(nestedLockResult == 42, "nested FileLock succeeds immediately inside active SuspensionShield on serial queue")
+        expect(serialSystem.totalStarted == 1, "nested shield and FileLock reuse the single open activity")
+
+        // Expiring the shared activity notifies both shields once and refuses new locks.
+        serialSystem.expire()
+        let expireWaitDeadline = Date().addingTimeInterval(1)
+        while (shieldExpirations.value < 1 || nestedShieldExpirations.value < 1) && Date() < expireWaitDeadline {
+            Thread.sleep(forTimeInterval: 0.01)
+        }
+        expect(shield.isExpired && nestedShield.isExpired, "both shields observe expiration")
+        expect(shieldExpirations.value == 1, "outer shield expiration fires exactly once")
+        expect(nestedShieldExpirations.value == 1, "nested shield expiration fires exactly once")
+        do {
+            try FileLock.withLock(at: lockFileURL, timeout: 0.5, suspension: sharedGuard) {}
+            expect(false, "locks refused while shared shield activity is expiring")
+        } catch let error as FileLockError {
+            expect(error == .suspensionImminent(filename: "typed.lock"), "refused with suspensionImminent, got \(error)")
+        } catch {
+            expect(false, "unexpected error: \(error)")
+        }
+        nestedShield.release()
+        shield.release()
+        expect(serialSystem.waitForActivities(0), "releasing both shields closes the shared activity")
+
+        // Creating a shield when no background time is available notifies expiration once and leaves 0 activities.
+        serialSystem.noBackgroundTime = true
+        let immediateExpirations = Counter()
+        let immediateShield = SuspensionShield(reason: "no-time", suspension: sharedGuard) {
+            immediateExpirations.increment()
+        }
+        Thread.sleep(forTimeInterval: 0.05)
+        expect(immediateShield.isExpired, "shield created with no background time is immediately expired")
+        expect(immediateExpirations.value == 1, "immediate expiration callback fires exactly once, got \(immediateExpirations.value)")
+        immediateShield.release()
+        expect(serialSystem.waitForActivities(0), "immediately expired shield leaves no activity open")
+
         print("file lock suspension: ok")
     }
 }

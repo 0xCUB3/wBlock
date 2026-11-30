@@ -129,8 +129,13 @@ final class FileLock {
     }
 }
 
-/// Counts the app group locks this process holds and keeps a
-/// suspension-deferring activity open while the count is above zero.
+/// Counts the app group locks and suspension shields this process holds and
+/// keeps a single suspension-deferring activity open while any holder is active.
+///
+/// Foundation's `performExpiringActivity` runs callbacks on a serial queue on
+/// iOS, so opening a second activity while a long-lived shield already blocks
+/// that queue deadlocks every nested `FileLock`. Sharing one ref-counted
+/// activity across both locks and shields avoids that deadlock completely.
 final class SuspensionGuard: @unchecked Sendable {
     enum EnterResult: Equatable {
         case acquired
@@ -151,24 +156,27 @@ final class SuspensionGuard: @unchecked Sendable {
     static let shared: SuspensionGuard? = nil
     #endif
 
-    /// Default start wait for non-blocking `tryLock()` calls.
+    /// Default start wait for non-blocking `tryLock()` calls and shields.
     private static let defaultStartTimeout: TimeInterval = 1
     /// Upper bound for waiting on `performExpiringActivity` during a timed lock.
     private static let defaultMaxStartTimeout: TimeInterval = 5
-    /// How long an expired activity waits for held locks before letting go.
+    /// How long an expired activity waits for held locks and shields before letting go.
     private static let unwindTimeout: TimeInterval = 3
 
     private let startTimeout: TimeInterval
     private let maxStartTimeout: TimeInterval
     private let beginActivity: BeginActivity
     private let condition = NSCondition()
-    private var held = 0
+    private var heldLocks = 0
+    private var shields: [UUID: @Sendable () -> Void] = [:]
     private var activityOpen = false
     private var activityStarted = false
     private var expired = false
     /// Bumped whenever an activity is opened or abandoned, so a callback from an
     /// abandoned activity that starts late does nothing.
     private var generation = 0
+
+    private var totalHeld: Int { heldLocks + shields.count }
 
     init(
         startTimeout: TimeInterval = defaultStartTimeout,
@@ -193,11 +201,56 @@ final class SuspensionGuard: @unchecked Sendable {
         condition.lock()
         defer { condition.unlock() }
         // Counted first, so a newly started activity sees the lock it covers.
-        held += 1
+        heldLocks += 1
         let maxDeadline = Date().addingTimeInterval(maxStartTimeout)
         let deadline = limit.map { min($0, maxDeadline) }
             ?? Date().addingTimeInterval(startTimeout)
 
+        let result = waitForActivityLocked(deadline: deadline)
+        if result != .acquired {
+            heldLocks -= 1
+            condition.broadcast()
+        }
+        return result
+    }
+
+    func leave() {
+        condition.lock()
+        heldLocks -= 1
+        condition.broadcast()
+        condition.unlock()
+    }
+
+    /// Registers a long-lived shield on the shared activity. Returns `.acquired`
+    /// while the activity is live, `.suspensionImminent` if suspension is already
+    /// in progress, or `.startTimedOut` if the activity did not start in time.
+    func enterShield(
+        id: UUID,
+        timeout: TimeInterval? = nil,
+        onExpiration: @escaping @Sendable () -> Void
+    ) -> EnterResult {
+        condition.lock()
+        defer { condition.unlock() }
+        shields[id] = onExpiration
+        let deadline = Date().addingTimeInterval(timeout ?? startTimeout)
+        let result = waitForActivityLocked(deadline: deadline)
+        if result != .acquired {
+            shields.removeValue(forKey: id)
+            condition.broadcast()
+        }
+        return result
+    }
+
+    func leaveShield(id: UUID) {
+        condition.lock()
+        if shields.removeValue(forKey: id) != nil {
+            condition.broadcast()
+        }
+        condition.unlock()
+    }
+
+    /// Must be called with `condition` locked and the caller already counted in `totalHeld`.
+    private func waitForActivityLocked(deadline: Date) -> EnterResult {
         while true {
             let watched: Int
             if !activityOpen {
@@ -217,8 +270,6 @@ final class SuspensionGuard: @unchecked Sendable {
 
             if activityStarted && generation == watched {
                 guard !expired, activityOpen else {
-                    held -= 1
-                    condition.broadcast()
                     return .suspensionImminent
                 }
                 return .acquired
@@ -229,19 +280,10 @@ final class SuspensionGuard: @unchecked Sendable {
                     activityOpen = false
                     generation += 1
                 }
-                held -= 1
-                condition.broadcast()
                 return .startTimedOut
             }
             // Another waiter abandoned `watched` before our deadline; retry with a fresh activity.
         }
-    }
-
-    func leave() {
-        condition.lock()
-        held -= 1
-        condition.broadcast()
-        condition.unlock()
     }
 
     private func activity(expired isExpired: Bool, generation opened: Int) {
@@ -249,12 +291,98 @@ final class SuspensionGuard: @unchecked Sendable {
         defer { condition.unlock() }
         guard opened == generation else { return }
         activityStarted = true
-        if isExpired { expired = true }
+        var expirationHandlers: [@Sendable () -> Void] = []
+        if isExpired && !expired {
+            expired = true
+            expirationHandlers = Array(shields.values)
+        } else if isExpired {
+            expired = true
+        }
         condition.broadcast()
+
+        if !expirationHandlers.isEmpty {
+            DispatchQueue.global(qos: .userInitiated).async {
+                for handler in expirationHandlers {
+                    handler()
+                }
+            }
+        }
+
         // The assertion lasts as long as this call. Before expiry it waits for
-        // the last lock; after it, it gives held locks a moment to finish.
+        // the last holder; after it, it gives held locks and shields a moment to unwind.
         let deadline = isExpired ? Date().addingTimeInterval(Self.unwindTimeout) : .distantFuture
-        while held > 0 && (isExpired || !expired) && condition.wait(until: deadline) {}
-        if held == 0 || isExpired { activityOpen = false }
+        while totalHeld > 0 && (isExpired || !expired) && condition.wait(until: deadline) {}
+        if totalHeld == 0 || isExpired { activityOpen = false }
+    }
+}
+
+/// Defers suspension while long-running work (apply, auto-update, extension
+/// staging) runs, sharing `SuspensionGuard.shared` so nested `FileLock`s never
+/// deadlock behind a second `performExpiringActivity` on Foundation's serial queue.
+public final class SuspensionShield: @unchecked Sendable {
+    private let id = UUID()
+    private let suspension: SuspensionGuard?
+    private let stateLock = NSLock()
+    private var expired = false
+    private var notifiedExpiration = false
+    private var released = false
+
+    public convenience init(reason: String, onExpiration: @escaping @Sendable () -> Void = {}) {
+        self.init(reason: reason, suspension: SuspensionGuard.shared, onExpiration: onExpiration)
+    }
+
+    init(
+        reason: String,
+        suspension: SuspensionGuard?,
+        onExpiration: @escaping @Sendable () -> Void = {}
+    ) {
+        self.suspension = suspension
+        guard let suspension else { return }
+        let result = suspension.enterShield(id: id) { [weak self] in
+            self?.notifyExpiration(onExpiration)
+        }
+        if result == .suspensionImminent {
+            stateLock.lock()
+            released = true
+            stateLock.unlock()
+            notifyExpiration(onExpiration)
+        } else if result == .startTimedOut {
+            stateLock.lock()
+            released = true
+            stateLock.unlock()
+        }
+    }
+
+    deinit {
+        release()
+    }
+
+    public var isExpired: Bool {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return expired
+    }
+
+    public func release() {
+        stateLock.lock()
+        guard !released else {
+            stateLock.unlock()
+            return
+        }
+        released = true
+        stateLock.unlock()
+        suspension?.leaveShield(id: id)
+    }
+
+    private func notifyExpiration(_ onExpiration: @Sendable () -> Void) {
+        stateLock.lock()
+        guard !notifiedExpiration else {
+            stateLock.unlock()
+            return
+        }
+        notifiedExpiration = true
+        expired = true
+        stateLock.unlock()
+        onExpiration()
     }
 }

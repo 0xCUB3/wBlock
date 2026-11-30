@@ -88,6 +88,55 @@ struct DNRGenerationStateTests {
         _ = try save()
         expectEqual(RemoveParamDNRRuleGenerator.cleanSavedPageURL(pageURL, containerURL: container),
                     "https://example.com/?keep=1", "schema invalidation replaces stale selectors")
+
+        // Extraction, rule generation, and JSON encoding must run outside the app
+        // group flock so iOS cannot suspend the process while holding a lock across
+        // multi-second CPU/IO work (0xDEAD10CC).
+        try "||example.com^$removeparam=utm_source\n||unlocked.example^$removeparam=gclid\n".write(
+            to: source, atomically: true, encoding: .utf8
+        )
+        let lockURL = container.appendingPathComponent(RemoveParamDNRRuleGenerator.saveLockFilename)
+        var lockWasFreeBeforeCommit = false
+        _ = try RemoveParamDNRRuleGenerator.saveRules(
+            for: [filter],
+            disabledSites: [],
+            blockedCount: false,
+            groupIdentifier: "unused",
+            containerURL: container,
+            suspension: nil,
+            beforeCommit: {
+                let probe = FileLock(filePath: lockURL.path, suspension: nil)!
+                lockWasFreeBeforeCommit = probe.tryLock()
+                probe.unlock()
+            }
+        )
+        expectEqual(lockWasFreeBeforeCommit, true, "app group flock must not be held during DNR extraction/generation/encoding")
+        expectEqual(try rulesText().contains("gclid"), true, "unlocked generation still commits the new rule")
+
+        // If suspension becomes imminent before commit, saveRules refuses cleanly
+        // without corrupting the previously saved rules.
+        try "||example.com^$removeparam=utm_source\n||never-written.example^$removeparam=ref\n".write(
+            to: source, atomically: true, encoding: .utf8
+        )
+        let expiringGuard = SuspensionGuard { body in
+            Thread.detachNewThread { body(true) }
+        }
+        var caughtImminent = false
+        do {
+            _ = try RemoveParamDNRRuleGenerator.saveRules(
+                for: [filter],
+                disabledSites: [],
+                blockedCount: false,
+                groupIdentifier: "unused",
+                containerURL: container,
+                suspension: expiringGuard
+            )
+        } catch let error as FileLockError {
+            caughtImminent = (error == .suspensionImminent(filename: RemoveParamDNRRuleGenerator.saveLockFilename))
+        }
+        expectEqual(caughtImminent, true, "imminent suspension refuses commit with suspensionImminent")
+        expectEqual(try rulesText().contains("gclid"), true, "refused commit preserves previously saved rules")
+
         print("ok")
     }
 
