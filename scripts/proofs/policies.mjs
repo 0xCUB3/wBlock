@@ -811,8 +811,228 @@ const swipeSteps = [
     e => e.op.is('abort')),
 ];
 
+// Unified Basic <-> Advanced mode-switch transition reducer (AppModeSwitchReducer in AppMode.swift).
+// Covers Settings toggle, menu bar command, and Upgrade Notice through one state machine.
+const modeVal = oneOf('basic', 'advanced');
+const pendingModeVal = oneOf('none', 'basic', 'advanced');
+const modeSwitchBase = rule('appModeSwitch')
+  .inputs({
+    op: oneOf('request', 'commit', 'ui'),
+    target: modeVal,
+    needsFlush: bool,
+    commitGen: nat,
+    searchIn: bool,
+    popoverIn: bool,
+  })
+  .state({
+    activeMode: modeVal.from('basic'),
+    pendingMode: pendingModeVal.from('none'),
+    generation: 0,
+    searchActive: bool.from(false),
+    popoversOpen: bool.from(false),
+    hasFlushed: bool.from(false),
+    shouldFlush: bool.from(false),
+    didCommit: bool.from(false),
+  });
+
+function modeSwitchStep(e, broken = null) {
+  const isRequest = e.op.is('request');
+  const isCommit = e.op.is('commit');
+  const isUI = e.op.is('ui');
+  const sameAsActive = (e.target.is('basic').and(e.activeMode.is('basic')))
+    .or(e.target.is('advanced').and(e.activeMode.is('advanced')));
+  const hasPending = e.pendingMode.is('none').not();
+  const requestChanges = isRequest.and(sameAsActive.not());
+  const requestCancels = isRequest.and(sameAsActive, hasPending);
+  const validCommit = isCommit.and(hasPending, broken === 'staleCommit' ? yes : e.commitGen.eq(e.generation));
+  const uiAllowed = isUI.and(hasPending.not());
+
+  const targetAsPending = when(e.target.is('basic'), e.pendingMode.of('basic'), e.pendingMode.of('advanced'));
+  const pendingAsActive = when(e.pendingMode.is('basic'), e.activeMode.of('basic'), e.activeMode.of('advanced'));
+
+  const shouldFlush = requestChanges.and(e.needsFlush, broken === 'doubleFlush' ? yes : e.hasFlushed.not());
+
+  const activeMode = when(validCommit, pendingAsActive, e.activeMode);
+  const pendingMode = when(
+    requestChanges, targetAsPending,
+    when(requestCancels.or(validCommit), e.pendingMode.of('none'), e.pendingMode),
+  );
+  const generation = when(requestChanges.or(requestCancels), e.generation.plus(1), e.generation);
+  const searchActive = when(
+    requestChanges.or(validCommit), broken === 'keepSearch' ? e.searchActive : no,
+    when(
+      isRequest.and(sameAsActive, e.target.is('basic')), no,
+      when(uiAllowed, when(e.activeMode.is('advanced'), e.searchIn, no), e.searchActive),
+    ),
+  );
+  const popoversOpen = when(
+    requestChanges.or(validCommit), no,
+    when(uiAllowed, e.popoverIn, e.popoversOpen),
+  );
+  const hasFlushed = when(
+    requestChanges, when(shouldFlush, yes, e.hasFlushed),
+    when(requestCancels.or(validCommit), no, e.hasFlushed),
+  );
+  return {
+    activeMode,
+    pendingMode,
+    generation,
+    searchActive,
+    popoversOpen,
+    hasFlushed,
+    shouldFlush,
+    didCommit: validCommit,
+  };
+}
+
+export const appModeSwitchRule = modeSwitchBase.step(e => modeSwitchStep(e));
+const appModeSwitchInvariants = [
+  appModeSwitchRule.law('pending mode switch never leaves search or popovers open', ({ pendingMode, searchActive, popoversOpen }) =>
+    pendingMode.is('none').not().implies(searchActive.not().and(popoversOpen.not()))),
+  appModeSwitchRule.law('basic mode never has search active', ({ activeMode, searchActive }) =>
+    activeMode.is('basic').implies(searchActive.not())),
+  appModeSwitchRule.law('hasFlushed is only set while a switch is pending', ({ pendingMode, hasFlushed }) =>
+    hasFlushed.implies(pendingMode.is('none').not())),
+];
+const boolIff = (x, y) => x.implies(y).and(y.implies(x));
+const appModeSwitchSteps = [
+  appModeSwitchRule.stepLaw('stale commit generation never mutates activeMode or pendingMode', (b, a) =>
+    a.didCommit.not().and(boolIff(a.activeMode.is('basic'), b.activeMode.is('basic')), boolIff(a.pendingMode.is('none'), b.pendingMode.is('none'))),
+    e => e.op.is('commit').and(e.commitGen.eq(e.generation).not())),
+  appModeSwitchRule.stepLaw('already-flushed pending switch never triggers a duplicate flush', (_, a) =>
+    a.shouldFlush.not(),
+    e => e.op.is('request').and(e.hasFlushed)),
+  appModeSwitchRule.stepLaw('valid commit settles activeMode and clears pending state and search', (b, a) =>
+    a.didCommit.and(a.pendingMode.is('none'), a.searchActive.not(), a.popoversOpen.not(), a.hasFlushed.not(),
+      boolIff(a.activeMode.is('basic'), b.pendingMode.is('basic'))),
+    e => e.op.is('commit').and(e.pendingMode.is('none').not(), e.commitGen.eq(e.generation))),
+];
+
+// Onboarding flow state machine (OnboardingFlowReducer in AppMode.swift).
+// Proves step membership in activeSteps and kills P0-1 (Advanced-only selections leaking into Basic).
+const obStep = oneOf('quickReview', 'extras', 'regional', 'annoyances', 'userscripts', 'sync', 'setup');
+const onboardingBase = rule('onboardingFlow')
+  .inputs({
+    op: oneOf('chooseAdvanced', 'advance', 'retreat', 'setAdvancedSelection', 'updateCapabilities'),
+    advSelectionIn: bool,
+    extrasIn: bool,
+    cloudKitIn: bool,
+  })
+  .state({
+    mode: modeVal.from('basic'),
+    step: obStep.from('quickReview'),
+    hasAdvancedOnly: bool.from(false),
+    extrasAvailable: bool.from(false),
+    cloudKitAvailable: bool.from(false),
+  });
+
+function stepIsValid(mode, step, extrasAvailable, cloudKitAvailable) {
+  const basicValid = step.is('quickReview')
+    .or(step.is('extras').and(extrasAvailable))
+    .or(step.is('sync').and(cloudKitAvailable))
+    .or(step.is('setup'));
+  const advValid = step.is('regional')
+    .or(step.is('annoyances'))
+    .or(step.is('userscripts'))
+    .or(step.is('sync').and(cloudKitAvailable))
+    .or(step.is('setup'));
+  return when(mode.is('basic'), basicValid, advValid);
+}
+
+function onboardingStep(e, broken = null) {
+  const isChoose = e.op.is('chooseAdvanced');
+  const isAdvance = e.op.is('advance');
+  const isRetreat = e.op.is('retreat');
+  const isSetAdv = e.op.is('setAdvancedSelection');
+  const isUpdateCap = e.op.is('updateCapabilities');
+
+  const canChooseAdv = isChoose.and(e.mode.is('basic'), e.step.is('quickReview'));
+  const retreatToBasic = isRetreat.and(e.mode.is('advanced'), e.step.is('regional'));
+
+  const nextBasicStep = when(
+    e.step.is('quickReview'),
+    when(e.extrasAvailable, e.step.of('extras'), when(e.cloudKitAvailable, e.step.of('sync'), e.step.of('setup'))),
+    when(
+      e.step.is('extras'),
+      when(e.cloudKitAvailable, e.step.of('sync'), e.step.of('setup')),
+      e.step.of('setup'),
+    ),
+  );
+  const nextAdvStep = when(
+    e.step.is('regional'), e.step.of('annoyances'),
+    when(
+      e.step.is('annoyances'), e.step.of('userscripts'),
+      when(
+        e.step.is('userscripts'),
+        when(e.cloudKitAvailable, e.step.of('sync'), e.step.of('setup')),
+        e.step.of('setup'),
+      ),
+    ),
+  );
+  const prevBasicStep = when(
+    e.step.is('setup'),
+    when(e.cloudKitAvailable, e.step.of('sync'), when(e.extrasAvailable, e.step.of('extras'), e.step.of('quickReview'))),
+    when(
+      e.step.is('sync'),
+      when(e.extrasAvailable, e.step.of('extras'), e.step.of('quickReview')),
+      e.step.of('quickReview'),
+    ),
+  );
+  const prevAdvStep = when(
+    e.step.is('setup'), when(e.cloudKitAvailable, e.step.of('sync'), e.step.of('userscripts')),
+    when(
+      e.step.is('sync'), e.step.of('userscripts'),
+      when(e.step.is('userscripts'), e.step.of('annoyances'), e.step.of('regional')),
+    ),
+  );
+
+  const reconciledStep = when(
+    e.step.is('extras').and(e.extrasIn.not()), e.step.of('quickReview'),
+    when(e.step.is('sync').and(e.cloudKitIn.not()), e.step.of('setup'), e.step),
+  );
+
+  const mode = when(canChooseAdv, e.mode.of('advanced'), when(retreatToBasic, e.mode.of('basic'), e.mode));
+  const step = when(
+    canChooseAdv, e.step.of('regional'),
+    when(
+      retreatToBasic, e.step.of('quickReview'),
+      when(
+        isAdvance, when(e.mode.is('basic'), nextBasicStep, nextAdvStep),
+        when(
+          isRetreat, when(e.mode.is('basic'), prevBasicStep, prevAdvStep),
+          when(isUpdateCap, broken === 'noReconcile' ? e.step : reconciledStep, e.step),
+        ),
+      ),
+    ),
+  );
+  const hasAdvancedOnly = when(
+    retreatToBasic, broken === 'leakAdvanced' ? e.hasAdvancedOnly : no,
+    when(isSetAdv.and(e.mode.is('advanced')), e.advSelectionIn, e.hasAdvancedOnly),
+  );
+  const extrasAvailable = when(isUpdateCap, e.extrasIn, e.extrasAvailable);
+  const cloudKitAvailable = when(isUpdateCap, e.cloudKitIn, e.cloudKitAvailable);
+
+  return { mode, step, hasAdvancedOnly, extrasAvailable, cloudKitAvailable };
+}
+
+export const onboardingFlowRule = onboardingBase.step(e => onboardingStep(e));
+const onboardingFlowInvariants = [
+  onboardingFlowRule.law('current step is always in activeSteps for current mode and capabilities', ({ mode, step, extrasAvailable, cloudKitAvailable }) =>
+    stepIsValid(mode, step, extrasAvailable, cloudKitAvailable)),
+  onboardingFlowRule.law('basic path never retains advanced-only selections', ({ mode, hasAdvancedOnly }) =>
+    mode.is('basic').implies(hasAdvancedOnly.not())),
+];
+const onboardingFlowSteps = [
+  onboardingFlowRule.stepLaw('retreating from regional always returns to basic quickReview with advanced selections cleared', (_, a) =>
+    a.mode.is('basic').and(a.step.is('quickReview'), a.hasAdvancedOnly.not()),
+    e => e.op.is('retreat').and(e.mode.is('advanced'), e.step.is('regional'))),
+  onboardingFlowRule.stepLaw('advancing from non-terminal step changes step forward', (b, a) =>
+    a.step.is('quickReview').not().and(b.step.is('regional').implies(a.step.is('annoyances'))),
+    e => e.op.is('advance').and(e.step.is('setup').not())),
+];
+
 export function verifyProofs() {
-  for (const [r, invariants, steps] of [[uploadRule,[],uploadLaws],[revisionRule,[],revisionLaws],[railRule,railLaws,railSteps],[gateRule,gateLaws,gateSteps],[infoRule,infoInvariants,infoSteps],[headlessGateRule,headlessInvariants,headlessSteps],[pauseRule,pauseLaws,pauseSteps],[popupRule,popupInvariants,popupSteps],[swipeRule,swipeInvariants,swipeSteps],[sidecarRule,sidecarInvariants,sidecarSteps]]) {
+  for (const [r, invariants, steps] of [[uploadRule,[],uploadLaws],[revisionRule,[],revisionLaws],[railRule,railLaws,railSteps],[gateRule,gateLaws,gateSteps],[infoRule,infoInvariants,infoSteps],[headlessGateRule,headlessInvariants,headlessSteps],[pauseRule,pauseLaws,pauseSteps],[popupRule,popupInvariants,popupSteps],[swipeRule,swipeInvariants,swipeSteps],[sidecarRule,sidecarInvariants,sidecarSteps],[appModeSwitchRule,appModeSwitchInvariants,appModeSwitchSteps],[onboardingFlowRule,onboardingFlowInvariants,onboardingFlowSteps]]) {
     verdict(proveSteps(r,invariants,steps,{search:false}), invariants.length + steps.length); checked(r.crossCheck(invariants,steps,{rand:draw}));
   }
   for (const [r,invariants,steps] of [
@@ -864,6 +1084,18 @@ export function verifyProofs() {
     assert.equal(v.proven, false, `sidecar ${b} mutation escaped`);
     assert.equal(v.stuck, 'sat', JSON.stringify(v));
     assert.ok(v.witness || v.run, 'sidecar mutation must have counterexample evidence'); mutations++;
+  }
+  for (const b of ['staleCommit', 'doubleFlush', 'keepSearch']) {
+    const v = proveSteps(modeSwitchBase.step(e => modeSwitchStep(e, b)), appModeSwitchInvariants, appModeSwitchSteps, { search: false });
+    assert.equal(v.proven, false, `appModeSwitch ${b} mutation escaped`);
+    assert.equal(v.stuck, 'sat', JSON.stringify(v));
+    assert.ok(v.witness || v.run, 'appModeSwitch mutation must have counterexample evidence'); mutations++;
+  }
+  for (const b of ['leakAdvanced', 'noReconcile']) {
+    const v = proveSteps(onboardingBase.step(e => onboardingStep(e, b)), onboardingFlowInvariants, onboardingFlowSteps, { search: false });
+    assert.equal(v.proven, false, `onboardingFlow ${b} mutation escaped`);
+    assert.equal(v.stuck, 'sat', JSON.stringify(v));
+    assert.ok(v.witness || v.run, 'onboardingFlow mutation must have counterexample evidence'); mutations++;
   }
   return {proven,mutations,concrete};
 }

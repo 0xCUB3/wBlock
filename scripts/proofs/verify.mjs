@@ -5,7 +5,7 @@ import { mkdtempSync, readFileSync, writeFileSync, rmSync, readdirSync, existsSy
 import { tmpdir, homedir } from "node:os";
 import { join, resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { decisions, uploadRule, revisionRule, railRule, gateRule, infoRule, headlessGateRule, headlessOps, pauseRule, popupRule, swipeRule, sidecarRule, verifyProofs } from "./policies.mjs";
+import { decisions, uploadRule, revisionRule, railRule, gateRule, infoRule, headlessGateRule, headlessOps, pauseRule, popupRule, swipeRule, sidecarRule, appModeSwitchRule, onboardingFlowRule, verifyProofs } from "./policies.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url)),
   root = resolve(here, "../..");
@@ -451,6 +451,84 @@ machine(
   },
 );
 
+const modeSwitchInput = (op, o = {}) => ({
+  op,
+  target: "basic",
+  needsFlush: false,
+  commitGen: 0,
+  searchIn: false,
+  popoverIn: false,
+  ...o,
+});
+const modeSwitchAlphabet = [
+  modeSwitchInput("request", { target: "advanced", needsFlush: true }),
+  modeSwitchInput("request", { target: "basic", needsFlush: true }),
+  modeSwitchInput("request", { target: "advanced", needsFlush: false }),
+  modeSwitchInput("commit", { commitGen: 1 }),
+  modeSwitchInput("commit", { commitGen: 2 }),
+  modeSwitchInput("ui", { searchIn: true, popoverIn: true }),
+];
+const modeSwitchDirected = [
+  [
+    modeSwitchInput("request", { target: "advanced", needsFlush: true }),
+    modeSwitchInput("commit", { commitGen: 1 }),
+    modeSwitchInput("ui", { searchIn: true, popoverIn: true }),
+    modeSwitchInput("request", { target: "basic", needsFlush: true }),
+    modeSwitchInput("request", { target: "advanced", needsFlush: true }),
+    modeSwitchInput("commit", { commitGen: 2 }),
+    modeSwitchInput("request", { target: "basic", needsFlush: true }),
+    modeSwitchInput("commit", { commitGen: 4 }),
+  ],
+];
+machine(
+  "appModeSwitch",
+  appModeSwitchRule,
+  [...traces(modeSwitchAlphabet, 3), ...modeSwitchDirected],
+  (s) => {
+    const d = appModeSwitchRule.decode(s);
+    return [d.activeMode, d.pendingMode, d.generation, d.searchActive ? 1 : 0, d.popoversOpen ? 1 : 0, d.hasFlushed ? 1 : 0, d.shouldFlush ? 1 : 0, d.didCommit ? 1 : 0];
+  },
+);
+
+const obInput = (op, o = {}) => ({
+  op,
+  advSelectionIn: false,
+  extrasIn: false,
+  cloudKitIn: false,
+  ...o,
+});
+const obAlphabet = [
+  obInput("chooseAdvanced"),
+  obInput("advance"),
+  obInput("retreat"),
+  obInput("setAdvancedSelection", { advSelectionIn: true }),
+  obInput("updateCapabilities", { extrasIn: true, cloudKitIn: true }),
+  obInput("updateCapabilities", { extrasIn: false, cloudKitIn: false }),
+];
+const obDirected = [
+  // P0-1 regression scenario: Choose Myself -> Next -> toggle Advanced-only -> Back -> Back -> Continue Basic -> Finish.
+  [
+    obInput("updateCapabilities", { extrasIn: true, cloudKitIn: true }),
+    obInput("chooseAdvanced"),
+    obInput("advance"),
+    obInput("setAdvancedSelection", { advSelectionIn: true }),
+    obInput("retreat"),
+    obInput("retreat"),
+    obInput("advance"),
+    obInput("advance"),
+    obInput("advance"),
+  ],
+];
+machine(
+  "onboardingFlow",
+  onboardingFlowRule,
+  [...traces(obAlphabet, 3), ...obDirected],
+  (s) => {
+    const d = onboardingFlowRule.decode(s);
+    return [d.mode, d.step, d.hasAdvancedOnly ? 1 : 0, d.extrasAvailable ? 1 : 0, d.cloudKitAvailable ? 1 : 0];
+  },
+);
+
 const temp = mkdtempSync(join(tmpdir(), "wblock-policy-proofs-"));
 try {
   let products = process.env.WBLOCK_CORE_PRODUCTS;
@@ -475,6 +553,7 @@ try {
     "wBlock/Haptics.swift",
     "wBlock/InfoPresentation.swift",
     "wBlock/SwipeBackNavigation.swift",
+    "wBlock/AppMode.swift",
     "scripts/proofs/PolicyProbe.swift",
   ];
   // The Swift probe compiles and runs in child processes while this process proves the laws.

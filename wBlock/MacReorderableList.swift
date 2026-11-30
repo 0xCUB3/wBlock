@@ -38,7 +38,7 @@ private struct MacListRowPressHighlightView<Content: View>: View {
     var body: some View {
         content
             .opacity(state.isPressed ? 0.5 : 1)
-            .animation(.easeOut(duration: 0.12), value: state.isPressed)
+            .motion(.micro, value: state.isPressed)
     }
 }
 
@@ -499,7 +499,7 @@ struct MacReorderableList: NSViewRepresentable {
             roots = model.header.map { [node(.header, $0)] } ?? []
             for section in model.sections {
                 let parent = node(.section(section.id), AnyView(section.header
-                    .font(.headline).padding(.horizontal, 20).padding(.top, 16).padding(.bottom, 12)))
+                    .font(.headline).padding(.horizontal, 32).padding(.top, 16).padding(.bottom, 12)))
                 parent.children = section.rows.map { node(.row($0.id), $0.content) }
                 updateCardEdges(in: parent)
                 roots.append(parent)
@@ -741,9 +741,9 @@ struct MacReorderableList: NSViewRepresentable {
                 if let shape = node.cardShape {
                     node.content
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(.regularMaterial, in: shape)
+                        .background(Color.groupFill, in: shape)
                         .overlay(alignment: .bottom) {
-                            if node.showsSeparator { Divider().padding(.leading, 16) }
+                            if node.showsSeparator { Divider().padding(.horizontal, 16) }
                         }
                         .padding(.horizontal, 16)
                 } else if case .header = node.id, let scroll = outline?.enclosingScrollView {

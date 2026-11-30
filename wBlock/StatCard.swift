@@ -86,11 +86,11 @@ struct StatCard: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         .background {
             #if os(iOS)
-            RoundedRectangle(cornerRadius: 24, style: .continuous)
+            RoundedRectangle(cornerRadius: DesignRadius.card, style: .continuous)
                 .fill(Color(UIColor.secondarySystemGroupedBackground))
             #else
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(.regularMaterial)
+            RoundedRectangle(cornerRadius: DesignRadius.card, style: .continuous)
+                .fill(Color.groupFill)
             #endif
         }
     }

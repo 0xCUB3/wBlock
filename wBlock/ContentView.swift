@@ -73,6 +73,7 @@ struct ContentView: View {
     @State private var showingLogs = false
     @State private var layoutTransitionTask: Task<Void, Never>?
     @State private var deferredModeFlushTask: Task<Void, Never>?
+    @State private var modeSwitchState = AppModeSwitchState()
     @Environment(\.scenePhase) var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -230,11 +231,16 @@ struct ContentView: View {
               healthStatus != .applying,
               healthStatus != .checkingForUpdates
         else { return false }
-        // Extras and Settings already show PauseBlockingBanner at the top while paused (#1162).
-        if healthStatus.isPaused && tabSelection.value != 0 {
+        // Keep Filters owned solely by ProtectionHero so scrolling never resizes
+        // the iOS 26 floating tab bar mid-scroll; show the accessory on Extras/Settings.
+        if tabSelection.value == 0 {
             return false
         }
-        return !isBasicHeroVisible || tabSelection.value != 0
+        // Extras and Settings already show PauseBlockingBanner at the top while paused (#1162).
+        if healthStatus.isPaused {
+            return false
+        }
+        return true
     }
 
     private func handleHealthAction(_ action: SafariHealthStatus.Action) {
@@ -276,36 +282,52 @@ struct ContentView: View {
     private func switchAppMode(to newMode: AppMode, fromToggle: Bool = false) {
         layoutTransitionTask?.cancel()
         layoutTransitionTask = nil
-        guard appMode != newMode else { return }
+        if modeSwitchState.activeMode != appMode && modeSwitchState.pendingMode == nil {
+            modeSwitchState.activeMode = appMode
+        }
+        let transition = AppModeSwitchReducer.reduce(
+            modeSwitchState,
+            event: .requestSwitch(target: newMode, needsFlush: true)
+        )
+        modeSwitchState = transition.state
+        guard let targetMode = modeSwitchState.pendingMode else { return }
+        let generation = modeSwitchState.generation
         clearFilterPopoverSelections()
+        filterSearchText = ""
+        showFilterSearch = false
         if !fromToggle {
             Haptics.play(.tap)
-            layoutTransitionTask = Task { @MainActor in
-                #if os(macOS)
-                // Swap without overlapping macOS Form/List and NSToolbar animations,
-                // which crashes AppKit when triggered inside a grouped Form row action.
-                var transaction = Transaction(animation: nil)
-                transaction.disablesAnimations = true
-                withTransaction(transaction) {
-                    appMode = newMode
-                }
-                #else
-                withAnimation(reduceMotion ? .easeInOut(duration: 0.16) : .easeInOut(duration: 0.24)) {
-                    appMode = newMode
-                }
-                #endif
-            }
-            return
         }
         layoutTransitionTask = Task { @MainActor in
-            // Let the native switch thumb finish gliding before rebuilding off-screen tabs.
-            try? await Task.sleep(nanoseconds: 140_000_000)
-            guard !Task.isCancelled else { return }
+            if fromToggle {
+                // Let the native switch thumb finish gliding before rebuilding off-screen tabs.
+                try? await Task.sleep(nanoseconds: 140_000_000)
+                guard !Task.isCancelled else { return }
+            }
+            let committed = AppModeSwitchReducer.reduce(modeSwitchState, event: .commit(generation: generation))
+            modeSwitchState = committed.state
+            guard committed.didCommit else { return }
+            #if os(macOS)
+            // Swap without overlapping macOS Form/List and NSToolbar animations,
+            // which crashes AppKit when triggered inside a grouped Form row action.
             var transaction = Transaction(animation: nil)
             transaction.disablesAnimations = true
             withTransaction(transaction) {
-                appMode = newMode
+                appMode = targetMode
             }
+            #else
+            if fromToggle {
+                var transaction = Transaction(animation: nil)
+                transaction.disablesAnimations = true
+                withTransaction(transaction) {
+                    appMode = targetMode
+                }
+            } else {
+                withMotion(.fade, reduceMotion: reduceMotion) {
+                    appMode = targetMode
+                }
+            }
+            #endif
         }
     }
 
@@ -410,8 +432,16 @@ struct ContentView: View {
         .onChangeCompat(of: scenePhase) { _, newPhase in
             safariHealth.setSceneActive(newPhase == .active)
         }
+        .onReceive(NotificationCenter.default.publisher(for: .wBlockSetAppModeRequest)) { notification in
+            guard let raw = notification.object as? String,
+                  let requested = AppMode(rawValue: raw) else { return }
+            switchAppMode(to: requested)
+        }
         .onChangeCompat(of: appMode) { _, newMode in
+            modeSwitchState.activeMode = newMode
             clearFilterPopoverSelections()
+            filterSearchText = ""
+            showFilterSearch = false
             filterManager.showingAppliedBanner = false
             filterManager.showingNoUpdatesAlert = false
             deferredModeFlushTask?.cancel()
@@ -627,7 +657,7 @@ struct ContentView: View {
                         if isBasicHeroVisible != visible { isBasicHeroVisible = visible }
                     }
                 )
-                .sheet(isPresented: $showingCapacityPopover) {
+                .infoPresentation(item: capacityPopoverItem, arrowEdge: .bottom) { _ in
                     RuleCapacityPopoverView(filterManager: filterManager)
                 }
                 #if os(iOS)
@@ -910,7 +940,7 @@ struct ContentView: View {
             )
             : nil
         let limitText: String? = filtersPaused ? nil : "/ \(totalCapacity.formatted())"
-        let percentText: String? = filtersPaused ? nil : LocalizedFormatting.percent(capacityFraction)
+        let percentText: String? = (filtersPaused || !hasAppliedFilters) ? nil : LocalizedFormatting.percent(capacityFraction)
 
         return Button {
             showingCapacityPopover = true
@@ -1011,7 +1041,7 @@ struct ContentView: View {
             let succeeded = await filterManager.filterUpdater.fetchAndProcessFilter(filter)
             let current = filterManager.filterLists.first(where: { $0.id == filter.id })
             // One transaction, so the switch fades in already on instead of snapping.
-            withAnimation(.easeInOut(duration: 0.2)) {
+            withMotion(.fade, reduceMotion: reduceMotion) {
                 downloadingFilterIDs.remove(filter.id)
                 if succeeded, let current {
                     // The switch enables the list only after its content is persisted.
@@ -1335,8 +1365,8 @@ struct FilterRowView: View, Equatable {
         .contextMenu { contextMenuItems }
 
         #endif
-        .animation(.easeInOut(duration: 0.2), value: isDownloading)
-        .animation(.easeInOut(duration: 0.2), value: isDownloaded)
+        .motion(.fade, value: isDownloading)
+        .motion(.fade, value: isDownloaded)
     }
 
     private var filterDetails: some View {
@@ -2851,15 +2881,15 @@ private struct FiltersRuleCapacityCard: View {
             }
         }
         .padding(.horizontal, 16)
-        .padding(.vertical, 14)
+        .padding(.vertical, 12)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background {
             #if os(iOS)
-            RoundedRectangle(cornerRadius: 24, style: .continuous)
+            RoundedRectangle(cornerRadius: DesignRadius.card, style: .continuous)
                 .fill(Color(UIColor.secondarySystemGroupedBackground))
             #else
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(.regularMaterial)
+            RoundedRectangle(cornerRadius: DesignRadius.card, style: .continuous)
+                .fill(Color.groupFill)
             #endif
         }
         .contentShape(Rectangle())
@@ -2924,7 +2954,7 @@ private struct ApplySplitTracking: ViewModifier {
         content
             .onAppear { splitsApply = showsApply }
             .onChangeCompat(of: showsApply) { _, splits in
-                withAnimation(.smooth(duration: 0.3)) { splitsApply = splits }
+                withMotion(.layout) { splitsApply = splits }
             }
     }
 }

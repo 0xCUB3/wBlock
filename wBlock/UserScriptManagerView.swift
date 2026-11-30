@@ -611,7 +611,7 @@ struct UserScriptManagerView: View {
             )
             await userScriptManager.setUserScript(managedScript, isEnabled: newValue)
             await MainActor.run {
-                withAnimation(.easeInOut(duration: 0.2)) {
+                withMotion(.fade) {
                     downloadingScriptIDs.remove(script.id)
                     refreshScripts()
                 }
@@ -1142,7 +1142,7 @@ struct UserScriptInfoView: View {
                         } else {
                             #if os(iOS)
                             InfoSheetExpandButton {
-                                withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {
+                                withMotion(.layout) {
                                     isExpanded = true
                                 }
                             }
@@ -1150,7 +1150,7 @@ struct UserScriptInfoView: View {
                             #endif
                         }
                     }
-                    .animation(.spring(response: 0.32, dampingFraction: 0.86), value: showsAllDetails)
+                    .motion(.layout, value: showsAllDetails)
                 }
                 #if os(macOS)
                 .frame(width: 460)
@@ -1309,7 +1309,7 @@ struct UserScriptContentView: View {
                 ProgressView()
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     #if os(macOS)
-                    .frame(width: 1000, height: 700)
+                    .macSheetSize(width: 1000, idealHeight: 700)
                     #endif
             } else {
                 VStack(spacing: 12) {
@@ -1374,7 +1374,7 @@ private struct UserScriptSourceSheet: View {
                 CodeMirrorTextEditor(controller: editorController, isEditable: false, isLineWrappingEnabled: wrapsLines)
             }
             #if os(macOS)
-            .frame(width: 1000, height: 700)
+            .macSheetSize(width: 1000, idealHeight: 700)
             #else
             .sourceSheetPresentationCompat()
             #endif
@@ -1936,7 +1936,7 @@ struct AddUserScriptView: View {
                 }
             }
         }
-        .animation(.easeInOut(duration: 0.15), value: validationState)
+        .motion(.micro, value: validationState)
     }
 
 

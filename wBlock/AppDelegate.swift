@@ -35,6 +35,7 @@ extension Notification.Name {
     static let wBlockUpdateRequest = Notification.Name("wBlockUpdateRequest")
     static let wBlockToggleEnabledOnlyRequest = Notification.Name("wBlockToggleEnabledOnlyRequest")
     static let wBlockShowLogsRequest = Notification.Name("wBlockShowLogsRequest")
+    static let wBlockSetAppModeRequest = Notification.Name("wBlockSetAppModeRequest")
 }
 #if os(iOS)
 @MainActor

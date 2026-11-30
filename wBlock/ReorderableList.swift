@@ -90,7 +90,7 @@ struct ListCategoryHeader: View {
         .onTapGesture {
             guard let isExpanded else { return }
             Haptics.play(.toggle)
-            withAnimation(.easeInOut(duration: 0.2)) { isExpanded.wrappedValue.toggle() }
+            withMotion(.fade) { isExpanded.wrappedValue.toggle() }
         }
         .accessibilityAddTraits(isExpanded == nil ? [] : .isButton)
     }

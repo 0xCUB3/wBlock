@@ -88,7 +88,7 @@ struct IconBadge: View {
     private var cornerRadius: CGFloat { size * 0.25 }
     private var ringOutset: CGFloat { 2.5 }
     private var ringSize: CGFloat { size + ringOutset * 2 }
-    private var ringCornerRadius: CGFloat { ringSize * 0.25 }
+    private var ringCornerRadius: CGFloat { cornerRadius + ringOutset }
 
     var body: some View {
         ZStack {
@@ -148,7 +148,7 @@ struct IconBadge: View {
                 .foregroundStyle(isOn ? tint : Color.secondary)
         }
         .frame(width: size, height: size)
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: isOn)
+        .motion(.fade, value: isOn)
     }
 
     @ViewBuilder
@@ -224,7 +224,7 @@ struct IconBadge: View {
     private func startOrbitIfNeeded() {
         guard !reduceMotion else { return }
         orbitPhase = 0
-        withAnimation(.linear(duration: 1.05).repeatForever(autoreverses: false)) {
+        withAnimation(Motion.spin) {
             orbitPhase = 1.0
         }
     }
@@ -284,20 +284,28 @@ struct CoreTileBadge: View {
     var size: CGFloat = IconBadge.defaultSize
     var ringPhase: BadgeRingPhase = .idle
     var showsFailedDot: Bool = false
-    var cutoutBackground: Color
 
     var body: some View {
-        IconBadge(
-            systemName: bundle.symbolName,
-            tint: bundle.tint,
-            isOn: state != .off,
-            size: size,
-            ringPhase: ringPhase,
-            showsFailedDot: showsFailedDot
-        )
+        ZStack {
+            IconBadge(
+                systemName: bundle.symbolName,
+                tint: bundle.tint,
+                isOn: state != .off,
+                size: size,
+                ringPhase: ringPhase,
+                showsFailedDot: showsFailedDot
+            )
+            .overlay(alignment: .bottomTrailing) {
+                Circle()
+                    .frame(width: 17, height: 17)
+                    .offset(x: 5, y: 5)
+                    .blendMode(.destinationOut)
+            }
+        }
+        .compositingGroup()
         .overlay(alignment: .bottomTrailing) {
             stateGlyph
-                .offset(x: 4, y: 4)
+                .offset(x: 5, y: 5)
         }
     }
 
@@ -315,14 +323,19 @@ struct CoreTileBadge: View {
             symbol = "circle"
             color = .secondary
         }
-        return ZStack {
-            Circle()
-                .fill(cutoutBackground)
-                .frame(width: 15, height: 15)
-            Image(systemName: symbol)
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(color)
+        return Group {
+            if state == .off {
+                Image(systemName: symbol)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(color)
+            } else {
+                Image(systemName: symbol)
+                    .font(.system(size: 13, weight: .semibold))
+                    .symbolRenderingMode(.palette)
+                    .foregroundStyle(.white, color)
+            }
         }
+        .frame(width: 15, height: 15)
         .accessibilityHidden(true)
     }
 }
@@ -337,10 +350,11 @@ struct DarkReaderSwatchBadge: View {
     var ringPhase: BadgeRingPhase = .idle
 
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var cornerRadius: CGFloat { size * 0.25 }
-    private var ringSize: CGFloat { size + 5 }
+    private var ringOutset: CGFloat { 2.5 }
+    private var ringSize: CGFloat { size + ringOutset * 2 }
+    private var ringCornerRadius: CGFloat { cornerRadius + ringOutset }
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
@@ -378,15 +392,15 @@ struct DarkReaderSwatchBadge: View {
                     ringPhase: ringPhase
                 )
                 .opacity(0)
-                TopCenteredRoundedRectShape(cornerRadius: ringSize * 0.25)
+                TopCenteredRoundedRectShape(cornerRadius: ringCornerRadius)
                     .stroke(Color.indigo.opacity(0.5), style: StrokeStyle(lineWidth: 2, lineCap: .round))
                     .frame(width: ringSize, height: ringSize)
             }
         }
         .frame(width: size, height: size)
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: isOn)
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: followsSystem)
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: pureBlack)
+        .motion(.fade, value: isOn)
+        .motion(.fade, value: followsSystem)
+        .motion(.fade, value: pureBlack)
         .accessibilityHidden(true)
     }
 

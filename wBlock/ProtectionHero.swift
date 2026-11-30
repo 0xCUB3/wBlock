@@ -89,26 +89,18 @@ struct ExtensionStatusRing: View {
             shieldSymbol
         }
         .frame(width: medallionSize, height: medallionSize)
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: showsSegmentedRing)
+        .motion(.fade, value: showsSegmentedRing)
         .onAppear {
             gapDegrees = isWelded ? 0 : 10
         }
         .onChangeCompat(of: isWelded) { _, welded in
             if welded {
-                if reduceMotion {
+                withMotion(.accent, reduceMotion: reduceMotion) {
                     gapDegrees = 0
-                } else {
-                    withAnimation(.spring(response: 0.46, dampingFraction: 0.82)) {
-                        gapDegrees = 0
-                    }
                 }
             } else {
-                if reduceMotion {
+                withMotion(.fade, reduceMotion: reduceMotion) {
                     gapDegrees = 10
-                } else {
-                    withAnimation(.easeOut(duration: 0.25)) {
-                        gapDegrees = 10
-                    }
                 }
             }
         }
@@ -128,7 +120,7 @@ struct ExtensionStatusRing: View {
                     .trim(from: 0, to: max(0.05, min(1, CGFloat(applyProgress))))
                     .stroke(Color.accentColor, style: StrokeStyle(lineWidth: ringLineWidth, lineCap: .round))
                     .rotationEffect(.degrees(-90))
-                    .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: applyProgress)
+                    .motion(.fade, value: applyProgress)
             } else if reduceMotion {
                 Circle()
                     .stroke(Color.accentColor.opacity(0.65), lineWidth: ringLineWidth)
@@ -163,7 +155,7 @@ private struct IndeterminateOrbitArc: View {
             .stroke(Color.accentColor, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
             .rotationEffect(.degrees(spinning ? 270 : -90))
             .onAppear {
-                withAnimation(.linear(duration: 1.05).repeatForever(autoreverses: false)) {
+                withAnimation(Motion.spin) {
                     spinning = true
                 }
             }
@@ -299,7 +291,7 @@ struct SafariHealthCompactBanner: View {
     let onOpenSettings: () -> Void
 
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 12) {
             Button(action: onTapDetail) {
                 HStack(spacing: 10) {
                     Image(systemName: status.symbolName)
@@ -313,8 +305,10 @@ struct SafariHealthCompactBanner: View {
                         Text(status.subtitle())
                             .font(.caption)
                             .foregroundStyle(.secondary)
-                            .lineLimit(2)
+                            .lineLimit(3)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
+                    .layoutPriority(1)
                     Spacer(minLength: 4)
                 }
                 .contentShape(Rectangle())
@@ -328,9 +322,10 @@ struct SafariHealthCompactBanner: View {
             .buttonStyle(.borderedProminent)
             .tint(status.tone.color)
             .controlSize(.small)
+            .fixedSize()
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(.bar)
         .overlay(alignment: .bottom) { Divider() }
@@ -343,6 +338,9 @@ struct SafariHealthBottomAccessory: View {
     let status: SafariHealthStatus
     let onTap: () -> Void
     let onAction: (SafariHealthStatus.Action) -> Void
+    #if os(iOS)
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    #endif
 
     var body: some View {
         HStack(spacing: 10) {
@@ -355,23 +353,49 @@ struct SafariHealthBottomAccessory: View {
                         .font(.subheadline.weight(.medium))
                         .foregroundStyle(.primary)
                         .lineLimit(1)
+                        .minimumScaleFactor(0.85)
                     Spacer(minLength: 4)
                 }
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .layoutPriority(1)
 
             if let action = status.action, let ctaTitle = status.ctaTitle {
-                Button(ctaTitle) {
-                    onAction(action)
-                }
-                .font(.caption.weight(.semibold))
-                .buttonStyle(.borderedProminent)
-                .tint(status.tone == .gray ? Color.accentColor : status.tone.color)
-                .controlSize(.mini)
+                compactActionButton(action: action, fullTitle: ctaTitle)
             }
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 8)
+    }
+
+    @ViewBuilder
+    private func compactActionButton(action: SafariHealthStatus.Action, fullTitle: String) -> some View {
+        let compactTitle: String = {
+            switch action {
+            case .openSafariSettings: return String(localized: "Open Settings")
+            case .resume: return String(localized: "Resume")
+            case .tryAgain: return String(localized: "Retry")
+            case .reviewRuleLimit: return String(localized: "Review")
+            }
+        }()
+
+        #if os(iOS)
+        let title = horizontalSizeClass == .compact ? compactTitle : fullTitle
+        #else
+        let title = fullTitle
+        #endif
+        accessoryButton(title: title, action: action)
+    }
+
+    private func accessoryButton(title: String, action: SafariHealthStatus.Action) -> some View {
+        Button(title) {
+            onAction(action)
+        }
+        .font(.caption.weight(.semibold))
+        .buttonStyle(.borderedProminent)
+        .tint(status.tone == .gray ? Color.accentColor : status.tone.color)
+        .controlSize(.mini)
+        .fixedSize()
     }
 }

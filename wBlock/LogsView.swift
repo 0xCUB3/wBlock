@@ -413,7 +413,7 @@ struct LogEntryRow: View {
         VStack(alignment: .leading, spacing: 6) {
             if hasDetails {
                 Button {
-                    withAnimation(.easeInOut(duration: 0.2)) { isExpanded.toggle() }
+                    withMotion(.fade) { isExpanded.toggle() }
                 } label: {
                     summaryContent.contentShape(Rectangle())
                 }

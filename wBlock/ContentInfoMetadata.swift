@@ -78,12 +78,12 @@ struct CopyURLButton: View {
             NSPasteboard.general.setString(url.absoluteString, forType: .string)
             #endif
             Haptics.play(.tap)
-            withAnimation(.easeInOut(duration: 0.15)) { copied = true }
+            withMotion(.micro) { copied = true }
             resetTask?.cancel()
             resetTask = Task {
                 try? await Task.sleep(nanoseconds: 900_000_000)
                 guard !Task.isCancelled else { return }
-                withAnimation(.easeInOut(duration: 0.15)) { copied = false }
+                withMotion(.micro) { copied = false }
             }
         } label: {
             // Keep both localized labels in layout so acknowledgement cannot
@@ -100,7 +100,7 @@ struct CopyURLButton: View {
         }
         .buttonStyle(.bordered)
         .controlSize(.small)
-        .animation(.easeInOut(duration: 0.15), value: copied)
+        .motion(.micro, value: copied)
         .accessibilityLabel(copied ? Text("Copied") : Text("Copy URL"))
     }
 }

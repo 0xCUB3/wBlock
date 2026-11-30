@@ -5,6 +5,7 @@ extension View {
     func unifiedTabListStyle() -> some View {
         #if os(iOS)
         listStyle(.insetGrouped)
+            .readableIPadContentWidth()
             .modifier(TabListBottomMargin())
         #else
         // .inset renders rounded card sections like System Settings on macOS.

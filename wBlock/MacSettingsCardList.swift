@@ -11,6 +11,7 @@ struct MacTrailingSwitchToggleStyle: ToggleStyle {
             Toggle(isOn: configuration.$isOn) { EmptyView() }
                 .labelsHidden()
                 .toggleStyle(.switch)
+                .controlSize(.small)
         }
     }
 }

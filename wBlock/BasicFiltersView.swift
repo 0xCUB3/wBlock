@@ -207,7 +207,9 @@ struct BasicFiltersView: View {
         basicFiltersContainer
             .coordinateSpace(name: "basicFiltersScroll")
             .onPreferenceChange(BasicScrollOffsetKey.self) { offset in
-                onHeroVisibilityChange(offset < 110)
+                if #unavailable(iOS 18.0, macOS 15.0) {
+                    onHeroVisibilityChange(offset < 110)
+                }
             }
             .infoPresentation(item: $peekBundle) { bundle in
                 BasicBundlePeekView(
@@ -317,7 +319,7 @@ struct BasicFiltersView: View {
 
                 if !dynamicTypeSize.isAccessibilitySize {
                     coreTrioSection
-                        .padding(.horizontal, -10)
+                        .formHeaderBleed()
                 }
             }
             .textCase(nil)
@@ -422,25 +424,22 @@ struct BasicFiltersView: View {
     private func coreTile(_ core: CoreProtectionBundle) -> some View {
         let bundle = BasicBundle.core(core)
         let state = bundle.state(in: filterManager.filterLists)
+        let tileShape = RoundedRectangle(cornerRadius: DesignRadius.tile, style: .continuous)
 
         return Button {
             peekBundle = bundle
         } label: {
             VStack(alignment: .leading, spacing: 10) {
-                HStack(alignment: .top) {
+                HStack(alignment: .center) {
                     CoreTileBadge(
                         bundle: core,
                         state: state,
                         size: IconBadge.defaultSize,
                         ringPhase: ringPhase(for: bundle),
-                        showsFailedDot: hasFailed(for: bundle),
-                        cutoutBackground: cardBackground
+                        showsFailedDot: hasFailed(for: bundle)
                     )
                     Spacer(minLength: 4)
-                    Image(systemName: "chevron.right")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.tertiary)
-                        .accessibilityHidden(true)
+                    RowDisclosureChevron()
                 }
 
                 VStack(alignment: .leading, spacing: 2) {
@@ -462,23 +461,8 @@ struct BasicFiltersView: View {
             }
             .padding(12)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background {
-                #if os(iOS)
-                RoundedRectangle(cornerRadius: 20, style: .continuous)
-                    .fill(cardBackground)
-                #else
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(cardBackground)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .strokeBorder(
-                                colorScheme == .dark ? Color.white.opacity(0.08) : Color.black.opacity(0.06),
-                                lineWidth: 1
-                            )
-                    )
-                #endif
-            }
-            .contentShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .background(tileShape.fill(cardBackground))
+            .contentShape(tileShape)
         }
         .buttonStyle(.plain)
         .noFocusRingCompat()
@@ -507,8 +491,7 @@ struct BasicFiltersView: View {
                     state: state,
                     size: IconBadge.defaultSize,
                     ringPhase: ringPhase(for: bundle),
-                    showsFailedDot: hasFailed(for: bundle),
-                    cutoutBackground: cardBackground
+                    showsFailedDot: hasFailed(for: bundle)
                 )
 
                 VStack(alignment: .leading, spacing: 2) {
@@ -549,18 +532,13 @@ struct BasicFiltersView: View {
                     .padding(.horizontal, 16)
                     .padding(.vertical, 10)
                 if index < CoreProtectionBundle.allCases.count - 1 {
-                    Divider().padding(.leading, 60)
+                    Divider().padding(.leading, 16 + IconBadge.defaultSize + 12)
                 }
             }
         }
         .background {
-            #if os(iOS)
-            RoundedRectangle(cornerRadius: 24, style: .continuous)
+            RoundedRectangle(cornerRadius: DesignRadius.card, style: .continuous)
                 .fill(cardBackground)
-            #else
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(.regularMaterial)
-            #endif
         }
     }
 
@@ -601,7 +579,7 @@ struct BasicFiltersView: View {
                 }
             }
         } header: {
-            Text("Annoyances")
+            SectionHeaderText("Annoyances")
         } footer: {
             Text("Cookie Notices is recommended by default. The other filters can sometimes break parts of a website.")
         }
@@ -618,7 +596,7 @@ struct BasicFiltersView: View {
 
         return Button {
             Haptics.play(.toggle)
-            withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {
+            withMotion(.layout) {
                 showStricterBlocking.toggle()
             }
             UserDefaults.standard.set(showStricterBlocking, forKey: Self.stricterBlockingExpandedKey)
@@ -730,12 +708,14 @@ struct BasicFiltersView: View {
     // MARK: - More
 
     private var moreSection: some View {
-        Section("More") {
+        Section {
             languagesRow
 
             if !unownedFilters.isEmpty {
                 alsoOnRow
             }
+        } header: {
+            SectionHeaderText("More")
         }
     }
 
@@ -941,7 +921,7 @@ struct BasicFiltersView: View {
         #if os(iOS)
         Color(uiColor: .secondarySystemGroupedBackground)
         #else
-        colorScheme == .dark ? Color.white.opacity(0.055) : Color.white.opacity(0.82)
+        Color.groupFill
         #endif
     }
 }
@@ -958,6 +938,7 @@ struct BasicBundlePeekView: View {
     @AppStorage(ListDisplayOrder.filtersKey) private var filterDisplayOrder = Data()
     @State private var showAllLists = false
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var scopedFilters: [FilterList] {
         FilterListPresentation.ordered(
@@ -1077,7 +1058,7 @@ struct BasicBundlePeekView: View {
 
             VStack(alignment: .leading, spacing: 10) {
                 Button {
-                    withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {
+                    withMotion(.layout, reduceMotion: reduceMotion) {
                         showAllLists.toggle()
                     }
                 } label: {
@@ -1100,13 +1081,13 @@ struct BasicBundlePeekView: View {
                     if showAllLists {
                         inlineScopedLists
                             .padding(.horizontal, 6)
-                            .transition(.opacity.combined(with: .move(edge: .top)))
+                            .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .top)))
                     }
                 }
                 .clipped()
                 .padding(.horizontal, -6)
             }
-            .animation(.spring(response: 0.32, dampingFraction: 0.86), value: showAllLists)
+            .motion(.layout, value: showAllLists)
         }
     }
 

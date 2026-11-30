@@ -822,13 +822,13 @@ let tab = null;
 let siteToggleGeneration = 0;
 let siteToggleInFlight = false;
 
-const DISCLOSURE_DURATION_MS = 200;
-
-function prefersReducedMotion() {
+function disclosureDurationMs(panel) {
     try {
-        return Boolean(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+        const raw = getComputedStyle(panel).transitionDuration || '0s';
+        const seconds = parseFloat(raw.split(',')[0]);
+        return Number.isFinite(seconds) && seconds > 0 ? Math.round(seconds * 1000) : 0;
     } catch {
-        return false;
+        return 0;
     }
 }
 
@@ -865,12 +865,10 @@ function setDisclosureOpen(panel, open, toggle) {
         panel._disclosureTimer = 0;
     }
 
-    const reduced = prefersReducedMotion();
-
     if (open) {
         setDisclosureInert(panel, false);
         panel.hidden = false;
-        if (reduced) {
+        if (disclosureDurationMs(panel) === 0) {
             panel.classList.add('is-open');
             return;
         }
@@ -904,7 +902,8 @@ function setDisclosureOpen(panel, open, toggle) {
         panel.classList.remove('is-open');
     };
 
-    if (reduced) {
+    const durationMs = disclosureDurationMs(panel);
+    if (durationMs === 0) {
         hide();
         return;
     }
@@ -915,7 +914,7 @@ function setDisclosureOpen(panel, open, toggle) {
         hide();
     };
     panel.addEventListener('transitionend', panel._disclosureOnEnd);
-    panel._disclosureTimer = setTimeout(hide, DISCLOSURE_DURATION_MS + 50);
+    panel._disclosureTimer = setTimeout(hide, durationMs + 50);
 }
 
 function setRulesExpanded(expanded) {
@@ -971,7 +970,7 @@ function renderZapperRules(rules) {
         del.className = 'rule-delete';
         del.setAttribute('data-index', String(index));
         del.setAttribute('aria-label', t('popup_rule_delete_aria', undefined, 'Delete rule'));
-        del.textContent = '✕';
+        del.innerHTML = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true"><path d="M4.5 4.5 11.5 11.5M11.5 4.5 4.5 11.5"/></svg>';
 
         row.appendChild(text);
         row.appendChild(del);

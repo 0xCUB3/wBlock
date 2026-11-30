@@ -8,17 +8,7 @@ import AppKit
 #endif
 
 struct OnboardingView: View {
-    enum OnboardingStep: Int, CaseIterable, Identifiable {
-        case quickReview
-        case extras
-        case regional
-        case annoyances
-        case userscripts
-        case sync
-        case setup
-
-        var id: Int { rawValue }
-    }
+    typealias OnboardingStep = OnboardingFlowStep
 
     @StateObject private var dataManager: ProtobufDataManager
     @StateObject private var userScriptManager = UserScriptManager.shared
@@ -48,6 +38,7 @@ struct OnboardingView: View {
     @State private var manuallyDeselectedBaselineUserscripts: Set<String> = []
     @State private var hasEnabledContentBlockers = false
     @State private var hasEnabledAdvanced = false
+    @State private var hasAttemptedScriptsEnable = false
     @State private var detectedScriptsExtensionEnabled: Bool?
     @State private var isRefreshingScriptsExtensionState = false
     @State private var detectedContentBlockerStates: [SafariExtensionSetupSupport.ContentBlockerSlotState] = []
@@ -115,6 +106,7 @@ struct OnboardingView: View {
     private let sharedDefaults: UserDefaults
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     struct OnboardingUserScriptItem: Identifiable {
         let id: String
@@ -207,10 +199,9 @@ struct OnboardingView: View {
         .environment(\.selectableRowUsesSwitch, true)
         .interactiveDismissDisabled(!hasCompletedOnboarding)
     #if os(macOS)
-        // One height for every step: the sheet sized itself to the content and
-        // grew with each regional list, though the step already scrolls (#1028).
-        .frame(minWidth: 440, maxWidth: 540)
-        .frame(height: 680)
+        // Clamp sheet height to host window so footer buttons never hang off-screen.
+        .macSheetSize(width: 470, idealHeight: 680)
+        .controlSize(.small)
         .environment(\.controlActiveState, .active)
     #endif
     #if os(iOS)
@@ -326,49 +317,66 @@ struct OnboardingView: View {
     }
 
     private var activeOnboardingSteps: [OnboardingStep] {
-        switch chosenMode {
-        case .basic:
-            var steps: [OnboardingStep] = [.quickReview]
-            if !basicOnboardingFeaturedExtras.isEmpty {
-                steps.append(.extras)
-            }
-            if CloudSyncManager.shared.isCloudKitAvailable {
-                steps.append(.sync)
-            }
-            steps.append(.setup)
-            return steps
-        case .advanced:
-            var steps: [OnboardingStep] = [.regional, .annoyances, .userscripts]
-            if CloudSyncManager.shared.isCloudKitAvailable {
-                steps.append(.sync)
-            }
-            steps.append(.setup)
-            return steps
-        }
+        OnboardingFlowState.activeSteps(
+            mode: chosenMode,
+            extrasAvailable: !basicOnboardingFeaturedExtras.isEmpty,
+            cloudKitAvailable: CloudSyncManager.shared.isCloudKitAvailable
+        )
+    }
+
+    private var flowState: OnboardingFlowState {
+        let primaryChoices = Set(AnnoyanceChoice.basicPrimaryChoices())
+        let featuredIDs = Set(basicOnboardingFeaturedExtras.map(\.id))
+        let hasAdvancedOnly = !selectedAnnoyances.isSubset(of: primaryChoices)
+            || !selectedUserscripts.isSubset(of: featuredIDs)
+        return OnboardingFlowState(
+            mode: chosenMode,
+            step: step,
+            hasAdvancedOnlySelections: hasAdvancedOnly,
+            extrasAvailable: !basicOnboardingFeaturedExtras.isEmpty,
+            cloudKitAvailable: CloudSyncManager.shared.isCloudKitAvailable
+        )
     }
 
     private var currentStepIndex: Int {
         activeOnboardingSteps.firstIndex(of: step) ?? 0
     }
 
+    private var onboardingCardRadius: CGFloat {
+        #if os(iOS)
+        20
+        #else
+        18
+        #endif
+    }
+
+    private var onboardingCardFill: some ShapeStyle {
+        #if os(macOS)
+        Color.groupFill
+        #else
+        Material.regularMaterial
+        #endif
+    }
+
+    private var onboardingDividerLeadingInset: CGFloat {
+        12 + IconBadge.defaultSize + 12
+    }
+
     private var onboardingHeader: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .top, spacing: 12) {
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
                 Image(systemName: "shield.lefthalf.filled")
                     .font(.title2)
                     .foregroundStyle(Color.accentColor)
                     .symbolRenderingMode(.hierarchical)
 
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Set up wBlock")
-                        .font(.title2.bold())
-                }
+                Text("Set up wBlock")
+                    .font(.title2.bold())
 
                 Spacer()
 
                 stepCounterText
             }
-
         }
     }
 
@@ -388,8 +396,8 @@ struct OnboardingView: View {
         if #available(iOS 16.0, macOS 13.0, *) {
             label
                 .contentTransition(.numericText())
-                .animation(.easeInOut(duration: 0.2), value: activeOnboardingSteps.count)
-                .animation(.easeInOut(duration: 0.2), value: currentStepIndex)
+                .motion(.fade, value: activeOnboardingSteps.count)
+                .motion(.fade, value: currentStepIndex)
         } else {
             label
         }
@@ -432,10 +440,7 @@ struct OnboardingView: View {
                 .keyboardShortcut(.defaultAction)
 
                 Button {
-                    chosenMode = .advanced
-                    withAnimation(.easeInOut(duration: 0.2)) {
-                        step = .regional
-                    }
+                    enterAdvancedOnboarding()
                 } label: {
                     Text("Choose Filter Lists Myself")
                         .font(.subheadline.weight(.medium))
@@ -457,10 +462,7 @@ struct OnboardingView: View {
             #else
             VStack(spacing: 10) {
                 Button {
-                    chosenMode = .advanced
-                    withAnimation(.easeInOut(duration: 0.2)) {
-                        step = .regional
-                    }
+                    enterAdvancedOnboarding()
                 } label: {
                     Text("Choose Filter Lists Myself")
                         .font(.subheadline.weight(.medium))
@@ -526,27 +528,40 @@ struct OnboardingView: View {
         }
     }
 
+    private func enterAdvancedOnboarding() {
+        let next = OnboardingFlowReducer.reduce(flowState, event: .chooseAdvanced)
+        withMotion(.fade, reduceMotion: reduceMotion) {
+            chosenMode = next.mode
+            step = next.step
+        }
+    }
+
     private func advanceToNextStep() {
-        let steps = activeOnboardingSteps
-        guard let currentIndex = steps.firstIndex(of: step), currentIndex < steps.index(before: steps.endIndex) else { return }
-        withAnimation(.easeInOut(duration: 0.2)) {
-            step = steps[steps.index(after: currentIndex)]
+        let next = OnboardingFlowReducer.reduce(flowState, event: .advance)
+        guard next.step != step || next.mode != chosenMode else { return }
+        withMotion(.fade, reduceMotion: reduceMotion) {
+            chosenMode = next.mode
+            step = next.step
         }
     }
 
     private func retreatToPreviousStep() {
-        if step == .regional && chosenMode == .advanced {
-            withAnimation(.easeInOut(duration: 0.2)) {
-                chosenMode = .basic
-                step = .quickReview
+        let next = OnboardingFlowReducer.reduce(flowState, event: .retreat)
+        guard next.step != step || next.mode != chosenMode else { return }
+        withMotion(.fade, reduceMotion: reduceMotion) {
+            chosenMode = next.mode
+            step = next.step
+            if next.mode == .basic && !next.hasAdvancedOnlySelections {
+                pruneAdvancedOnlySelections()
             }
-            return
         }
-        let steps = activeOnboardingSteps
-        guard let currentIndex = steps.firstIndex(of: step), currentIndex > steps.startIndex else { return }
-        withAnimation(.easeInOut(duration: 0.2)) {
-            step = steps[steps.index(before: currentIndex)]
-        }
+    }
+
+    private func pruneAdvancedOnlySelections() {
+        selectedAnnoyances.formIntersection(Set(AnnoyanceChoice.basicPrimaryChoices()))
+        let featuredIDs = Set(basicOnboardingFeaturedExtras.map(\.id))
+        selectedUserscripts.formIntersection(featuredIDs)
+        manuallySelectedUserscripts.formIntersection(featuredIDs)
     }
 
     /// Express Setup step 1: welcome header plus pre-filled starting options
@@ -600,7 +615,7 @@ struct OnboardingView: View {
                     languagePicker
                 }
                 .padding(12)
-                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+                .background(onboardingCardFill, in: RoundedRectangle(cornerRadius: onboardingCardRadius, style: .continuous))
             }
 
             // Annoyances: primary everyday defaults, Cookie Notices preselected
@@ -648,11 +663,11 @@ struct OnboardingView: View {
                         .padding(.horizontal, 12)
                         .padding(.vertical, 9)
                         if index < primaryAnnoyances.count - 1 {
-                            Divider().padding(.leading, 52)
+                            Divider().padding(.leading, onboardingDividerLeadingInset)
                         }
                     }
                 }
-                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+                .background(onboardingCardFill, in: RoundedRectangle(cornerRadius: onboardingCardRadius, style: .continuous))
 
                 Text("More options like social, chat, and AI are in Filters, though they can break some sites.")
                     .font(.caption)
@@ -660,6 +675,7 @@ struct OnboardingView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
+        .padding(.bottom, 10)
     }
 
     /// Standard onboarding step 2: featured non-beta extras with icons (#1172).
@@ -678,11 +694,11 @@ struct OnboardingView: View {
                     ForEach(Array(featuredExtras.enumerated()), id: \.element.id) { index, item in
                         standardExtraRow(for: item)
                         if index < featuredExtras.count - 1 {
-                            Divider().padding(.leading, 52)
+                            Divider().padding(.leading, onboardingDividerLeadingInset)
                         }
                     }
                 }
-                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+                .background(onboardingCardFill, in: RoundedRectangle(cornerRadius: onboardingCardRadius, style: .continuous))
             }
         }
     }
@@ -932,7 +948,7 @@ struct OnboardingView: View {
                     isWelded: setupRingStatus.isProtected,
                     status: setupRingStatus,
                     weldCelebrationCount: setupHealth.weldCelebrationCount,
-                    medallionSize: 54
+                    medallionSize: 56
                 )
                 VStack(alignment: .leading, spacing: 3) {
                     Text(setupRingStatus.isProtected ? String(localized: "Safari is ready") : setupRingStatus.title)
@@ -947,18 +963,20 @@ struct OnboardingView: View {
             .padding(.bottom, 2)
 
             VStack(alignment: .leading, spacing: 10) {
-                HStack {
+                HStack(alignment: .center, spacing: 8) {
                     Text("Setup Instructions")
                         .font(.headline)
-                    Spacer()
+                    Spacer(minLength: 4)
                     Button {
                         openSafariExtensionsSettings()
                     } label: {
-                        Label("Open Safari Extension Settings", systemImage: "gear")
+                        Label("Open Safari Settings", systemImage: "gear")
                             .font(.caption)
+                            .lineLimit(1)
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
+                    .fixedSize()
                 }
 
                 VStack(alignment: .leading, spacing: 10) {
@@ -991,7 +1009,11 @@ struct OnboardingView: View {
 
                         Toggle("", isOn: contentBlockerSetupBinding)
                             .labelsHidden()
+                            #if os(macOS)
+                            .toggleStyle(.checkbox)
+                            #else
                             .toggleStyle(.switch)
+                            #endif
                             .disabled(isRefreshingContentBlockers)
                     }
 
@@ -1027,13 +1049,13 @@ struct OnboardingView: View {
                                 .fontWeight(.medium)
 
                             Text(
-                                detectedScriptsExtensionEnabled == false && !hasEnabledAdvanced
-                                    ? "wBlock Scripts must be enabled and set to 'Always Allow on All Websites' for userscripts and advanced blocking."
+                                hasAttemptedScriptsEnable && detectedScriptsExtensionEnabled == false && !hasEnabledAdvanced
+                                    ? "wBlock Scripts must be enabled and set to 'Always Allow on Every Website' for userscripts and advanced blocking."
                                     : "Required for userscripts, advanced ad blocking, and cleaner features"
                             )
                             .font(.caption)
                             .foregroundStyle(
-                                detectedScriptsExtensionEnabled == false && !hasEnabledAdvanced
+                                hasAttemptedScriptsEnable && detectedScriptsExtensionEnabled == false && !hasEnabledAdvanced
                                     ? .red : .secondary
                             )
 
@@ -1046,18 +1068,29 @@ struct OnboardingView: View {
 
                         Toggle("", isOn: advancedSetupBinding)
                             .labelsHidden()
+                            #if os(macOS)
+                            .toggleStyle(.checkbox)
+                            #else
                             .toggleStyle(.switch)
+                            #endif
                             .disabled(isRefreshingScriptsExtensionState)
                     }
                 }
             }
             .padding(14)
-            .liquidGlassCompat()
+            .liquidGlassCompat(cornerRadius: onboardingCardRadius)
 
+            #if os(macOS)
             Text("Already done this? Just check the boxes above.")
-                .font(.caption2)
-                .foregroundStyle(.tertiary)
+                .font(.caption)
+                .foregroundStyle(.secondary)
                 .padding(.horizontal, 4)
+            #else
+            Text("Already done this? Toggle the switches above.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 4)
+            #endif
         }
     }
 
@@ -1074,6 +1107,7 @@ struct OnboardingView: View {
                     hasEnabledAdvanced = false
                     return
                 }
+                hasAttemptedScriptsEnable = true
                 Task {
                     await confirmAdvancedSetupEnabled()
                 }
@@ -1152,10 +1186,9 @@ struct OnboardingView: View {
         .font(.caption2)
         .lineLimit(1)
         .fixedSize()
-        .padding(.horizontal, 5)
+        .padding(.horizontal, 6)
         .padding(.vertical, 3)
-        .background(Color.secondary.opacity(0.1))
-        .cornerRadius(6)
+        .background(Color.secondary.opacity(0.1), in: Capsule())
     }
 
     @MainActor
@@ -1321,6 +1354,9 @@ struct OnboardingView: View {
     }
 
     private func applyOnboardingChoices() async {
+        if chosenMode == .basic {
+            pruneAdvancedOnlySelections()
+        }
         // Snapshot the then-current manager array and apply choices by stable IDs.
         let currentFilters = filterManager.filterLists
         var selectedFilterIDs = Set(currentFilters.filter { FilterListLoader.recommendedFilterNames.contains($0.name) }.map(\.id))
@@ -1481,7 +1517,7 @@ struct OnboardingView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(16)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+        .background(onboardingCardFill, in: RoundedRectangle(cornerRadius: onboardingCardRadius, style: .continuous))
     }
 
     private func resolvedLanguages(for filter: FilterList) -> Set<String> {
@@ -1560,6 +1596,6 @@ struct OnboardingView: View {
             return
         }
         restoredFromBackup = true
-        withAnimation(.easeInOut(duration: 0.2)) { step = .setup }
+        withMotion(.fade, reduceMotion: reduceMotion) { step = .setup }
     }
 }

@@ -149,7 +149,7 @@ struct FilterInfoView: View {
             } else {
                 #if os(iOS)
                 InfoSheetExpandButton {
-                    withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {
+                    withMotion(.layout) {
                         isExpanded = true
                     }
                 }
@@ -157,7 +157,7 @@ struct FilterInfoView: View {
                 #endif
             }
         }
-        .animation(.spring(response: 0.32, dampingFraction: 0.86), value: showsAllDetails)
+        .motion(.layout, value: showsAllDetails)
     }
 
     private var actionList: some View {

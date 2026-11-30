@@ -649,6 +649,70 @@ final class ResumeCount: @unchecked Sendable { var count = 0 }
           }
           return [modeName(state.mode), action, progressPermille(state.mode), stopped ? 1 : 0]
         }
+      case "appModeSwitch":
+        var state = AppModeSwitchState()
+        func parseMode(_ s: String) -> AppMode { s == "advanced" ? .advanced : .basic }
+        return values.map { e -> [Any] in
+          let op = e["op"] as! String
+          let event: AppModeSwitchEvent
+          switch op {
+          case "request":
+            event = .requestSwitch(target: parseMode(e["target"] as! String), needsFlush: e.b("needsFlush"))
+          case "commit":
+            event = .commit(generation: e.n("commitGen"))
+          case "ui":
+            event = .openTransientUI(search: e.b("searchIn"), popover: e.b("popoverIn"))
+          default:
+            preconditionFailure("unknown appModeSwitch op \(op)")
+          }
+          let transition = AppModeSwitchReducer.reduce(state, event: event)
+          state = transition.state
+          return [
+            state.activeMode.rawValue,
+            state.pendingMode?.rawValue ?? "none",
+            state.generation,
+            state.searchActive ? 1 : 0,
+            state.popoversOpen ? 1 : 0,
+            state.hasFlushedForPending ? 1 : 0,
+            transition.shouldFlush ? 1 : 0,
+            transition.didCommit ? 1 : 0,
+          ]
+        }
+      case "onboardingFlow":
+        var state = OnboardingFlowState()
+        func stepName(_ s: OnboardingFlowStep) -> String {
+          switch s {
+          case .quickReview: return "quickReview"
+          case .extras: return "extras"
+          case .regional: return "regional"
+          case .annoyances: return "annoyances"
+          case .userscripts: return "userscripts"
+          case .sync: return "sync"
+          case .setup: return "setup"
+          }
+        }
+        return values.map { e -> [Any] in
+          let op = e["op"] as! String
+          let event: OnboardingFlowEvent
+          switch op {
+          case "chooseAdvanced": event = .chooseAdvanced
+          case "advance": event = .advance
+          case "retreat": event = .retreat
+          case "setAdvancedSelection": event = .setAdvancedOnlySelections(e.b("advSelectionIn"))
+          case "updateCapabilities":
+            event = .updateCapabilities(extrasAvailable: e.b("extrasIn"), cloudKitAvailable: e.b("cloudKitIn"))
+          default:
+            preconditionFailure("unknown onboardingFlow op \(op)")
+          }
+          state = OnboardingFlowReducer.reduce(state, event: event)
+          return [
+            state.mode.rawValue,
+            stepName(state.step),
+            state.hasAdvancedOnlySelections ? 1 : 0,
+            state.extrasAvailable ? 1 : 0,
+            state.cloudKitAvailable ? 1 : 0,
+          ]
+        }
       default: preconditionFailure("unknown policy suite \(suite)")
       }
     }

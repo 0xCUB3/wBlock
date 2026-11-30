@@ -21,6 +21,13 @@ final class ZapperViewController: UIViewController, WKNavigationDelegate, WKScri
     private let world = WKContentWorld.world(name: "wBlockZapper")
     private let messages = ZapperViewController.localizedMessages()
     private lazy var webView = makeWebView()
+    private let progressView: UIProgressView = {
+        let view = UIProgressView(progressViewStyle: .bar)
+        view.translatesAutoresizingMaskIntoConstraints = false
+        view.isHidden = true
+        return view
+    }()
+    private var progressObservation: NSKeyValueObservation?
 
     override func loadView() {
         view = webView
@@ -31,6 +38,20 @@ final class ZapperViewController: UIViewController, WKNavigationDelegate, WKScri
         navigationItem.title = messages["popup_element_zapper"]
         navigationItem.rightBarButtonItem = UIBarButtonItem(
             systemItem: .done, primaryAction: UIAction { [weak self] _ in self?.finish() })
+        webView.addSubview(progressView)
+        NSLayoutConstraint.activate([
+            progressView.leadingAnchor.constraint(equalTo: webView.leadingAnchor),
+            progressView.trailingAnchor.constraint(equalTo: webView.trailingAnchor),
+            progressView.topAnchor.constraint(equalTo: webView.safeAreaLayoutGuide.topAnchor),
+        ])
+        progressObservation = webView.observe(\.estimatedProgress, options: [.new]) { [weak self] webView, _ in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                let progress = Float(webView.estimatedProgress)
+                self.progressView.setProgress(progress, animated: true)
+                self.progressView.isHidden = progress >= 1.0
+            }
+        }
         Task { await loadSharedPage() }
     }
 
@@ -49,6 +70,9 @@ final class ZapperViewController: UIViewController, WKNavigationDelegate, WKScri
                 WKUserScript(source: source, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: world))
         }
         let webView = WKWebView(frame: .zero, configuration: configuration)
+        webView.isOpaque = false
+        webView.backgroundColor = .systemBackground
+        webView.scrollView.backgroundColor = .systemBackground
         webView.navigationDelegate = self
         webView.allowsBackForwardNavigationGestures = true
         return webView
@@ -104,6 +128,7 @@ final class ZapperViewController: UIViewController, WKNavigationDelegate, WKScri
     }
 
     private func showUnavailable() {
+        guard presentedViewController == nil else { return }
         let alert = UIAlertController(
             title: messages["popup_element_zapper"],
             message: messages["popup_error_zapper_unavailable"],

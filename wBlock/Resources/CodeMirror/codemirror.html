@@ -13,19 +13,19 @@
   /* The sheet's own surface shows through, so the title bar and the text
      sit on one color instead of a white bar over gray. */
   --cm-background: transparent;
-  --cm-foreground: #1f2328;
-  --cm-caret: #0969da;
-  --cm-selection: rgba(9, 105, 218, 0.18);
+  --cm-foreground: -apple-system-label;
+  --cm-caret: -apple-system-blue;
+  --cm-selection: rgba(0, 122, 255, 0.18);
   /* One flat color, so a sheet's rounded corners clip only background, not a
      separate line-number column. */
   --cm-gutter-background: var(--cm-background);
-  --cm-gutter-foreground: #667085;
-  --cm-active-line: rgba(9, 105, 218, 0.08);
+  --cm-gutter-foreground: -apple-system-secondary-label;
+  --cm-active-line: rgba(0, 122, 255, 0.08);
   --cm-panel-background: #ffffff;
   --cm-input-background: #ffffff;
-  --cm-button-background: #f4f5f7;
-  --cm-button-hover: #e7eaee;
-  --cm-border: rgba(15, 23, 42, 0.12);
+  --cm-button-background: rgba(120, 120, 128, 0.12);
+  --cm-button-hover: rgba(120, 120, 128, 0.2);
+  --cm-border: -apple-system-separator;
   --cm-bracket-match: rgba(251, 191, 36, 0.22);
   --cm-rule-network: #34c759;
   --cm-rule-element-hiding: #ff9500;
@@ -38,16 +38,13 @@
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --cm-foreground: #f5f5f7;
-    --cm-caret: #4da3ff;
-    --cm-selection: rgba(77, 163, 255, 0.26);
-    --cm-gutter-foreground: #8f97a4;
-    --cm-active-line: rgba(77, 163, 255, 0.12);
-    --cm-panel-background: #24262b;
-    --cm-input-background: #1c1d21;
-    --cm-button-background: #2f333a;
-    --cm-button-hover: #3b4048;
-    --cm-border: rgba(255, 255, 255, 0.14);
+    --cm-caret: #0a84ff;
+    --cm-selection: rgba(10, 132, 255, 0.26);
+    --cm-active-line: rgba(10, 132, 255, 0.12);
+    --cm-panel-background: #2c2c2e;
+    --cm-input-background: #1c1c1e;
+    --cm-button-background: rgba(120, 120, 128, 0.28);
+    --cm-button-hover: rgba(120, 120, 128, 0.4);
     --cm-bracket-match: rgba(250, 204, 21, 0.26);
     --cm-rule-network: #30d158;
     --cm-rule-element-hiding: #ff9f0a;
@@ -91,16 +88,18 @@ input {
   background-image: none !important;
   color: var(--cm-foreground) !important;
   -webkit-text-fill-color: var(--cm-foreground) !important;
-  border: 1px solid var(--cm-border) !important;
+  border: 0.5px solid var(--cm-border) !important;
   box-shadow: none !important;
 }
 
-.cm-panels .cm-search button:hover {
-  background: var(--cm-button-hover) !important;
+@media (hover: hover) {
+  .cm-panels .cm-search button:hover {
+    background: var(--cm-button-hover) !important;
+  }
 }
 
 .cm-panels .cm-search button:disabled {
-  opacity: 0.55 !important;
+  opacity: 0.4 !important;
 }
 
 /* One centered row of controls (#921). Mobile WebKit draws form fonts that
@@ -176,12 +175,12 @@ input {
 }
 .cm-panels .cm-search button[name=close] {
   position: absolute !important;
-  top: 6px !important;
-  right: 6px !important;
-  width: 26px;
-  height: 26px;
+  top: 4px !important;
+  right: 4px !important;
+  width: 30px;
+  height: 30px;
   padding: 0 !important;
-  border-radius: 13px !important;
+  border-radius: 15px !important;
   /* The × glyph sits below the middle of its line box, so the X is drawn
      from two bars centered in the circle instead (#1090). */
   font-size: 0 !important;

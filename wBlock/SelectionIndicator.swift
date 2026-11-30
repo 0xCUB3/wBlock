@@ -86,7 +86,15 @@ struct SelectableRowGroup<Data: RandomAccessCollection, Row: View>: View where D
                 }
             }
         }
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+        .background {
+            #if os(macOS)
+            RoundedRectangle(cornerRadius: DesignRadius.card, style: .continuous)
+                .fill(Color.groupFill)
+            #else
+            RoundedRectangle(cornerRadius: DesignRadius.card, style: .continuous)
+                .fill(.regularMaterial)
+            #endif
+        }
     }
 }
 
