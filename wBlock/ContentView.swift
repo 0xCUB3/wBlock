@@ -280,8 +280,20 @@ struct ContentView: View {
         clearFilterPopoverSelections()
         if !fromToggle {
             Haptics.play(.tap)
-            withAnimation(reduceMotion ? .easeInOut(duration: 0.16) : .easeInOut(duration: 0.24)) {
-                appMode = newMode
+            layoutTransitionTask = Task { @MainActor in
+                #if os(macOS)
+                // Swap without overlapping macOS Form/List and NSToolbar animations,
+                // which crashes AppKit when triggered inside a grouped Form row action.
+                var transaction = Transaction(animation: nil)
+                transaction.disablesAnimations = true
+                withTransaction(transaction) {
+                    appMode = newMode
+                }
+                #else
+                withAnimation(reduceMotion ? .easeInOut(duration: 0.16) : .easeInOut(duration: 0.24)) {
+                    appMode = newMode
+                }
+                #endif
             }
             return
         }
@@ -613,8 +625,7 @@ struct ContentView: View {
                     onHealthAction: handleHealthAction,
                     onHeroVisibilityChange: { visible in
                         if isBasicHeroVisible != visible { isBasicHeroVisible = visible }
-                    },
-                    onSwitchToAdvanced: { switchAppMode(to: .advanced) }
+                    }
                 )
                 .sheet(isPresented: $showingCapacityPopover) {
                     RuleCapacityPopoverView(filterManager: filterManager)
@@ -623,7 +634,9 @@ struct ContentView: View {
                 .topScrollEdgeEffectCompat()
                 #endif
                 .modifier(basicToolbar)
+                #if os(iOS)
                 .transition(.opacity)
+                #endif
             } else {
                 nativeFiltersListView
                     .modifier(topBanners)
@@ -651,7 +664,9 @@ struct ContentView: View {
                         RuleCapacityPopoverView(filterManager: filterManager)
                     }
                     #endif
+                    #if os(iOS)
                     .transition(.opacity)
+                    #endif
             }
         }
         #if os(iOS)
@@ -796,8 +811,7 @@ struct ContentView: View {
                     onRefresh: {
                         guard !filterManager.isLoading else { return }
                         await filterManager.checkForUpdates(scope: .scripts, presentation: .refresh)
-                    },
-                    onSwitchToAdvanced: { switchAppMode(to: .advanced) }
+                    }
                 )
                 #if os(iOS)
                 .topScrollEdgeEffectCompat()
@@ -806,7 +820,9 @@ struct ContentView: View {
                 .topBarCompat(isVisible: filterManager.isBlockingPaused) {
                     PauseBlockingBanner(filterManager: filterManager)
                 }
+                #if os(iOS)
                 .transition(.opacity)
+                #endif
             } else {
                 UserScriptManagerView(
                     userScriptManager: userScriptManager,
@@ -823,7 +839,9 @@ struct ContentView: View {
                     isApplying: filterManager.showingApplyProgressSheet
                 )
                 .modifier(topBanners)
+                #if os(iOS)
                 .transition(.opacity)
+                #endif
             }
         }
         #if os(iOS)

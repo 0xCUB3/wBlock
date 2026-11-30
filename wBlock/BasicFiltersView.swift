@@ -1,9 +1,8 @@
 import SwiftUI
 import wBlockCoreService
 
-/// Basic mode Filters screen: atmospheric Hero, switchless 3-up Core Trio with
-/// Peek + scoped All Lists, 7 Annoyances rows, More (Languages + Also on), and
-/// a plain footer button to view all filter lists.
+/// Basic mode Filters screen: Hero, switchless 3-up Core Trio with
+/// Peek + scoped All Lists, 7 Annoyances rows, and More (Languages + Also on).
 struct BasicFiltersView: View {
     @ObservedObject var filterManager: AppFilterManager
     @ObservedObject var safariHealth: SafariHealthMonitor
@@ -14,7 +13,6 @@ struct BasicFiltersView: View {
     let onCheckForUpdates: () -> Void
     let onHealthAction: (SafariHealthStatus.Action) -> Void
     let onHeroVisibilityChange: (Bool) -> Void
-    let onSwitchToAdvanced: () -> Void
 
     private struct AlsoOnSheetItem: Identifiable {
         let id = "alsoOn"
@@ -43,7 +41,6 @@ struct BasicFiltersView: View {
     private static let rememberedAlsoOnFilterIDsKey = "wBlock.basicRememberedAlsoOnFilterIDs"
     @State private var showStricterBlocking: Bool
     @State private var rememberedAlsoOnFilterIDs: Set<UUID> = BasicFiltersView.readRememberedAlsoOnFilterIDs()
-    @State private var scrollOffset: CGFloat = 0
 
     init(
         filterManager: AppFilterManager,
@@ -52,8 +49,7 @@ struct BasicFiltersView: View {
         onOpenHealthDetail: @escaping () -> Void,
         onCheckForUpdates: @escaping () -> Void,
         onHealthAction: @escaping (SafariHealthStatus.Action) -> Void,
-        onHeroVisibilityChange: @escaping (Bool) -> Void,
-        onSwitchToAdvanced: @escaping () -> Void
+        onHeroVisibilityChange: @escaping (Bool) -> Void
     ) {
         self.filterManager = filterManager
         self.safariHealth = safariHealth
@@ -62,7 +58,6 @@ struct BasicFiltersView: View {
         self.onCheckForUpdates = onCheckForUpdates
         self.onHealthAction = onHealthAction
         self.onHeroVisibilityChange = onHeroVisibilityChange
-        self.onSwitchToAdvanced = onSwitchToAdvanced
 
         // Respect the user's saved dropdown state when set; on first visit,
         // start already expanded (without an appear animation) if any stricter
@@ -208,16 +203,10 @@ struct BasicFiltersView: View {
         return ListFormatter.localizedString(byJoining: names)
     }
 
-    private var atmosphereFade: Double {
-        let fadeDistance: CGFloat = 110
-        return max(0, min(1, Double(1 - max(0, scrollOffset) / fadeDistance)))
-    }
-
     var body: some View {
         basicFiltersContainer
             .coordinateSpace(name: "basicFiltersScroll")
             .onPreferenceChange(BasicScrollOffsetKey.self) { offset in
-                scrollOffset = offset
                 onHeroVisibilityChange(offset < 110)
             }
             .infoPresentation(item: $peekBundle) { bundle in
@@ -292,39 +281,54 @@ struct BasicFiltersView: View {
     @ViewBuilder
     private var basicFiltersContainer: some View {
         #if os(iOS)
-        ZStack(alignment: .top) {
-            Color(uiColor: .systemGroupedBackground)
-                .ignoresSafeArea()
-            ProtectionAtmosphereWash(tone: healthStatus.tone, scrollFade: atmosphereFade)
-            List {
-                basicFiltersSections
-            }
-            .unifiedTabListStyle()
-            .modifier(BasicFiltersTopMarginCompat())
-            .hideEditorBackgroundCompat()
-            .refreshable {
-                guard !filterManager.isLoading else { return }
-                // Let the pull-to-refresh control dismiss immediately so the
-                // Hero's progress ring is the single indicator during refresh.
-                Task {
-                    await filterManager.checkForUpdates(scope: .filters, presentation: .refresh, autoApply: true)
-                }
+        List {
+            basicFiltersSections
+        }
+        .unifiedTabListStyle()
+        .modifier(BasicFiltersTopMarginCompat())
+        .refreshable {
+            guard !filterManager.isLoading else { return }
+            // Let the pull-to-refresh control dismiss immediately so the
+            // Hero's progress ring is the single indicator during refresh.
+            Task {
+                await filterManager.checkForUpdates(scope: .filters, presentation: .refresh, autoApply: true)
             }
         }
         #else
-        ZStack(alignment: .top) {
-            ProtectionAtmosphereWash(tone: healthStatus.tone, scrollFade: atmosphereFade)
-            Form {
-                basicFiltersSections
-            }
-            .groupedFormStyleCompat()
-            .hideEditorBackgroundCompat()
+        Form {
+            basicFiltersSections
         }
+        .groupedFormStyleCompat()
         #endif
     }
 
     @ViewBuilder
     private var basicFiltersSections: some View {
+        #if os(macOS)
+        // Render Hero and Core Trio in a section header on macOS so grouped Form
+        // does not wrap them in an outer card box (card-in-a-card).
+        Section {
+            EmptyView()
+        } header: {
+            VStack(spacing: 16) {
+                heroSection
+                    .background(ScrollOffsetTracker())
+                    .frame(maxWidth: .infinity)
+
+                if !dynamicTypeSize.isAccessibilitySize {
+                    coreTrioSection
+                        .padding(.horizontal, -10)
+                }
+            }
+            .textCase(nil)
+            .padding(.bottom, 10)
+        }
+        if dynamicTypeSize.isAccessibilitySize {
+            Section {
+                stackedCoreRows
+            }
+        }
+        #else
         if dynamicTypeSize.isAccessibilitySize {
             Section {
                 heroSection
@@ -348,15 +352,11 @@ struct BasicFiltersView: View {
                 .unifiedTabCardSectionRow()
             }
         }
+        #endif
 
         annoyancesSection
 
         moreSection
-
-        Section {
-            footerSection
-                .unifiedTabCardSectionRow()
-        }
     }
 
     // MARK: - Hero
@@ -468,7 +468,14 @@ struct BasicFiltersView: View {
                     .fill(cardBackground)
                 #else
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(.regularMaterial)
+                    .fill(cardBackground)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .strokeBorder(
+                                colorScheme == .dark ? Color.white.opacity(0.08) : Color.black.opacity(0.06),
+                                lineWidth: 1
+                            )
+                    )
                 #endif
             }
             .contentShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
@@ -847,22 +854,6 @@ struct BasicFiltersView: View {
         .buttonStyle(.plain)
         .noFocusRingCompat()
         .insetListRowSeparatorCompat(leading: IconBadge.defaultSize + 12)
-    }
-
-    // MARK: - Footer
-
-    private var footerSection: some View {
-        Button {
-            onSwitchToAdvanced()
-        } label: {
-            Text("Show All Filter Lists")
-                .font(.footnote.weight(.medium))
-                .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 4)
-        }
-        .buttonStyle(.plain)
-        .noFocusRingCompat()
     }
 
     // MARK: - Actions & Derivation

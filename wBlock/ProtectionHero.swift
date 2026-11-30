@@ -221,36 +221,7 @@ private struct ExtensionArcShape: Shape {
 
 /// Subtle `<10%` top radial atmospheric wash drawn on the scroll container behind
 /// the hero. Fades cleanly with scroll offset and is hidden under Reduce Transparency.
-struct ProtectionAtmosphereWash: View {
-    let tone: SafariHealthStatus.Tone
-    var scrollFade: Double = 1.0
-
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    @Environment(\.colorScheme) private var colorScheme
-
-    var body: some View {
-        if !reduceTransparency && scrollFade > 0.01 {
-            let peakOpacity = (colorScheme == .dark ? 0.09 : 0.08) * max(0, min(1, scrollFade))
-            RadialGradient(
-                colors: [
-                    tone.color.opacity(peakOpacity),
-                    tone.color.opacity(peakOpacity * 0.35),
-                    Color.clear,
-                ],
-                center: .top,
-                startRadius: 8,
-                endRadius: 230
-            )
-            .frame(height: 240)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-            .ignoresSafeArea(edges: .top)
-            .allowsHitTesting(false)
-            .animation(.easeInOut(duration: 0.35), value: tone)
-        }
-    }
-}
-
-/// Unboxed atmospheric Hero (~126pt healthy) sitting at the top of Basic Filters.
+/// Unboxed Hero (~126pt healthy) sitting at the top of Basic Filters.
 struct ProtectionHero: View {
     let status: SafariHealthStatus
     let arcStates: [Bool]

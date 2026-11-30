@@ -9,7 +9,6 @@ struct BasicExtrasView: View {
     @ObservedObject var userScriptManager: UserScriptManager
     @ObservedObject var filterManager: AppFilterManager
     let onRefresh: () async -> Void
-    let onSwitchToAdvanced: () -> Void
 
     private struct ScriptActionSelection: Identifiable {
         let id: UUID
@@ -217,21 +216,6 @@ struct BasicExtrasView: View {
 
         if !alsoOnScripts.isEmpty {
             groupSection(title: "Also on", scripts: alsoOnScripts, allowsRemove: true)
-        }
-
-        Section {
-            Button {
-                onSwitchToAdvanced()
-            } label: {
-                Text("Show All Userscripts")
-                    .font(.footnote.weight(.medium))
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 4)
-            }
-            .buttonStyle(.plain)
-            .noFocusRingCompat()
-            .unifiedTabCardSectionRow()
         }
     }
 
