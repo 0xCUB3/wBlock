@@ -11,7 +11,6 @@
 		1774A3CDE17676557B5808B9 /* wBlockCoreService.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = C1A41C452DE089C50056F63D /* wBlockCoreService.framework */; };
 		867CCA302F696EA200719EFE /* wBlock Scripts.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 867CCA182F696EA200719EFE /* wBlock Scripts.appex */; platformFilters = (macos, ); settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		867CCA392F696F2200719EFE /* wBlockCoreService.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = C1A41C452DE089C50056F63D /* wBlockCoreService.framework */; };
-		867CCA3A2F696F2200719EFE /* wBlockCoreService.framework in Embed Frameworks */ = {isa = PBXBuildFile; fileRef = C1A41C452DE089C50056F63D /* wBlockCoreService.framework */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
 		8A39DAA348FC4B7F8774AFFD /* wBlockCoreService.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = C1A41C452DE089C50056F63D /* wBlockCoreService.framework */; };
 		C1A287482E73617D00F5B43D /* FilterUpdateService.xpc in Embed XPC Services */ = {isa = PBXBuildFile; fileRef = C1A2873D2E73617D00F5B43D /* FilterUpdateService.xpc */; platformFilters = (macos, ); settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		C1A2874F2E7361D000F5B43D /* wBlockCoreService.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = C1A41C452DE089C50056F63D /* wBlockCoreService.framework */; };
@@ -207,17 +206,6 @@
 				CB8C251C16284955BB17F3A1 /* skula.wBlock.FilterUpdateAgent.plist in Embed Launch Agents */,
 			);
 			name = "Embed Launch Agents";
-			runOnlyForDeploymentPostprocessing = 0;
-		};
-		867CCA3D2F696F2200719EFE /* Embed Frameworks */ = {
-			isa = PBXCopyFilesBuildPhase;
-			buildActionMask = 2147483647;
-			dstPath = "";
-			dstSubfolderSpec = 10;
-			files = (
-				867CCA3A2F696F2200719EFE /* wBlockCoreService.framework in Embed Frameworks */,
-			);
-			name = "Embed Frameworks";
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		B48F1A766F504E9084FB6A9D /* Embed Helper Executables */ = {
@@ -893,7 +881,6 @@
 				867CCA152F696EA200719EFE /* Frameworks */,
 				867CCA162F696EA200719EFE /* Resources */,
 				C1D5F0022F7A000000000002 /* Stamp Manifest Version */,
-				867CCA3D2F696F2200719EFE /* Embed Frameworks */,
 			);
 			buildRules = (
 			);

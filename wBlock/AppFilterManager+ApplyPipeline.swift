@@ -175,36 +175,38 @@ extension AppFilterManager {
             limitPreviewTask = Task.detached(priority: .utility) {
                 let group = GroupIdentifier.shared.value
                 let cancelled = { Task.isCancelled }
-                var sizes: [UUID: Int] = [:]
-                ContentBlockerService.measureListSizes(
-                    candidates: candidates, targets: targets, disabledSites: disabledSites,
-                    groupIdentifier: group, isCancelled: cancelled
-                ) { id, bytes, rules in
-                    sizes[id] = inMegabytes ? bytes : rules
-                    let text = inMegabytes
-                        ? LocalizedStrings.format("Across all blockers: %@ MB", comment: "Over-limit fix row: generated JSON size across all blockers", amount(bytes, rules))
-                        : LocalizedStrings.format("Across all blockers: %@ rules", comment: "Over-limit fix row: emitted rules across all blockers", amount(bytes, rules))
-                    Task { @MainActor in model.updateLimitFix(id) { $0.size = text } }
-                }
-                // Biggest first, then measure what turning each one off gives.
-                let ordered = candidates.enumerated().sorted { a, b in
-                    let (l, r) = (sizes[a.element.id] ?? -1, sizes[b.element.id] ?? -1)
-                    return l != r ? l > r : a.offset < b.offset
-                }.map(\.element)
-                await MainActor.run { model.orderLimitFixes(ordered.map(\.id)) }
-                ContentBlockerService.previewListRemovals(
-                    candidates: ordered, selectedFilters: selected, targets: targets, disabledSites: disabledSites,
-                    extraRulesText: { $0.slot == 5 ? zapperRulesText : nil },
-                    groupIdentifier: group, isCancelled: cancelled
-                ) { preview in
-                    let value = amount(preview.largestBytes, preview.largestRules)
-                    let detail: String = switch (preview.fits, inMegabytes) {
-                    case (true, true): LocalizedStrings.format("Turning it off is enough. The largest blocker would be %@ MB.", comment: "Over-limit fix row", value)
-                    case (false, true): LocalizedStrings.format("Turning it off isn't enough. The largest blocker would be %@ MB.", comment: "Over-limit fix row", value)
-                    case (true, false): LocalizedStrings.format("Turning it off is enough. The largest blocker would have %@ rules.", comment: "Over-limit fix row", value)
-                    case (false, false): LocalizedStrings.format("Turning it off isn't enough. The largest blocker would have %@ rules.", comment: "Over-limit fix row", value)
+                await ContentBlockerService.withCompilationScope {
+                    var sizes: [UUID: Int] = [:]
+                    ContentBlockerService.measureListSizes(
+                        candidates: candidates, targets: targets, disabledSites: disabledSites,
+                        groupIdentifier: group, isCancelled: cancelled
+                    ) { id, bytes, rules in
+                        sizes[id] = inMegabytes ? bytes : rules
+                        let text = inMegabytes
+                            ? LocalizedStrings.format("Across all blockers: %@ MB", comment: "Over-limit fix row: generated JSON size across all blockers", amount(bytes, rules))
+                            : LocalizedStrings.format("Across all blockers: %@ rules", comment: "Over-limit fix row: emitted rules across all blockers", amount(bytes, rules))
+                        Task { @MainActor in model.updateLimitFix(id) { $0.size = text } }
                     }
-                    Task { @MainActor in model.updateLimitFix(preview.filterID) { $0.detail = detail; $0.fits = preview.fits } }
+                    // Biggest first, then measure what turning each one off gives.
+                    let ordered = candidates.enumerated().sorted { a, b in
+                        let (l, r) = (sizes[a.element.id] ?? -1, sizes[b.element.id] ?? -1)
+                        return l != r ? l > r : a.offset < b.offset
+                    }.map(\.element)
+                    await MainActor.run { model.orderLimitFixes(ordered.map(\.id)) }
+                    ContentBlockerService.previewListRemovals(
+                        candidates: ordered, selectedFilters: selected, targets: targets, disabledSites: disabledSites,
+                        extraRulesText: { $0.slot == 5 ? zapperRulesText : nil },
+                        groupIdentifier: group, isCancelled: cancelled
+                    ) { preview in
+                        let value = amount(preview.largestBytes, preview.largestRules)
+                        let detail: String = switch (preview.fits, inMegabytes) {
+                        case (true, true): LocalizedStrings.format("Turning it off is enough. The largest blocker would be %@ MB.", comment: "Over-limit fix row", value)
+                        case (false, true): LocalizedStrings.format("Turning it off isn't enough. The largest blocker would be %@ MB.", comment: "Over-limit fix row", value)
+                        case (true, false): LocalizedStrings.format("Turning it off is enough. The largest blocker would have %@ rules.", comment: "Over-limit fix row", value)
+                        case (false, false): LocalizedStrings.format("Turning it off isn't enough. The largest blocker would have %@ rules.", comment: "Over-limit fix row", value)
+                        }
+                        Task { @MainActor in model.updateLimitFix(preview.filterID) { $0.detail = detail; $0.fits = preview.fits } }
+                    }
                 }
                 await MainActor.run { model.finishLimitFixes() }
             }
@@ -1709,7 +1711,9 @@ extension AppFilterManager {
                 self.progress =
                     0.7 + (Float(completed) / Float(max(1, totalCount)) * 0.2)
             }
-            await Self.allowProgressUIRefresh()
+            if !item.reload.skipped {
+                await Self.allowProgressUIRefresh()
+            }
             _ = await self.failApplyIfCancelled()
         })
 

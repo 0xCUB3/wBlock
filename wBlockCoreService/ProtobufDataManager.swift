@@ -1145,6 +1145,33 @@ public class ProtobufDataManager: ObservableObject {
         }
     }
 
+    /// Batch-updates validators and last-checked timestamps with one persisted write.
+    @MainActor
+    public func recordFilterCheckProgress(
+        validators: [String: (etag: String?, lastModified: String?)],
+        checkedTimes: [String: Int64]
+    ) async {
+        guard !validators.isEmpty || !checkedTimes.isEmpty else { return }
+        await updateDataImmediately { data in
+            for (uuid, update) in validators {
+                if let etag = update.etag {
+                    data.autoUpdate.filterEtags[uuid] = etag
+                } else {
+                    data.autoUpdate.filterEtags.removeValue(forKey: uuid)
+                }
+
+                if let lastModified = update.lastModified {
+                    data.autoUpdate.filterLastModified[uuid] = lastModified
+                } else {
+                    data.autoUpdate.filterLastModified.removeValue(forKey: uuid)
+                }
+            }
+            for (uuid, time) in checkedTimes {
+                data.autoUpdate.filterLastChecked[uuid] = time
+            }
+        }
+    }
+
     /// Batch-updates validators for multiple filters with one persisted write.
     @MainActor
     public func setFilterValidators(_ updates: [String: (etag: String?, lastModified: String?)]) async {

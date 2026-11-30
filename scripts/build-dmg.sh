@@ -171,7 +171,6 @@ if [[ -n "${SIGNING_IDENTITY}" ]]; then
         "wBlock Foreign") entitlements="${ROOT_DIR}/wBlock Foreign/wBlock_Foreign.entitlements" ;;
         "wBlock Custom") entitlements="${ROOT_DIR}/wBlock Custom/wBlock_Custom.entitlements" ;;
         "wBlock Privacy") entitlements="${ROOT_DIR}/wBlock Privacy/wBlock_Privacy.entitlements" ;;
-        "wBlock Scripts") entitlements="${ROOT_DIR}/wBlock Scripts/wBlock Scripts.entitlements" ;;
       esac
 
       if [[ -n "${entitlements}" && -f "${entitlements}" ]]; then

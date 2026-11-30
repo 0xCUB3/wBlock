@@ -2120,11 +2120,10 @@ public actor SharedAutoUpdateManager {
         // returns, so an expired background run keeps the 304s it already received.
         func persistCheckProgress() async {
             guard !validatorUpdates.isEmpty || !checkedTimes.isEmpty else { return }
-            if !validatorUpdates.isEmpty {
-                await ProtobufDataManager.shared.setFilterValidators(validatorUpdates)
-            }
-            await ProtobufDataManager.shared.setFilterLastChecked(checkedTimes)
-            _ = await ProtobufDataManager.shared.saveDataImmediately()
+            await ProtobufDataManager.shared.recordFilterCheckProgress(
+                validators: validatorUpdates,
+                checkedTimes: checkedTimes
+            )
             validatorUpdates = [:]
             checkedTimes = [:]
         }
@@ -2311,8 +2310,11 @@ public actor SharedAutoUpdateManager {
                 break
             }
 
-            // Expanding !#include reads sub-lists over the network, which the extension does not do.
-            if deferIncludeExpansion, data.range(of: Data("!#include".utf8)) != nil {
+            // Expanding !#include / %include reads sub-lists over the network, which the extension does not do.
+            if deferIncludeExpansion,
+               data.range(of: Data("!#include".utf8)) != nil
+                || data.range(of: Data("%include ".utf8)) != nil
+            {
                 return .deferredToApp
             }
 

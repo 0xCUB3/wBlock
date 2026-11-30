@@ -247,6 +247,7 @@ struct FilterRulesView: View {
     @State private var analysis: FilterRuleAnalysis?
     @State private var isLoading = true
     @State private var shownKinds: Set<FilterRuleKind> = Set(FilterRuleKind.allCases)
+    @State private var isShowingFilteredSubset = false
     @State private var rebuildTask: Task<Void, Never>?
     #if os(macOS)
     @State private var showingKinds = false
@@ -436,21 +437,32 @@ struct FilterRulesView: View {
     private func rebuildDisplayedText() {
         rebuildTask?.cancel()
         guard let analysis else {
+            isShowingFilteredSubset = false
             editorController.replaceText(rules, lineKinds: [:], markClean: true)
             return
         }
         let kinds = shownKinds
+        let showingAllKinds = kinds.count == FilterRuleKind.allCases.count
+        let needsTextReplacement = !showingAllKinds || isShowingFilteredSubset
         let lines = analysis.lines
         rebuildTask = Task {
             try? await Task.sleep(nanoseconds: 150_000_000)
             guard !Task.isCancelled else { return }
-            let worker = Task.detached(priority: .userInitiated) { () -> (String, [Int: String]) in
-                var text = ""
+            let worker = Task.detached(priority: .userInitiated) { () -> (String?, [Int: String]) in
                 var lineKinds: [Int: String] = [:]
+                lineKinds.reserveCapacity(lines.count)
+                if !needsTextReplacement {
+                    for (index, line) in lines.enumerated() {
+                        if Task.isCancelled { return (nil, [:]) }
+                        lineKinds[index] = line.kind.rawValue
+                    }
+                    return (nil, lineKinds)
+                }
+                var text = ""
                 text.reserveCapacity(lines.reduce(0) { $0 + $1.text.utf8.count + 1 })
                 var index = 0
                 for line in lines where kinds.contains(line.kind) {
-                    if Task.isCancelled { return ("", [:]) }
+                    if Task.isCancelled { return (nil, [:]) }
                     if index > 0 { text.append("\n") }
                     text.append(line.text)
                     lineKinds[index] = line.kind.rawValue
@@ -464,7 +476,13 @@ struct FilterRulesView: View {
                 worker.cancel()
             }
             guard !Task.isCancelled else { return }
-            editorController.replaceText(built.0, lineKinds: built.1, markClean: true)
+            if let text = built.0 {
+                isShowingFilteredSubset = !showingAllKinds
+                editorController.replaceText(text, lineKinds: built.1, markClean: true)
+            } else {
+                isShowingFilteredSubset = false
+                editorController.updateLineKinds(built.1)
+            }
         }
     }
 

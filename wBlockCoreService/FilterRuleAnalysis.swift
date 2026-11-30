@@ -274,13 +274,16 @@ public struct FilterRuleAnalysis: Sendable {
         isCancelled: @escaping () -> Bool = { false }
     ) -> Set<String> {
         var seen = Set<String>()
-        var cancelled = false
-        earlier.enumerateLines { line, shouldStop in
-            if isCancelled() { cancelled = true; shouldStop = true; return }
-            let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
-            if isRuleLine(trimmed) { seen.insert(ruleIdentity(trimmed)) }
+        do {
+            try RuleText.forEachLine(earlier) { line in
+                if isCancelled() { throw CancellationError() }
+                let trimmed = RuleText.trimmed(line, newlines: true)
+                if isRuleLine(trimmed) { seen.insert(ruleIdentity(trimmed)) }
+            }
+        } catch {
+            return []
         }
-        return cancelled ? [] : seen
+        return seen
     }
 
     /// Fold only case-insensitive syntax. Selector bodies, option values,
@@ -336,7 +339,7 @@ public struct FilterRuleAnalysis: Sendable {
         let removeParamVocabulary = RemoveParamDNRRuleGenerator.NameVocabulary(rulesText: content)
         content.enumerateLines { raw, shouldStop in
             if isCancelled() { stop = true; shouldStop = true; return }
-            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            let trimmed = RuleText.trimmed(raw[...], newlines: true)
             guard isRuleLine(trimmed) else {
                 lines.append(Line(text: raw, kind: .comment))
                 return
@@ -345,7 +348,7 @@ public struct FilterRuleAnalysis: Sendable {
                 lines.append(Line(text: raw, kind: .duplicate))
                 return
             }
-            lines.append(Line(text: raw, kind: classify(trimmed, removeParamVocabulary: removeParamVocabulary)))
+            lines.append(Line(text: raw, kind: classify(String(trimmed), removeParamVocabulary: removeParamVocabulary)))
         }
         if stop { return FilterRuleAnalysis(lines: []) }
         return FilterRuleAnalysis(lines: lines)

@@ -306,6 +306,7 @@ public enum PendingFilterUpdateRevisions {
     }
 
     public static func isPublished(filterID: String, storeURL: URL) -> Bool {
+        guard FileManager.default.fileExists(atPath: storeURL.path) else { return false }
         prewarmDigests(for: [filterID], storeURL: storeURL)
         lock.lock()
         defer { lock.unlock() }
@@ -332,6 +333,7 @@ public enum PendingFilterUpdateRevisions {
     }
 
     public static func publishedRevision(filterID: String, storeURL: URL) -> Revision? {
+        guard FileManager.default.fileExists(atPath: storeURL.path) else { return nil }
         prewarmDigests(for: [filterID], storeURL: storeURL)
         lock.lock()
         defer { lock.unlock() }

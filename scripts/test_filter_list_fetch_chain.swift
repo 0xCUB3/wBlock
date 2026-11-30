@@ -288,6 +288,34 @@ func waitUntil(_ condition: () -> Bool) async {
         check(FilterListFetchChain.parseExpiresInterval(from: "! Diff-Expires: 2 days\n") == nil, "Diff-Expires is not Expires")
         check(FilterListFetchChain.parseExpiresInterval(from: "! Expires: soon\n") == nil, "unparseable value")
         check(FilterListFetchChain.parseExpiresInterval(from: "! Title: x\n") == nil, "no Expires field")
+
+        // loadBounded aborts as soon as streamed bytes exceed maxBytes.
+        reset([200], [Data(repeating: UInt8(ascii: "a"), count: 128)])
+        do {
+            _ = try await FilterListFetchChain.loadBounded(URLRequest(url: primary), session: session, maxBytes: 64)
+            check(false, "loadBounded should reject bodies over maxBytes")
+        } catch is FilterListTooLargeError {
+            check(true, "loadBounded throws FilterListTooLargeError")
+        } catch {
+            check(false, "loadBounded threw unexpected error: \(error)")
+        }
+
+        // hedgedFallback rethrows FilterListTooLargeError instead of walking further fallbacks.
+        let oversized = Data(repeating: UInt8(ascii: "a"), count: FilterListTooLargeError.maxBytes + 1)
+        let thirdFallback = URL(string: "https://third.example/list.txt")!
+        reset([200, 200, 200], [oversized, oversized, Data("||ok.com^".utf8)])
+        do {
+            _ = try await FilterListFetchChain.fetch(
+                session: session, primaryURL: primary, fallbackURLs: [fallback, thirdFallback],
+                retryDelay: 0, hedgedFallback: true, hedgeDelay: 0
+            )
+            check(false, "hedgedFallback should reject oversized bodies")
+        } catch is FilterListTooLargeError {
+            check(!ChainProtocol.requests.contains(where: { $0.url == thirdFallback }), "hedgedFallback stops without trying further fallbacks on FilterListTooLargeError")
+        } catch {
+            check(false, "hedgedFallback threw unexpected error: \(error)")
+        }
+
         print("PASS")
     }
 }

@@ -57,6 +57,22 @@ final class CodeMirrorEditorController: ObservableObject {
         bridge?.focus()
     }
 
+    private static let maxClassifiedCharacters = 400_000
+
+    deinit {
+        classifyTask?.cancel()
+    }
+
+    func updateLineKinds(_ lineKinds: [Int: String]) {
+        self.lineKinds = lineKinds
+        bridge?.setLineKinds(lineKinds)
+    }
+
+    func currentTextPrefix(maxCharacters: Int) async -> String {
+        guard let bridge else { return String(documentText.prefix(maxCharacters)) }
+        return await bridge.currentTextPrefix(maxCharacters: maxCharacters)
+    }
+
     func replaceText(_ text: String, lineKinds: [Int: String] = [:], markClean: Bool = false) {
         documentText = text
         self.lineKinds = lineKinds
@@ -73,13 +89,33 @@ final class CodeMirrorEditorController: ObservableObject {
             try? await Task.sleep(nanoseconds: delay)
             guard let self, !Task.isCancelled else { return }
             let text = await currentText()
-            let kinds = await Task.detached(priority: .userInitiated) {
+            guard !Task.isCancelled else { return }
+            guard text.count <= Self.maxClassifiedCharacters else {
+                if !lineKinds.isEmpty {
+                    lineKinds = [:]
+                    bridge?.setLineKinds([:])
+                }
+                return
+            }
+            let worker = Task.detached(priority: .userInitiated) { () -> [Int: String] in
+                let analyzed = FilterRuleAnalysis.analyze(
+                    content: text,
+                    isCancelled: { Task.isCancelled }
+                )
+                guard !Task.isCancelled else { return [:] }
                 var kinds: [Int: String] = [:]
-                for (index, line) in FilterRuleAnalysis.analyze(content: text).lines.enumerated() {
+                kinds.reserveCapacity(analyzed.lines.count)
+                for (index, line) in analyzed.lines.enumerated() {
+                    if Task.isCancelled { return [:] }
                     kinds[index] = line.kind.rawValue
                 }
                 return kinds
-            }.value
+            }
+            let kinds = await withTaskCancellationHandler {
+                await worker.value
+            } onCancel: {
+                worker.cancel()
+            }
             guard !Task.isCancelled else { return }
             lineKinds = kinds
             bridge?.setLineKinds(kinds)
@@ -114,6 +150,7 @@ final class CodeMirrorEditorController: ObservableObject {
 @MainActor
 private protocol CodeMirrorEditorBridge: AnyObject {
     func currentText() async -> String
+    func currentTextPrefix(maxCharacters: Int) async -> String
     func openSearch()
     func undo()
     func redo()
@@ -381,6 +418,15 @@ extension CodeMirrorTextEditor {
             let text: String = await webView.evaluateJavaScriptString("window.wblockEditor.getDocument()")
             controller.documentText = text
             return text
+        }
+
+        func currentTextPrefix(maxCharacters: Int) async -> String {
+            guard hasBootedEditor, let webView else {
+                return String(controller.documentText.prefix(maxCharacters))
+            }
+            return await webView.evaluateJavaScriptString(
+                "window.wblockEditor.getDocument().slice(0, \(max(0, maxCharacters)))"
+            )
         }
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {

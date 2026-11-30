@@ -38,7 +38,7 @@ for (const file of ['extension-src/background.js', 'wBlock Scripts (iOS)/Resourc
         }
         if (message.action === 'getBlockingPausedState' || message.action === 'getBlockingState') actionLookups++;
         if (message.action === 'getBlockingPausedState') return { paused };
-        if (message.action === 'getBlockingState') return { disabled: disabledHosts.has(message.host), paused: false };
+        if (message.action === 'getBlockingState') return { disabled: disabledHosts.has(message.host), paused };
         if (message.action === 'getRemoveParamDNRRules') return { ok: true, version: 'test', rules: [], count: 0 };
         return { ok: true, payload: { css: [], procedural: [], scriptlets: [], engineTimestamp: 1 } };
       }
@@ -86,7 +86,7 @@ for (const file of ['extension-src/background.js', 'wBlock Scripts (iOS)/Resourc
   for (const listener of browser.tabs.onUpdated.listeners) listener(3, { status: 'complete' }, tabs[2]);
   await settle();
   assert.deepEqual(state(3), {}, 'background tabs must not sync');
-  assert.equal(actionLookups, 4, 'only active tabs cost native lookups');
+  assert.equal(actionLookups, 2, 'only active tabs cost one native lookup each');
   // Safari's tabs.get can report the tab inactive inside onActivated.
   for (const listener of browser.tabs.onActivated.listeners) await listener({ tabId: 3 });
   check(3, false);

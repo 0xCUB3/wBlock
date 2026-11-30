@@ -35,7 +35,11 @@ public actor FilterPatchCache {
             task = existing.task
         } else {
             task = Task {
-                try await session.data(for: URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeout))
+                let request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeout)
+                let (data, response) = try await FilterListFetchChain.loadBounded(
+                    request, session: session, maxBytes: FilterListTooLargeError.maxBytes
+                )
+                return (data, response as URLResponse)
             }
             downloads[url] = PatchDownload(task: task, waiters: 1)
         }
@@ -122,7 +126,7 @@ public enum FilterListFetchChain {
                     session: session, primaryURL: primaryURL, hedge: hedge, etag: etag,
                     lastModified: lastModified, timeout: timeout, retryDelay: retryDelay, hedgeDelay: hedgeDelay)
             } catch {
-                if Task.isCancelled { throw error }
+                if Task.isCancelled || error is FilterListTooLargeError { throw error }
                 fetched = try await walkFallbacks(Array(fallbacks.dropFirst()), session: session, timeout: timeout, lastError: error)
             }
         } else {
@@ -252,16 +256,18 @@ public enum FilterListFetchChain {
                 }
             }
             var lastError: Error = URLError(.badServerResponse)
+            var tooLargeError: Error?
             for await child in group {
                 switch child {
                 case .success:
                     group.cancelAll()
                     return child
                 case .failure(let error):
+                    if error is FilterListTooLargeError { tooLargeError = error }
                     lastError = error
                 }
             }
-            return .failure(lastError)
+            return .failure(tooLargeError ?? lastError)
         }
         return try outcome.get()
     }
@@ -272,18 +278,129 @@ public enum FilterListFetchChain {
         return FilterListContentValidator.appearsToBeFilterList(content)
     }
 
-    /// Downloads to a temporary file and maps it, so the body is not copied onto
-    /// the heap as it arrives. A body over the size cap is refused.
-    private static func load(_ request: URLRequest, session: URLSession) async throws -> (Data, HTTPURLResponse) {
-        let (fileURL, response) = try await session.download(for: request)
-        defer { try? FileManager.default.removeItem(at: fileURL) }
-        guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
-        let limit = Int64(FilterListTooLargeError.maxBytes)
-        let size = Int64(try fileURL.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0)
-        guard http.expectedContentLength <= limit, size <= limit else {
-            throw FilterListTooLargeError(ruleCount: nil)
+    /// Streams a response in chunks and aborts the transfer immediately if the
+    /// declared or received size exceeds `maxBytes`.
+    public static func loadBounded(
+        _ request: URLRequest,
+        session: URLSession,
+        maxBytes: Int
+    ) async throws -> (Data, HTTPURLResponse) {
+        let delegate = BoundedDownloadDelegate(maxBytes: maxBytes)
+        let task = session.dataTask(with: request)
+        task.delegate = delegate
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                delegate.start(task: task, continuation: continuation)
+            }
+        } onCancel: {
+            delegate.cancel(task: task)
         }
-        return (try Data(contentsOf: fileURL, options: .mappedIfSafe), http)
+    }
+
+    private static func load(_ request: URLRequest, session: URLSession) async throws -> (Data, HTTPURLResponse) {
+        try await loadBounded(request, session: session, maxBytes: FilterListTooLargeError.maxBytes)
+    }
+
+    private final class BoundedDownloadDelegate: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+        private let maxBytes: Int
+        private let lock = NSLock()
+        private var continuation: CheckedContinuation<(Data, HTTPURLResponse), Error>?
+        private var response: HTTPURLResponse?
+        private var buffer = Data()
+        private var settled = false
+
+        init(maxBytes: Int) {
+            self.maxBytes = maxBytes
+        }
+
+        func start(task: URLSessionDataTask, continuation: CheckedContinuation<(Data, HTTPURLResponse), Error>) {
+            lock.lock()
+            if settled {
+                lock.unlock()
+                continuation.resume(throwing: CancellationError())
+                return
+            }
+            self.continuation = continuation
+            lock.unlock()
+            task.resume()
+        }
+
+        func cancel(task: URLSessionDataTask) {
+            task.cancel()
+            finish(.failure(CancellationError()))
+        }
+
+        private func finish(_ result: Result<(Data, HTTPURLResponse), Error>) {
+            lock.lock()
+            guard !settled else {
+                lock.unlock()
+                return
+            }
+            settled = true
+            let cont = continuation
+            continuation = nil
+            lock.unlock()
+            cont?.resume(with: result)
+        }
+
+        func urlSession(
+            _ session: URLSession,
+            dataTask: URLSessionDataTask,
+            didReceive response: URLResponse,
+            completionHandler: @escaping (URLSession.ResponseDisposition) -> Void
+        ) {
+            guard let http = response as? HTTPURLResponse else {
+                completionHandler(.cancel)
+                finish(.failure(URLError(.badServerResponse)))
+                return
+            }
+            if http.expectedContentLength > Int64(maxBytes) {
+                completionHandler(.cancel)
+                finish(.failure(FilterListTooLargeError(ruleCount: nil)))
+                return
+            }
+            lock.lock()
+            self.response = http
+            if http.expectedContentLength > 0 {
+                buffer.reserveCapacity(min(Int(http.expectedContentLength), maxBytes))
+            }
+            lock.unlock()
+            completionHandler(.allow)
+        }
+
+        func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+            lock.lock()
+            if settled {
+                lock.unlock()
+                return
+            }
+            if buffer.count + data.count > maxBytes {
+                buffer.removeAll(keepingCapacity: false)
+                lock.unlock()
+                dataTask.cancel()
+                finish(.failure(FilterListTooLargeError(ruleCount: nil)))
+                return
+            }
+            buffer.append(data)
+            lock.unlock()
+        }
+
+        func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+            if let error {
+                finish(.failure(error))
+                return
+            }
+            lock.lock()
+            let http = response
+            let data = buffer
+            buffer = Data()
+            lock.unlock()
+            guard let http else {
+                finish(.failure(URLError(.badServerResponse)))
+                return
+            }
+            finish(.success((data, http)))
+        }
     }
 
     /// Captures a child's outcome as a value, so one failed attempt does not end a race.

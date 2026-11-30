@@ -1120,6 +1120,18 @@ www.youtube.com#%#//scriptlet('trusted-youtube-backoff-recovery')
                     mustReloadNewestOutput = true
                     continue
                 }
+                if enabled == false {
+                    // Rules on disk already match the last certified snapshot and Safari
+                    // reports the extension disabled. Keep the marker intact and avoid a
+                    // redundant reload IPC.
+                    return ReloadAttemptResult(
+                        success: false,
+                        disabledInSafari: true,
+                        attempts: 0,
+                        durationMs: elapsedMs(),
+                        failureReason: ReloadFailureReason.disabledInSafari
+                    )
+                }
                 if enabled == true,
                    !BlockingPauseStore.isContentBlockingPaused(groupIdentifier: groupIdentifier),
                    reloadMarkerMatches(verified)
@@ -2313,6 +2325,36 @@ www.youtube.com#%#//scriptlet('trusted-youtube-backoff-recovery')
         public let fits: Bool
     }
 
+    /// Shares one `CompilationScope` across multiple sequential engine calls
+    /// (such as `measureListSizes` followed by `previewListRemovals`) so the
+    /// parse cache stays warm on iOS.
+    public static func withCompilationScope<T>(_ body: () async throws -> T) async rethrows -> T {
+        if CompilationScope.current != nil {
+            return try await body()
+        }
+        return try await CompilationScope.$current.withValue(CompilationScope()) {
+            try await body()
+        }
+    }
+
+    private static func withLocalCompilationScope<T>(_ body: () throws -> T) rethrows -> T {
+        if CompilationScope.current != nil {
+            return try body()
+        }
+        return try CompilationScope.$current.withValue(CompilationScope()) {
+            try body()
+        }
+    }
+
+    private static func serializedEngineExtras(ownRules: String, carveOuts: String) throws -> String {
+        let extras: [[String: Any]] = [
+            ["text": embeddedCompatibilityRules, "trusted": true, "every_blocker": true],
+            ["text": ownRules, "trusted": true],
+            ["text": carveOuts, "trusted": false]
+        ]
+        return String(decoding: try JSONSerialization.data(withJSONObject: extras), as: UTF8.self)
+    }
+
     /// Builds every blocker for `selectedFilters` and returns each one's final
     /// JSON size and rule count, untruncated. Nothing is written.
     static func measureBlockers(
@@ -2324,17 +2366,23 @@ www.youtube.com#%#//scriptlet('trusted-youtube-backoff-recovery')
         containerURL: URL,
         isCancelled: () -> Bool
     ) throws -> [(bytes: Int, rules: Int)] {
+        guard let firstTarget = targets.first else { return [] }
         let ordered = ContentBlockerMappingService.orderedForCompilation(selectedFilters)
         let distribution = ContentBlockerMappingService.plan(selectedFilters: ordered, across: targets)
         let cosmeticSites = CosmeticFilteringPreference.effectiveSites(groupIdentifier: groupIdentifier)
-        return try targets.map { target in
+        let baseInputs = try enginePlanInputs(
+            filters: ContentBlockerIncrementalCache.canonicalFilterOrder(distribution.filtersByTarget[firstTarget] ?? []),
+            orderedSelectedFilters: ordered, targetInfo: firstTarget, allTargets: targets,
+            disabledSites: disabledSites, extraRulesText: nil, cosmeticSites: cosmeticSites, containerURL: containerURL
+        )
+        let carveOuts = RemoveParamDNRRuleGenerator.savedRedirectCarveOuts(containerURL: containerURL)
+        return try targets.enumerated().map { index, target in
             if isCancelled() { throw CancellationError() }
-            let inputs = try enginePlanInputs(
-                filters: ContentBlockerIncrementalCache.canonicalFilterOrder(distribution.filtersByTarget[target] ?? []),
-                orderedSelectedFilters: ordered, targetInfo: target, allTargets: targets,
-                disabledSites: disabledSites, extraRulesText: extraRulesText(target), cosmeticSites: cosmeticSites, containerURL: containerURL
-            )
-            guard let compiled = try inputs.plan.compileTarget(inputs.targetIndex, extras: inputs.extrasJSON, knownFingerprint: nil) else {
+            let ownRules = extraRulesText(target) ?? ""
+            let extrasJSON = ownRules.isEmpty
+                ? baseInputs.extrasJSON
+                : try serializedEngineExtras(ownRules: ownRules, carveOuts: carveOuts)
+            guard let compiled = try baseInputs.plan.compileTarget(index, extras: extrasJSON, knownFingerprint: nil) else {
                 throw CocoaError(.fileReadCorruptFile)
             }
             let empty = compiled.stats.nativeRules == 0
@@ -2359,7 +2407,7 @@ www.youtube.com#%#//scriptlet('trusted-youtube-backoff-recovery')
         onSize: (_ filterID: UUID, _ bytes: Int, _ rules: Int) -> Void
     ) {
         guard let containerURL = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: groupIdentifier) else { return }
-        CompilationScope.$current.withValue(CompilationScope()) {
+        withLocalCompilationScope {
             func measure(_ selection: [FilterList]) -> (bytes: Int, rules: Int)? {
                 guard let sizes = try? measureBlockers(
                     selectedFilters: selection, targets: targets, disabledSites: disabledSites,
@@ -2393,7 +2441,7 @@ www.youtube.com#%#//scriptlet('trusted-youtube-backoff-recovery')
         onPreview: (ListRemovalPreview) -> Void
     ) {
         guard let containerURL = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: groupIdentifier) else { return }
-        CompilationScope.$current.withValue(CompilationScope()) {
+        withLocalCompilationScope {
             for candidate in candidates {
                 guard !isCancelled() else { return }
                 let remaining = selectedFilters.filter { $0.id != candidate.id }

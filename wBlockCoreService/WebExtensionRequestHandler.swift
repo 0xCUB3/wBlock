@@ -1195,13 +1195,15 @@ public enum WebExtensionRequestHandler {
             return
         }
 
-        if !fields.isEmpty {
-            appendSharedWebExtensionDiagnostic(fields)
-            os_log(.info, "Web extension diagnostic: %@", fields.description)
-        }
-
         let response = createResponse(with: ["ok": true])
         context.completeRequest(returningItems: [response])
+
+        if !fields.isEmpty {
+            DispatchQueue.global(qos: .utility).async {
+                appendSharedWebExtensionDiagnostic(fields)
+                os_log(.info, "Web extension diagnostic: %@", fields.description)
+            }
+        }
     }
 
     private static func appendSharedWebExtensionDiagnostic(_ fields: [String: String]) {

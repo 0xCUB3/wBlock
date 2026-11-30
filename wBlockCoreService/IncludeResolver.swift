@@ -107,6 +107,7 @@ public actor IncludeResolver {
         await expandIncludes(
             in: lines,
             baseURL: baseURL,
+            sourceURL: baseURL,
             visited: visited,
             depth: depth,
             maximumLines: Self.maxExpandedLines,
@@ -144,6 +145,7 @@ public actor IncludeResolver {
     private func expandIncludes(
         in lines: [String],
         baseURL: URL,
+        sourceURL: URL,
         visited: Set<String>,
         depth: Int,
         maximumLines: Int,
@@ -154,7 +156,10 @@ public actor IncludeResolver {
         var resultBytes = 0
 
         for line in lines {
-            guard result.count < maximumLines, resultBytes < maximumBytes else { break }
+            guard result.count < maximumLines, resultBytes < maximumBytes else {
+                await onFetchError?(sourceURL, nil)
+                return ExpansionResult(lines: [], bytes: 0)
+            }
             let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
             if Self.includePath(from: trimmed) != nil {
                 let expanded = await resolve(
@@ -169,7 +174,10 @@ public actor IncludeResolver {
                 resultBytes += expanded.bytes
             } else {
                 let lineBytes = line.utf8.count + 1
-                guard resultBytes + lineBytes <= maximumBytes else { break }
+                guard resultBytes + lineBytes <= maximumBytes else {
+                    await onFetchError?(sourceURL, nil)
+                    return ExpansionResult(lines: [], bytes: 0)
+                }
                 result.append(line)
                 resultBytes += lineBytes
             }
@@ -185,13 +193,14 @@ public actor IncludeResolver {
         maximumLines: Int,
         maximumBytes: Int
     ) async -> ExpansionResult {
-        guard depth < Self.maxDepth, maximumLines > 0, maximumBytes > 0 else {
-            return ExpansionResult(lines: [], bytes: 0)
-        }
-
         guard let rawPath = Self.includePath(from: includeLine),
               let subURL = Self.resolveSublistURL(path: rawPath, relativeTo: baseURL),
               Self.isSameOrigin(subURL, as: baseURL) else {
+            return ExpansionResult(lines: [], bytes: 0)
+        }
+
+        guard depth < Self.maxDepth, maximumLines > 0, maximumBytes > 0 else {
+            await onFetchError?(subURL, nil)
             return ExpansionResult(lines: [], bytes: 0)
         }
 
@@ -203,24 +212,19 @@ public actor IncludeResolver {
         nextVisited.insert(normalizedKey)
 
         do {
-            let (downloadURL, response) = try await urlSession.download(from: subURL)
-            defer { try? FileManager.default.removeItem(at: downloadURL) }
-
-            guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
-                await onFetchError?(subURL, (response as? HTTPURLResponse)?.statusCode)
-                return ExpansionResult(lines: [], bytes: 0)
-            }
-            let expectedBytes = response.expectedContentLength
-            guard expectedBytes <= 0 || expectedBytes <= Self.maxIncludedFileBytes else {
+            let (data, http) = try await Self.loadBounded(
+                URLRequest(url: subURL),
+                session: urlSession,
+                maxBytes: Self.maxIncludedFileBytes
+            )
+            guard http.statusCode == 200 else {
                 await onFetchError?(subURL, http.statusCode)
                 return ExpansionResult(lines: [], bytes: 0)
             }
-            let fileSize = try downloadURL.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
-            guard fileSize <= Self.maxIncludedFileBytes else {
+            guard let content = String(data: data, encoding: .utf8) else {
                 await onFetchError?(subURL, http.statusCode)
                 return ExpansionResult(lines: [], bytes: 0)
             }
-            let content = try String(contentsOf: downloadURL, encoding: .utf8)
 
             let evaluated = ConditionalEvaluator.evaluate(
                 lines: content.components(separatedBy: .newlines)
@@ -228,6 +232,7 @@ public actor IncludeResolver {
             return await expandIncludes(
                 in: evaluated,
                 baseURL: subURL.deletingLastPathComponent(),
+                sourceURL: subURL,
                 visited: nextVisited,
                 depth: depth + 1,
                 maximumLines: maximumLines,
@@ -236,6 +241,116 @@ public actor IncludeResolver {
         } catch {
             await onFetchError?(subURL, nil)
             return ExpansionResult(lines: [], bytes: 0)
+        }
+    }
+
+    private enum BoundedFetchError: Error {
+        case invalidResponse
+        case sizeExceeded
+    }
+
+    private static func loadBounded(
+        _ request: URLRequest,
+        session: URLSession,
+        maxBytes: Int
+    ) async throws -> (Data, HTTPURLResponse) {
+        let delegate = BoundedIncludeDelegate(maxBytes: maxBytes)
+        let task = session.dataTask(with: request)
+        task.delegate = delegate
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                delegate.start(task: task, continuation: continuation)
+            }
+        } onCancel: {
+            delegate.cancel(task: task)
+        }
+    }
+
+    private final class BoundedIncludeDelegate: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+        private let maxBytes: Int
+        private let lock = NSLock()
+        private var continuation: CheckedContinuation<(Data, HTTPURLResponse), Error>?
+        private var response: HTTPURLResponse?
+        private var buffer = Data()
+        private var settled = false
+
+        init(maxBytes: Int) { self.maxBytes = maxBytes }
+
+        func start(task: URLSessionDataTask, continuation: CheckedContinuation<(Data, HTTPURLResponse), Error>) {
+            lock.lock()
+            if settled {
+                lock.unlock()
+                continuation.resume(throwing: CancellationError())
+                return
+            }
+            self.continuation = continuation
+            lock.unlock()
+            task.resume()
+        }
+
+        func cancel(task: URLSessionDataTask) {
+            task.cancel()
+            finish(.failure(CancellationError()))
+        }
+
+        private func finish(_ result: Result<(Data, HTTPURLResponse), Error>) {
+            lock.lock()
+            guard !settled else { lock.unlock(); return }
+            settled = true
+            let cont = continuation
+            continuation = nil
+            lock.unlock()
+            cont?.resume(with: result)
+        }
+
+        func urlSession(
+            _ session: URLSession,
+            dataTask: URLSessionDataTask,
+            didReceive response: URLResponse,
+            completionHandler: @escaping (URLSession.ResponseDisposition) -> Void
+        ) {
+            guard let http = response as? HTTPURLResponse else {
+                completionHandler(.cancel)
+                finish(.failure(BoundedFetchError.invalidResponse))
+                return
+            }
+            if http.expectedContentLength > Int64(maxBytes) {
+                completionHandler(.cancel)
+                finish(.failure(BoundedFetchError.sizeExceeded))
+                return
+            }
+            lock.lock()
+            self.response = http
+            if http.expectedContentLength > 0 {
+                buffer.reserveCapacity(min(Int(http.expectedContentLength), maxBytes))
+            }
+            lock.unlock()
+            completionHandler(.allow)
+        }
+
+        func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+            lock.lock()
+            if settled { lock.unlock(); return }
+            if buffer.count + data.count > maxBytes {
+                buffer.removeAll(keepingCapacity: false)
+                lock.unlock()
+                dataTask.cancel()
+                finish(.failure(BoundedFetchError.sizeExceeded))
+                return
+            }
+            buffer.append(data)
+            lock.unlock()
+        }
+
+        func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+            if let error { finish(.failure(error)); return }
+            lock.lock()
+            let http = response
+            let data = buffer
+            buffer = Data()
+            lock.unlock()
+            guard let http else { finish(.failure(BoundedFetchError.invalidResponse)); return }
+            finish(.success((data, http)))
         }
     }
 

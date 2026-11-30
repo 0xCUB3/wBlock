@@ -2109,14 +2109,13 @@ struct AddUserScriptView: View {
             let content: String
             if readsEditor {
                 guard editorController.documentRevision == editorRevision else { return }
-                content = await editorController.currentText()
+                content = await editorController.currentTextPrefix(maxCharacters: 16_000)
                 guard !Task.isCancelled,
                       generation == metadataRefreshGeneration,
                       editorController.documentRevision == editorRevision
                 else { return }
             } else {
-                content = textInput
-                guard content == textInput else { return }
+                content = String(textInput.prefix(16_000))
             }
 
             guard generation == metadataRefreshGeneration else { return }
@@ -2125,14 +2124,21 @@ struct AddUserScriptView: View {
     }
 
     private func editorMetadataOverrides(for content: String) -> (name: String, description: String) {
-        let boundedContent = content
-            .components(separatedBy: .newlines)
-            .prefix(120)
-            .joined(separator: "\n")
-            .prefix(16_000)
+        var boundedLines: [Substring] = []
+        boundedLines.reserveCapacity(120)
+        var remaining = content.prefix(16_000)
+        while !remaining.isEmpty && boundedLines.count < 120 {
+            if let newline = remaining.firstIndex(where: \.isNewline) {
+                boundedLines.append(remaining[..<newline])
+                remaining = remaining[remaining.index(after: newline)...]
+            } else {
+                boundedLines.append(remaining)
+                break
+            }
+        }
         var parsed = UserScript(
             name: "",
-            content: String(boundedContent)
+            content: boundedLines.joined(separator: "\n")
         )
         parsed.parseMetadata()
 

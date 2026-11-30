@@ -977,6 +977,8 @@ public class UserScriptManager: ObservableObject {
         hydrateDisabled: Bool
     ) -> [UserScript] {
         var scripts = userScripts
+        var activeIDs: Set<UUID> = []
+        activeIDs.reserveCapacity(scripts.count)
         for i in scripts.indices {
             if !hydrateDisabled && !scripts[i].isEnabled {
                 scripts[i].content = ""
@@ -984,6 +986,7 @@ public class UserScriptManager: ObservableObject {
                 continue
             }
 
+            activeIDs.insert(scripts[i].id)
             scripts[i] = hydrateUserScriptFromDisk(scripts[i])
 
             guard includeResources else { continue }
@@ -991,6 +994,7 @@ public class UserScriptManager: ObservableObject {
                 scripts[i].resourceContents = resources
             }
         }
+        pruneHydrationCache(retaining: activeIDs)
         return scripts
     }
 
@@ -1001,17 +1005,27 @@ public class UserScriptManager: ObservableObject {
     /// inputs. Any edit to the file or the record changes the fingerprint.
     private struct HydrationFingerprint: Hashable {
         let record: UserScript
-        let content: String
+        let contentByteCount: Int
+        let contentDigest: Data
     }
 
     nonisolated private static let hydrationCacheLock = NSLock()
     nonisolated(unsafe) private static var hydrationCache: [UUID: (fingerprint: HydrationFingerprint, hydrated: UserScript)] = [:]
 
+    nonisolated private static func pruneHydrationCache(retaining activeIDs: Set<UUID>) {
+        hydrationCacheLock.lock()
+        defer { hydrationCacheLock.unlock() }
+        guard !hydrationCache.isEmpty else { return }
+        hydrationCache = hydrationCache.filter { activeIDs.contains($0.key) }
+    }
+
     nonisolated private static func hydrationFingerprint(for script: UserScript, content: String) -> HydrationFingerprint {
         var record = script
         record.content = ""
         record.resourceContents = [:]
-        return HydrationFingerprint(record: record, content: content)
+        let utf8 = Data(content.utf8)
+        let digest = Data(SHA256.hash(data: utf8))
+        return HydrationFingerprint(record: record, contentByteCount: utf8.count, contentDigest: digest)
     }
 
     /// Hydrates source content without discarding custom display metadata.
@@ -1147,7 +1161,8 @@ public class UserScriptManager: ObservableObject {
     nonisolated private static func readUserScriptResourcesOffMain(
         _ userScript: UserScript
     ) -> [String: String]? {
-        UserScriptFileStorage.read(
+        guard !userScript.resource.isEmpty else { return nil }
+        return UserScriptFileStorage.read(
             fileName: "\(userScript.id.uuidString).resources.json",
             directories: scriptsDirectoryURLs()
         ) { try? JSONDecoder().decode([String: String].self, from: $0) }
@@ -2551,7 +2566,7 @@ public class UserScriptManager: ObservableObject {
             throw UserScriptImportError.missingMetadata
         }
         if let expectedPreprocessor {
-            guard let classifiedStyle = UserStyleSupport.parsed(from: content) else {
+            guard let classifiedStyle = UserStyleSupport.parsed(from: content, compiledBody: nil, compileSource: false) else {
                 throw UserScriptImportError.missingMetadata
             }
             if UserStylePreprocessorService.normalize(classifiedStyle.preprocessor) != expectedPreprocessor {

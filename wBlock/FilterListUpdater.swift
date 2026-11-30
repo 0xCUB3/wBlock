@@ -774,8 +774,12 @@ final class FilterListUpdater: @unchecked Sendable {
         // Phase 1: Try checking metadata URL if available
         if let metaURL = metaURL {
             do {
-                let (data, response) = try await urlSession.data(from: metaURL)
-                if (response as? HTTPURLResponse)?.statusCode == 200,
+                let (data, httpResponse) = try await FilterListFetchChain.loadBounded(
+                    URLRequest(url: metaURL),
+                    session: urlSession,
+                    maxBytes: FilterListTooLargeError.maxBytes
+                )
+                if httpResponse.statusCode == 200,
                    let onlineContent = String(data: data, encoding: .utf8) {
                     var tempScript = UserScript(name: script.name, content: onlineContent)
                     tempScript.parseMetadata()
@@ -804,9 +808,12 @@ final class FilterListUpdater: @unchecked Sendable {
         }
 
         do {
-            let (data, response) = try await urlSession.data(from: downloadURL)
-            guard let httpResponse = response as? HTTPURLResponse,
-                  httpResponse.statusCode == 200,
+            let (data, httpResponse) = try await FilterListFetchChain.loadBounded(
+                URLRequest(url: downloadURL),
+                session: urlSession,
+                maxBytes: FilterListTooLargeError.maxBytes
+            )
+            guard httpResponse.statusCode == 200,
                   let onlineContent = String(data: data, encoding: .utf8) else {
                 return false
             }

@@ -28,25 +28,46 @@ private final class UserStyleCompilerResultBox: @unchecked Sendable {
 }
 
 @MainActor
-final class UserStyleCompilerExecutionHost {
+final class UserStyleCompilerExecutionHost: NSObject, WKNavigationDelegate {
     static let productionDeadline: TimeInterval = 10
     private let webView: WKWebView
+    private var activeContinuation: CheckedContinuation<[String: Any], Error>?
+    private var watchdogTask: Task<Void, Never>?
 
-    init() {
+    override init() {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .nonPersistent()
         configuration.defaultWebpagePreferences.allowsContentJavaScript = true
         webView = WKWebView(frame: .zero, configuration: configuration)
+        super.init()
+        webView.navigationDelegate = self
+    }
+
+    private static var effectiveDeadline: TimeInterval {
+#if DEBUG
+        return UserStyleCompiler.debugDeadlineOverride ?? Self.productionDeadline
+#else
+        return Self.productionDeadline
+#endif
+    }
+
+    private func settle(_ result: Result<[String: Any], Error>) {
+        guard let continuation = activeContinuation else { return }
+        activeContinuation = nil
+        watchdogTask?.cancel()
+        watchdogTask = nil
+        webView.navigationDelegate = nil
+        continuation.resume(with: result)
+    }
+
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        settle(.failure(UserStyleCompiler.CompilationError(
+            message: String(localized: "Userstyle compiler process terminated unexpectedly.", comment: "Userstyle compiler crash error")
+        )))
     }
 
     func execute(runtime: String, request: [String: Any], adapter: String) async throws -> [String: Any] {
-        let deadline: TimeInterval = {
-#if DEBUG
-            return UserStyleCompiler.debugDeadlineOverride ?? Self.productionDeadline
-#else
-            return Self.productionDeadline
-#endif
-        }()
+        let deadline = Self.effectiveDeadline
         let function = """
         const runtime = runtimeArgument;
         const request = requestArgument;
@@ -105,14 +126,38 @@ final class UserStyleCompilerExecutionHost {
             worker.postMessage({runtime: runtime, request: request, adapter: adapter, deadline: deadline});
         });
         """
-        let value = try await webView.callAsyncJavaScript(
-            function,
-            arguments: ["runtimeArgument": runtime, "requestArgument": request, "adapterArgument": adapter, "deadlineArgument": deadline],
-            in: nil,
-            contentWorld: .page
-        )
-        guard let response = value as? [String: Any] else {
-            throw UserStyleCompiler.CompilationError(message: String(localized: "Userstyle compiler returned an invalid response.", comment: "Userstyle compiler response error"))
+        let response: [String: Any] = try await withCheckedThrowingContinuation { continuation in
+            activeContinuation = continuation
+            // Swift-side watchdog guarantees the continuation settles even if the
+            // WebContent process hangs before JS timers fire.
+            let watchdogSeconds = deadline + 2.0
+            watchdogTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: UInt64(max(0.1, watchdogSeconds) * 1_000_000_000))
+                guard !Task.isCancelled else { return }
+                self?.settle(.failure(UserStyleCompiler.CompilationError(
+                    message: String(localized: "Userstyle compiler timed out.", comment: "Userstyle compiler timeout error")
+                )))
+            }
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                do {
+                    let value = try await self.webView.callAsyncJavaScript(
+                        function,
+                        arguments: ["runtimeArgument": runtime, "requestArgument": request, "adapterArgument": adapter, "deadlineArgument": deadline],
+                        in: nil,
+                        contentWorld: .page
+                    )
+                    guard let dict = value as? [String: Any] else {
+                        self.settle(.failure(UserStyleCompiler.CompilationError(
+                            message: String(localized: "Userstyle compiler returned an invalid response.", comment: "Userstyle compiler response error")
+                        )))
+                        return
+                    }
+                    self.settle(.success(dict))
+                } catch {
+                    self.settle(.failure(error))
+                }
+            }
         }
         if response["error"] as? String == "__WBLOCK_TIMEOUT__" {
             throw UserStyleCompiler.CompilationError(message: String(localized: "Userstyle compiler timed out.", comment: "Userstyle compiler timeout error"))
@@ -133,6 +178,13 @@ extension UserStyleCompilerExecutionHost {
 
         let semaphore = DispatchSemaphore(value: 0)
         let result = UserStyleCompilerResultBox()
+        let waitDeadline: TimeInterval = {
+#if DEBUG
+            return (UserStyleCompiler.debugDeadlineOverride ?? Self.productionDeadline) + 4.0
+#else
+            return Self.productionDeadline + 4.0
+#endif
+        }()
         DispatchQueue.main.async {
             Task { @MainActor in
                 let host = UserStyleCompilerExecutionHost()
@@ -141,7 +193,9 @@ extension UserStyleCompilerExecutionHost {
                 semaphore.signal()
             }
         }
-        semaphore.wait()
+        if semaphore.wait(timeout: .now() + waitDeadline) == .timedOut {
+            throw UserStyleCompiler.CompilationError(message: String(localized: "Userstyle compiler timed out.", comment: "Userstyle compiler timeout error"))
+        }
         guard let value = result.take() else {
             throw UserStyleCompiler.CompilationError(message: String(localized: "Userstyle compiler returned an invalid response.", comment: "Userstyle compiler response error"))
         }

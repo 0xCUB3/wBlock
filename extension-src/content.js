@@ -271,6 +271,7 @@
       if (window.top !== window) return;
       if (await (initializationStatePromise || Promise.resolve(false))) return;
       if (isCloudflareChallenge()) return;
+      if (!window.location.search) return;
       if (!/^https?:/i.test(window.location.href)) return;
       if (typeof browser === "undefined" || !browser.runtime || !browser.runtime.sendMessage) return;
       const originalURL = window.location.href;

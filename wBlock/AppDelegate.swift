@@ -113,6 +113,7 @@ class AppDelegate: NSObject {
     private var scheduledAutoUpdateIntervalHours: Double?
     /// Periodic timer for regular update checks
     private var periodicUpdateTimer: Timer?
+    private var lastAppLaunchCatchUpAt: Date?
     private var autoUpdateSaveObserver: AnyCancellable?
     private var lastObservedLaunchAgentDesiredState: Bool?
     private var mainWindowFrameRestorer: MainWindowFrameRestorer?
@@ -409,20 +410,26 @@ extension AppDelegate: NSApplicationDelegate {
         }
 
         // Opportunistic update on app launch
+        lastAppLaunchCatchUpAt = Date()
         runForegroundAutoUpdate(trigger: "AppLaunch", forceWhenOverdue: false, logSchedule: true)
     }
     
     func applicationWillBecomeActive(_ notification: Notification) {
+        if let launchedAt = lastAppLaunchCatchUpAt, Date().timeIntervalSince(launchedAt) < 5 {
+            return
+        }
         runForegroundAutoUpdate(trigger: "BecomeActive", forceWhenOverdue: true, logSchedule: false)
     }
     
     // MARK: - macOS Auto-Update System
     
     @MainActor private func setupMacOSAutoUpdate() {
-        // More aggressive periodic trigger while app is running
-        periodicUpdateTimer = Timer.scheduledTimer(withTimeInterval: periodicTimerInterval, repeats: true) { [weak self] _ in
+        // More aggressive periodic trigger while app is running; tolerance lets macOS coalesce timer wakes.
+        let timer = Timer.scheduledTimer(withTimeInterval: periodicTimerInterval, repeats: true) { [weak self] _ in
             Task { await self?.runMacOSBackgroundUpdate(trigger: "PeriodicTimer") }
         }
+        timer.tolerance = 5 * 60
+        periodicUpdateTimer = timer
 
         scheduleMacOSBackgroundActivity()
     }

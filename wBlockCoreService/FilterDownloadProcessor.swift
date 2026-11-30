@@ -186,18 +186,25 @@ public enum FilterDownloadProcessor {
               let finalData = finalContent.data(using: .utf8) else {
             throw ProcessingError.invalidContent
         }
+        guard finalData.count <= FilterListTooLargeError.maxBytes else {
+            throw FilterListTooLargeError(ruleCount: nil)
+        }
 
         let metadata = FilterListContentProcessing.parseMetadata(
             from: finalContent,
             sanitize: true
         )
+        let expandedRuleCount = FilterList.countRules(in: finalContent)
+        guard expandedRuleCount <= FilterListTooLargeError.maxRules else {
+            throw FilterListTooLargeError(ruleCount: expandedRuleCount)
+        }
         var updatedFilter = FilterListRemoteMetadataPolicy.applying(
             title: metadata.title,
             description: metadata.description,
             version: metadata.version,
             to: filter
         )
-        updatedFilter.sourceRuleCount = FilterList.countRules(in: finalContent)
+        updatedFilter.sourceRuleCount = expandedRuleCount
         updatedFilter.sourceSizeBytes = finalData.count
         updatedFilter.rawSourceRuleCount = normalized.rawCount
         updatedFilter.lastUpdated = Date()

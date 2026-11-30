@@ -414,7 +414,7 @@ final class CloudSyncManager: ObservableObject {
             return RemoteConfigProbe(exists: false, updatedAt: nil, schemaVersion: nil)
         }
         do {
-            guard let record = try await fetchRecord() else {
+            guard let record = try await fetchRecord(desiredKeys: ["updatedAt", "schemaVersion"]) else {
                 return RemoteConfigProbe(exists: false, updatedAt: nil, schemaVersion: nil)
             }
             // updatedAt and schemaVersion are stored as top-level record fields, so the
@@ -671,7 +671,14 @@ final class CloudSyncManager: ObservableObject {
         Task { await uploadLatestPayload(trigger: "StartFresh", replacingRemote: true) }
     }
 
-    private func uploadLatestPayload(trigger: String, withinSyncSession: Bool = false, replacingRemote: Bool = false) async {
+    private func uploadLatestPayload(
+        trigger: String,
+        withinSyncSession: Bool = false,
+        replacingRemote: Bool = false,
+        prefetchedLocalPayload: SyncPayload? = nil,
+        prefetchedRemoteRecord: CKRecord? = nil,
+        remoteConfirmedUnchanged: Bool = false
+    ) async {
         guard isCloudKitAvailable else { return }
         guard isEnabled else { return }
         hasPendingLocalSave = false
@@ -704,34 +711,56 @@ final class CloudSyncManager: ObservableObject {
             // to push. Checking before the fetch avoids a CloudKit round trip for the routine
             // save notifications fired by non-sync-visible state (e.g. filter version/count
             // refreshes). Remote-newer changes are still converged by two-way sync.
-            let preCheckPayload = try await stableLocalPayloadAndMutationBaseline().payload
+            let preCheckPayload: SyncPayload
+            if let prefetchedLocalPayload {
+                preCheckPayload = prefetchedLocalPayload
+            } else {
+                preCheckPayload = try await stableLocalPayloadAndMutationBaseline().payload
+            }
             if !replacingRemote, pendingRemoteScriptAdditions().isEmpty,
                preCheckPayload.contentHash == defaults.string(forKey: Keys.lastUploadedHash) {
                 markUpToDate(from: preCheckPayload)
                 return
             }
 
-            var record = try await fetchRecord() ?? CKRecord(recordType: recordType, recordID: recordID)
-
-            if !replacingRemote, let remotePayload = try? decodePayload(from: record) {
-                // Another device changed iCloud since this one last agreed with it. Merge that
-                // first; the apply schedules the upload of the merged state.
-                if let base = loadSyncBase(), remotePayload.contentHash != base.contentHash {
-                    setStatus(.downloading)
-                    try await applyRemotePayload(
-                        remotePayload,
-                        trigger: "\(trigger)-RemoteChanged",
-                        localPayloadBaseline: base,
-                        localMutationBaseline: localMutationRevisionSnapshot()
-                    )
-                    return
+            var record: CKRecord
+            if remoteConfirmedUnchanged {
+                record = prefetchedRemoteRecord ?? CKRecord(recordType: recordType, recordID: recordID)
+            } else {
+                // Check metadata first so we skip downloading the payload asset when remote
+                // still matches our sync base.
+                let metadata = try await fetchRecord(desiredKeys: ["contentHash", "updatedAt", "schemaVersion"])
+                let base = loadSyncBase()
+                let remoteHash = metadata?["contentHash"] as? String
+                if !replacingRemote, let metadata, base == nil || remoteHash != base?.contentHash {
+                    let fullRecord = try await fetchRecord() ?? metadata
+                    record = fullRecord
+                    if let remotePayload = try? decodePayload(from: fullRecord) {
+                        if let base, remotePayload.contentHash != base.contentHash {
+                            setStatus(.downloading)
+                            try await applyRemotePayload(
+                                remotePayload,
+                                trigger: "\(trigger)-RemoteChanged",
+                                localPayloadBaseline: base,
+                                localMutationBaseline: localMutationRevisionSnapshot()
+                            )
+                            return
+                        }
+                        refreshSharedUserScriptEnabledStates(from: remotePayload)
+                        await reconcileMissingDefinitionsIfNeeded(from: remotePayload)
+                    }
+                } else {
+                    record = metadata ?? CKRecord(recordType: recordType, recordID: recordID)
                 }
-                refreshSharedUserScriptEnabledStates(from: remotePayload)
-                await reconcileMissingDefinitionsIfNeeded(from: remotePayload)
             }
 
             let additionsForUpload = pendingRemoteScriptAdditions()
-            let payload = try await stableLocalPayloadAndMutationBaseline().payload
+            let payload: SyncPayload
+            if remoteConfirmedUnchanged, let prefetchedLocalPayload {
+                payload = prefetchedLocalPayload
+            } else {
+                payload = try await stableLocalPayloadAndMutationBaseline().payload
+            }
 
             let payloadURL = try await applyPayloadFields(payload, to: &record)
             defer { try? FileManager.default.removeItem(at: payloadURL) }
@@ -784,35 +813,66 @@ final class CloudSyncManager: ObservableObject {
             let localPayload = stableLocal.payload
             let localMutationBaseline = stableLocal.baseline
 
-            guard let remoteRecord = try await fetchRecord() else {
+            guard let remoteMetadata = try await fetchRecord(desiredKeys: ["contentHash", "updatedAt", "schemaVersion"]) else {
                 setStatus(.uploading)
-                await uploadLatestPayload(trigger: "\(trigger)-NoRemote", withinSyncSession: true)
+                await uploadLatestPayload(
+                    trigger: "\(trigger)-NoRemote",
+                    withinSyncSession: true,
+                    prefetchedLocalPayload: localPayload,
+                    prefetchedRemoteRecord: nil,
+                    remoteConfirmedUnchanged: true
+                )
                 return
             }
 
-            let remoteContentHash = remoteRecord["contentHash"] as? String
+            let remoteContentHash = remoteMetadata["contentHash"] as? String
             if let remoteContentHash, remoteContentHash == localPayload.contentHash {
                 markUpToDate(from: localPayload, acknowledging: additionsAtStart)
                 return
             }
 
-            guard let remotePayload = try decodePayload(from: remoteRecord) else {
+            // Direction follows what changed since this device last agreed with iCloud, never
+            // wall-clock stamps: a device that only drifted while idle (an expired tombstone,
+            // an app update) stamps its stale snapshot as newest (#995). Without a base there
+            // is no telling a local edit from staleness, so iCloud wins.
+            let base = loadSyncBase()
+            if let base, let remoteContentHash, remoteContentHash == base.contentHash {
                 setStatus(.uploading)
-                await uploadLatestPayload(trigger: "\(trigger)-BadRemote", withinSyncSession: true)
+                await uploadLatestPayload(
+                    trigger: "\(trigger)-LocalNewer",
+                    withinSyncSession: true,
+                    prefetchedLocalPayload: localPayload,
+                    prefetchedRemoteRecord: remoteMetadata,
+                    remoteConfirmedUnchanged: true
+                )
+                return
+            }
+
+            guard let remoteRecord = try await fetchRecord(),
+                  let remotePayload = try decodePayload(from: remoteRecord) else {
+                setStatus(.uploading)
+                await uploadLatestPayload(
+                    trigger: "\(trigger)-BadRemote",
+                    withinSyncSession: true,
+                    prefetchedLocalPayload: localPayload,
+                    prefetchedRemoteRecord: remoteMetadata,
+                    remoteConfirmedUnchanged: true
+                )
                 return
             }
             if remotePayload.contentHash == localPayload.contentHash {
                 markUpToDate(from: localPayload, acknowledging: additionsAtStart)
                 return
             }
-            // Direction follows what changed since this device last agreed with iCloud, never
-            // wall-clock stamps: a device that only drifted while idle (an expired tombstone,
-            // an app update) stamps its stale snapshot as newest (#995). Without a base there
-            // is no telling a local edit from staleness, so iCloud wins.
-            let base = loadSyncBase()
             if let base, remotePayload.contentHash == base.contentHash {
                 setStatus(.uploading)
-                await uploadLatestPayload(trigger: "\(trigger)-LocalNewer", withinSyncSession: true)
+                await uploadLatestPayload(
+                    trigger: "\(trigger)-LocalNewer",
+                    withinSyncSession: true,
+                    prefetchedLocalPayload: localPayload,
+                    prefetchedRemoteRecord: remoteRecord,
+                    remoteConfirmedUnchanged: true
+                )
                 return
             }
             setStatus(.downloading)
@@ -856,38 +916,45 @@ final class CloudSyncManager: ObservableObject {
         // Merge each settings field independently. Local changes win only their own
         // field; unrelated values from the newer remote payload still apply.
         let currentSettings = currentContent.settings
-        if currentSettings.selectedBlockingLevel == settingsBaseline.selectedBlockingLevel {
+        if currentSettings.selectedBlockingLevel == settingsBaseline.selectedBlockingLevel,
+           currentSettings.selectedBlockingLevel != payload.settings.selectedBlockingLevel {
             await dataManager.setSelectedBlockingLevel(payload.settings.selectedBlockingLevel)
         }
-        if currentSettings.isBadgeCounterEnabled == settingsBaseline.isBadgeCounterEnabled {
+        if currentSettings.isBadgeCounterEnabled == settingsBaseline.isBadgeCounterEnabled,
+           currentSettings.isBadgeCounterEnabled != payload.settings.isBadgeCounterEnabled {
             await dataManager.setIsBadgeCounterEnabled(payload.settings.isBadgeCounterEnabled)
         }
         var autoUpdateConfigChanged = false
-        if currentSettings.autoUpdateEnabled == settingsBaseline.autoUpdateEnabled {
-            autoUpdateConfigChanged = currentSettings.autoUpdateEnabled != payload.settings.autoUpdateEnabled
+        if currentSettings.autoUpdateEnabled == settingsBaseline.autoUpdateEnabled,
+           currentSettings.autoUpdateEnabled != payload.settings.autoUpdateEnabled {
+            autoUpdateConfigChanged = true
             await dataManager.setAutoUpdateEnabled(payload.settings.autoUpdateEnabled)
         }
-        if currentSettings.autoUpdateIntervalHours == settingsBaseline.autoUpdateIntervalHours {
-            autoUpdateConfigChanged = autoUpdateConfigChanged
-                || currentSettings.autoUpdateIntervalHours != payload.settings.autoUpdateIntervalHours
+        if currentSettings.autoUpdateIntervalHours == settingsBaseline.autoUpdateIntervalHours,
+           currentSettings.autoUpdateIntervalHours != payload.settings.autoUpdateIntervalHours {
+            autoUpdateConfigChanged = true
             await dataManager.setAutoUpdateIntervalHours(payload.settings.autoUpdateIntervalHours)
         }
         if autoUpdateConfigChanged {
             await SharedAutoUpdateManager.shared.resetScheduleAfterConfigurationChange()
         }
-        if currentSettings.userScriptShowEnabledOnly == settingsBaseline.userScriptShowEnabledOnly {
+        if currentSettings.userScriptShowEnabledOnly == settingsBaseline.userScriptShowEnabledOnly,
+           currentSettings.userScriptShowEnabledOnly != payload.settings.userScriptShowEnabledOnly {
             dataManager.setUserScriptShowEnabledOnly(payload.settings.userScriptShowEnabledOnly)
         }
         if let remote = payload.settings.tubeCleanerFeatures,
-           currentSettings.tubeCleanerFeatures == settingsBaseline.tubeCleanerFeatures {
+           currentSettings.tubeCleanerFeatures == settingsBaseline.tubeCleanerFeatures,
+           currentSettings.tubeCleanerFeatures != remote {
             userScriptManager.setTubeCleanerFeatures(remote)
         }
         if let remote = payload.settings.tubeCleanerDeArrow,
-           currentSettings.tubeCleanerDeArrow == settingsBaseline.tubeCleanerDeArrow {
+           currentSettings.tubeCleanerDeArrow == settingsBaseline.tubeCleanerDeArrow,
+           currentSettings.tubeCleanerDeArrow != remote {
             userScriptManager.setTubeCleanerDeArrow(remote)
         }
         if let remote = payload.settings.playerCleanerFeatures,
-           currentSettings.playerCleanerFeatures == settingsBaseline.playerCleanerFeatures {
+           currentSettings.playerCleanerFeatures == settingsBaseline.playerCleanerFeatures,
+           currentSettings.playerCleanerFeatures != remote {
             userScriptManager.setPlayerCleanerFeatures(remote)
         }
         let mergedExcluded = CloudSyncMerge.strings(
@@ -907,57 +974,80 @@ final class CloudSyncManager: ObservableObject {
 
         // Merge domain sets independently so a local whitelist edit does not discard a
         // simultaneous remote filter-only exception (or vice versa).
-        await dataManager.setWhitelistedDomains(CloudSyncMerge.strings(
+        let mergedWhitelist = CloudSyncMerge.strings(
             local: currentContent.whitelistDomains,
             baseline: whitelistBaseline,
             remote: payload.whitelistDomains
-        ))
+        )
+        if mergedWhitelist != currentContent.whitelistDomains {
+            await dataManager.setWhitelistedDomains(mergedWhitelist)
+        }
         // A 2.2.0 payload omits these 3.0.0-only keys. Nil means no remote opinion:
         // keep local. A present empty collection still means remote cleared the set.
         if let remoteFilterDisabledDomains = payload.filterDisabledDomains {
-            await dataManager.setFilterDisabledDomains(CloudSyncMerge.strings(
-                local: currentContent.filterDisabledDomains ?? [],
+            let currentFilterDisabled = currentContent.filterDisabledDomains ?? []
+            let mergedFilterDisabled = CloudSyncMerge.strings(
+                local: currentFilterDisabled,
                 baseline: filterDisabledBaseline ?? [],
                 remote: remoteFilterDisabledDomains
-            ))
+            )
+            if mergedFilterDisabled != currentFilterDisabled {
+                await dataManager.setFilterDisabledDomains(mergedFilterDisabled)
+            }
         }
 
         let currentNoAutoplayEnabled = currentContent.noAutoplayEnabled ?? false
         let baselineNoAutoplayEnabled = noAutoplayEnabledBaseline ?? false
         if currentNoAutoplayEnabled == baselineNoAutoplayEnabled,
-           let remoteNoAutoplayEnabled = payload.noAutoplayEnabled
+           let remoteNoAutoplayEnabled = payload.noAutoplayEnabled,
+           currentNoAutoplayEnabled != remoteNoAutoplayEnabled
         {
             await dataManager.setNoAutoplayEnabled(remoteNoAutoplayEnabled)
         }
-        if (currentContent.globalPrivacyControlEnabled ?? false) == (gpcEnabledBaseline ?? false),
-           let remoteGPCEnabled = payload.globalPrivacyControlEnabled
+        let currentGPCEnabled = currentContent.globalPrivacyControlEnabled ?? false
+        if currentGPCEnabled == (gpcEnabledBaseline ?? false),
+           let remoteGPCEnabled = payload.globalPrivacyControlEnabled,
+           currentGPCEnabled != remoteGPCEnabled
         {
             await dataManager.setGlobalPrivacyControlEnabled(remoteGPCEnabled)
         }
         if let remoteNoAutoplayAllowedSites = payload.noAutoplayAllowedSites {
-            await dataManager.setNoAutoplayAllowedSites(CloudSyncMerge.strings(
-                local: currentContent.noAutoplayAllowedSites ?? [],
+            let currentAllowed = currentContent.noAutoplayAllowedSites ?? []
+            let mergedAllowed = CloudSyncMerge.strings(
+                local: currentAllowed,
                 baseline: noAutoplayAllowedBaseline ?? [],
                 remote: remoteNoAutoplayAllowedSites
-            ))
+            )
+            if mergedAllowed != currentAllowed {
+                await dataManager.setNoAutoplayAllowedSites(mergedAllowed)
+            }
         }
         if let remoteNoAutoplayBlockedSites = payload.noAutoplayBlockedSites {
-            await dataManager.setNoAutoplayBlockedSites(CloudSyncMerge.strings(
-                local: currentContent.noAutoplayBlockedSites ?? [],
+            let currentBlocked = currentContent.noAutoplayBlockedSites ?? []
+            let mergedBlocked = CloudSyncMerge.strings(
+                local: currentBlocked,
                 baseline: localPayloadBaseline.noAutoplayBlockedSites ?? [],
                 remote: remoteNoAutoplayBlockedSites
-            ))
+            )
+            if mergedBlocked != currentBlocked {
+                await dataManager.setNoAutoplayBlockedSites(mergedBlocked)
+            }
         }
         if let remoteUserScriptsDisabledSites = payload.userScriptsDisabledSites {
-            await dataManager.setUserScriptsDisabledSites(CloudSyncMerge.strings(
-                local: currentContent.userScriptsDisabledSites ?? [],
+            let currentDisabled = currentContent.userScriptsDisabledSites ?? []
+            let mergedDisabled = CloudSyncMerge.strings(
+                local: currentDisabled,
                 baseline: localPayloadBaseline.userScriptsDisabledSites ?? [],
                 remote: remoteUserScriptsDisabledSites
-            ))
+            )
+            if mergedDisabled != currentDisabled {
+                await dataManager.setUserScriptsDisabledSites(mergedDisabled)
+            }
         }
         applyRemoteCosmeticSites(payload, current: currentContent, baseline: localPayloadBaseline)
         if currentSettings.isBlockedRequestCountEnabled == settingsBaseline.isBlockedRequestCountEnabled,
-           let remoteBlockedRequestCount = payload.settings.isBlockedRequestCountEnabled
+           let remoteBlockedRequestCount = payload.settings.isBlockedRequestCountEnabled,
+           currentSettings.isBlockedRequestCountEnabled != remoteBlockedRequestCount
         {
             await dataManager.setBlockedRequestCountEnabled(remoteBlockedRequestCount)
         }
@@ -2373,9 +2463,40 @@ final class CloudSyncManager: ObservableObject {
 
     // MARK: - CloudKit I/O
 
-    private func fetchRecord() async throws -> CKRecord? {
+    private func fetchRecord(desiredKeys: [CKRecord.FieldKey]? = nil) async throws -> CKRecord? {
         guard isCloudKitAvailable, let database else { throw CloudSyncError.cloudKitUnavailable }
         do {
+            if let desiredKeys {
+                return try await CloudSyncErrorPolicy.perform {
+                    try await withCheckedThrowingContinuation { continuation in
+                        let operation = CKFetchRecordsOperation(recordIDs: [self.recordID])
+                        operation.desiredKeys = desiredKeys
+                        var fetchedRecord: CKRecord?
+                        var recordError: Error?
+                        operation.perRecordResultBlock = { _, result in
+                            switch result {
+                            case .success(let record):
+                                fetchedRecord = record
+                            case .failure(let error):
+                                recordError = error
+                            }
+                        }
+                        operation.fetchRecordsResultBlock = { result in
+                            switch result {
+                            case .success:
+                                if let recordError {
+                                    continuation.resume(throwing: recordError)
+                                } else {
+                                    continuation.resume(returning: fetchedRecord)
+                                }
+                            case .failure(let error):
+                                continuation.resume(throwing: recordError ?? error)
+                            }
+                        }
+                        database.add(operation)
+                    }
+                }
+            }
             return try await CloudSyncErrorPolicy.perform { try await database.record(for: recordID) }
         } catch let error as CKError where error.code == .unknownItem {
             return nil

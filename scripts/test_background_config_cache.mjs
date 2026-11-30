@@ -1497,6 +1497,65 @@ for (const rejectAtInstall of [false, true]) {
   });
 }
 
+// Monotonic engineTimestamp: an out-of-order older reply never clears or rolls back newer cache entries.
+{
+  let releaseOld = null;
+  const state = loadBackground({
+    nativeHandler: message => {
+      const url = message && message.payload ? message.payload.url : "";
+      if (url === "https://mono.example/old") {
+        return new Promise(resolve => { releaseOld = () => resolve({ payload: makeConfig(["#old"], 100) }); });
+      }
+      if (url === "https://mono.example/new") {
+        return { payload: makeConfig(["#new"], 200) };
+      }
+      return { payload: makeConfig([], 200) };
+    }
+  });
+  await sleep(20);
+  const oldReq = state.onMessage({ type: "InitContentScript" }, topFrameSender("https://mono.example/old"));
+  await sleep(5);
+  await state.onMessage({ type: "InitContentScript" }, topFrameSender("https://mono.example/new"));
+  releaseOld();
+  await oldReq;
+  const before = state.nativeMessages.filter(m => m && m.type === "InitContentScript").length;
+  await state.onMessage({ type: "InitContentScript" }, topFrameSender("https://mono.example/new"));
+  const after = state.nativeMessages.filter(m => m && m.type === "InitContentScript").length;
+  check("out-of-order older engineTimestamp does not evict newer cache", after === before);
+}
+
+// Queryless URLs short-circuit wblock:getCleanURL without calling native.
+{
+  const state = loadBackground({ nativeHandler: () => ({ ok: true, cleanUrl: "https://clean.example/path" }) });
+  await sleep(20);
+  const before = state.nativeMessages.filter(m => m && m.action === "getCleanPageURL").length;
+  const resp = await state.onMessage({ action: "wblock:getCleanURL", url: "https://clean.example/path" }, topFrameSender("https://clean.example/path"));
+  const after = state.nativeMessages.filter(m => m && m.action === "getCleanPageURL").length;
+  check("queryless wblock:getCleanURL skips native IPC", resp?.ok === true && resp?.cleanUrl === "https://clean.example/path" && after === before);
+}
+
+// Toggling per-site cosmetic filtering from popup invalidates cached CSS rules.
+{
+  let cosmeticEnabled = true;
+  const state = loadBackground({
+    nativeHandler: message => {
+      if (message && message.action === "setSiteCosmeticFilteringState") {
+        cosmeticEnabled = Boolean(message.enabled);
+        return { ok: true, enabled: cosmeticEnabled, changed: true };
+      }
+      return { payload: makeConfig(cosmeticEnabled ? ["#banner"] : [], 300) };
+    }
+  });
+  await sleep(20);
+  const page = topFrameSender("https://cosmetic.example/");
+  await state.onMessage({ type: "InitContentScript" }, page);
+  const before = state.nativeMessages.filter(m => m && m.type === "InitContentScript").length;
+  await state.onMessage({ action: "wblock:popup:nativeMessage", message: { action: "setSiteCosmeticFilteringState", host: "cosmetic.example", enabled: false } }, { origin: "null" });
+  await state.onMessage({ type: "InitContentScript" }, page);
+  const after = state.nativeMessages.filter(m => m && m.type === "InitContentScript").length;
+  check("setSiteCosmeticFilteringState invalidates cached cosmetic config", after === before + 1);
+}
+
 if (failures > 0) {
   console.error(`\n${failures} check(s) failed`);
   process.exit(1);

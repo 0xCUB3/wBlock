@@ -874,7 +874,25 @@ class AppFilterManager: ObservableObject {
         await dataManager.waitUntilLoaded()
         let migrationSaveTask = setup()
         await migrationSaveTask?.value
-        if let container = loader.getSharedContainerURL() {
+        if !validatorClearIDs.isEmpty {
+            let clearedValidators = Dictionary(
+                uniqueKeysWithValues: validatorClearIDs.map { ($0, (etag: String?.none, lastModified: String?.none)) }
+            )
+            // 0 is the stored "never checked" value: getFilterLastChecked returns nil for it.
+            let clearedTimes = Dictionary(uniqueKeysWithValues: validatorClearIDs.map { ($0, Int64(0)) })
+            await dataManager.recordFilterCheckProgress(
+                validators: clearedValidators,
+                checkedTimes: clearedTimes
+            )
+            validatorClearIDs.removeAll()
+        }
+
+        // Launch readiness is complete once catalog/URL migrations and validator resets
+        // are settled. Disk maintenance and DNR rule preparation run off the readiness
+        // critical path so startup, iCloud sync, and foreground catch-up are not blocked.
+        let container = loader.getSharedContainerURL()
+        let generated: [String]
+        if container != nil {
             let sources = filterLists.filter { !$0.isCustom }.map(ContentBlockerIncrementalCache.localFilename)
             let baselines = filterLists.map { "diff-baseline-\(ContentBlockerIncrementalCache.localFilename(for: $0))" }
             let rules = ContentBlockerTargetManager.shared.targets.flatMap { target -> [String] in
@@ -886,38 +904,37 @@ class AppFilterManager: ObservableObject {
                         "\(target.rulesFilename).incremental-state.json", "\(target.rulesFilename).source-rule-provenance.json",
                         "\(target.rulesFilename).published-state.json"]
             }
-            let generated = sources + baselines + rules + [
+            generated = sources + baselines + rules + [
                 RemoveParamDNRRuleGenerator.rulesFilename, RemoveParamDNRRuleGenerator.blockedCountRulesFilename,
                 RemoveParamDNRRuleGenerator.pageRulesFilename, "dnr-generation-state.json",
                 "dnr-extraction-cache.json", "removeparam-extraction-cache.json"
             ]
-            await Task.detached(priority: .utility) {
-                FilterArtifactStorage.maintain(container: container, generatedFilenames: generated)
-            }.value
+        } else {
+            generated = []
         }
-        for uuid in validatorClearIDs {
-            await dataManager.setFilterValidators(uuid, etag: nil, lastModified: nil)
-        }
-        // 0 is the stored "never checked" value: getFilterLastChecked returns nil for it.
-        if !validatorClearIDs.isEmpty {
-            await dataManager.setFilterLastChecked(Dictionary(uniqueKeysWithValues: validatorClearIDs.map { ($0, Int64(0)) }))
-        }
-        validatorClearIDs.removeAll()
-        // Schema and app-version changes cannot wait for the download throttle.
-        // saveRules reuses unchanged inputs and performs no network requests.
         let selected = filterLists.filter(\.isSelected)
         let disabled = effectiveFilterDisabledSites()
         let blockedCount = dataManager.isBlockedRequestCountEnabled
-        do {
-            _ = try await Task.detached(priority: .utility) {
-                try RemoveParamDNRRuleGenerator.saveRules(for: selected, disabledSites: disabled,
-                    blockedCount: blockedCount, groupIdentifier: GroupIdentifier.shared.value)
-            }.value
-        } catch {
-            await ConcurrentLogManager.shared.error(.filterApply, "Failed to prepare removeparam DNR rules",
-                metadata: ["error": LogErrorDescriber.describe(error)])
-        }
         setupTask = nil
+
+        Task.detached(priority: .utility) {
+            if let container {
+                FilterArtifactStorage.maintain(container: container, generatedFilenames: generated)
+            }
+            // Schema and app-version changes cannot wait for the download throttle.
+            // saveRules reuses unchanged inputs and performs no network requests.
+            do {
+                _ = try RemoveParamDNRRuleGenerator.saveRules(
+                    for: selected,
+                    disabledSites: disabled,
+                    blockedCount: blockedCount,
+                    groupIdentifier: GroupIdentifier.shared.value
+                )
+            } catch {
+                await ConcurrentLogManager.shared.error(.filterApply, "Failed to prepare removeparam DNR rules",
+                    metadata: ["error": LogErrorDescriber.describe(error)])
+            }
+        }
     }
 
     @discardableResult

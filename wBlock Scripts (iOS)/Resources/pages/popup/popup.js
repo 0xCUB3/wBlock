@@ -1844,7 +1844,6 @@ function setupListeners() {
                 if (zapperActivate) {
                     zapperActivate.disabled = (disableToggle ? !disableToggle.checked : false) || disabled;
                 }
-                await notifyZapperRulesChanged(tab.id);
                 await reloadActiveTab(tab.id);
             } catch (error) {
                 console.error('[wBlock] Failed to update Zapper state:', error);
@@ -2096,7 +2095,7 @@ async function refreshUi(options = {}) {
     // The resume poll reruns this every 2 s, and the background forces a reinstall
     // per request, so only a regular load asks for one.
     if (!options.resumeRecheck) {
-        browser.runtime.sendMessage({ action: 'wblock:installRemoveParamDNRRules' }).catch((error) => {
+        browser.runtime.sendMessage({ action: 'wblock:installRemoveParamDNRRules', force: false }).catch((error) => {
             console.warn('[wBlock] Failed to refresh removeparam DNR rules:', error);
         });
     }
@@ -2350,6 +2349,10 @@ function followActiveTab() {
         if (document.hidden || !followTabPending) return;
         followTabPending = false;
         scheduleTabReload();
+    });
+    window.addEventListener('pagehide', () => {
+        clearTimeout(followTabTimer);
+        followTabTimer = null;
     });
 }
 

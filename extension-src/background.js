@@ -655,9 +655,14 @@
     }
     if (generation !== configurationGeneration) return configuration;
     const fresh = epoch === nativeStateEpoch;
-    // If the engine timestamp has been updated, clear the cache and update
-    // the timestamp.
-    if (configuration.engineTimestamp !== engineTimestamp) {
+    // Out-of-order concurrent replies with an older engine timestamp must never
+    // roll the cache backwards or wipe newer entries.
+    const incomingTimestamp = typeof configuration.engineTimestamp === "number" ? configuration.engineTimestamp : 0;
+    const currentTimestamp = typeof engineTimestamp === "number" ? engineTimestamp : 0;
+    if (currentTimestamp > 0 && incomingTimestamp > 0 && incomingTimestamp < currentTimestamp) {
+      return configuration;
+    }
+    if (incomingTimestamp > currentTimestamp || (currentTimestamp === 0 && configuration.engineTimestamp !== engineTimestamp)) {
       cache.clear();
       forgetRecentNativeState();
       void clearWarmScriptlets();
@@ -1169,6 +1174,7 @@
   const injectNoAutoplay = target => browser.scripting.executeScript({
     target, files: NO_AUTOPLAY_SCRIPT.js, injectImmediately: true
   }).catch(() => {});
+  const FEATURE_SYNC_REVALIDATE_INTERVAL_MS = 30000;
   let noAutoplaySync = Promise.resolve();
   let lastNoAutoplaySync = 0;
   // Without registration, the last state this background saw stands in; the
@@ -1176,7 +1182,7 @@
   // A forced (popup) sync always backfills, since the popup may have woken it.
   let noAutoplayLoaded = null;
   const syncNoAutoplayScripts = (force = false) => {
-    if (!force && Date.now() - lastNoAutoplaySync < CONFIG_REVALIDATE_INTERVAL_MS) return noAutoplaySync;
+    if (!force && Date.now() - lastNoAutoplaySync < FEATURE_SYNC_REVALIDATE_INTERVAL_MS) return noAutoplaySync;
     lastNoAutoplaySync = Date.now();
     noAutoplaySync = noAutoplaySync.then(async () => {
       const active = await isNoAutoplayActive();
@@ -1329,6 +1335,13 @@
           || nativeRequest.action === "setAllSiteComponentsDisabled") {
           await clearWarmScriptlets();
         }
+        if (nativeRequest.action === "setSiteCosmeticFilteringState") {
+          configurationGeneration += 1;
+          cache.clear();
+          forgetRecentNativeState();
+          pendingConfigurationRequests.clear();
+          await clearPersistedConfigCache();
+        }
         return { ok: true, response };
       } catch (error) {
         return { ok: false, error: String(error && error.message ? error.message : error) };
@@ -1409,14 +1422,14 @@
       };
     }
     if (message && message.action === "wblock:installRemoveParamDNRRules") {
-      await scheduleInstallRemoveParamDNRRules(true);
+      await scheduleInstallRemoveParamDNRRules(message.force === true);
       return {
         ok: true
       };
     }
     if (message && message.action === "wblock:getCleanURL") {
       const url = typeof message.url === "string" ? message.url : "";
-      if (isCloudflareChallengeURL(url)) return { ok: true, cleanUrl: url };
+      if (!url.includes("?") || isCloudflareChallengeURL(url)) return { ok: true, cleanUrl: url };
       const response = await sendPriorityNativeMessage({ action: "getCleanPageURL", url });
       const cleanUrl = response && typeof response.cleanUrl === "string" ? response.cleanUrl : url;
       return {
@@ -1801,6 +1814,9 @@
     }
     const tabId = ((_sender$tab = sender.tab) === null || _sender$tab === void 0 ? void 0 : _sender$tab.id) ?? 0;
     const frameId = sender.frameId ?? 0;
+    if (tabId && frameId === 0) {
+      contentScriptSeenByTab.add(tabId);
+    }
     // Only browser-supplied frame identity can authorize startup userscripts.
     const lookup = frameLookupMessage(sender, request.includeUserScripts === true && Number.isSafeInteger(sender.frameId)
       && sender.frameId >= 0 && /^https?:\/\//.test(sender.url || ''));
@@ -2072,33 +2088,21 @@
     }
     return extensionName;
   };
-  const getBlockingPausedForAction = async () => {
-    try {
-      const response = await sendQueuedNativeMessage({
-        action: "getBlockingPausedState"
-      });
-      return Boolean(response && response.paused);
-    } catch (error) {
-      console.warn("[wBlock] Failed to resolve global pause state:", error);
-      return false;
-    }
-  };
-  // Content Filtering off for the site slashes the W. getBlockingState reads
-  // the filter-only list plus the master whitelist, the same state the popup
-  // switch shows; getSiteDisabledState only reads the master list.
-  const getSiteDisabledForAction = async host => {
+  // Content Filtering off for the site slashes the W. getBlockingState returns
+  // both global pause and site filter-disabled state in a single native round-trip.
+  const getBlockingStateForAction = async host => {
     const normalizedHost = normalizeSiteDisabledHost(host);
-    if (!normalizedHost) {
-      return false;
-    }
     try {
       const response = await requestBlockingState(normalizedHost);
-      return Boolean(response && response.disabled);
+      const paused = Boolean(response && response.paused);
+      const disabled = !paused && Boolean(normalizedHost && response && response.disabled);
+      return { paused, disabled };
     } catch (error) {
-      console.warn("[wBlock] Failed to resolve action disabled state:", error);
-      return false;
+      console.warn("[wBlock] Failed to resolve action blocking state:", error);
+      return { paused: false, disabled: false };
     }
   };
+  const actionUiStateByTab = new Map();
   // Only the active tab shows the action; the rest sync through onActivated.
   // Each sync costs native lookups, and Safari refuses every native message
   // for about 5 s after roughly 150 inside that window (#1040).
@@ -2112,61 +2116,70 @@
     actionSyncGenerationByTab.set(tab.id, generation);
     const support = await resolveTabSupport(tab);
     const supported = support.supported;
-    const blockingPaused = supported ? await getBlockingPausedForAction() : false;
-    const siteDisabled = supported && !blockingPaused ? await getSiteDisabledForAction(support.host || "") : false;
+    const blockingState = supported
+      ? await getBlockingStateForAction(support.host || "")
+      : { paused: false, disabled: false };
+    const blockingPaused = blockingState.paused;
+    const siteDisabled = blockingState.disabled;
     if (actionSyncGenerationByTab.get(tab.id) !== generation) {
       return;
     }
-    const updates = [];
-    if (canControlActionState) {
-      updates.push((supported ? browser.action.enable(tab.id) : browser.action.disable(tab.id)).catch(error => {
-        console.warn("[wBlock] Failed to update action enabled state:", error);
-      }));
-    }
-    if (canSetActionPopup) {
-      updates.push(browser.action.setPopup({
-        tabId: tab.id,
-        popup: supported ? POPUP_PATH : ""
-      }).catch(error => {
-        console.warn("[wBlock] Failed to update action popup:", error);
-      }));
-    }
-    if (canSetActionIcon) {
-      updates.push(browser.action.setIcon({
-        tabId: tab.id,
-        // Safari applies its own tint; the disabled asset must differ in shape.
-        path: !supported || blockingPaused || siteDisabled ? DISABLED_ACTION_ICON : DEFAULT_ACTION_ICON
-      }).catch(error => {
-        console.warn("[wBlock] Failed to update action icon:", error);
-      }));
-    }
-    if (canSetActionBadgeText) {
-      updates.push(browser.action.setBadgeText({
-        tabId: tab.id,
-        // null, not "": any custom text hides Safari's blocked-request count.
-        text: blockingPaused ? "II" : (canDisplayActionCount ? null : "")
-      }).catch(error => {
-        console.warn("[wBlock] Failed to update action badge:", error);
-      }));
-    }
-    if (canSetActionBadgeBackgroundColor && blockingPaused) {
-      updates.push(browser.action.setBadgeBackgroundColor({
-        tabId: tab.id,
-        color: "#F59E0B"
-      }).catch(error => {
-        console.warn("[wBlock] Failed to update action badge color:", error);
-      }));
-    }
-    if (canSetActionTitle) {
-      updates.push(browser.action.setTitle({
-        tabId: tab.id,
-        title: actionTitleForState(supported, blockingPaused, siteDisabled)
-      }).catch(error => {
-        console.warn("[wBlock] Failed to update action title:", error);
-      }));
-    }
-    if (updates.length > 0) {
-      await Promise.all(updates);
+    const uiKey = `${supported ? 1 : 0}|${blockingPaused ? 1 : 0}|${siteDisabled ? 1 : 0}`;
+    if (actionUiStateByTab.get(tab.id) !== uiKey) {
+      const updates = [];
+      if (canControlActionState) {
+        updates.push((supported ? browser.action.enable(tab.id) : browser.action.disable(tab.id)).catch(error => {
+          console.warn("[wBlock] Failed to update action enabled state:", error);
+        }));
+      }
+      if (canSetActionPopup) {
+        updates.push(browser.action.setPopup({
+          tabId: tab.id,
+          popup: supported ? POPUP_PATH : ""
+        }).catch(error => {
+          console.warn("[wBlock] Failed to update action popup:", error);
+        }));
+      }
+      if (canSetActionIcon) {
+        updates.push(browser.action.setIcon({
+          tabId: tab.id,
+          // Safari applies its own tint; the disabled asset must differ in shape.
+          path: !supported || blockingPaused || siteDisabled ? DISABLED_ACTION_ICON : DEFAULT_ACTION_ICON
+        }).catch(error => {
+          console.warn("[wBlock] Failed to update action icon:", error);
+        }));
+      }
+      if (canSetActionBadgeText) {
+        updates.push(browser.action.setBadgeText({
+          tabId: tab.id,
+          // null, not "": any custom text hides Safari's blocked-request count.
+          text: blockingPaused ? "II" : (canDisplayActionCount ? null : "")
+        }).catch(error => {
+          console.warn("[wBlock] Failed to update action badge:", error);
+        }));
+      }
+      if (canSetActionBadgeBackgroundColor && blockingPaused) {
+        updates.push(browser.action.setBadgeBackgroundColor({
+          tabId: tab.id,
+          color: "#F59E0B"
+        }).catch(error => {
+          console.warn("[wBlock] Failed to update action badge color:", error);
+        }));
+      }
+      if (canSetActionTitle) {
+        updates.push(browser.action.setTitle({
+          tabId: tab.id,
+          title: actionTitleForState(supported, blockingPaused, siteDisabled)
+        }).catch(error => {
+          console.warn("[wBlock] Failed to update action title:", error);
+        }));
+      }
+      if (updates.length > 0) {
+        await Promise.all(updates);
+      }
+      if (actionSyncGenerationByTab.get(tab.id) === generation) {
+        actionUiStateByTab.set(tab.id, uiKey);
+      }
     }
     const fingerprint = JSON.stringify({
       supported: support.supported,
@@ -2262,11 +2275,13 @@
   // so that page moves to one. Each switch shuts out a fresh tab, so this runs
   // every time. A replacement that is shut out too means Safari refuses that
   // site for good, and its origin is left alone from then on.
+  const contentScriptSeenByTab = new Set();
   const checkingShutOutTabs = new Set();
   const replacementTabs = new Set();
   const refusedOrigins = new Set();
   const replaceShutOutTab = async tab => {
     if (!browser.scripting?.executeScript || !/^https?:/i.test(tab.url || "")
+      || contentScriptSeenByTab.has(tab.id)
       || isCloudflareChallengeURL(tab.url) || checkingShutOutTabs.has(tab.id)) return;
     const origin = new URL(tab.url).origin;
     if (refusedOrigins.has(origin)) return;
@@ -2296,6 +2311,8 @@
         }
         if (changeInfo && (changeInfo.status === "loading" || typeof changeInfo.url === "string")) {
           menuCommandsByTab.delete(tab.id);
+          actionUiStateByTab.delete(tab.id);
+          contentScriptSeenByTab.delete(tab.id);
         }
         if (changeInfo && changeInfo.status && changeInfo.status !== "complete" && !changeInfo.url) {
           return;
@@ -2327,7 +2344,9 @@
     if (browser.tabs.onRemoved) {
       browser.tabs.onRemoved.addListener(tabId => {
         supportStateByTab.delete(tabId);
+        actionUiStateByTab.delete(tabId);
         actionSyncGenerationByTab.delete(tabId);
+        contentScriptSeenByTab.delete(tabId);
         menuCommandsByTab.delete(tabId);
       });
     }

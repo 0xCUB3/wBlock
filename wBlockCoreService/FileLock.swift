@@ -109,9 +109,17 @@ final class FileLock {
         suspension: SuspensionGuard? = SuspensionGuard.shared,
         _ body: () throws -> T
     ) throws -> T {
-        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         let filename = url.lastPathComponent
-        guard let lock = FileLock(filePath: url.path, suspension: suspension) else {
+        let lock: FileLock
+        if let opened = FileLock(filePath: url.path, suspension: suspension) {
+            lock = opened
+        } else if errno == ENOENT {
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            guard let retried = FileLock(filePath: url.path, suspension: suspension) else {
+                throw FileLockError.openFailed(filename: filename, code: POSIXErrorCode(rawValue: errno) ?? .EIO)
+            }
+            lock = retried
+        } else {
             throw FileLockError.openFailed(filename: filename, code: POSIXErrorCode(rawValue: errno) ?? .EIO)
         }
         let limit = timeout.isFinite ? Date().addingTimeInterval(timeout) : .distantFuture

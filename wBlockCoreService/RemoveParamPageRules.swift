@@ -220,6 +220,7 @@ extension RemoveParamDNRRuleGenerator {
     nonisolated(unsafe) private static var pageCache: (identity: [UInt64], rules: [PreparedPageRule])?
 
     static func cleanSavedPageURL(_ original: String, containerURL: URL) -> String {
+        guard original.utf8.contains(UInt8(ascii: "?")) else { return original }
         // Writes replace the file by rename, so its file number and time
         // identify its contents; it is read and decoded only when they change.
         let file = containerURL.appendingPathComponent(pageRulesFilename)

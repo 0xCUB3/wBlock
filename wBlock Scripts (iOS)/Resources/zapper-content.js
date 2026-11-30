@@ -1347,13 +1347,20 @@
 
     const nativeState = await fetchRulesFromNative(state.host);
     if (nativeState && Array.isArray(nativeState.rules)) {
-      state.inheritedRules = nativeState.inheritedRules;
-      state.rulesDisabled = nativeState.disabled === true;
-      state.zapperPaused = nativeState.paused === true;
-      if (rulesSignature(nativeState.rules) !== rulesSignature(state.rules)) {
-        state.rules = nativeState.rules;
+      const nextInherited = Array.isArray(nativeState.inheritedRules) ? nativeState.inheritedRules : [];
+      const nextDisabled = nativeState.disabled === true;
+      const nextPaused = nativeState.paused === true;
+      const changed = rulesSignature(nativeState.rules) !== rulesSignature(state.rules)
+        || rulesSignature(nextInherited) !== rulesSignature(state.inheritedRules)
+        || nextDisabled !== state.rulesDisabled
+        || nextPaused !== state.zapperPaused;
+      state.inheritedRules = nextInherited;
+      state.rulesDisabled = nextDisabled;
+      state.zapperPaused = nextPaused;
+      state.rules = nativeState.rules;
+      if (changed) {
+        await applyRulesToPage(state.rules);
       }
-      await applyRulesToPage(state.rules);
     }
     // A failed fetch keeps the cached rules as they are. Pending edits retry on the next successful fetch.
   }
