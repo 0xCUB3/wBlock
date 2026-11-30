@@ -29,6 +29,16 @@ struct UserScriptDuplicateTests {
         expect(equal.first?.newer.id == c.id, "prefer enabled copy at equal version")
         let protected = UserScriptDuplicateResolver.removalPairs(in: [a, c], protectedIDs: [a.id])
         expect(protected.first?.newer.id == a.id, "retain built-in identity")
+        var builtInAmp = script("1", enabled: false, url: "https://userscripts.adtidy.org/release/disable-amp/1.0/disable-amp.user.js")
+        builtInAmp.name = "Disable AMP"
+        var userAmpBeta = script("2", enabled: true, url: "https://userscripts.adtidy.org/beta/disable-amp/1.0/disable-amp.user.js")
+        userAmpBeta.name = "Disable AMP"
+        var userAmpLocal = script("2", enabled: true, url: nil)
+        userAmpLocal.name = "Disable AMP"
+        expect(UserScriptDuplicateResolver.removalPairs(in: [builtInAmp, userAmpBeta], protectedIDs: [builtInAmp.id]).isEmpty,
+               "do not nag user to delete custom channel script matching a built-in name at a different URL")
+        expect(UserScriptDuplicateResolver.removalPairs(in: [builtInAmp, userAmpLocal], protectedIDs: [builtInAmp.id]).isEmpty,
+               "do not nag user to delete local script matching a built-in name")
         let remoteA = script("1", url: "https://example.com/a.user.js")
         let remoteB = script("3", url: "https://example.com/a.user.js")
         let remoteC = script("2", url: "https://example.com/c.user.js")

@@ -1135,7 +1135,7 @@ To re-enable these filters, disable other large filters and apply changes again.
 "A new engine" = "Μια νέα μηχανή";
 "wBlock's new engine reads lists like uBlock Origin. Your enabled AdGuard lists were swapped for matching uBO lists." = "Η νέα μηχανή του wBlock διαβάζει τις λίστες όπως το uBlock Origin. Οι ενεργοποιημένες λίστες της AdGuard αντικαταστάθηκαν με αντίστοιχες λίστες του uBO.";
 "What stays the same" = "Τι μένει ίδιο";
-"Your custom lists, userscripts, Element Zapper rules and site settings are unchanged. Most AdGuard lists are still in Filters if you want them back." = "Οι προσαρμοσμένες λίστες, τα userscripts, οι κανόνες του Element Zapper και οι ρυθμίσεις των ιστότοπων δεν άλλαξαν. Οι περισσότερες λίστες της AdGuard εξακολουθούν να υπάρχουν στα Φίλτρα, αν θέλετε να τις ξαναχρησιμοποιήσετε.";
+"Your custom lists, userscripts, Element Zapper rules, and site settings stay with you, aside from a few retired lists removed for compatibility. Most AdGuard lists remain available under Show All Lists if you want them back." = "Οι προσαρμοσμένες λίστες, τα σενάρια χρήστη, οι κανόνες Element Zapper και οι ρυθμίσεις ιστότοπων παραμένουν, εκτός από λίγες καταργημένες λίστες που αφαιρέθηκαν για συμβατότητα. Οι περισσότερες λίστες AdGuard παραμένουν διαθέσιμες στην Εμφάνιση όλων των λιστών.";
 "Resuming blocking timed out. Try again." = "Έληξε ο χρόνος για τη συνέχιση του αποκλεισμού. Δοκιμάστε ξανά.";
 "If a site breaks" = "Αν ένας ιστότοπος χαλάσει";
 "Turn wBlock off for that site using the wBlock button in Safari, then report it on [GitHub](https://github.com/0xCUB3/wBlock/issues)." = "Απενεργοποιήστε το wBlock για αυτόν τον ιστότοπο με το κουμπί wBlock στο Safari και αναφέρετε το στο [GitHub](https://github.com/0xCUB3/wBlock/issues).";
@@ -1188,7 +1188,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "More" = "Περισσότερα";
 "Also on" = "Επίσης ενεργό";
 "%d lists" = "%d λίστες";
-"Show All Filter Lists" = "Εμφάνιση όλων των λιστών φίλτρων";
 "What this blocks" = "Τι αποκλείει";
 "Active lists" = "Ενεργές λίστες";
 "Reset to Recommended" = "Επαναφορά στα προτεινόμενα";
@@ -1246,7 +1245,7 @@ To re-enable these filters, disable other large filters and apply changes again.
 "1 list" = "1 λίστα";
 "Basic and Advanced modes" = "Βασική και Προηγμένη λειτουργία";
 "Basic is wBlock's new simpler view, alongside the full Advanced interface. You stayed in Advanced so nothing moved, and you can switch anytime in Settings or try Basic below." = "Η Βασική είναι η νέα πιο απλή προβολή του wBlock δίπλα στην πλήρη Προηγμένη διεπαφή. Παρέμεινες στην Προηγμένη ώστε να μην αλλάξει τίποτα, και μπορείς να αλλάξεις όποτε θέλεις από τις Ρυθμίσεις ή να δοκιμάσεις τη Βασική παρακάτω.";
-"This upgrade replaces the AdGuard converter with wBlock's own engine built for uBlock Origin rules, so more rules work in Safari. Your enabled AdGuard lists were swapped for matching uBO lists." = "Αυτή η αναβάθμιση αντικαθιστά τον μετατροπέα του AdGuard με τη νέα μηχανή του wBlock για κανόνες uBlock Origin, ώστε να λειτουργούν περισσότεροι κανόνες στο Safari. Οι ενεργές λίστες AdGuard αντικαταστάθηκαν με αντίστοιχες λίστες uBO.";
+"This upgrade replaces the AdGuard converter with wBlock's own engine built for uBlock Origin rules, so more rules work in Safari. Your enabled AdGuard lists are swapped for matching uBO lists once downloaded." = "Αυτή η αναβάθμιση αντικαθιστά τον μετατροπέα του AdGuard με τη νέα μηχανή του wBlock για κανόνες uBlock Origin, ώστε να λειτουργούν περισσότεροι κανόνες στο Safari. Οι ενεργές λίστες AdGuard αντικαθίστανται από αντίστοιχες λίστες uBO μόλις ληφθούν.";
 "Try Basic Mode" = "Δοκίμασε τη Βασική λειτουργία";
 "Standard" = "Τυπική";
 "Same engine and filter lists either way. You can switch anytime in Settings." = "Ίδια μηχανή και λίστες φίλτρων και στις δύο περιπτώσεις. Μπορείς να αλλάξεις όποτε θέλεις από τις Ρυθμίσεις.";
@@ -1288,9 +1287,11 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Choose Filter Lists Myself" = "Να επιλέξω μόνος μου τις λίστες φίλτρων";
 "A simpler layout option" = "Μια πιο απλή διάταξη";
 "Try Simpler Layout" = "Δοκιμή απλούστερης διάταξης";
-"wBlock now opens with a simpler layout, with a few switches in place of the long list. It uses the same engine, and every list and userscript you had on is still on. To see the full list view, tap Show All Filter Lists at the bottom of Filters or turn on Show All Lists in Settings → Advanced." = "Το wBlock ανοίγει πλέον με πιο απλή διάταξη και λίγους διακόπτες αντί για τη μεγάλη λίστα. Χρησιμοποιεί την ίδια μηχανή και όλες οι λίστες και τα userscripts σου παραμένουν ενεργά. Για την πλήρη προβολή, πάτησε Εμφάνιση όλων των λιστών φίλτρων στο κάτω μέρος ή ενεργοποίησε την Εμφάνιση όλων των λιστών στις Ρυθμίσεις → Για προχωρημένους.";
-"wBlock has a new simpler layout with a few switches in place of the long list. You have custom lists or userscripts, so wBlock kept showing all your lists and nothing moved. Try the simpler layout below or toggle Show All Lists anytime in Settings → Advanced." = "Το wBlock έχει μια νέα πιο απλή διάταξη με λίγους διακόπτες αντί για τη μεγάλη λίστα. Επειδή έχεις προσαρμοσμένες λίστες ή userscripts, το wBlock συνέχισε να εμφανίζει όλες τις λίστες σου χωρίς αλλαγές. Δοκίμασε την απλούστερη διάταξη παρακάτω ή άλλαξε την Εμφάνιση όλων των λιστών στις Ρυθμίσεις → Για προχωρημένους.";
+"wBlock now opens with a simpler layout, with a few switches in place of the long list. It uses the same engine, and your enabled protection stays active. Turn on Show All Lists in Settings → General anytime, or choose Show All Lists below." = "Το wBlock ανοίγει πλέον με μια πιο απλή διάταξη, με λίγους διακόπτες αντί για τη μεγάλη λίστα. Χρησιμοποιεί την ίδια μηχανή και η ενεργή προστασία σου παραμένει ενεργή. Ενεργοποίησε την επιλογή Εμφάνιση όλων των λιστών στις Ρυθμίσεις → Γενικά όποτε θέλεις ή επίλεξε Εμφάνιση όλων των λιστών παρακάτω.";
+"wBlock has a new simpler layout with a few switches in place of the long list. Because you have custom lists or userscripts, wBlock kept showing all your lists. Try the simpler layout below or toggle Show All Lists anytime in Settings → General." = "Το wBlock διαθέτει μια νέα πιο απλή διάταξη με λίγους διακόπτες αντί για τη μεγάλη λίστα. Επειδή έχεις προσαρμοσμένες λίστες ή σενάρια χρήστη, το wBlock συνέχισε να εμφανίζει όλες τις λίστες σου. Δοκίμασε την απλούστερη διάταξη παρακάτω ή άλλαξε την Εμφάνιση όλων των λιστών στις Ρυθμίσεις → Γενικά.";
 "Customize Lists" = "Προσαρμογή λιστών";
 "Filters are up to date." = "Τα φίλτρα είναι ενημερωμένα.";
 "Checking for updates…" = "Έλεγχος για ενημερώσεις…";
 "Looking for newer filter lists and extras." = "Αναζήτηση για νεότερες λίστες φίλτρων και πρόσθετα.";
+"Remove Userscript?" = "Αφαίρεση σεναρίου χρήστη;";
+"Remove \"%@\"? This deletes the script and removes it from your synced devices." = "Να αφαιρεθεί το «%@»; Αυτό διαγράφει το σενάριο και το αφαιρεί από τις συγχρονισμένες συσκευές σου.";

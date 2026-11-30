@@ -117,16 +117,12 @@ enum AutoUpdateStateStore {
             let existingData: Data?
             var working: State
             if FileManager.default.fileExists(atPath: url.path) {
-                if let data = try? Data(contentsOf: url) {
-                    existingData = data
-                    if let decoded = try? State(serializedBytes: data) {
-                        working = volatileCopy(from: decoded)
-                    } else {
-                        logger.error("Auto-update sidecar was corrupt during mutate; resetting to defaults")
-                        working = State()
-                    }
+                let data = try Data(contentsOf: url)
+                existingData = data
+                if let decoded = try? State(serializedBytes: data) {
+                    working = volatileCopy(from: decoded)
                 } else {
-                    existingData = nil
+                    logger.error("Auto-update sidecar was corrupt during mutate; resetting to defaults")
                     working = State()
                 }
             } else {
@@ -158,12 +154,8 @@ enum AutoUpdateStateStore {
     static func reset(in directory: URL) throws {
         let fm = FileManager.default
         let url = fileURL(in: directory)
-        let lock = lockURL(in: directory)
         if fm.fileExists(atPath: url.path) {
             try fm.removeItem(at: url)
-        }
-        if fm.fileExists(atPath: lock.path) {
-            try fm.removeItem(at: lock)
         }
     }
 }

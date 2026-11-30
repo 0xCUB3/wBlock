@@ -18,11 +18,18 @@ enum AppMode: String, CaseIterable, Identifiable, Sendable {
 
     var id: String { rawValue }
 
-    /// True when the install has custom filter lists or user-added scripts
-    /// that require Advanced mode to manage directly.
+    /// True when the install has user-added custom filter lists or user-added
+    /// scripts that require Advanced mode to manage directly.
+    /// Retired built-in lists that wBlock converted to custom copies during an
+    /// upgrade (for example Adblock Warning Removal List) do not count as
+    /// user-added custom content.
     @MainActor
-    static func detectCustomContent() -> Bool {
-        if ProtobufDataManager.shared.getFilterLists().contains(where: \.isCustom) {
+    static func detectCustomContent(
+        filterLists: [FilterList]? = nil,
+        isRetiredBuiltInURL: (URL) -> Bool = { _ in false }
+    ) -> Bool {
+        let lists = filterLists ?? ProtobufDataManager.shared.getFilterLists()
+        if lists.contains(where: { $0.isCustom && !isRetiredBuiltInURL($0.url) }) {
             return true
         }
         return UserScriptManager.shared.userScripts.contains {

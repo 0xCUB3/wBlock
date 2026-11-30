@@ -1135,7 +1135,7 @@ Pour les réactiver, désactivez d’autres gros filtres puis appliquez à nouve
 "A new engine" = "Un nouveau moteur";
 "wBlock's new engine reads lists like uBlock Origin. Your enabled AdGuard lists were swapped for matching uBO lists." = "Le nouveau moteur de wBlock lit les listes comme uBlock Origin. Tes listes AdGuard activées ont été remplacées par les listes uBO correspondantes.";
 "What stays the same" = "Ce qui ne change pas";
-"Your custom lists, userscripts, Element Zapper rules and site settings are unchanged. Most AdGuard lists are still in Filters if you want them back." = "Tes listes personnalisées, tes userscripts, tes règles Element Zapper et tes réglages de sites ne changent pas. La plupart des listes AdGuard sont toujours dans Filtres si tu veux les retrouver.";
+"Your custom lists, userscripts, Element Zapper rules, and site settings stay with you, aside from a few retired lists removed for compatibility. Most AdGuard lists remain available under Show All Lists if you want them back." = "Vos listes personnalisées, userscripts, règles Element Zapper et réglages par site sont conservés, à l'exception de quelques listes retirées pour compatibilité. La plupart des listes AdGuard restent disponibles dans Afficher toutes les listes.";
 "Resuming blocking timed out. Try again." = "La reprise du blocage a expiré. Réessayez.";
 "If a site breaks" = "Si un site ne fonctionne plus";
 "Turn wBlock off for that site using the wBlock button in Safari, then report it on [GitHub](https://github.com/0xCUB3/wBlock/issues)." = "Désactive wBlock pour ce site avec le bouton wBlock dans Safari, puis signale-le sur [GitHub](https://github.com/0xCUB3/wBlock/issues).";
@@ -1188,7 +1188,6 @@ Pour les réactiver, désactivez d’autres gros filtres puis appliquez à nouve
 "More" = "Plus";
 "Also on" = "Aussi activé";
 "%d lists" = "%d listes";
-"Show All Filter Lists" = "Afficher toutes les listes de filtres";
 "What this blocks" = "Ce que cela bloque";
 "Active lists" = "Listes actives";
 "Reset to Recommended" = "Rétablir les recommandations";
@@ -1246,7 +1245,7 @@ Pour les réactiver, désactivez d’autres gros filtres puis appliquez à nouve
 "1 list" = "1 liste";
 "Basic and Advanced modes" = "Modes Basique et Avancé";
 "Basic is wBlock's new simpler view, alongside the full Advanced interface. You stayed in Advanced so nothing moved, and you can switch anytime in Settings or try Basic below." = "Basique est la nouvelle vue simplifiée de wBlock, à côté de l'interface Avancée complète. Vous restez en mode Avancé pour que rien ne bouge, et vous pouvez changer à tout moment dans les Réglages ou essayer Basique ci-dessous.";
-"This upgrade replaces the AdGuard converter with wBlock's own engine built for uBlock Origin rules, so more rules work in Safari. Your enabled AdGuard lists were swapped for matching uBO lists." = "Cette mise à jour remplace le convertisseur AdGuard par le moteur de wBlock conçu pour les règles uBlock Origin, afin que davantage de règles fonctionnent dans Safari. Vos listes AdGuard activées ont été remplacées par les listes uBO équivalentes.";
+"This upgrade replaces the AdGuard converter with wBlock's own engine built for uBlock Origin rules, so more rules work in Safari. Your enabled AdGuard lists are swapped for matching uBO lists once downloaded." = "Cette mise à jour remplace le convertisseur AdGuard par le moteur de wBlock conçu pour les règles uBlock Origin, afin que davantage de règles fonctionnent dans Safari. Vos listes AdGuard activées sont remplacées par les listes uBO équivalentes dès leur téléchargement.";
 "Try Basic Mode" = "Essayer le mode Basique";
 "Standard" = "Standard";
 "Same engine and filter lists either way. You can switch anytime in Settings." = "Même moteur et mêmes listes de filtres dans les deux cas. Vous pouvez changer à tout moment dans les Réglages.";
@@ -1288,9 +1287,11 @@ Pour les réactiver, désactivez d’autres gros filtres puis appliquez à nouve
 "Choose Filter Lists Myself" = "Choisir les listes de filtres moi-même";
 "A simpler layout option" = "Une présentation plus simple";
 "Try Simpler Layout" = "Essayer la vue simplifiée";
-"wBlock now opens with a simpler layout, with a few switches in place of the long list. It uses the same engine, and every list and userscript you had on is still on. To see the full list view, tap Show All Filter Lists at the bottom of Filters or turn on Show All Lists in Settings → Advanced." = "wBlock s'ouvre désormais avec une présentation plus simple, avec quelques interrupteurs à la place de la longue liste. Le moteur est identique et toutes vos listes et userscripts actifs le restent. Pour la liste complète, touchez Afficher toutes les listes de filtres en bas de Filtres ou activez Afficher toutes les listes dans Réglages → Avancé.";
-"wBlock has a new simpler layout with a few switches in place of the long list. You have custom lists or userscripts, so wBlock kept showing all your lists and nothing moved. Try the simpler layout below or toggle Show All Lists anytime in Settings → Advanced." = "wBlock propose une nouvelle présentation plus simple avec quelques interrupteurs à la place de la longue liste. Comme vous utilisez des listes ou userscripts personnalisés, wBlock continue d'afficher toutes vos listes sans rien changer. Essayez la vue simplifiée ci-dessous ou basculez Afficher toutes les listes dans Réglages → Avancé.";
+"wBlock now opens with a simpler layout, with a few switches in place of the long list. It uses the same engine, and your enabled protection stays active. Turn on Show All Lists in Settings → General anytime, or choose Show All Lists below." = "wBlock s'ouvre désormais avec une présentation plus simple, avec quelques interrupteurs à la place de la longue liste. Le moteur est identique et votre protection activée reste active. Activez Afficher toutes les listes dans Réglages → Général à tout moment ou choisissez Afficher toutes les listes ci-dessous.";
+"wBlock has a new simpler layout with a few switches in place of the long list. Because you have custom lists or userscripts, wBlock kept showing all your lists. Try the simpler layout below or toggle Show All Lists anytime in Settings → General." = "wBlock propose une nouvelle présentation plus simple avec quelques interrupteurs à la place de la longue liste. Comme vous avez des listes personnalisées ou des userscripts, wBlock continue d'afficher toutes vos listes. Essayez la présentation plus simple ci-dessous ou activez Afficher toutes les listes dans Réglages → Général.";
 "Customize Lists" = "Personnaliser les listes";
 "Filters are up to date." = "Les filtres sont à jour.";
 "Checking for updates…" = "Recherche de mises à jour…";
 "Looking for newer filter lists and extras." = "Recherche de listes de filtres et d’extras plus récents.";
+"Remove Userscript?" = "Supprimer l’userscript ?";
+"Remove \"%@\"? This deletes the script and removes it from your synced devices." = "Supprimer « %@ » ? Cela efface le script et le retire de vos appareils synchronisés.";

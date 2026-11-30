@@ -289,5 +289,17 @@
   "popup_cosmetic_filtering_off_globally": {
     "message": "Cosmetic filtering is turned off in Settings.",
     "description": "Hint shown under the cosmetic filtering switch when cosmetic filtering is disabled globally in Settings."
+  },
+  "popup_status_pending": {
+    "message": "Pending",
+    "description": "Status label shown when a site toggle is saved but requires opening wBlock to finish applying."
+  },
+  "popup_status_update_pending": {
+    "message": "Update Pending",
+    "description": "Status label shown after an app update before wBlock has been opened to finish rebuilding filters."
+  },
+  "popup_warning_open_app_to_finish_update": {
+    "message": "Open wBlock to finish updating and restore script and cosmetic blocking.",
+    "description": "Warning shown after an app update when opening wBlock is required to finish rebuilding the filter engine."
   }
 }

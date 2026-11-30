@@ -515,6 +515,25 @@ private final class TestLoader: FilterListLoader {
                 }
             }
         }
+        // 3.2.3 Fanboy's Social migrated on this launch keeps its selection across swappingToAdGuardTopicAnnoyances.
+        let fanboy = FilterList(name: "Fanboy's Social Blocking List", url: URL(string: "\(registry)/extension/safari/filters/123_optimized.txt")!,
+                                category: .annoyances, isSelected: true)
+        let fanboyMigrated = FilterListSetup.hydrate(loader.migrateFilterURLs(in: [fanboy] + defaults.map { var l = $0; l.isSelected = false; return l }), defaults: defaults)
+        let fanboyKept = FilterListLoader.swappingToAdGuardTopicAnnoyances(fanboyMigrated, excludingIDs: [fanboy.id])
+        precondition(fanboyKept.first { $0.name == "EasyList – Social Widgets" }?.isSelected == true, "3.2.3 Fanboy's Social must stay selected")
+        // Custom uAssets mirror folds into catalog entry and preserves custom settings when catalog entry comes first.
+        var mirrorCopy = FilterList(name: "My EasyList", url: URL(string: "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/thirdparties/easylist/easylist.txt")!,
+                                    category: .custom, isCustom: true, isSelected: true, updatesAutomatically: false, excludedSites: ["keep.example"])
+        let catalogOff = defaults.map { var l = $0; l.isSelected = false; return l }
+        let mirrorHydrated = FilterListSetup.hydrate(catalogOff + [mirrorCopy], defaults: defaults)
+        let foldedEasyList = mirrorHydrated.first { $0.name == "EasyList" }!
+        precondition(!mirrorHydrated.contains(where: \.isCustom) && foldedEasyList.isSelected && !foldedEasyList.updatesAutomatically && foldedEasyList.excludedSites == ["keep.example"],
+                     "uAssets mirror custom copy must fold and preserve settings")
+        // Case-variant purged path and withdrawn 3.x replacement lookup.
+        mirrorCopy.url = URL(string: "https://curbengh.github.io/Malware-Filter/urlhaus-filter-vivaldi-online.txt")!
+        precondition(FilterListLoader.isPurgedBuiltIn(mirrorCopy), "case-variant purged path must match")
+        precondition(FilterListLoader.withdrawnReplacementNames(forURL: "\(registry)/extension/safari/filters/3_optimized.txt") == ["uBlock filters – Privacy", "EasyPrivacy"])
+        precondition(FilterListLoader.withdrawnReplacementNames(forURL: "\(registry)/extension/safari/filters/1_optimized.txt") == ["RU AdList"])
         print("PASS: replacement migrations preserve selection and discard legacy content")
     }
 }

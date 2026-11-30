@@ -1144,7 +1144,7 @@ To re-enable these filters, disable other large filters and apply changes again.
 "A new engine" = "新しいエンジン";
 "wBlock's new engine reads lists like uBlock Origin. Your enabled AdGuard lists were swapped for matching uBO lists." = "wBlockの新しいエンジンは、uBlock Originと同じようにリストを読み取ります。有効になっていたAdGuardのリストは、対応するuBOのリストに置き換えられました。";
 "What stays the same" = "変わらないもの";
-"Your custom lists, userscripts, Element Zapper rules and site settings are unchanged. Most AdGuard lists are still in Filters if you want them back." = "カスタムリスト、ユーザースクリプト、要素ブロックのルール、サイトごとの設定はそのままです。AdGuardのリストの多くは、必要であれば「フィルター」に残っています。";
+"Your custom lists, userscripts, Element Zapper rules, and site settings stay with you, aside from a few retired lists removed for compatibility. Most AdGuard lists remain available under Show All Lists if you want them back." = "互換性のため削除された一部の廃止リストを除き、カスタムリスト、ユーザースクリプト、Element Zapperルール、サイト設定はそのまま残ります。ほとんどのAdGuardリストも「すべてのリストを表示」から引き続き利用できます。";
 "Resuming blocking timed out. Try again." = "ブロックの再開がタイムアウトしました。もう一度お試しください。";
 "If a site breaks" = "サイトが正常に動作しない場合";
 "Turn wBlock off for that site using the wBlock button in Safari, then report it on [GitHub](https://github.com/0xCUB3/wBlock/issues)." = "SafariのwBlockボタンから、そのサイトのwBlockをオフにしてから、[GitHub](https://github.com/0xCUB3/wBlock/issues)で報告してください。";
@@ -1197,7 +1197,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "More" = "その他";
 "Also on" = "その他有効";
 "%d lists" = "%d 件のリスト";
-"Show All Filter Lists" = "すべてのフィルタリストを表示";
 "What this blocks" = "ブロック対象";
 "Active lists" = "有効なリスト";
 "Reset to Recommended" = "推奨設定に戻す";
@@ -1255,7 +1254,7 @@ To re-enable these filters, disable other large filters and apply changes again.
 "1 list" = "1件のリスト";
 "Basic and Advanced modes" = "ベーシックモードとアドバンスドモード";
 "Basic is wBlock's new simpler view, alongside the full Advanced interface. You stayed in Advanced so nothing moved, and you can switch anytime in Settings or try Basic below." = "ベーシックは、フル機能のアドバンスド画面に加えて新しく用意されたシンプルな表示です。既存の設定が変わらないようアドバンスドのままにしてあります。いつでも設定から切り替えたり、下からベーシックを試したりできます。";
-"This upgrade replaces the AdGuard converter with wBlock's own engine built for uBlock Origin rules, so more rules work in Safari. Your enabled AdGuard lists were swapped for matching uBO lists." = "このアップデートではAdGuardコンバーターをuBlock Originルール向けのwBlock独自エンジンに置き換え、より多くのルールがSafariで動作するようになりました。有効だったAdGuardリストは対応するuBOリストに切り替えられています。";
+"This upgrade replaces the AdGuard converter with wBlock's own engine built for uBlock Origin rules, so more rules work in Safari. Your enabled AdGuard lists are swapped for matching uBO lists once downloaded." = "このアップデートでは、Safariでより多くのルールが機能するよう、AdGuardコンバーターをuBlock Originルール向けの独自エンジンに置き換えました。有効なAdGuardリストはダウンロード後に相当するuBOリストへ切り替わります。";
 "Try Basic Mode" = "ベーシックモードを試す";
 "Standard" = "標準";
 "Same engine and filter lists either way. You can switch anytime in Settings." = "どちらを選んでも同じエンジンとフィルターリストが使われます。設定からいつでも切り替えられます。";
@@ -1297,9 +1296,11 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Choose Filter Lists Myself" = "フィルターリストを自分で選ぶ";
 "A simpler layout option" = "よりシンプルな表示";
 "Try Simpler Layout" = "シンプルな表示を試す";
-"wBlock now opens with a simpler layout, with a few switches in place of the long list. It uses the same engine, and every list and userscript you had on is still on. To see the full list view, tap Show All Filter Lists at the bottom of Filters or turn on Show All Lists in Settings → Advanced." = "wBlockは長いリストの代わりに数個のスイッチを備えたシンプルな表示で開くようになりました。同じエンジンを使い、オンにしていたリストやユーザースクリプトはすべてそのまま有効です。全リスト表示にするには、フィルター下部の「すべてのフィルターリストを表示」をタップするか、設定 → 詳細で「すべてのリストを表示」をオンにしてください。";
-"wBlock has a new simpler layout with a few switches in place of the long list. You have custom lists or userscripts, so wBlock kept showing all your lists and nothing moved. Try the simpler layout below or toggle Show All Lists anytime in Settings → Advanced." = "wBlockに長いリストの代わりに数個のスイッチを備えたシンプルな表示が追加されました。カスタムリストやユーザースクリプトがあるため、引き続きすべてのリストを表示したまま何も変更していません。下からシンプルな表示を試すか、設定 → 詳細でいつでも「すべてのリストを表示」を切り替えられます。";
+"wBlock now opens with a simpler layout, with a few switches in place of the long list. It uses the same engine, and your enabled protection stays active. Turn on Show All Lists in Settings → General anytime, or choose Show All Lists below." = "wBlockは長いリストの代わりに数個のスイッチを備えたシンプルな表示で開くようになりました。同じエンジンを使い、有効な保護はそのまま維持されます。設定 → 一般で「すべてのリストを表示」をいつでもオンにできるほか、下の「すべてのリストを表示」も選べます。";
+"wBlock has a new simpler layout with a few switches in place of the long list. Because you have custom lists or userscripts, wBlock kept showing all your lists. Try the simpler layout below or toggle Show All Lists anytime in Settings → General." = "wBlockに長いリストの代わりに数個のスイッチで使えるシンプルな表示が加わりました。カスタムリストやユーザースクリプトがあるため、すべてのリスト表示を維持しています。下からシンプルな表示を試すか、設定 → 一般で「すべてのリストを表示」をいつでも切り替えられます。";
 "Customize Lists" = "リストをカスタマイズ";
 "Filters are up to date." = "フィルターは最新です。";
 "Checking for updates…" = "アップデートを確認中…";
 "Looking for newer filter lists and extras." = "新しいフィルターリストとエクストラを確認しています。";
+"Remove Userscript?" = "ユーザースクリプトを削除しますか？";
+"Remove \"%@\"? This deletes the script and removes it from your synced devices." = "「%@」を削除しますか？スクリプトが削除され、同期済みのデバイスからも取り除かれます。";

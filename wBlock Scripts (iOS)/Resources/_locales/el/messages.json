@@ -289,5 +289,14 @@
   "popup_cosmetic_filtering_off_globally": {
     "message": "Το κοσμητικό φιλτράρισμα είναι απενεργοποιημένο στις Ρυθμίσεις.",
     "description": "Hint shown under the cosmetic filtering switch when cosmetic filtering is disabled globally in Settings."
+  },
+  "popup_status_pending": {
+    "message": "Σε εκκρεμότητα"
+  },
+  "popup_status_update_pending": {
+    "message": "Ενημέρωση σε εκκρεμότητα"
+  },
+  "popup_warning_open_app_to_finish_update": {
+    "message": "Άνοιξε το wBlock για να ολοκληρωθεί η ενημέρωση και να επανέλθει ο αποκλεισμός σεναρίων και αισθητικών φίλτρων."
   }
 }

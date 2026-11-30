@@ -289,5 +289,14 @@
   "popup_cosmetic_filtering_off_globally": {
     "message": "설정에서 요소 숨김 필터링이 꺼져 있습니다.",
     "description": "Hint shown under the cosmetic filtering switch when cosmetic filtering is disabled globally in Settings."
+  },
+  "popup_status_pending": {
+    "message": "대기 중"
+  },
+  "popup_status_update_pending": {
+    "message": "업데이트 대기 중"
+  },
+  "popup_warning_open_app_to_finish_update": {
+    "message": "업데이트를 마치고 스크립트 및 코스메틱 차단을 복원하려면 wBlock을 여세요."
   }
 }

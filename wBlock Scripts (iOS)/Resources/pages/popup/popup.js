@@ -1791,10 +1791,14 @@ function setupListeners() {
                     setError(t('popup_error_update_site_setting', undefined, 'Failed to update site setting.'));
                 }
                 toggle.checked = !next;
-                setStatus(next
-                    ? t('popup_status_disabled', undefined, 'Disabled')
-                    : t('popup_status_active', undefined, 'Active'),
-                next ? 'disabled' : 'active');
+                if (requiresFullApply) {
+                    setStatus(t('popup_status_pending', undefined, 'Pending'), 'neutral');
+                } else {
+                    setStatus(next
+                        ? t('popup_status_disabled', undefined, 'Disabled')
+                        : t('popup_status_active', undefined, 'Active'),
+                    next ? 'disabled' : 'active');
+                }
                 await reloadActiveTab(targetTab && targetTab.id);
             } catch (error) {
                 console.error('[wBlock] Failed to update disabled state:', error);
@@ -2209,6 +2213,7 @@ async function refreshUi(options = {}) {
     }
 
     const blockingPaused = pauseState.paused;
+    const needsAppUpgrade = pauseState.needsAppUpgrade === true;
     // The app keeps everything paused until a resume's reload commits. Saying
     // Paused then contradicts the app, which already shows blocking on.
     const resuming = blockingPaused && pauseState.resuming === true;
@@ -2267,10 +2272,19 @@ async function refreshUi(options = {}) {
         siteDisabled: siteWhitelisted || siteDisabled || filtersPaused,
         locked: siteToggleInFlight,
     });
+    if (needsAppUpgrade && !blockingPaused && !options.preserveError) {
+        setError(t(
+            'popup_warning_open_app_to_finish_update',
+            undefined,
+            'Open wBlock to finish updating and restore script and cosmetic blocking.'
+        ));
+    }
     const shouldCommitSiteStatus = !skipSiteToggleCommit || blockingPaused;
     if (shouldCommitSiteStatus) {
         if (resuming) {
             setStatus(t('popup_status_resuming', undefined, 'Resuming…'), 'neutral');
+        } else if (needsAppUpgrade && !blockingPaused) {
+            setStatus(t('popup_status_update_pending', undefined, 'Update Pending'), 'neutral');
         } else if ((siteDisabledUnknown || allSiteComponentsDisabled === null) && !blockingPaused) {
             setStatus(t('popup_status_unavailable', undefined, 'Unavailable'), 'neutral');
         } else {

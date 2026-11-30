@@ -42,6 +42,17 @@ import Foundation
         fatalError("unreadable inline content must fail the payload")
       } catch {}
     }
+    // Upgraded device whose own 3.x sync base held old addresses follows a 4.0 peer's deselection instead of overriding it.
+    let reg118 = "https://raw.githubusercontent.com/AdguardTeam/FiltersRegistry/master/platforms/extension/safari/filters/118_optimized.txt"
+    let ep4 = "https://cdn.jsdelivr.net/gh/uBlockOrigin/uAssetsCDN@main/thirdparties/easyprivacy.txt"
+    let upgradedSync = CloudSyncCustomFilterReconciler.remoteBuiltInSelection(
+      local: [ep4], baseline: [reg118], remote: [], remoteKnown: [ep4], remoteCustomURLs: [],
+      canonicalize: { $0 == reg118 ? ep4 : $0 }, olderVersionsReconcile: { _ in false })
+    precondition(upgradedSync.selected.isEmpty && upgradedSync.known == [ep4], "3.x baseline must canonicalize so remote deselection applies")
+    let adopted3x = CloudSyncCustomFilterReconciler.remoteBuiltInSelection(
+      local: [], baseline: [], remote: [reg118], remoteKnown: [reg118], remoteCustomURLs: [],
+      canonicalize: { $0 == reg118 ? ep4 : $0 }, olderVersionsReconcile: { _ in false }, adoptLegacyAddresses: true)
+    precondition(adopted3x.selected == [ep4] && adopted3x.known == [ep4], "fresh 4.0 device adopting 3.x iCloud setup must keep moved lists")
     print("PASS: custom filter canonicalization and inline file reads")
   }
 }

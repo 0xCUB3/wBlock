@@ -68,6 +68,23 @@ struct TubeCleanerDeArrowPreferenceTests {
                 && configuredOptIn.contains("\"disableAmbientMode\":true"),
             "autoplay, stable volume, and ambient mode preferences reach the script"
         )
+        // 3.2.3 SyncFeatures omitting 4.0-only keys must preserve local 4.0 toggles and omit default-false keys on encode.
+        let encodedDefaultSync = try! JSONEncoder().encode(TubeCleanerDeArrowPreference.SyncFeatures(from: .init(), omitDefaultNewKeys: true))
+        let encodedDefaultText = String(decoding: encodedDefaultSync, as: UTF8.self)
+        expect(!encodedDefaultText.contains("disableAutoplay") && !encodedDefaultText.contains("disableAmbientMode"), "default-false 4.0 keys omitted for 3.2.3 hash parity")
+        let legacySync = try! JSONDecoder().decode(
+            TubeCleanerDeArrowPreference.SyncFeatures.self,
+            from: Data(#"{"chapters":false,"captions":true,"pictureInPicture":true,"backgroundPlayback":true,"sponsorBlock":true,"resumePosition":true,"toolbar":true,"hideShorts":false}"#.utf8)
+        )
+        let mergedFrom323 = legacySync.merged(local: shortsHidden, baseline: nil, isLegacyRemote: true)
+        expect(!mergedFrom323.chapters && mergedFrom323.disableAutoplay && mergedFrom323.disableStableVolume && mergedFrom323.disableAmbientMode,
+               "3.2.3 peer omitting new keys must apply shared changes without resetting 4.0 toggles")
+        // 4.0 peer turning off a 4.0 toggle (encoded as omitted/nil) must propagate to another 4.0 device.
+        let turnedOff40 = TubeCleanerDeArrowPreference.SyncFeatures(from: .init(), omitDefaultNewKeys: true)
+        let prev40Base = TubeCleanerDeArrowPreference.SyncFeatures(from: shortsHidden, omitDefaultNewKeys: true)
+        let mergedFrom40 = turnedOff40.merged(local: shortsHidden, baseline: prev40Base, isLegacyRemote: false)
+        expect(!mergedFrom40.disableAutoplay && !mergedFrom40.disableStableVolume && !mergedFrom40.disableAmbientMode,
+               "4.0 peer turning off 4.0 toggles must turn them off on other 4.0 devices")
         print("PASS: Tube Cleaner DeArrow preference")
     }
 

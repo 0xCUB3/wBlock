@@ -128,12 +128,14 @@ const iff = (a, b) => a.implies(b).and(b.implies(a));
 const selection = (e, legacyAlwaysCounts=false) => {
   const counts = legacyAlwaysCounts ? e.reconciled.or(e.reconciled.not()) : e.reconciled;
   const at = (cur, legacy) => cur.or(legacy.and(counts)).and(e.custom.not());
-  const local = e.local.and(e.custom.not()), base = at(e.base, e.baseLegacy), remote = at(e.remote, e.remoteLegacy);
+  // Local and this device's own saved baseline canonicalize legacy 3.x addresses
+  // unconditionally; only the remote payload's legacy addresses are gated on `counts`.
+  const local = e.local.and(e.custom.not()), base = e.base.or(e.baseLegacy).and(e.custom.not()), remote = at(e.remote, e.remoteLegacy);
   const merged = remote.and(base.and(local.not()).not()).or(local.and(base.not()));
   const known = e.knownNil.and(merged).or(e.knownNil.not().and(at(e.knownCur, e.knownLegacy)));
   return {selected: known.and(merged).or(known.not().and(e.local))};
 };
-const baseAt = e => e.base.or(e.baseLegacy.and(e.reconciled));
+const baseAt = e => e.base.or(e.baseLegacy);
 decision('selection', booleans('local','base','baseLegacy','remote','remoteLegacy','knownNil','knownCur','knownLegacy','custom','reconciled'),
   e => selection(e), m => [
     m.law('an old address 3.x cannot reconcile never switches a list', e => e.remote.not().and(e.knownCur.not(), e.reconciled.not()), (o,e) => iff(o.selected, e.local)),

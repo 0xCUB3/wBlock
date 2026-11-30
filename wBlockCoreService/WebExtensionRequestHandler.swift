@@ -157,16 +157,14 @@ public enum WebExtensionRequestHandler {
 
     @MainActor
     private static func currentDisabledSites() async -> [String] {
-        await ProtobufDataManager.shared.waitUntilLoaded()
-        _ = await ProtobufDataManager.shared.refreshFromDiskIfModified()
+        _ = await freshDataManager()
         return ProtobufDataManager.shared.disabledSites
     }
 
     /// Normalized union used exclusively for content filtering and RemoveParam.
     @MainActor
     private static func currentFilterDisabledSites() async -> [String] {
-        await ProtobufDataManager.shared.waitUntilLoaded()
-        _ = await ProtobufDataManager.shared.refreshFromDiskIfModified()
+        _ = await freshDataManager()
         return DisabledSitesNormalizer.effectiveFilterDisabledDomains(
             master: ProtobufDataManager.shared.disabledSites,
             filterOnly: ProtobufDataManager.shared.filterDisabledSites
@@ -303,7 +301,7 @@ public enum WebExtensionRequestHandler {
                             RemoveParamDNRRuleGenerator.cleanSavedPageURL(original, containerURL: container)
                         }.value
                     }
-                    context.completeRequest(returningItems: [createResponse(with: ["ok": true, "cleanUrl": clean])])
+                    reply(context, ["ok": true, "cleanUrl": clean])
                 }
                 return
             case "getRemoveParamDNRRules":
@@ -426,8 +424,7 @@ public enum WebExtensionRequestHandler {
                     #endif
 
                     if let safeMessage = message {
-                        let response = createResponse(with: safeMessage)
-                        context.completeRequest(returningItems: [response], completionHandler: nil)
+                        reply(context, safeMessage)
                     } else {
                         context.completeRequest(returningItems: [], completionHandler: nil)
                     }
@@ -450,8 +447,7 @@ public enum WebExtensionRequestHandler {
         #endif
 
         if let safeMessage = message {
-            let response = createResponse(with: safeMessage)
-            context.completeRequest(returningItems: [response], completionHandler: nil)
+            reply(context, safeMessage)
         } else {
             context.completeRequest(returningItems: [], completionHandler: nil)
         }
@@ -462,7 +458,12 @@ public enum WebExtensionRequestHandler {
     private static func lookupEnginePayload(url: URL, topURL: URL?) -> (payload: [String: Any]?, error: String?) {
         do {
             guard var payload = try FilterEngineStore.lookup(url: url, topURL: topURL, groupIdentifier: GroupIdentifier.shared.value) else {
-                return (nil, "No filter engine published")
+                // Before the first 4.0 app launch (or right after reset), no .wbe
+                // snapshot exists yet. Return an inert payload instead of an error
+                // so content scripts do not retry 4x per frame or drop iframe userscripts.
+                var unavailable = emptyRulesPayload(disabled: false, paused: false)
+                unavailable["engineUnavailable"] = true
+                return (unavailable, nil)
             }
             payload["disabled"] = false
             payload["paused"] = false
@@ -480,8 +481,19 @@ public enum WebExtensionRequestHandler {
     private static func createResponse(with json: [String: Any?]) -> NSExtensionItem {
         let response = NSExtensionItem()
         response.userInfo = [SFExtensionMessageKey: json]
-
         return response
+    }
+
+    private static func reply(_ context: NSExtensionContext, _ json: [String: Any?]) {
+        context.completeRequest(returningItems: [createResponse(with: json)])
+    }
+
+    @MainActor
+    private static func freshDataManager() async -> ProtobufDataManager {
+        let manager = ProtobufDataManager.shared
+        await manager.waitUntilLoaded()
+        _ = await manager.refreshFromDiskIfModified()
+        return manager
     }
 
     /// Extracts the message from an extension request.
@@ -528,16 +540,14 @@ public enum WebExtensionRequestHandler {
     private static func handleGetSiteDisabledState(message: [String: Any?], context: NSExtensionContext) {
         let host = (message["host"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         if host.isEmpty {
-            let response = createResponse(with: ["disabled": false])
-            context.completeRequest(returningItems: [response])
+            reply(context, ["disabled": false])
             return
         }
 
         Task { @MainActor in
             let disabledSites = await currentDisabledSites()
             let disabled = HostMatcher.isHostDisabled(host: host, disabledSites: disabledSites)
-            let response = createResponse(with: ["disabled": disabled])
-            context.completeRequest(returningItems: [response])
+            reply(context, ["disabled": disabled])
         }
     }
 
@@ -547,51 +557,86 @@ public enum WebExtensionRequestHandler {
     private static func handleGetSiteFilterDisabledState(message: [String: Any?], context: NSExtensionContext) {
         let host = (message["host"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         guard !host.isEmpty else {
-            context.completeRequest(returningItems: [createResponse(with: ["disabled": false, "whitelisted": false])])
+            reply(context, ["disabled": false, "whitelisted": false])
             return
         }
         Task { @MainActor in
             let master = await currentDisabledSites()
             let filterOnly = await currentFilterDisabledSites()
-            let response = createResponse(with: [
+            reply(context, [
                 "disabled": HostMatcher.isHostDisabled(host: host, disabledSites: filterOnly),
                 "whitelisted": HostMatcher.isHostDisabled(host: host, disabledSites: master),
                 "allDisabled": ProtobufDataManager.shared.areAllSiteComponentsDisabled(onHost: host)
             ])
-            context.completeRequest(returningItems: [response])
         }
+    }
+
+    private static var currentPlatform: Platform {
+        #if os(macOS)
+        return .macOS
+        #else
+        return .iOS
+        #endif
+    }
+
+    @MainActor
+    private static func reloadAfterSiteDisabledChange(disabled: Bool, includeOK: Bool) async -> [String: Any?] {
+        let selectedFilters = ProtobufDataManager.shared.getFilterLists().filter { $0.isSelected }
+        let effectiveDisabledSites = await currentFilterDisabledSites()
+        let blockedCount = ProtobufDataManager.shared.isBlockedRequestCountEnabled
+        // Regenerate DNR rules concurrently with the content blocker reload and
+        // wait for both so popup cache-clear and tab reload see the updated files.
+        let dnrTask = Task.detached(priority: .userInitiated) {
+            do {
+                _ = try RemoveParamDNRRuleGenerator.saveRules(
+                    for: selectedFilters, disabledSites: effectiveDisabledSites,
+                    blockedCount: blockedCount, groupIdentifier: GroupIdentifier.shared.value
+                )
+            } catch {
+                os_log(.error, "Failed to refresh removeparam DNR rules for site change: %@", error.localizedDescription)
+            }
+        }
+        let platform = currentPlatform
+        let applyStart = Date()
+        let summary = await Task.detached(priority: .userInitiated) {
+            await applyDisabledSitesFastPath(disabledSites: effectiveDisabledSites, platform: platform)
+        }.value
+        await dnrTask.value
+        var payload: [String: Any?] = [
+            "disabled": disabled, "changed": true,
+            "reloadDurationMs": Int(Date().timeIntervalSince(applyStart) * 1000),
+            "reloadedTargets": summary.reloadedTargets, "skippedTargets": summary.skippedTargets,
+            "failedTargets": summary.failedTargets, "requiresFullApply": summary.requiresFullApply
+        ]
+        if includeOK { payload["ok"] = true }
+        return payload
+    }
+
+    private static func unchangedSiteDisabledPayload(disabled: Bool) -> [String: Any?] {
+        ["disabled": disabled, "changed": false, "reloadDurationMs": 0,
+         "reloadedTargets": 0, "skippedTargets": 0, "failedTargets": 0, "requiresFullApply": false]
     }
 
     private static func handleSetSiteFilterDisabledState(message: [String: Any?], context: NSExtensionContext, allComponents: Bool = false) {
         let host = (message["host"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let disabled = message["disabled"] as? Bool ?? false
         guard let normalizedHost = DisabledSitesNormalizer.normalizedDomain(host) else {
-            context.completeRequest(returningItems: [createResponse(with: ["disabled": false, "error": "Invalid host"])])
+            reply(context, ["disabled": false, "error": "Invalid host"])
             return
         }
 
         Task { @MainActor in
-            await ProtobufDataManager.shared.waitUntilLoaded()
-            _ = await ProtobufDataManager.shared.refreshFromDiskIfModified()
+            _ = await freshDataManager()
             if allComponents && (BlockingPauseStore.isPaused()
                 || HostMatcher.isHostDisabled(host: normalizedHost, disabledSites: ProtobufDataManager.shared.disabledSites)) {
-                context.completeRequest(returningItems: [createResponse(with: ["ok": false, "error": "Site controls are locked"])])
+                reply(context, ["ok": false, "error": "Site controls are locked"])
                 return
             }
             var list = ProtobufDataManager.shared.filterDisabledSites
             let previousList = list
             ProtobufDataManager.setSiteDisabled(disabled, onHost: normalizedHost, in: &list, includingParents: true)
             guard allComponents || list != previousList else {
-                let response = createResponse(with: [
-                    "disabled": HostMatcher.isHostDisabled(host: host, disabledSites: list),
-                    "changed": false,
-                    "reloadDurationMs": 0,
-                    "reloadedTargets": 0,
-                    "skippedTargets": 0,
-                    "failedTargets": 0,
-                    "requiresFullApply": false
-                ])
-                context.completeRequest(returningItems: [response])
+                reply(context, unchangedSiteDisabledPayload(disabled: HostMatcher.isHostDisabled(host: host, disabledSites: list)))
                 return
             }
 
@@ -601,122 +646,57 @@ public enum WebExtensionRequestHandler {
 
             if allComponents {
                 guard await ProtobufDataManager.shared.setAllSiteComponentsDisabled(disabled, onHost: normalizedHost) else {
-                    context.completeRequest(returningItems: [createResponse(with: ["ok": false, "error": "Failed to save site settings"])])
+                    reply(context, ["ok": false, "error": "Failed to save site settings"])
                     return
                 }
             } else {
                 await ProtobufDataManager.shared.setFilterDisabledDomains(list)
             }
-
-            let selectedFilters = ProtobufDataManager.shared.getFilterLists().filter { $0.isSelected }
-            let effectiveDisabledSites = await currentFilterDisabledSites()
-            let blockedCount = ProtobufDataManager.shared.isBlockedRequestCountEnabled
-            // Regenerate DNR rules concurrently with the content blocker reload and
-            // wait for both so popup cache-clear and tab reload see the updated files.
-            let dnrTask = Task.detached(priority: .userInitiated) {
-                do {
-                    _ = try RemoveParamDNRRuleGenerator.saveRules(
-                        for: selectedFilters,
-                        disabledSites: effectiveDisabledSites,
-                        blockedCount: blockedCount,
-                        groupIdentifier: GroupIdentifier.shared.value
-                    )
-                } catch {
-                    os_log(.error, "Failed to refresh removeparam DNR rules for filter-disabled site change: %@", error.localizedDescription)
-                }
-            }
-
-            #if os(macOS)
-            let platform: Platform = .macOS
-            #else
-            let platform: Platform = .iOS
-            #endif
-            let applyStart = Date()
-            let summary = await Task.detached(priority: .userInitiated) {
-                await applyDisabledSitesFastPath(disabledSites: effectiveDisabledSites, platform: platform)
-            }.value
-            await dnrTask.value
-            let response = createResponse(with: [
-                "ok": true,
-                "disabled": disabled,
-                "changed": true,
-                "reloadDurationMs": Int(Date().timeIntervalSince(applyStart) * 1000),
-                "reloadedTargets": summary.reloadedTargets,
-                "skippedTargets": summary.skippedTargets,
-                "failedTargets": summary.failedTargets,
-                "requiresFullApply": summary.requiresFullApply
-            ])
-            context.completeRequest(returningItems: [response])
+            reply(context, await reloadAfterSiteDisabledChange(disabled: disabled, includeOK: true))
         }
     }
 
     private static func handleGetSiteCosmeticFilteringState(message: [String: Any?], context: NSExtensionContext) {
         let host = (message["host"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let globalEnabled = CosmeticFilteringPreference.isEnabled()
-        let enabled = host.isEmpty
-            ? globalEnabled
-            : CosmeticFilteringPreference.isEnabled(onHost: host)
-        context.completeRequest(returningItems: [createResponse(with: [
-            "ok": true,
-            "enabled": enabled,
-            "globalEnabled": globalEnabled
-        ])])
+        let enabled = host.isEmpty ? globalEnabled : CosmeticFilteringPreference.isEnabled(onHost: host)
+        reply(context, ["ok": true, "enabled": enabled, "globalEnabled": globalEnabled])
     }
 
     private static func handleSetSiteCosmeticFilteringState(message: [String: Any?], context: NSExtensionContext) {
         let host = (message["host"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let enabled = message["enabled"] as? Bool ?? true
         guard let normalizedHost = DisabledSitesNormalizer.normalizedDomain(host) else {
-            context.completeRequest(returningItems: [createResponse(with: ["ok": false, "error": "Invalid host"])])
+            reply(context, ["ok": false, "error": "Invalid host"])
             return
         }
         guard CosmeticFilteringPreference.isEnabled() else {
-            context.completeRequest(returningItems: [createResponse(with: [
-                "ok": false,
-                "enabled": false,
-                "globalEnabled": false,
-                "error": "Cosmetic filtering is disabled globally"
-            ])])
+            reply(context, ["ok": false, "enabled": false, "globalEnabled": false, "error": "Cosmetic filtering is disabled globally"])
             return
         }
 
         Task { @MainActor in
             let previousSites = CosmeticFilteringPreference.sites()
-            let nextSites = CosmeticFilteringPreference.updating(
-                sites: previousSites,
-                enabled: enabled,
-                onHost: normalizedHost
-            )
+            let nextSites = CosmeticFilteringPreference.updating(sites: previousSites, enabled: enabled, onHost: normalizedHost)
             let compiledSites = CosmeticFilteringPreference.compiledSites()
             let needsFullApplyForEnable = enabled
                 && CosmeticFilteringPreference.requiresFullApply(enablingHost: normalizedHost, compiledSites: compiledSites)
 
             guard nextSites != previousSites else {
-                context.completeRequest(returningItems: [createResponse(with: [
-                    "ok": true,
-                    "enabled": CosmeticFilteringPreference.isEnabled(onHost: normalizedHost),
-                    "globalEnabled": true,
-                    "changed": false,
-                    "reloadedTargets": 0,
-                    "skippedTargets": 0,
-                    "failedTargets": 0,
-                    "requiresFullApply": needsFullApplyForEnable
-                ])])
+                reply(context, [
+                    "ok": true, "enabled": CosmeticFilteringPreference.isEnabled(onHost: normalizedHost),
+                    "globalEnabled": true, "changed": false, "reloadedTargets": 0, "skippedTargets": 0,
+                    "failedTargets": 0, "requiresFullApply": needsFullApplyForEnable
+                ])
                 return
             }
 
             CosmeticFilteringPreference.setSites(nextSites)
             let effectiveDisabledSites = await currentFilterDisabledSites()
             let cosmeticDisabledSites = CosmeticFilteringPreference.fastPathDisabledSites(
-                isEnabled: true,
-                sites: nextSites,
-                compiledSites: compiledSites
+                isEnabled: true, sites: nextSites, compiledSites: compiledSites
             )
-            #if os(macOS)
-            let platform: Platform = .macOS
-            #else
-            let platform: Platform = .iOS
-            #endif
+            let platform = currentPlatform
             let summary = await Task.detached(priority: .userInitiated) {
                 await applyDisabledSitesFastPath(
                     disabledSites: effectiveDisabledSites,
@@ -724,16 +704,12 @@ public enum WebExtensionRequestHandler {
                     platform: platform
                 )
             }.value
-            context.completeRequest(returningItems: [createResponse(with: [
-                "ok": true,
-                "enabled": CosmeticFilteringPreference.isEnabled(onHost: normalizedHost),
-                "globalEnabled": true,
-                "changed": true,
-                "reloadedTargets": summary.reloadedTargets,
-                "skippedTargets": summary.skippedTargets,
-                "failedTargets": summary.failedTargets,
+            reply(context, [
+                "ok": true, "enabled": CosmeticFilteringPreference.isEnabled(onHost: normalizedHost),
+                "globalEnabled": true, "changed": true, "reloadedTargets": summary.reloadedTargets,
+                "skippedTargets": summary.skippedTargets, "failedTargets": summary.failedTargets,
                 "requiresFullApply": summary.requiresFullApply || needsFullApplyForEnable
-            ])])
+            ])
         }
     }
 
@@ -742,8 +718,7 @@ public enum WebExtensionRequestHandler {
         let disabled = message["disabled"] as? Bool ?? false
 
         guard !host.isEmpty else {
-            let response = createResponse(with: ["disabled": false, "error": "Missing host"])
-            context.completeRequest(returningItems: [response])
+            reply(context, ["disabled": false, "error": "Missing host"])
             return
         }
 
@@ -765,71 +740,16 @@ public enum WebExtensionRequestHandler {
 
             // No-op writes/reloads are expensive; skip if nothing actually changed.
             guard list != previousList else {
-                let effectiveDisabled = HostMatcher.isHostDisabled(host: host, disabledSites: list)
-                let response = createResponse(with: [
-                    "disabled": effectiveDisabled,
-                    "changed": false,
-                    "reloadDurationMs": 0,
-                    "reloadedTargets": 0,
-                    "skippedTargets": 0,
-                    "failedTargets": 0,
-                    "requiresFullApply": false
-                ])
-                context.completeRequest(returningItems: [response])
+                reply(context, unchangedSiteDisabledPayload(disabled: HostMatcher.isHostDisabled(host: host, disabledSites: list)))
                 return
             }
 
             let groupID = GroupIdentifier.shared.value
             ContentBlockerService.markDisabledSitesApplyStarted(groupIdentifier: groupID)
-            defer {
-                ContentBlockerService.markDisabledSitesApplyFinished(groupIdentifier: groupID)
-            }
+            defer { ContentBlockerService.markDisabledSitesApplyFinished(groupIdentifier: groupID) }
 
             await ProtobufDataManager.shared.setWhitelistedDomains(list)
-
-            // Regenerate DNR rules concurrently with the content blocker reload and
-            // wait for both so popup cache-clear and tab reload see the updated files.
-            let selectedFilters = ProtobufDataManager.shared.getFilterLists().filter { $0.isSelected }
-            let effectiveDisabledSites = await currentFilterDisabledSites()
-            let blockedCount = ProtobufDataManager.shared.isBlockedRequestCountEnabled
-            let dnrTask = Task.detached(priority: .userInitiated) {
-                do {
-                    _ = try RemoveParamDNRRuleGenerator.saveRules(
-                        for: selectedFilters,
-                        disabledSites: effectiveDisabledSites,
-                        blockedCount: blockedCount,
-                        groupIdentifier: GroupIdentifier.shared.value
-                    )
-                } catch {
-                    os_log(.error, "Failed to refresh removeparam DNR rules for disabled site change: %@", error.localizedDescription)
-                }
-            }
-
-            // Apply the change immediately by fast-updating the existing blocker JSON
-            // and reloading each relevant content blocker target for the current platform.
-            #if os(macOS)
-            let platform: Platform = .macOS
-            #else
-            let platform: Platform = .iOS
-            #endif
-
-            let applyStart = Date()
-            let summary = await Task.detached(priority: .userInitiated) {
-                await applyDisabledSitesFastPath(disabledSites: effectiveDisabledSites, platform: platform)
-            }.value
-            await dnrTask.value
-            let applyDurationMs = Int(Date().timeIntervalSince(applyStart) * 1000)
-
-            let response = createResponse(with: [
-                "disabled": disabled,
-                "changed": true,
-                "reloadDurationMs": applyDurationMs,
-                "reloadedTargets": summary.reloadedTargets,
-                "skippedTargets": summary.skippedTargets,
-                "failedTargets": summary.failedTargets,
-                "requiresFullApply": summary.requiresFullApply
-            ])
-            context.completeRequest(returningItems: [response])
+            reply(context, await reloadAfterSiteDisabledChange(disabled: disabled, includeOK: false))
         }
     }
 
@@ -842,7 +762,9 @@ public enum WebExtensionRequestHandler {
         #else
         let resumeAvailable = false
         #endif
-        let response = createResponse(with: [
+        let needsAppUpgrade = !SharedAutoUpdateManager.appHasAppliedCurrentVersion()
+            && !ContentBlockerService.hasPublishedFilterEngine(groupIdentifier: GroupIdentifier.shared.value)
+        reply(context, [
             "paused": !components.isEmpty,
             "filtersPaused": components.contains(.filters),
             "userScriptsPaused": components.contains(.userScripts),
@@ -850,9 +772,9 @@ public enum WebExtensionRequestHandler {
             // A resume keeps every component paused until its reload commits, which
             // can take a minute; the popup says Resuming instead of Paused then.
             "resuming": !components.isEmpty && BlockingPauseStore.resumeStatus().status == .applying,
-            "resumeAvailable": resumeAvailable
+            "resumeAvailable": resumeAvailable,
+            "needsAppUpgrade": needsAppUpgrade
         ])
-        context.completeRequest(returningItems: [response])
     }
 
     private static func handleResumeBlocking(context: NSExtensionContext) {
@@ -869,7 +791,7 @@ public enum WebExtensionRequestHandler {
             wake = (true, false, true, nil)
         }
         let resumeStatus = BlockingPauseStore.resumeStatus()
-        let response = createResponse(with: [
+        reply(context, [
             "ok": true,
             "requested": paused,
             "paused": BlockingPauseStore.isPaused(),
@@ -879,34 +801,25 @@ public enum WebExtensionRequestHandler {
             "wakeAttempted": wake.attempted,
             "wakeSucceeded": wake.succeeded
         ])
-        context.completeRequest(returningItems: [response])
     }
 
     private static func handleOpenApp(context: NSExtensionContext) {
         #if os(macOS)
         let opened = NSWorkspace.shared.open(URL(string: "wblockapp://open")!)
-        let response = createResponse(with: [
-            "ok": opened,
-            "error": opened ? nil : "Could not open wBlock."
-        ])
+        reply(context, ["ok": opened, "error": opened ? nil : "Could not open wBlock."])
         #else
-        let response = createResponse(with: [
-            "ok": false,
-            "error": "Opening wBlock from the popup is unavailable on this platform."
-        ])
+        reply(context, ["ok": false, "error": "Opening wBlock from the popup is unavailable on this platform."])
         #endif
-        context.completeRequest(returningItems: [response])
     }
 
     private static func handleGetResumeRequestStatus(context: NSExtensionContext) {
         let resumeStatus = BlockingPauseStore.resumeStatus()
-        let response = createResponse(with: [
+        reply(context, [
             "ok": true,
             "status": resumeStatus.status.rawValue,
             "error": resumeStatus.error,
             "paused": BlockingPauseStore.isPaused()
         ])
-        context.completeRequest(returningItems: [response])
     }
 
     private static func handleGetBlockingState(message: [String: Any?], context: NSExtensionContext) {
@@ -917,8 +830,7 @@ public enum WebExtensionRequestHandler {
             // here so cached configurations are not replayed on them.
             let disabledSites = await currentFilterDisabledSites()
             let disabled = !host.isEmpty && HostMatcher.isHostDisabled(host: host, disabledSites: disabledSites)
-            let response = createResponse(with: ["disabled": disabled, "paused": paused])
-            context.completeRequest(returningItems: [response])
+            reply(context, ["disabled": disabled, "paused": paused])
         }
     }
 
@@ -941,8 +853,7 @@ public enum WebExtensionRequestHandler {
                 knownVersion: knownVersion
             )
         }
-        let response = createResponse(with: payload.mapValues { Optional($0) })
-        context.completeRequest(returningItems: [response])
+        reply(context, payload.mapValues { Optional($0) })
     }
 
     private static func handleGetBlockedCountDNRRules(message: [String: Any?], context: NSExtensionContext) {
@@ -950,8 +861,7 @@ public enum WebExtensionRequestHandler {
         let limit = message["limit"] as? Int ?? 50
         let knownVersion = message["knownVersion"] as? String
         Task { @MainActor in
-            await ProtobufDataManager.shared.waitUntilLoaded()
-            _ = await ProtobufDataManager.shared.refreshFromDiskIfModified()
+            _ = await freshDataManager()
             let enabled = ProtobufDataManager.shared.isBlockedRequestCountEnabled && !BlockingPauseStore.isPaused(.filters)
             let groupIdentifier = GroupIdentifier.shared.value
             let response = await Task.detached(priority: .userInitiated) {
@@ -985,7 +895,7 @@ public enum WebExtensionRequestHandler {
             os_log(.info, "Redirect DNR status: %d installed, host access %d, saved %d",
                    status.installedRedirects, status.hostAccess ? 1 : 0, ok ? 1 : 0)
         }
-        context.completeRequest(returningItems: [createResponse(with: ["ok": ok])])
+        reply(context, ["ok": ok])
     }
 
     #if os(macOS)
@@ -1016,36 +926,43 @@ public enum WebExtensionRequestHandler {
 
     private static func handleStartFilterUpdate(context: NSExtensionContext) {
         #if os(macOS)
+        guard SharedAutoUpdateManager.appHasAppliedCurrentVersion() else {
+            reply(context, [
+                "ok": true,
+                "accepted": false,
+                "state": FilterUpdatePopupStatus.State.failed.rawValue,
+                "error": "Open wBlock to finish updating."
+            ])
+            return
+        }
+
         let containingAppIsRunning = NSRunningApplication.runningApplications(
             withBundleIdentifier: "skula.wBlock"
         ).contains { !$0.isTerminated }
         if containingAppIsRunning {
             let accepted = FilterUpdatePopupStatus.requestUpdate() != nil
-            let response = createResponse(with: [
+            reply(context, [
                 "ok": true,
                 "accepted": accepted,
                 "state": FilterUpdatePopupStatus.State.running.rawValue
             ])
-            context.completeRequest(returningItems: [response])
             return
         }
 
         Task {
             switch await FilterUpdateClient.shared.startFilterUpdate() {
             case .started:
-                let response = createResponse(with: [
+                reply(context, [
                     "ok": true,
                     "accepted": true,
                     "state": FilterUpdatePopupStatus.State.running.rawValue
                 ])
-                context.completeRequest(returningItems: [response])
             case .alreadyRunning:
-                let response = createResponse(with: [
+                reply(context, [
                     "ok": true,
                     "accepted": false,
                     "state": FilterUpdatePopupStatus.State.running.rawValue
                 ])
-                context.completeRequest(returningItems: [response])
             case .timedOut, .unavailable:
                 // No agent and no running app. The shared manager refuses to
                 // run inside an extension (safe mode), so queue the request
@@ -1060,24 +977,22 @@ public enum WebExtensionRequestHandler {
                         claim: claim
                     )
                 }
-                let response = createResponse(with: [
+                reply(context, [
                     "ok": true,
                     "accepted": accepted && opened,
                     "state": (accepted && opened
                         ? FilterUpdatePopupStatus.State.running
                         : FilterUpdatePopupStatus.State.failed).rawValue
                 ])
-                context.completeRequest(returningItems: [response])
             }
         }
         #else
-        let response = createResponse(with: [
+        reply(context, [
             "ok": false,
             "accepted": false,
             "state": FilterUpdatePopupStatus.State.failed.rawValue,
             "error": "Background filter updates are unavailable on this platform."
         ])
-        context.completeRequest(returningItems: [response])
         #endif
     }
 
@@ -1093,26 +1008,22 @@ public enum WebExtensionRequestHandler {
     private static func handleMaybeUpdateUserScripts(context: NSExtensionContext) {
         Task { @MainActor in
             guard !BlockingPauseStore.isPaused(.userScripts) else {
-                context.completeRequest(returningItems: [createResponse(with: ["ok": true, "skipped": "disabled"])])
+                reply(context, ["ok": true, "skipped": "disabled"])
                 return
             }
             let manager = activeUserScriptManager
             guard await manager.isAutoUpdateEnabledFromDisk() else {
-                context.completeRequest(returningItems: [createResponse(with: ["ok": true, "skipped": "disabled"])])
+                reply(context, ["ok": true, "skipped": "disabled"])
                 return
             }
             guard await userScriptRefreshQueue.begin() else {
-                context.completeRequest(returningItems: [createResponse(with: ["ok": true, "skipped": "running"])])
+                reply(context, ["ok": true, "skipped": "running"])
                 return
             }
             await manager.refreshFromDiskForExecution()
             let result = await manager.autoUpdateEnabledUserScripts(skipFresh: true)
             await userScriptRefreshQueue.finish()
-            context.completeRequest(returningItems: [createResponse(with: [
-                "ok": true,
-                "updated": result.updated,
-                "failed": result.failed
-            ])])
+            reply(context, ["ok": true, "updated": result.updated, "failed": result.failed])
         }
     }
 
@@ -1125,7 +1036,7 @@ public enum WebExtensionRequestHandler {
             // Until the app has applied this version once, its first apply owns the
             // downloads, so nothing is staged and no headless launch follows.
             guard SharedAutoUpdateManager.appHasAppliedCurrentVersion() else {
-                context.completeRequest(returningItems: [createResponse(with: ["ok": true, "skipped": "awaiting_app_upgrade"])])
+                reply(context, ["ok": true, "skipped": "awaiting_app_upgrade"])
                 return
             }
             let outcome = await SharedAutoUpdateManager.shared.stageFilterDownloadsFromExtension(trigger: "SafariBrowsing")
@@ -1153,7 +1064,7 @@ public enum WebExtensionRequestHandler {
             case let .skipped(reason):
                 payload["skipped"] = reason
             }
-            context.completeRequest(returningItems: [createResponse(with: payload)])
+            reply(context, payload)
         }
     }
 
@@ -1171,8 +1082,7 @@ public enum WebExtensionRequestHandler {
         if status.state == .failed, status.error == nil {
             payload["error"] = "The background update did not complete."
         }
-        let response = createResponse(with: payload)
-        context.completeRequest(returningItems: [response])
+        reply(context, payload)
     }
 
     private static func shouldIgnoreExtensionDiagnostic(_ fields: [String: String]) -> Bool {
@@ -1190,13 +1100,11 @@ public enum WebExtensionRequestHandler {
             partial[entry.key] = String(describing: entry.value)
         } ?? [:]
         guard !shouldIgnoreExtensionDiagnostic(fields) else {
-            let response = createResponse(with: ["ok": true])
-            context.completeRequest(returningItems: [response])
+            reply(context, ["ok": true])
             return
         }
 
-        let response = createResponse(with: ["ok": true])
-        context.completeRequest(returningItems: [response])
+        reply(context, ["ok": true])
 
         if !fields.isEmpty {
             DispatchQueue.global(qos: .utility).async {
@@ -1328,7 +1236,7 @@ public enum WebExtensionRequestHandler {
     ) {
         Task { @MainActor in
             let result = await getUserScripts(message: message)
-            context.completeRequest(returningItems: [createResponse(with: result)])
+            reply(context, result)
         }
     }
 
@@ -1592,14 +1500,12 @@ public enum WebExtensionRequestHandler {
     private static func handleGetPageUserScriptsRequest(message: [String: Any?], context: NSExtensionContext) {
         // Mirrors the pause check above so the page‑level userscript listing also reports none.
         if BlockingPauseStore.isPaused(.userScripts) {
-            let response = createResponse(with: ["userScripts": []])
-            context.completeRequest(returningItems: [response])
+            reply(context, ["userScripts": []])
             return
         }
 
         guard let urlString = message["url"] as? String else {
-            let response = createResponse(with: ["userScripts": []])
-            context.completeRequest(returningItems: [response])
+            reply(context, ["userScripts": []])
             return
         }
 
@@ -1624,11 +1530,10 @@ public enum WebExtensionRequestHandler {
             }
 
             let host = URL(string: urlString)?.host ?? ""
-            let response = createResponse(with: [
+            reply(context, [
                 "userScripts": descriptors,
                 "siteDisabled": manager.areUserScriptsDisabled(onHost: host)
             ])
-            context.completeRequest(returningItems: [response])
         }
     }
 
@@ -1636,20 +1541,17 @@ public enum WebExtensionRequestHandler {
     private static func handleSetUserScriptsSiteDisabled(message: [String: Any?], context: NSExtensionContext) {
         let host = (message["host"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         guard DisabledSitesNormalizer.normalizedDomain(host) != nil else {
-            let response = createResponse(with: ["ok": false, "error": "Invalid host"])
-            context.completeRequest(returningItems: [response])
+            reply(context, ["ok": false, "error": "Invalid host"])
             return
         }
         let disabled = message["disabled"] as? Bool ?? false
         Task { @MainActor in
-            await ProtobufDataManager.shared.waitUntilLoaded()
-            _ = await ProtobufDataManager.shared.refreshFromDiskIfModified()
+            _ = await freshDataManager()
             let ok = await ProtobufDataManager.shared.setUserScriptsDisabled(disabled, onHost: host)
-            let response = createResponse(with: [
+            reply(context, [
                 "ok": ok,
                 "disabled": ProtobufDataManager.shared.areUserScriptsDisabled(onHost: host)
             ])
-            context.completeRequest(returningItems: [response])
         }
     }
 
@@ -1658,8 +1560,7 @@ public enum WebExtensionRequestHandler {
               let scriptID = UUID(uuidString: scriptIDString),
               let host = message["host"] as? String
         else {
-            let response = createResponse(with: ["ok": false, "error": "Missing userscript site setting payload"])
-            context.completeRequest(returningItems: [response])
+            reply(context, ["ok": false, "error": "Missing userscript site setting payload"])
             return
         }
 
@@ -1672,67 +1573,49 @@ public enum WebExtensionRequestHandler {
                 disabledOnHost: host,
                 disabled: disabled
             )
-            let response = createResponse(with: ok
+            reply(context, ok
                 ? ["ok": true]
                 : ["ok": false, "error": "Userscript not found"])
-            context.completeRequest(returningItems: [response])
+        }
+    }
+
+    private static func withAuthorizedUserScriptStorage(
+        message: [String: Any?],
+        context: NSExtensionContext,
+        operation: @escaping @MainActor (String, String) async -> (ok: Bool, error: String?)
+    ) {
+        guard let scriptID = message["scriptId"] as? String, let key = message["key"] as? String else {
+            reply(context, ["ok": false, "error": "Missing userscript storage payload"])
+            return
+        }
+        Task { @MainActor in
+            let manager = activeUserScriptManager
+            await manager.refreshFromDiskForExecution()
+            guard let scriptUUID = UUID(uuidString: scriptID),
+                  let script = manager.userScript(withId: scriptUUID),
+                  script.usesGMStorage,
+                  scriptAllowsFrame(script, message: message, manager: manager) else {
+                reply(context, ["ok": false, "error": "Userscript storage is not authorized"])
+                return
+            }
+            let result = await operation(scriptID, key)
+            reply(context, result.ok ? ["ok": true] : ["ok": false, "error": result.error ?? "Failed to persist userscript storage"])
         }
     }
 
     private static func handleSetUserScriptStorageValue(message: [String: Any?], context: NSExtensionContext) {
-        guard let scriptID = message["scriptId"] as? String,
-              let key = message["key"] as? String,
-              let rawValue = message["rawValue"] as? String
-        else {
-            let response = createResponse(with: ["ok": false, "error": "Missing userscript storage payload"])
-            context.completeRequest(returningItems: [response])
+        guard let rawValue = message["rawValue"] as? String else {
+            reply(context, ["ok": false, "error": "Missing userscript storage payload"])
             return
         }
-
-        Task { @MainActor in
-            let manager = activeUserScriptManager
-            await manager.refreshFromDiskForExecution()
-            guard let scriptUUID = UUID(uuidString: scriptID),
-                  let script = manager.userScript(withId: scriptUUID),
-                  script.usesGMStorage,
-                  scriptAllowsFrame(script, message: message, manager: manager) else {
-                let response = createResponse(with: ["ok": false, "error": "Userscript storage is not authorized"])
-                context.completeRequest(returningItems: [response])
-                return
-            }
-            let result = await UserScriptStorageManager.shared.setSerializedValue(rawValue, forKey: key, scriptID: scriptID)
-            let response = createResponse(with: result.ok
-                ? ["ok": true]
-                : ["ok": false, "error": result.error ?? "Failed to persist userscript storage"] )
-            context.completeRequest(returningItems: [response])
+        withAuthorizedUserScriptStorage(message: message, context: context) { scriptID, key in
+            await UserScriptStorageManager.shared.setSerializedValue(rawValue, forKey: key, scriptID: scriptID)
         }
     }
 
     private static func handleDeleteUserScriptStorageValue(message: [String: Any?], context: NSExtensionContext) {
-        guard let scriptID = message["scriptId"] as? String,
-              let key = message["key"] as? String
-        else {
-            let response = createResponse(with: ["ok": false, "error": "Missing userscript storage payload"])
-            context.completeRequest(returningItems: [response])
-            return
-        }
-
-        Task { @MainActor in
-            let manager = activeUserScriptManager
-            await manager.refreshFromDiskForExecution()
-            guard let scriptUUID = UUID(uuidString: scriptID),
-                  let script = manager.userScript(withId: scriptUUID),
-                  script.usesGMStorage,
-                  scriptAllowsFrame(script, message: message, manager: manager) else {
-                let response = createResponse(with: ["ok": false, "error": "Userscript storage is not authorized"])
-                context.completeRequest(returningItems: [response])
-                return
-            }
-            let result = await UserScriptStorageManager.shared.deleteValue(forKey: key, scriptID: scriptID)
-            let response = createResponse(with: result.ok
-                ? ["ok": true]
-                : ["ok": false, "error": result.error ?? "Failed to persist userscript storage"] )
-            context.completeRequest(returningItems: [response])
+        withAuthorizedUserScriptStorage(message: message, context: context) { scriptID, key in
+            await UserScriptStorageManager.shared.deleteValue(forKey: key, scriptID: scriptID)
         }
     }
 
@@ -1773,10 +1656,10 @@ public enum WebExtensionRequestHandler {
     private static func handleUserScriptRequestPolicy(message: [String: Any?], context: NSExtensionContext) {
         Task { @MainActor in
             guard let policy = await requestPolicy(message: message) else {
-                context.completeRequest(returningItems: [createResponse(with: ["ok": false])])
+                reply(context, ["ok": false])
                 return
             }
-            context.completeRequest(returningItems: [createResponse(with: ["ok": true, "connect": policy.entries])])
+            reply(context, ["ok": true, "connect": policy.entries])
         }
     }
 
@@ -1784,8 +1667,7 @@ public enum WebExtensionRequestHandler {
         guard let urlString = message["url"] as? String,
               let url = URL(string: urlString)
         else {
-            let response = createResponse(with: ["error": "Missing or invalid URL"])
-            context.completeRequest(returningItems: [response])
+            reply(context, ["error": "Missing or invalid URL"])
             return
         }
 
@@ -1794,8 +1676,7 @@ public enum WebExtensionRequestHandler {
             .uppercased()
         let rawHeaders = message["headers"] as? [String: Any] ?? [:]
         guard rawHeaders.count <= maximumGMXHRHeaders else {
-            let response = createResponse(with: ["error": "Too many request headers"])
-            context.completeRequest(returningItems: [response])
+            reply(context, ["error": "Too many request headers"])
             return
         }
         let headers = rawHeaders.reduce(into: [String: String]()) { partial, entry in
@@ -1803,8 +1684,7 @@ public enum WebExtensionRequestHandler {
         }
         let body = message["body"] as? String
         guard body?.utf8.count ?? 0 <= maximumGMXHRRequestBodyBytes else {
-            let response = createResponse(with: ["error": "Request body is too large"])
-            context.completeRequest(returningItems: [response])
+            reply(context, ["error": "Request body is too large"])
             return
         }
         let anonymous = message["anonymous"] as? Bool ?? false
@@ -1819,7 +1699,7 @@ public enum WebExtensionRequestHandler {
 
         Task { @MainActor in
             guard let policy = await requestPolicy(message: message), policy.allows(url) else {
-                context.completeRequest(returningItems: [createResponse(with: ["error": "GM_xmlhttpRequest blocked by @connect"])])
+                reply(context, ["error": "GM_xmlhttpRequest blocked by @connect"])
                 return
             }
             let result = await performNativeGMXmlhttpRequest(
@@ -1834,8 +1714,7 @@ public enum WebExtensionRequestHandler {
                 overrideMimeType: overrideMimeType,
                 timeoutMilliseconds: timeoutMilliseconds
             )
-            let response = createResponse(with: result)
-            context.completeRequest(returningItems: [response])
+            reply(context, result)
         }
     }
 
@@ -1972,14 +1851,12 @@ public enum WebExtensionRequestHandler {
     private static func handleSyncZapperRules(message: [String: Any?], context: NSExtensionContext) {
         let hostname = (message["hostname"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         guard !hostname.isEmpty else {
-            let response = createResponse(with: ["ok": false, "error": "Missing hostname"])
-            context.completeRequest(returningItems: [response])
+            reply(context, ["ok": false, "error": "Missing hostname"])
             return
         }
 
         Task { @MainActor in
-            await ProtobufDataManager.shared.waitUntilLoaded()
-            _ = await ProtobufDataManager.shared.refreshFromDiskIfModified()
+            _ = await freshDataManager()
 
             // A delta touches only the selectors that changed, so a tab with a
             // stale list cannot wipe out rules added elsewhere (Share Sheet, another tab).
@@ -1994,11 +1871,9 @@ public enum WebExtensionRequestHandler {
                 rules = await ProtobufDataManager.shared.synchronizeZapperRules(forHost: hostname, rules: incoming)
             }
             if let rules {
-                let response = createResponse(with: ["ok": true, "rules": rules])
-                context.completeRequest(returningItems: [response])
+                reply(context, ["ok": true, "rules": rules])
             } else {
-                let response = createResponse(with: ["ok": false, "error": "Failed to save zapper rules"])
-                context.completeRequest(returningItems: [response])
+                reply(context, ["ok": false, "error": "Failed to save zapper rules"])
             }
         }
     }
@@ -2006,22 +1881,19 @@ public enum WebExtensionRequestHandler {
     private static func handleGetZapperRules(message: [String: Any?], context: NSExtensionContext) {
         let hostname = (message["hostname"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         guard !hostname.isEmpty else {
-            let response = createResponse(with: ["ok": false, "error": "Missing hostname", "rules": [String]()])
-            context.completeRequest(returningItems: [response])
+            reply(context, ["ok": false, "error": "Missing hostname", "rules": [String]()])
             return
         }
 
         Task { @MainActor in
             let rules = await getZapperRules(hostname: hostname)
-            context.completeRequest(returningItems: [createResponse(with: rules)])
+            reply(context, rules)
         }
     }
 
     @MainActor
     private static func getZapperRules(hostname: String) async -> [String: Any?] {
-        let manager = ProtobufDataManager.shared
-        await manager.waitUntilLoaded()
-        _ = await manager.refreshFromDiskIfModified()
+        let manager = await freshDataManager()
         return ["ok": true, "rules": manager.getZapperRules(forHost: hostname),
                 "inheritedRules": manager.getInheritedZapperRules(forHost: hostname),
                 // The site switch and the global pause stay separate. Folding the pause
@@ -2034,29 +1906,25 @@ public enum WebExtensionRequestHandler {
     private static func handleSetSiteZapperDisabled(message: [String: Any?], context: NSExtensionContext) {
         let hostname = (message["hostname"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         guard !hostname.isEmpty else {
-            let response = createResponse(with: ["ok": false, "error": "Missing hostname"])
-            context.completeRequest(returningItems: [response])
+            reply(context, ["ok": false, "error": "Missing hostname"])
             return
         }
 
         let disabled = message["disabled"] as? Bool ?? false
         Task { @MainActor in
-            await ProtobufDataManager.shared.waitUntilLoaded()
-            _ = await ProtobufDataManager.shared.refreshFromDiskIfModified()
+            _ = await freshDataManager()
             await ProtobufDataManager.shared.setZapperRulesDisabled(disabled, forHost: hostname)
-            let response = createResponse(with: [
+            reply(context, [
                 "ok": true,
                 "disabled": ProtobufDataManager.shared.isZapperDisabled(forHost: hostname),
             ])
-            context.completeRequest(returningItems: [response])
         }
     }
 
     private static func handleGetNoAutoplayState(message: [String: Any?], context: NSExtensionContext) {
         let host = (message["host"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         Task { @MainActor in
-            await ProtobufDataManager.shared.waitUntilLoaded()
-            _ = await ProtobufDataManager.shared.refreshFromDiskIfModified()
+            _ = await freshDataManager()
             // With a host, `enabled` becomes the effective per-site answer
             // (gate armed) and `siteAllowed` its complement, so the gate and
             // popup need no knowledge of the override lists (#835). Without a
@@ -2065,7 +1933,7 @@ public enum WebExtensionRequestHandler {
             let effectiveBlocked = host.isEmpty
                 ? manager.isNoAutoplayEnabled
                 : !manager.isAutoplayAllowed(onHost: host)
-            let response = createResponse(with: [
+            reply(context, [
                 "enabled": effectiveBlocked,
                 "siteAllowed": !host.isEmpty && !effectiveBlocked,
                 "globalEnabled": manager.isNoAutoplayEnabled,
@@ -2073,27 +1941,23 @@ public enum WebExtensionRequestHandler {
                 // No Autoplay scripts only then.
                 "active": manager.isNoAutoplayEnabled || !manager.noAutoplayBlockedSites.isEmpty,
             ])
-            context.completeRequest(returningItems: [response])
         }
     }
 
     private static func handleGetGlobalPrivacyControlState(context: NSExtensionContext) {
         Task { @MainActor in
-            await ProtobufDataManager.shared.waitUntilLoaded()
-            _ = await ProtobufDataManager.shared.refreshFromDiskIfModified()
-            let response = createResponse(with: [
+            _ = await freshDataManager()
+            reply(context, [
                 "enabled": ProtobufDataManager.shared.isGlobalPrivacyControlEnabled
                     && !ProtobufDataManager.safariHasGlobalPrivacyControl,
             ])
-            context.completeRequest(returningItems: [response])
         }
     }
 
     private static func handleSetNoAutoplayEnabled(message: [String: Any?], context: NSExtensionContext) {
         let enabled = message["enabled"] as? Bool ?? false
         Task { @MainActor in
-            await ProtobufDataManager.shared.waitUntilLoaded()
-            _ = await ProtobufDataManager.shared.refreshFromDiskIfModified()
+            _ = await freshDataManager()
             let persisted = await ProtobufDataManager.shared.setNoAutoplayEnabled(enabled)
             var payload: [String: Any?] = [
                 "ok": persisted,
@@ -2102,29 +1966,25 @@ public enum WebExtensionRequestHandler {
             if !persisted {
                 payload["error"] = "Failed to save"
             }
-            let response = createResponse(with: payload)
-            context.completeRequest(returningItems: [response])
+            reply(context, payload)
         }
     }
 
     private static func handleSetNoAutoplaySiteAllowed(message: [String: Any?], context: NSExtensionContext) {
         let host = (message["host"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         guard !host.isEmpty else {
-            let response = createResponse(with: ["ok": false, "error": "Missing host"])
-            context.completeRequest(returningItems: [response])
+            reply(context, ["ok": false, "error": "Missing host"])
             return
         }
 
         guard DisabledSitesNormalizer.normalizedDomain(host) != nil else {
-            let response = createResponse(with: ["ok": false, "error": "Invalid host"])
-            context.completeRequest(returningItems: [response])
+            reply(context, ["ok": false, "error": "Invalid host"])
             return
         }
 
         let allowed = message["allowed"] as? Bool ?? false
         Task { @MainActor in
-            await ProtobufDataManager.shared.waitUntilLoaded()
-            _ = await ProtobufDataManager.shared.refreshFromDiskIfModified()
+            _ = await freshDataManager()
             let persisted = await ProtobufDataManager.shared.setAutoplayAllowed(allowed, onHost: host)
             let siteAllowed = ProtobufDataManager.shared.isAutoplayAllowed(onHost: host)
             var payload: [String: Any?] = [
@@ -2136,8 +1996,7 @@ public enum WebExtensionRequestHandler {
             if !persisted {
                 payload["error"] = "Failed to save"
             }
-            let response = createResponse(with: payload)
-            context.completeRequest(returningItems: [response])
+            reply(context, payload)
         }
     }
 
@@ -2147,7 +2006,7 @@ public enum WebExtensionRequestHandler {
     ) {
         guard let requests = message["scripts"] as? [[String: Any]],
               !requests.isEmpty, requests.count <= 256 else {
-            context.completeRequest(returningItems: [createResponse(with: ["ok": false])])
+            reply(context, ["ok": false])
             return
         }
         Task { @MainActor in
@@ -2193,7 +2052,7 @@ public enum WebExtensionRequestHandler {
                 }
                 return ["ok": true, "payloadRevision": manager.payloadMutationRevision]
             }
-            context.completeRequest(returningItems: [createResponse(with: ["results": results])])
+            reply(context, ["results": results])
         }
     }
 
@@ -2203,8 +2062,7 @@ public enum WebExtensionRequestHandler {
         kind: UserScriptChunkKind
     ) {
         guard let scriptIdString = message["scriptId"] as? String, let scriptId = UUID(uuidString: scriptIdString) else {
-            let response = createResponse(with: ["error": "Missing or invalid scriptId"])
-            context.completeRequest(returningItems: [response])
+            reply(context, ["error": "Missing or invalid scriptId"])
             return
         }
 
@@ -2213,8 +2071,7 @@ public enum WebExtensionRequestHandler {
         let chunkSize = min(requestedChunkSize, 512 * 1024)
 
         if chunkIndex < 0 || requestedChunkSize <= 0 || requestedChunkSize > 512 * 1024 {
-            let response = createResponse(with: ["error": "Invalid chunkIndex/chunkSize"])
-            context.completeRequest(returningItems: [response])
+            reply(context, ["error": "Invalid chunkIndex/chunkSize"])
             return
         }
 
@@ -2225,16 +2082,14 @@ public enum WebExtensionRequestHandler {
         case .resource:
             resourceName = message["resourceName"] as? String
             if resourceName == nil || resourceName?.isEmpty == true {
-                let response = createResponse(with: ["error": "Missing resourceName"])
-                context.completeRequest(returningItems: [response])
+                reply(context, ["error": "Missing resourceName"])
                 return
             }
         }
 
         Task { @MainActor in
             guard !BlockingPauseStore.isPaused(.userScripts) else {
-                let response = createResponse(with: ["error": "Requested content not available"])
-                context.completeRequest(returningItems: [response])
+                reply(context, ["error": "Requested content not available"])
                 return
             }
             let manager = activeUserScriptManager
@@ -2242,19 +2097,17 @@ public enum WebExtensionRequestHandler {
             guard let requestedRevision = message["payloadRevision"] as? Int,
                   requestedRevision >= 0,
                   UInt64(requestedRevision) == manager.payloadMutationRevision else {
-                let response = createResponse(with: [
+                reply(context, [
                     "error": "userscript-state-changed",
                     "payloadRevision": manager.payloadMutationRevision
                 ])
-                context.completeRequest(returningItems: [response])
                 return
             }
             let payloadRevision = UInt64(requestedRevision)
             guard let pageURL = message["url"] as? String, !pageURL.isEmpty,
                   let script = manager.userScript(withId: scriptId),
                   scriptAllowsFrame(script, message: message, manager: manager) else {
-                let response = createResponse(with: ["error": "Userscript is no longer enabled for this page"])
-                context.completeRequest(returningItems: [response])
+                reply(context, ["error": "Userscript is no longer enabled for this page"])
                 return
             }
 
@@ -2305,29 +2158,25 @@ public enum WebExtensionRequestHandler {
             }
 
             guard let data, !data.isEmpty else {
-                let response = createResponse(with: ["error": "Requested content not available"])
-                context.completeRequest(returningItems: [response])
+                reply(context, ["error": "Requested content not available"])
                 return
             }
             guard payloadRevision == manager.payloadMutationRevision else {
-                let response = createResponse(with: ["error": "userscript-state-changed", "payloadRevision": manager.payloadMutationRevision])
-                context.completeRequest(returningItems: [response])
+                reply(context, ["error": "userscript-state-changed", "payloadRevision": manager.payloadMutationRevision])
                 return
             }
             let fullChunks = data.count / chunkSize
             let remainderChunk = data.count % chunkSize == 0 ? 0 : 1
             let (totalChunks, totalOverflow) = fullChunks.addingReportingOverflow(remainderChunk)
             guard !totalOverflow, totalChunks > 0, chunkIndex < totalChunks else {
-                let response = createResponse(with: ["error": "chunkIndex out of range", "totalChunks": totalOverflow ? 0 : totalChunks])
-                context.completeRequest(returningItems: [response])
+                reply(context, ["error": "chunkIndex out of range", "totalChunks": totalOverflow ? 0 : totalChunks])
                 return
             }
 
             let (start, startOverflow) = chunkIndex.multipliedReportingOverflow(by: chunkSize)
             let (proposedEnd, endOverflow) = start.addingReportingOverflow(chunkSize)
             guard !startOverflow, start < data.count else {
-                let response = createResponse(with: ["error": "chunkIndex out of range", "totalChunks": totalChunks])
-                context.completeRequest(returningItems: [response])
+                reply(context, ["error": "chunkIndex out of range", "totalChunks": totalChunks])
                 return
             }
             let end = endOverflow ? data.count : min(proposedEnd, data.count)
@@ -2344,8 +2193,7 @@ public enum WebExtensionRequestHandler {
                 responsePayload["resourceName"] = resourceName
             }
 
-            let response = createResponse(with: responsePayload)
-            context.completeRequest(returningItems: [response])
+            reply(context, responsePayload)
         }
     }
 }

@@ -143,6 +143,9 @@ public class UserScriptManager: ObservableObject {
         didSet {
             rebuildUserScriptIndex()
             // Invalidate any queued or in-flight syncFromDataManager snapshot taken before this mutation.
+            if dataManagerSyncTask != nil {
+                needsSyncAfterPersist = true
+            }
             dataManagerSyncTask?.cancel()
             dataManagerSyncTask = nil
             dataManagerSyncGeneration &+= 1
@@ -179,6 +182,7 @@ public class UserScriptManager: ObservableObject {
     private var dataManagerSyncGeneration: UInt64 = 0
     private var dataManagerSyncTask: Task<Void, Never>?
     private var activePersistCount: Int = 0
+    private var needsSyncAfterPersist = false
     private var nextUserScriptIntentRevision: UInt64 = 0
     private var userScriptIntentRevisions: [UUID: UInt64] = [:]
     private var latestUserScriptIntentValues: [UUID: Bool] = [:]
@@ -777,6 +781,7 @@ public class UserScriptManager: ObservableObject {
         TubeCleanerDeArrowPreference.setFeatures(features)
         tubeCleanerFeatures = features
         Self.invalidateDocumentStartExecutionCache()
+        Task { await refreshOutdatedTubeCleanerContentIfNeeded() }
     }
 
     public func setDarkReaderPureBlack(_ pureBlack: Bool) {
@@ -806,28 +811,49 @@ public class UserScriptManager: ObservableObject {
     /// - Content without the built-in dark theme detector re-processes pages
     ///   that already render dark, washing out their native dark themes.
     /// - Content without the pure-black flag cannot honor the OLED preference.
-    private func refreshOutdatedDarkReaderContentIfNeeded() async {
-        guard let script = userScripts.first(where: {
-            DarkReaderAppearancePreference.matches(scriptURL: $0.url)
-        }),
-            !script.content.isEmpty
+    private func refreshOutdatedBuiltInScriptIfNeeded(
+        matching: (UserScript) -> Bool,
+        requireEnabled: Bool = false,
+        isOutdated: (String) -> Bool,
+        logMessage: String,
+        onRefreshed: (() -> Void)? = nil
+    ) async {
+        guard let script = userScripts.first(where: matching),
+              (!requireEnabled || script.isEnabled),
+              !script.content.isEmpty,
+              isOutdated(script.content)
         else { return }
-        let isOutdated =
-            !script.content.contains(DarkReaderAppearancePreference.appearanceFlagName)
-            || !script.content.contains(DarkReaderAppearancePreference.darkThemeDetectionMarkerName)
-            || !script.content.contains(DarkReaderAppearancePreference.pureBlackFlagName)
-        guard isOutdated else { return }
-
-        logger.info("🔄 Dark Reader content predates appearance settings or dark theme detection; refreshing")
+        logger.info("\(logMessage)")
         do {
             if try await updateSingleScript(script, checkRemoteVersion: false) {
                 await persistUserScriptsNow()
-                Self.invalidateDocumentStartExecutionCache()
-                logger.info("✅ Refreshed Dark Reader to an appearance-aware adapter")
+                onRefreshed?()
             }
         } catch {
-            logger.error("❌ Dark Reader appearance refresh failed: \(error.localizedDescription)")
+            logger.warning("⚠️ Failed to refresh outdated script \(script.name): \(error.localizedDescription)")
         }
+    }
+
+    private func refreshOutdatedTubeCleanerContentIfNeeded() async {
+        await refreshOutdatedBuiltInScriptIfNeeded(
+            matching: { TubeCleanerDeArrowPreference.matches(scriptURL: $0.url) },
+            requireEnabled: true,
+            isOutdated: { !$0.contains("disableAmbientMode") },
+            logMessage: "🔄 Tube Cleaner content predates 4.0 playback/ambient toggles; refreshing"
+        )
+    }
+
+    private func refreshOutdatedDarkReaderContentIfNeeded() async {
+        await refreshOutdatedBuiltInScriptIfNeeded(
+            matching: { DarkReaderAppearancePreference.matches(scriptURL: $0.url) },
+            isOutdated: {
+                !$0.contains(DarkReaderAppearancePreference.appearanceFlagName)
+                    || !$0.contains(DarkReaderAppearancePreference.darkThemeDetectionMarkerName)
+                    || !$0.contains(DarkReaderAppearancePreference.pureBlackFlagName)
+            },
+            logMessage: "🔄 Dark Reader content predates appearance settings or dark theme detection; refreshing",
+            onRefreshed: { Self.invalidateDocumentStartExecutionCache() }
+        )
     }
 
     private init(dataManager: ProtobufDataManager = .shared) {
@@ -869,6 +895,12 @@ public class UserScriptManager: ObservableObject {
         initialLoadTask = task
     }
 
+    /// Returns true when the given built-in userscript URL is supported on this
+    /// OS version (or is not an OS-gated built-in).
+    public func isSupportedOnCurrentOS(url: URL?) -> Bool {
+        BuiltInUserScripts.isSupportedOnCurrentOS(url: url)
+    }
+
     /// Waits until the manager has finished loading and initial setup has run.
     public func waitUntilReady() async {
         if let initialLoadTask {
@@ -898,7 +930,11 @@ public class UserScriptManager: ObservableObject {
     }
 
     private func scheduleSyncFromDataManager() {
-        guard activePersistCount == 0 else { return }
+        guard activePersistCount == 0 else {
+            needsSyncAfterPersist = true
+            return
+        }
+        needsSyncAfterPersist = false
         dataManagerSyncTask?.cancel()
         dataManagerSyncGeneration &+= 1
         let generation = dataManagerSyncGeneration
@@ -908,11 +944,19 @@ public class UserScriptManager: ObservableObject {
     }
 
     private func withActivePersist<T>(_ operation: () async -> T) async -> T {
+        if dataManagerSyncTask != nil {
+            needsSyncAfterPersist = true
+        }
         dataManagerSyncTask?.cancel()
         dataManagerSyncTask = nil
         dataManagerSyncGeneration &+= 1
         activePersistCount += 1
-        defer { activePersistCount -= 1 }
+        defer {
+            activePersistCount -= 1
+            if activePersistCount == 0 && needsSyncAfterPersist {
+                scheduleSyncFromDataManager()
+            }
+        }
         return await operation()
     }
 
@@ -1469,8 +1513,8 @@ public class UserScriptManager: ObservableObject {
         _ = await dataManager.refreshFromDiskIfModified(forceRead: true)
         userScripts = dataManager.getUserScripts(includePersistedContent: true)
         logger.info("📖 Loaded \(self.userScripts.count) userscripts from ProtobufDataManager")
-        // Only a store that was read is a complete list of the scripts to keep.
-        if dataManager.lastError == nil {
+        // Only a store that was read cleanly (never after a default fallback) is a complete list of scripts to keep.
+        if dataManager.lastError == nil && !dataManager.didRecoverToDefaultData && !userScripts.isEmpty {
             let ids = Set(userScripts.map(\.id)), directories = Self.scriptsDirectoryURLs()
             Task.detached(priority: .utility) { UserScriptFileStorage.removeOrphans(keeping: ids, directories: directories) }
         }
@@ -1557,6 +1601,8 @@ public class UserScriptManager: ObservableObject {
             // Heal Dark Reader installs whose persisted adapter cannot honor the
             // appearance preference (pre-preference builds themed pages unconditionally).
             await self.refreshOutdatedDarkReaderContentIfNeeded()
+            // Heal Tube Cleaner installs whose persisted script predates 4.0 toggles.
+            await self.refreshOutdatedTubeCleanerContentIfNeeded()
             // Fetch the version-pinned host list for AdGuard Extra when enabled (#1139).
             await self.refreshAdGuardExtraHostManifestIfNeeded()
         }

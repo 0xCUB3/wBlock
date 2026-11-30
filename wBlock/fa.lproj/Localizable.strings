@@ -1144,7 +1144,7 @@ To re-enable these filters, disable other large filters and apply changes again.
 "A new engine" = "یک موتور جدید";
 "wBlock's new engine reads lists like uBlock Origin. Your enabled AdGuard lists were swapped for matching uBO lists." = "موتور جدید wBlock فهرست‌ها را مانند uBlock Origin می‌خواند. فهرست‌های فعال AdGuard شما با فهرست‌های متناظر uBO جایگزین شدند.";
 "What stays the same" = "آنچه ثابت مانده";
-"Your custom lists, userscripts, Element Zapper rules and site settings are unchanged. Most AdGuard lists are still in Filters if you want them back." = "فهرست‌های سفارشی، userscriptها، قوانین Element Zapper و تنظیمات سایت‌های شما تغییری نکرده‌اند. بیشتر فهرست‌های AdGuard هنوز در بخش Filters هستند، اگر بخواهید به آن‌ها برگردید.";
+"Your custom lists, userscripts, Element Zapper rules, and site settings stay with you, aside from a few retired lists removed for compatibility. Most AdGuard lists remain available under Show All Lists if you want them back." = "فهرست‌های سفارشی، اسکریپت‌های کاربری، قواعد Element Zapper و تنظیمات سایت‌های شما حفظ می‌شوند، به‌جز چند فهرست منسوخ که برای سازگاری حذف شدند. بیشتر فهرست‌های AdGuard همچنان در بخش نمایش همه فهرست‌ها در دسترس هستند.";
 "Resuming blocking timed out. Try again." = "زمان ادامهٔ مسدودسازی به پایان رسید. دوباره امتحان کنید.";
 "If a site breaks" = "اگر سایتی خراب شد";
 "Turn wBlock off for that site using the wBlock button in Safari, then report it on [GitHub](https://github.com/0xCUB3/wBlock/issues)." = "wBlock را برای آن سایت از طریق دکمه wBlock در Safari خاموش کنید و آن را در [GitHub](https://github.com/0xCUB3/wBlock/issues) گزارش دهید.";
@@ -1197,7 +1197,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "More" = "بیشتر";
 "Also on" = "همچنین روشن";
 "%d lists" = "%d فهرست";
-"Show All Filter Lists" = "نمایش همه فهرست‌های فیلتر";
 "What this blocks" = "موارد مسدودشده";
 "Active lists" = "فهرست‌های فعال";
 "Reset to Recommended" = "بازنشانی به پیشنهادی";
@@ -1255,7 +1254,7 @@ To re-enable these filters, disable other large filters and apply changes again.
 "1 list" = "۱ فهرست";
 "Basic and Advanced modes" = "حالت‌های پایه و پیشرفته";
 "Basic is wBlock's new simpler view, alongside the full Advanced interface. You stayed in Advanced so nothing moved, and you can switch anytime in Settings or try Basic below." = "حالت پایه نمای ساده‌تر جدید wBlock در کنار رابط کامل پیشرفته است. شما در حالت پیشرفته مانده‌اید تا چیزی جابه‌جا نشود و هر زمان بخواهید می‌توانید از تنظیمات تغییر دهید یا حالت پایه را در پایین امتحان کنید.";
-"This upgrade replaces the AdGuard converter with wBlock's own engine built for uBlock Origin rules, so more rules work in Safari. Your enabled AdGuard lists were swapped for matching uBO lists." = "این به‌روزرسانی مبدل AdGuard را با موتور اختصاصی wBlock برای قواعد uBlock Origin جایگزین می‌کند تا قواعد بیشتری در Safari کار کنند. فهرست‌های فعال AdGuard شما با فهرست‌های مشابه uBO جایگزین شدند.";
+"This upgrade replaces the AdGuard converter with wBlock's own engine built for uBlock Origin rules, so more rules work in Safari. Your enabled AdGuard lists are swapped for matching uBO lists once downloaded." = "این به‌روزرسانی مبدل AdGuard را با موتور اختصاصی wBlock برای قواعد uBlock Origin جایگزین می‌کند تا قواعد بیشتری در Safari کار کنند. فهرست‌های فعال AdGuard شما پس از بارگیری با فهرست‌های مشابه uBO جایگزین می‌شوند.";
 "Try Basic Mode" = "امتحان حالت پایه";
 "Standard" = "استاندارد";
 "Same engine and filter lists either way. You can switch anytime in Settings." = "در هر دو حالت از همان موتور و فهرست‌های فیلتر استفاده می‌شود. هر زمان می‌توانید از تنظیمات تغییر دهید.";
@@ -1297,9 +1296,11 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Choose Filter Lists Myself" = "انتخاب فهرست‌های فیلتر توسط خودم";
 "A simpler layout option" = "گزینه چیدمان ساده‌تر";
 "Try Simpler Layout" = "امتحان چیدمان ساده‌تر";
-"wBlock now opens with a simpler layout, with a few switches in place of the long list. It uses the same engine, and every list and userscript you had on is still on. To see the full list view, tap Show All Filter Lists at the bottom of Filters or turn on Show All Lists in Settings → Advanced." = "wBlock اکنون با چیدمانی ساده‌تر و چند کلید به‌جای فهرست طولانی باز می‌شود. از همان موتور استفاده می‌کند و همه فهرست‌ها و اسکریپت‌های فعال شما همچنان روشن هستند. برای نمای کامل، روی نمایش همه فهرست‌های فیلتر در پایین فیلترها بزنید یا نمایش همه فهرست‌ها را در تنظیمات ← پیشرفته روشن کنید.";
-"wBlock has a new simpler layout with a few switches in place of the long list. You have custom lists or userscripts, so wBlock kept showing all your lists and nothing moved. Try the simpler layout below or toggle Show All Lists anytime in Settings → Advanced." = "wBlock چیدمان ساده‌تر جدیدی با چند کلید به‌جای فهرست طولانی دارد. از آنجا که فهرست‌ها یا اسکریپت‌های سفارشی دارید، wBlock همچنان همه فهرست‌های شما را نمایش می‌دهد و چیزی تغییر نکرد. چیدمان ساده‌تر را در پایین امتحان کنید یا هر زمان خواستید نمایش همه فهرست‌ها را در تنظیمات ← پیشرفته تغییر دهید.";
+"wBlock now opens with a simpler layout, with a few switches in place of the long list. It uses the same engine, and your enabled protection stays active. Turn on Show All Lists in Settings → General anytime, or choose Show All Lists below." = "wBlock اکنون با چیدمانی ساده‌تر و چند کلید به‌جای فهرست طولانی باز می‌شود. از همان موتور استفاده می‌کند و محافظت فعال شما همچنان برقرار است. هر زمان می‌توانید نمایش همه فهرست‌ها را در تنظیمات ← عمومی روشن کنید یا در پایین نمایش همه فهرست‌ها را انتخاب کنید.";
+"wBlock has a new simpler layout with a few switches in place of the long list. Because you have custom lists or userscripts, wBlock kept showing all your lists. Try the simpler layout below or toggle Show All Lists anytime in Settings → General." = "wBlock چیدمان ساده‌تری با چند کلید به‌جای فهرست طولانی دارد. چون فهرست‌های سفارشی یا اسکریپت کاربری دارید، wBlock همچنان همه فهرست‌هایتان را نشان می‌دهد. چیدمان ساده‌تر را در پایین امتحان کنید یا هر زمان نمایش همه فهرست‌ها را در تنظیمات ← عمومی تغییر دهید.";
 "Customize Lists" = "سفارشی‌سازی فهرست‌ها";
 "Filters are up to date." = "فیلترها به‌روز هستند.";
 "Checking for updates…" = "در حال بررسی به‌روزرسانی‌ها…";
 "Looking for newer filter lists and extras." = "در حال جستجو برای فهرست‌های فیلتر و امکانات جدیدتر.";
+"Remove Userscript?" = "حذف اسکریپت کاربری؟";
+"Remove \"%@\"? This deletes the script and removes it from your synced devices." = "«%@» حذف شود؟ این کار اسکریپت را پاک می‌کند و آن را از دستگاه‌های همگام‌سازی‌شده شما هم حذف می‌کند.";

@@ -14,18 +14,19 @@ struct WbeUpgradeTests {
     }
 
     static func main() async throws {
-        let suite = "wblock.upgrade-gate.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
-        defer { defaults.removePersistentDomain(forName: suite) }
-        check(!SharedAutoUpdateManager.appHasAppliedCurrentVersion(defaults: defaults), "background work waits for the first apply")
+        // File-backed UpgradeStateStore gates background work until current signature applies.
+        let gateURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("wblock-upgrade-gate-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: gateURL) }
+        check(UpgradeStateStore.lastAppliedUpgradeSignature(storeURL: gateURL) != ContentBlockerService.upgradeSignature, "background work waits for the first apply")
         let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
         for stale in ["3.2.3|9", "\(version)|old|\(ContentBlockerService.compilerIdentity)",
                       "\(version)|\(ContentBlockerService.embeddedCompatibilityRulesVersion)|old"] {
-            defaults.set(stale, forKey: SharedAutoUpdateManager.lastAppliedUpgradeSignatureKey)
-            check(!SharedAutoUpdateManager.appHasAppliedCurrentVersion(defaults: defaults), "background work waits for the full upgrade signature: \(stale)")
+            UpgradeStateStore.setLastAppliedUpgradeSignature(stale, storeURL: gateURL)
+            check(UpgradeStateStore.lastAppliedUpgradeSignature(storeURL: gateURL) != ContentBlockerService.upgradeSignature, "background work waits for the full upgrade signature: \(stale)")
         }
-        defaults.set(ContentBlockerService.upgradeSignature, forKey: SharedAutoUpdateManager.lastAppliedUpgradeSignatureKey)
-        check(SharedAutoUpdateManager.appHasAppliedCurrentVersion(defaults: defaults), "background work resumes after this compiler has applied")
+        UpgradeStateStore.setLastAppliedUpgradeSignature(ContentBlockerService.upgradeSignature, storeURL: gateURL)
+        check(UpgradeStateStore.lastAppliedUpgradeSignature(storeURL: gateURL) == ContentBlockerService.upgradeSignature, "background work resumes after this compiler has applied")
 
         // File-backed UpgradeStateStore persists without UserDefaults, migrates legacy keys once, and resets cleanly.
         let stateURL = FileManager.default.temporaryDirectory
@@ -55,6 +56,22 @@ struct WbeUpgradeTests {
         check(UpgradeStateStore.lastAppliedUpgradeSignature(storeURL: stateURL) == ContentBlockerService.upgradeSignature, "signature updates atomically")
         UpgradeStateStore.reset(storeURL: stateURL)
         check(!UpgradeStateStore.hasSeenUpgradeNotice(storeURL: stateURL) && UpgradeStateStore.lastAppliedUpgradeSignature(storeURL: stateURL) == nil, "reset clears file")
+        // Corrupt upgrade-state.json is never silently overwritten with empty state, and legacy failed key is cleared on migration.
+        let failLegacySuite = "wblock.upgrade-fail-legacy.\(UUID().uuidString)"
+        let failLegacyDefaults = UserDefaults(suiteName: failLegacySuite)!
+        defer { failLegacyDefaults.removePersistentDomain(forName: failLegacySuite) }
+        failLegacyDefaults.set("stale-fail", forKey: "wBlock.lastFailedUpgradeSignature")
+        check(UpgradeStateStore.lastFailedUpgradeSignature(storeURL: stateURL, legacyDefaults: failLegacyDefaults) == "stale-fail", "migrates legacy failed sig")
+        check(failLegacyDefaults.string(forKey: "wBlock.lastFailedUpgradeSignature") == nil, "removes legacy failed key once persisted")
+        UpgradeStateStore.setLastFailedUpgradeSignature(nil, storeURL: stateURL)
+        check(UpgradeStateStore.lastFailedUpgradeSignature(storeURL: stateURL, legacyDefaults: failLegacyDefaults) == nil, "cleared failed sig never resurrects")
+        try Data("{corrupt".utf8).write(to: stateURL)
+        UpgradeStateStore.markUpgradeNoticeSeen(storeURL: stateURL)
+        let corruptURL = stateURL.appendingPathExtension("corrupt")
+        defer { try? FileManager.default.removeItem(at: corruptURL) }
+        check(try String(contentsOf: corruptURL, encoding: .utf8) == "{corrupt", "corrupt store file is quarantined before healing")
+        check(UpgradeStateStore.hasSeenUpgradeNotice(storeURL: stateURL), "store heals after quarantining corrupt JSON")
+        UpgradeStateStore.reset(storeURL: stateURL)
 
         for hasEngine in [false, true] {
             check(ContentBlockerService.automaticRebuildDelay(

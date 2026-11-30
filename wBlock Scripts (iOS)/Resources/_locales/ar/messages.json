@@ -289,5 +289,14 @@
   "popup_cosmetic_filtering_off_globally": {
     "message": "التصفية التجميلية متوقفة في الإعدادات.",
     "description": "Hint shown under the cosmetic filtering switch when cosmetic filtering is disabled globally in Settings."
+  },
+  "popup_status_pending": {
+    "message": "قيد الانتظار"
+  },
+  "popup_status_update_pending": {
+    "message": "تحديث قيد الانتظار"
+  },
+  "popup_warning_open_app_to_finish_update": {
+    "message": "افتح wBlock لإنهاء التحديث واستعادة حظر السكربتات والعناصر التجميلية."
   }
 }

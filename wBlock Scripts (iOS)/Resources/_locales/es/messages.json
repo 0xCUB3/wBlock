@@ -289,5 +289,14 @@
   "popup_cosmetic_filtering_off_globally": {
     "message": "El filtrado cosmético está desactivado en Ajustes.",
     "description": "Hint shown under the cosmetic filtering switch when cosmetic filtering is disabled globally in Settings."
+  },
+  "popup_status_pending": {
+    "message": "Pendiente"
+  },
+  "popup_status_update_pending": {
+    "message": "Actualización pendiente"
+  },
+  "popup_warning_open_app_to_finish_update": {
+    "message": "Abre wBlock para terminar la actualización y restaurar el bloqueo de scripts y elementos cosméticos."
   }
 }

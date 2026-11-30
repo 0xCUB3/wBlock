@@ -1460,6 +1460,11 @@ struct ContentModifiers: ViewModifier {
     // Use explicit @State for sheet presentation to avoid computed binding issues
     @State private var showOnboardingSheet = false
     @State private var showUpgradeNotice = false
+    /// False from the moment the upgrade notice is presented until its dismissal finishes,
+    /// preventing apply failure sheets, startup alerts, and macOS mode-switch TabView swaps
+    /// from colliding with the sheet window.
+    @State private var upgradeNoticeSettled = true
+    @State private var pendingUpgradeNoticeModeSwitch: AppMode? = nil
     /// The notice is owed but waits for the apply sheet to close.
     @State private var upgradeNoticeDue = false
     // Track if initial presentation check has been done to avoid re-showing after dismiss
@@ -1470,7 +1475,11 @@ struct ContentModifiers: ViewModifier {
     @State private var onboardingSettled = true
 
     private var applyRunVisible: Bool {
-        onboardingSettled && filterManager.showingApplyProgressSheet
+        onboardingSettled && upgradeNoticeSettled && filterManager.showingApplyProgressSheet
+    }
+
+    private var startupAlertsAllowed: Bool {
+        onboardingSettled && upgradeNoticeSettled && !showOnboardingSheet && !showUpgradeNotice && !progressSheetPresented
     }
 
     /// A running apply shows a banner under the toolbar instead of a sheet
@@ -1520,7 +1529,10 @@ struct ContentModifiers: ViewModifier {
             .onChangeCompat(of: progressSheetPresented) { _, presented in
                 if !presented { presentUpgradeNoticeIfDue() }
             }
-            .alert("Filters Auto-Disabled", isPresented: $filterManager.showingAutoDisabledAlert) {
+            .alert("Filters Auto-Disabled", isPresented: Binding(
+                get: { startupAlertsAllowed && filterManager.showingAutoDisabledAlert },
+                set: { if !$0 { filterManager.showingAutoDisabledAlert = false } }
+            )) {
                 Button("OK", role: .cancel) {}
             } message: {
                 if filterManager.autoDisabledFilters.isEmpty {
@@ -1542,7 +1554,10 @@ struct ContentModifiers: ViewModifier {
             }
             .alert(
                 "Duplicate Userscripts Found",
-                isPresented: $userScriptManager.showingDuplicatesAlert
+                isPresented: Binding(
+                    get: { startupAlertsAllowed && !filterManager.showingAutoDisabledAlert && userScriptManager.showingDuplicatesAlert },
+                    set: { if !$0 { userScriptManager.showingDuplicatesAlert = false } }
+                )
             ) {
                 Button("Remove Older Versions", role: .destructive) {
                     userScriptManager.confirmDuplicateRemoval()
@@ -1556,7 +1571,12 @@ struct ContentModifiers: ViewModifier {
             .alert(
                 "Duplicate Filter Lists",
                 isPresented: Binding(
-                    get: { filterManager.duplicateListPair != nil },
+                    get: {
+                        startupAlertsAllowed
+                            && !filterManager.showingAutoDisabledAlert
+                            && !userScriptManager.showingDuplicatesAlert
+                            && filterManager.duplicateListPair != nil
+                    },
                     set: { if !$0 { filterManager.duplicateListPair = nil } }
                 ),
                 presenting: filterManager.duplicateListPair
@@ -1582,13 +1602,31 @@ struct ContentModifiers: ViewModifier {
             .onAppear {
                 filterManager.setUserScriptManager(userScriptManager)
             }
-            .sheet(isPresented: $showUpgradeNotice, onDismiss: { UpgradeNotice.markSeen() }) { UpgradeNoticeView() }
+            .sheet(isPresented: $showUpgradeNotice, onDismiss: {
+                UpgradeNotice.markSeen()
+                upgradeNoticeSettled = true
+                if let nextMode = pendingUpgradeNoticeModeSwitch {
+                    pendingUpgradeNoticeModeSwitch = nil
+                    NotificationCenter.default.post(name: .wBlockSetAppModeRequest, object: nextMode.rawValue)
+                }
+            }) {
+                UpgradeNoticeView { nextMode in
+                    pendingUpgradeNoticeModeSwitch = nextMode
+                }
+            }
+            .onChangeCompat(of: showUpgradeNotice) { _, isPresented in
+                if !isPresented { upgradeNoticeSettled = true }
+            }
             // Show onboarding/setup sheets only on initial load
             .task {
                 await WBlockLaunchSetup.run()
+                await filterManager.waitUntilReady()
                 AppMode.seedIfNeeded(
                     hasCompletedOnboarding: dataManager.hasCompletedOnboarding,
-                    hasCustomContent: AppMode.detectCustomContent()
+                    hasCustomContent: AppMode.detectCustomContent(
+                        filterLists: filterManager.filterLists,
+                        isRetiredBuiltInURL: FilterListLoader.isRetiredBuiltInURL
+                    )
                 )
                 // Only check once on initial load
                 if !hasPerformedInitialCheck {
@@ -1639,7 +1677,10 @@ struct ContentModifiers: ViewModifier {
         if !dataManager.hasCompletedOnboarding {
             showOnboardingSheet = true
         }
-        upgradeNoticeDue = UpgradeNotice.isPending(hasCompletedOnboarding: dataManager.hasCompletedOnboarding)
+        upgradeNoticeDue = UpgradeNotice.isPending(
+            hasCompletedOnboarding: dataManager.hasCompletedOnboarding,
+            canMarkNewInstall: dataManager.lastError == nil && !dataManager.didRecoverToDefaultData
+        )
         presentUpgradeNoticeIfDue()
     }
 
@@ -1647,6 +1688,7 @@ struct ContentModifiers: ViewModifier {
     private func presentUpgradeNoticeIfDue() {
         guard upgradeNoticeDue, !progressSheetPresented else { return }
         upgradeNoticeDue = false
+        upgradeNoticeSettled = false
         showUpgradeNotice = true
     }
 

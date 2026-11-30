@@ -1135,7 +1135,7 @@ To re-enable these filters, disable other large filters and apply changes again.
 "A new engine" = "محرك جديد";
 "wBlock's new engine reads lists like uBlock Origin. Your enabled AdGuard lists were swapped for matching uBO lists." = "محرك wBlock الجديد يقرأ القوائم كما يفعل uBlock Origin. وقد استُبدلت قوائم AdGuard المفعّلة لديك بقوائم uBO المقابلة لها.";
 "What stays the same" = "ما الذي بقي كما هو";
-"Your custom lists, userscripts, Element Zapper rules and site settings are unchanged. Most AdGuard lists are still in Filters if you want them back." = "قوائمك المخصصة وبرامج userscripts وقواعد Element Zapper وإعدادات المواقع لم تتغير. ما زالت معظم قوائم AdGuard موجودة في الفلاتر إن أردت استعادتها.";
+"Your custom lists, userscripts, Element Zapper rules, and site settings stay with you, aside from a few retired lists removed for compatibility. Most AdGuard lists remain available under Show All Lists if you want them back." = "تبقى قوائمك المخصصة وسكربتات المستخدم وقواعد Element Zapper وإعدادات المواقع معك، باستثناء بضع قوائم متوقفة أُزيلت للتوافق. ولا تزال معظم قوائم AdGuard متاحة ضمن إظهار جميع القوائم إذا أردت استعادتها.";
 "Resuming blocking timed out. Try again." = "انتهت مهلة استئناف الحظر. حاول مرة أخرى.";
 "If a site breaks" = "إذا تعطّل موقع";
 "Turn wBlock off for that site using the wBlock button in Safari, then report it on [GitHub](https://github.com/0xCUB3/wBlock/issues)." = "أوقف wBlock لذلك الموقع من زر wBlock في Safari، ثم أبلِغ عنه على [GitHub](https://github.com/0xCUB3/wBlock/issues).";
@@ -1188,7 +1188,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "More" = "المزيد";
 "Also on" = "مفعّل أيضًا";
 "%d lists" = "%d قوائم";
-"Show All Filter Lists" = "إظهار جميع قوائم الفلاتر";
 "What this blocks" = "ما الذي يحظره هذا";
 "Active lists" = "القوائم النشطة";
 "Reset to Recommended" = "إعادة التعيين للموصى به";
@@ -1246,7 +1245,7 @@ To re-enable these filters, disable other large filters and apply changes again.
 "1 list" = "قائمة واحدة";
 "Basic and Advanced modes" = "الوضعان الأساسي والمتقدم";
 "Basic is wBlock's new simpler view, alongside the full Advanced interface. You stayed in Advanced so nothing moved, and you can switch anytime in Settings or try Basic below." = "الوضع الأساسي هو العرض الأبسط الجديد في wBlock إلى جانب الواجهة المتقدمة الكاملة. بقيت في الوضع المتقدم حتى لا يتغير شيء، ويمكنك التبديل في أي وقت من الإعدادات أو تجربة الوضع الأساسي أدناه.";
-"This upgrade replaces the AdGuard converter with wBlock's own engine built for uBlock Origin rules, so more rules work in Safari. Your enabled AdGuard lists were swapped for matching uBO lists." = "يستبدل هذا التحديث محوّل AdGuard بمحرك wBlock الخاص المبني لقواعد uBlock Origin، فتعمل قواعد أكثر في Safari. كما تم استبدال قوائم AdGuard المفعّلة بقوائم uBO المقابلة.";
+"This upgrade replaces the AdGuard converter with wBlock's own engine built for uBlock Origin rules, so more rules work in Safari. Your enabled AdGuard lists are swapped for matching uBO lists once downloaded." = "يستبدل هذا التحديث محوّل AdGuard بمحرك wBlock الخاص المبني لقواعد uBlock Origin، فتعمل قواعد أكثر في Safari. يتم استبدال قوائم AdGuard المفعّلة بقوائم uBO المقابلة بمجرد تنزيلها.";
 "Try Basic Mode" = "جرّب الوضع الأساسي";
 "Standard" = "قياسي";
 "Same engine and filter lists either way. You can switch anytime in Settings." = "نفس المحرك وقوائم التصفية في الحالتين. يمكنك التبديل في أي وقت من الإعدادات.";
@@ -1288,9 +1287,11 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Choose Filter Lists Myself" = "اختيار قوائم الفلاتر بنفسي";
 "A simpler layout option" = "خيار تخطيط أبسط";
 "Try Simpler Layout" = "جرّب التخطيط الأبسط";
-"wBlock now opens with a simpler layout, with a few switches in place of the long list. It uses the same engine, and every list and userscript you had on is still on. To see the full list view, tap Show All Filter Lists at the bottom of Filters or turn on Show All Lists in Settings → Advanced." = "يفتح wBlock الآن بتخطيط أبسط مع بضعة مفاتيح بدلًا من القائمة الطويلة. يستخدم نفس المحرك، وكل قائمة وسكربت مستخدم كان مفعلًا لا يزال مفعلًا. لعرض القائمة الكاملة، اضغط على إظهار جميع قوائم الفلاتر أسفل الفلاتر أو فعّل إظهار جميع القوائم في الإعدادات ← متقدم.";
-"wBlock has a new simpler layout with a few switches in place of the long list. You have custom lists or userscripts, so wBlock kept showing all your lists and nothing moved. Try the simpler layout below or toggle Show All Lists anytime in Settings → Advanced." = "يقدم wBlock تخطيطًا جديدًا أبسط مع بضعة مفاتيح بدلًا من القائمة الطويلة. لأن لديك قوائم أو سكربتات مخصصة، أبقى wBlock عرض جميع قوائمك دون تغيير. جرّب التخطيط الأبسط أدناه أو بدّل إظهار جميع القوائم في أي وقت من الإعدادات ← متقدم.";
+"wBlock now opens with a simpler layout, with a few switches in place of the long list. It uses the same engine, and your enabled protection stays active. Turn on Show All Lists in Settings → General anytime, or choose Show All Lists below." = "يفتح wBlock الآن بتخطيط أبسط مع بضعة مفاتيح بدلًا من القائمة الطويلة. يستخدم نفس المحرك، وتبقى الحماية المفعّلة لديك نشطة. يمكنك تفعيل إظهار جميع القوائم من الإعدادات ← عام في أي وقت، أو اختيار إظهار جميع القوائم أدناه.";
+"wBlock has a new simpler layout with a few switches in place of the long list. Because you have custom lists or userscripts, wBlock kept showing all your lists. Try the simpler layout below or toggle Show All Lists anytime in Settings → General." = "يضم wBlock تخطيطًا جديدًا أبسط مع بضعة مفاتيح بدلًا من القائمة الطويلة. لأن لديك قوائم مخصصة أو سكربتات مستخدم، أبقى wBlock على عرض جميع قوائمك. جرّب التخطيط الأبسط أدناه أو بدّل إظهار جميع القوائم في أي وقت من الإعدادات ← عام.";
 "Customize Lists" = "تخصيص القوائم";
 "Filters are up to date." = "الفلاتر محدثة.";
 "Checking for updates…" = "جارٍ التحقق من التحديثات…";
 "Looking for newer filter lists and extras." = "البحث عن قوائم فلاتر وإضافات أحدث.";
+"Remove Userscript?" = "إزالة سكربت المستخدم؟";
+"Remove \"%@\"? This deletes the script and removes it from your synced devices." = "هل تريد إزالة «%@»؟ سيؤدي ذلك إلى حذف السكربت وإزالته من أجهزتك المتزامنة.";

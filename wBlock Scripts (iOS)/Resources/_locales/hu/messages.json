@@ -289,5 +289,14 @@
   "popup_cosmetic_filtering_off_globally": {
     "message": "A kozmetikai szűrés ki van kapcsolva a Beállításokban.",
     "description": "Hint shown under the cosmetic filtering switch when cosmetic filtering is disabled globally in Settings."
+  },
+  "popup_status_pending": {
+    "message": "Függőben"
+  },
+  "popup_status_update_pending": {
+    "message": "Frissítés függőben"
+  },
+  "popup_warning_open_app_to_finish_update": {
+    "message": "Nyisd meg a wBlockot a frissítés befejezéséhez és a szkript- és kozmetikai blokkolás visszaállításához."
   }
 }

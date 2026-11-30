@@ -4,13 +4,24 @@ import wBlockCoreService
 enum FilterListSetup {
     static func hydrate(_ filters: [FilterList], defaults: [FilterList]) -> [FilterList] {
         let defaultsByURL = Dictionary(defaults.map { ($0.url, $0) }, uniquingKeysWith: { first, _ in first })
-        let defaultsByIdentity = Dictionary(
-            defaults.map { (FilterListURLSupport.identityKey(for: $0.url), $0.url) }, uniquingKeysWith: { first, _ in first })
+        var defaultsByIdentity: [String: URL] = [:]
+        for item in defaults {
+            let primaryKey = FilterListURLSupport.identityKey(for: item.url)
+            if defaultsByIdentity[primaryKey] == nil {
+                defaultsByIdentity[primaryKey] = item.url
+            }
+            for mirror in FilterListURLMirror.fallbackURLs(for: item.url) {
+                let mirrorKey = FilterListURLSupport.identityKey(for: mirror)
+                if defaultsByIdentity[mirrorKey] == nil {
+                    defaultsByIdentity[mirrorKey] = item.url
+                }
+            }
+        }
         var result: [FilterList] = []
         for var filter in filters {
             // A custom copy of a catalog list is that list again, e.g. a retired list that came back,
-            // or a registry address the catalog carries under another URL. It folds into the catalog
-            // entry and keeps its ID and selection.
+            // a mirror of a catalog list, or a registry address the catalog carries under another URL.
+            // It folds into the catalog entry and keeps its ID, selection, and per-list settings.
             if filter.isCustom {
                 let address = FilterListLoader.migratedURL(for: filter.url.absoluteString) ?? filter.url
                 if let catalogURL = defaultsByIdentity[FilterListURLSupport.identityKey(for: address)] {
@@ -26,7 +37,23 @@ enum FilterListSetup {
             }
             if !filter.isCustom {
                 if let index = result.firstIndex(where: { !$0.isCustom && $0.url == filter.url }) {
-                    result[index].isSelected = result[index].isSelected || filter.isSelected
+                    let wasSelected = result[index].isSelected
+                    result[index].isSelected = wasSelected || filter.isSelected
+                    if !wasSelected && filter.isSelected {
+                        result[index].updatesAutomatically = filter.updatesAutomatically
+                        result[index].excludedSites = filter.excludedSites
+                        result[index].onlySelectedSites = filter.onlySelectedSites
+                        result[index].selectedSites = filter.selectedSites
+                    } else if wasSelected && filter.isSelected {
+                        result[index].updatesAutomatically = result[index].updatesAutomatically && filter.updatesAutomatically
+                        result[index].excludedSites = Array(Set(result[index].excludedSites + filter.excludedSites)).sorted()
+                        if result[index].onlySelectedSites && filter.onlySelectedSites {
+                            result[index].selectedSites = Array(Set(result[index].selectedSites + filter.selectedSites)).sorted()
+                        } else {
+                            result[index].onlySelectedSites = false
+                            result[index].selectedSites = []
+                        }
+                    }
                     continue
                 }
                 if let catalog = defaultsByURL[filter.url] {

@@ -1135,7 +1135,7 @@ Az újbóli engedélyezésükhöz tilts le más nagy szűrőket, majd alkalmazd 
 "A new engine" = "Új motor";
 "wBlock's new engine reads lists like uBlock Origin. Your enabled AdGuard lists were swapped for matching uBO lists." = "A wBlock új motorja úgy olvassa a listákat, mint az uBlock Origin. A bekapcsolt AdGuard-listáidat a megfelelő uBO-listákra cserélték.";
 "What stays the same" = "Ami nem változik";
-"Your custom lists, userscripts, Element Zapper rules and site settings are unchanged. Most AdGuard lists are still in Filters if you want them back." = "Az egyéni listáid, userscriptjeid, Element Zapper szabályaid és oldalbeállításaid nem változtak. Az AdGuard-listák többsége továbbra is megvan a Szűrők között, ha vissza akarod kapcsolni őket.";
+"Your custom lists, userscripts, Element Zapper rules, and site settings stay with you, aside from a few retired lists removed for compatibility. Most AdGuard lists remain available under Show All Lists if you want them back." = "A saját listáid, szkriptjeid, Element Zapper szabályaid és webhelybeállításaid megmaradnak, néhány kompatibilitási okból eltávolított elavult lista kivételével. A legtöbb AdGuard lista továbbra is elérhető az Összes lista megjelenítése nézetben.";
 "Resuming blocking timed out. Try again." = "A blokkolás folytatása időtúllépés miatt nem sikerült. Próbáld újra.";
 "If a site breaks" = "Ha egy oldal elromlik";
 "Turn wBlock off for that site using the wBlock button in Safari, then report it on [GitHub](https://github.com/0xCUB3/wBlock/issues)." = "Kapcsold ki a wBlockot az adott oldalon a Safari wBlock gombjával, majd jelezd a [GitHub](https://github.com/0xCUB3/wBlock/issues)on.";
@@ -1188,7 +1188,6 @@ Az újbóli engedélyezésükhöz tilts le más nagy szűrőket, majd alkalmazd 
 "More" = "Továbbiak";
 "Also on" = "Szintén aktív";
 "%d lists" = "%d lista";
-"Show All Filter Lists" = "Összes szűrőlista megjelenítése";
 "What this blocks" = "Mit blokkol ez";
 "Active lists" = "Aktív listák";
 "Reset to Recommended" = "Ajánlottak visszaállítása";
@@ -1246,7 +1245,7 @@ Az újbóli engedélyezésükhöz tilts le más nagy szűrőket, majd alkalmazd 
 "1 list" = "1 lista";
 "Basic and Advanced modes" = "Alap és Haladó mód";
 "Basic is wBlock's new simpler view, alongside the full Advanced interface. You stayed in Advanced so nothing moved, and you can switch anytime in Settings or try Basic below." = "Az Alap mód a wBlock új, egyszerűbb nézete a teljes Haladó felület mellett. Haladó módban maradtál, így semmi sem mozdult el, és bármikor válthatsz a Beállításokban vagy kipróbálhatod lent az Alap módot.";
-"This upgrade replaces the AdGuard converter with wBlock's own engine built for uBlock Origin rules, so more rules work in Safari. Your enabled AdGuard lists were swapped for matching uBO lists." = "Ez a frissítés az AdGuard konvertert a wBlock saját, uBlock Origin szabályokra épülő motorjára cseréli, így több szabály működik a Safariban. A bekapcsolt AdGuard listáid megfelelő uBO listákra lettek cserélve.";
+"This upgrade replaces the AdGuard converter with wBlock's own engine built for uBlock Origin rules, so more rules work in Safari. Your enabled AdGuard lists are swapped for matching uBO lists once downloaded." = "Ez a frissítés az AdGuard konvertert a wBlock saját, uBlock Origin szabályokra épülő motorjára cseréli, így több szabály működik a Safariban. A bekapcsolt AdGuard listák letöltés után megfelelő uBO listákra cserélődnek.";
 "Try Basic Mode" = "Alap mód kipróbálása";
 "Standard" = "Normál";
 "Same engine and filter lists either way. You can switch anytime in Settings." = "Mindkét esetben ugyanaz a motor és szűrőlisták működnek. A Beállításokban bármikor válthatsz.";
@@ -1288,9 +1287,11 @@ Az újbóli engedélyezésükhöz tilts le más nagy szűrőket, majd alkalmazd 
 "Choose Filter Lists Myself" = "Szűrőlisták kiválasztása saját kezűleg";
 "A simpler layout option" = "Egyszerűbb elrendezés";
 "Try Simpler Layout" = "Egyszerűbb elrendezés kipróbálása";
-"wBlock now opens with a simpler layout, with a few switches in place of the long list. It uses the same engine, and every list and userscript you had on is still on. To see the full list view, tap Show All Filter Lists at the bottom of Filters or turn on Show All Lists in Settings → Advanced." = "A wBlock mostantól egyszerűbb elrendezéssel nyílik meg, néhány kapcsolóval a hosszú lista helyett. Ugyanazt a motort használja, és minden bekapcsolt listád és szkripted aktív marad. A teljes listához koppints az Összes szűrőlista megjelenítése gombra a Szűrők alján, vagy kapcsold be az Összes lista megjelenítése opciót a Beállítások → Haladó menüben.";
-"wBlock has a new simpler layout with a few switches in place of the long list. You have custom lists or userscripts, so wBlock kept showing all your lists and nothing moved. Try the simpler layout below or toggle Show All Lists anytime in Settings → Advanced." = "A wBlock új, egyszerűbb elrendezést kapott néhány kapcsolóval a hosszú lista helyett. Mivel egyéni listáid vagy szkriptjeid vannak, a wBlock továbbra is minden listát megjelenít, semmi sem változott. Próbáld ki alább az egyszerűbb elrendezést, vagy kapcsold át bármikor az Összes lista megjelenítése opciót a Beállítások → Haladó menüben.";
+"wBlock now opens with a simpler layout, with a few switches in place of the long list. It uses the same engine, and your enabled protection stays active. Turn on Show All Lists in Settings → General anytime, or choose Show All Lists below." = "A wBlock mostantól egyszerűbb elrendezéssel nyílik meg, néhány kapcsolóval a hosszú lista helyett. Ugyanazt a motort használja, és a bekapcsolt védelem aktív marad. Bármikor bekapcsolhatod az Összes lista megjelenítése opciót a Beállítások → Általános menüben, vagy válaszd alul az Összes lista megjelenítése gombot.";
+"wBlock has a new simpler layout with a few switches in place of the long list. Because you have custom lists or userscripts, wBlock kept showing all your lists. Try the simpler layout below or toggle Show All Lists anytime in Settings → General." = "A wBlock új, egyszerűbb elrendezést kapott néhány kapcsolóval a hosszú lista helyett. Mivel saját listáid vagy szkriptjeid vannak, a wBlock továbbra is minden listát megjelenít. Próbáld ki lent az egyszerűbb elrendezést, vagy kapcsold át az Összes lista megjelenítése opciót a Beállítások → Általános menüben.";
 "Customize Lists" = "Listák testreszabása";
 "Filters are up to date." = "A szűrők naprakészek.";
 "Checking for updates…" = "Frissítések keresése…";
 "Looking for newer filter lists and extras." = "Újabb szűrőlisták és extrák keresése.";
+"Remove Userscript?" = "Felhasználói szkript eltávolítása?";
+"Remove \"%@\"? This deletes the script and removes it from your synced devices." = "Eltávolítod ezt: „%@”? Ez törli a szkriptet, és a szinkronizált eszközeidről is eltávolítja.";

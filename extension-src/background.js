@@ -647,9 +647,14 @@
     const configuration = message.payload;
     const key = cacheKey(url, topUrl);
     if (configuration.disabled === true || configuration.paused === true) {
-      // Pause and site state reach beyond this URL, and reads already in
-      // flight must not restart freshness afterward.
+      // Pause and site state must not populate the persistent rule cache or
+      // restart freshness afterward.
       forgetRecentNativeState();
+      void clearWarmScriptlets();
+      return configuration;
+    }
+    if (configuration.engineUnavailable === true) {
+      // Pre-upgrade missing .wbe snapshot: keep shared-read caches intact for sibling frames.
       void clearWarmScriptlets();
       return configuration;
     }
@@ -1833,7 +1838,15 @@
       return { type: MessageType.InitContentScript, disabled: true, paused: false };
     }
     const resolved = await resolveFrameConfiguration(lookup, url, topUrl);
-    if (resolved.error) return { type: MessageType.InitContentScript, state: "error", error: resolved.error };
+    if (resolved.error) {
+      const errorReply = { type: MessageType.InitContentScript, state: "error", error: resolved.error };
+      if (lookup.includeUserScripts) {
+        if (lookup.userScripts !== undefined) errorReply.userScripts = lookup.userScripts;
+        if (lookup.userScriptsError !== undefined) errorReply.userScriptsError = lookup.userScriptsError;
+        if (lookup.zapper !== undefined) errorReply.zapper = lookup.zapper;
+      }
+      return errorReply;
+    }
     const { configuration, response, applies } = resolved;
     // In the current Safari version we cannot apply rules to blank frames from
     // the background: https://bugs.webkit.org/show_bug.cgi?id=296702

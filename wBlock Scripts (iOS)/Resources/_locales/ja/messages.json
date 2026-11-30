@@ -289,5 +289,14 @@
   "popup_cosmetic_filtering_off_globally": {
     "message": "設定でコスメティックフィルターがオフになっています。",
     "description": "Hint shown under the cosmetic filtering switch when cosmetic filtering is disabled globally in Settings."
+  },
+  "popup_status_pending": {
+    "message": "保留中"
+  },
+  "popup_status_update_pending": {
+    "message": "アップデート保留中"
+  },
+  "popup_warning_open_app_to_finish_update": {
+    "message": "アップデートを完了し、スクリプトおよびコスメティックブロックを復元するには、wBlockを開いてください。"
   }
 }

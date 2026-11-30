@@ -39,6 +39,8 @@ struct FilterListLoader {
     nonisolated(unsafe) static var unavailableIDs: Set<UUID> = []
     nonisolated(unsafe) static var migrations: [String: URL] = [:]
     nonisolated(unsafe) static var replacedNames: Set<String> = []
+    nonisolated(unsafe) static var retiredURLs: Set<String> = []
+    nonisolated(unsafe) static var withdrawnReplacements: [String: [String]] = [:]
     func localFileURL(for filter: FilterList) -> URL? {
         guard !Self.unavailableIDs.contains(filter.id) else { return nil }
         return Self.directory.appendingPathComponent(ContentBlockerIncrementalCache.localFilename(for: filter))
@@ -48,6 +50,8 @@ struct FilterListLoader {
         migratedURL(for: urlString)?.absoluteString ?? urlString
     }
     static func isReplacedList(_ list: FilterList) -> Bool { !list.isCustom && replacedNames.contains(list.name) }
+    static func isRetiredBuiltInURL(_ url: URL) -> Bool { retiredURLs.contains(url.absoluteString) }
+    static func withdrawnReplacementNames(forURL urlString: String) -> [String]? { withdrawnReplacements[urlString] }
 }
 actor ConcurrentLogManager {
     static let shared = ConcurrentLogManager()
@@ -536,6 +540,46 @@ enum AppAppearance: String {
         let concurrentContent = try String(contentsOf: firstPublishedURL, encoding: .utf8)
         precondition(concurrentContent == "||concurrent-newer.example^",
                      "rollback must not overwrite a concurrent newer file")
+
+        // 3.2.3 backup: withdrawn Tracking Protection turns on replacements, retired custom copy survives, folded custom wins over built-in off, and 4.0 backup skips handover.
+        let reg3 = "https://example.com/3_optimized.txt", reg207 = "https://example.com/207_optimized.txt"
+        let uboPrivacyURL = URL(string: "https://example.com/ubo-privacy.txt")!
+        let adGuardBaseURL = URL(string: "https://example.com/ag-base.txt")!
+        FilterListLoader.retiredURLs = [reg207]
+        FilterListLoader.withdrawnReplacements = [reg3: ["uBlock filters – Privacy"]]
+        FilterListLoader.replacedNames = ["AdGuard Base Filter"]
+        let mgr = AppFilterManager()
+        mgr.filterLists = [
+            FilterList(name: "uBlock filters – Privacy", url: uboPrivacyURL, category: .privacy, isSelected: false),
+            FilterList(name: "AdGuard Base Filter", url: adGuardBaseURL, category: .ads, isSelected: false),
+            FilterList(name: "Adblock Warning Removal List", url: URL(string: reg207)!, category: .annoyances, isCustom: true, isSelected: true),
+        ]
+        let backup323 = WBlockBackup(
+            version: 1, createdAt: Date(), appVersion: "3.2.3",
+            filterSelections: [
+                .init(url: reg3, isSelected: true, updatesAutomatically: false),
+                .init(url: reg207, isSelected: true),
+                .init(url: adGuardBaseURL.absoluteString, isSelected: false),
+            ],
+            customFilterLists: [
+                .init(name: "Base Copy", url: adGuardBaseURL.absoluteString, category: "Ads", isSelected: true, description: ""),
+            ],
+            whitelistedDomains: [], zapperRules: [:], disabledZapperDomains: [], userScripts: []
+        )
+        try await BackupManager.restoreBackup(backup323, filterManager: mgr)
+        precondition(mgr.filterLists.first { $0.name == "uBlock filters – Privacy" }?.isSelected == true, "withdrawn 3.2.3 Tracking Protection must enable replacement")
+        precondition(mgr.filterLists.first { $0.name == "uBlock filters – Privacy" }?.updatesAutomatically == false, "withdrawn replacement must inherit auto-update setting")
+        precondition(mgr.filterLists.contains { $0.url.absoluteString == reg207 && $0.isCustom && $0.isSelected }, "retired custom copy referenced by 3.2.3 backup must survive")
+        precondition(mgr.filterLists.first { $0.name == "AdGuard Base Filter" }?.isSelected == true, "folded custom selection must not be overwritten by built-in false")
+        precondition(!mgr.adGuardHandoverPending.isEmpty, "3.2.3 backup must queue handover for selected replaced AdGuard list")
+        mgr.adGuardHandoverPending = []
+        let backup40 = WBlockBackup(
+            version: 1, createdAt: Date(), appVersion: "4.0.0",
+            filterSelections: [.init(url: adGuardBaseURL.absoluteString, isSelected: true)],
+            customFilterLists: [], whitelistedDomains: [], zapperRules: [:], disabledZapperDomains: [], userScripts: []
+        )
+        try await BackupManager.restoreBackup(backup40, filterManager: mgr)
+        precondition(mgr.adGuardHandoverPending.isEmpty, "4.0 backup must not re-run handover over deliberate AdGuard Base choice")
         print("PASS backup restore: metadata, source, identities, empty/legacy states, validation")
     }
 }

@@ -258,13 +258,11 @@ final class CloudSyncManager: ObservableObject {
     func recordDeletedCustomListURL(_ urlString: String) {
         let trimmed = urlString.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-        mergeDeletedMarkers([trimmed], markers: loadDeletedCustomURLMarkers(), saveKey: Keys.deletedCustomURLs)
+        mergeDeletedCustomListURLs([trimmed])
     }
 
     func clearDeletedCustomListURL(_ urlString: String) {
-        let trimmed = urlString.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
-        clearDeletedMarkers([trimmed], markers: loadDeletedCustomURLMarkers(), saveKey: Keys.deletedCustomURLs)
+        clearDeletedCustomListURLs([urlString])
     }
 
     func recordDeletedRemoteUserScriptURL(_ urlString: String) {
@@ -278,7 +276,7 @@ final class CloudSyncManager: ObservableObject {
         var additions = pendingRemoteScriptAdditions()
         additions.removeValue(forKey: normalized)
         defaults.set(additions, forKey: Keys.pendingRemoteScriptAdditions)
-        mergeDeletedMarkers([normalized], markers: loadDeletedRemoteUserScriptURLMarkers(), saveKey: Keys.deletedRemoteUserScriptURLs)
+        mergeDeletedRemoteUserScriptURLs([normalized])
     }
 
     func clearDeletedRemoteUserScriptURL(_ urlString: String) {
@@ -292,7 +290,7 @@ final class CloudSyncManager: ObservableObject {
         // Re-adding the same URL can recreate an identical content hash. It is
         // still a newer user decision than a previously synced deletion.
         defaults.set(Date().timeIntervalSince1970, forKey: Keys.lastLocalUpdatedAt)
-        clearDeletedMarkers([normalized], markers: loadDeletedRemoteUserScriptURLMarkers(), saveKey: Keys.deletedRemoteUserScriptURLs)
+        clearDeletedRemoteUserScriptURLs([normalized])
     }
 
     func recordDeletedLocalUserScriptName(_ name: String, identity: String? = nil) {
@@ -301,44 +299,28 @@ final class CloudSyncManager: ObservableObject {
             name: name, identity: identity, survivingScripts: userScriptManager.userScripts
         ) else { return }
         if let identity = CloudSyncLocalUserScriptReconciler.normalizedIdentity(identity) {
-            mergeDeletedMarkers(
-                [identity],
-                markers: loadDeletedLocalUserScriptIdentityMarkers(),
-                saveKey: Keys.deletedLocalUserScriptIdentities
-            )
+            mergeDeletedLocalUserScriptIdentities([identity])
             return
         }
-        let normalized = CloudSyncLocalUserScriptReconciler.normalizedName(name)
-        guard !normalized.isEmpty else { return }
-        mergeDeletedMarkers([normalized], markers: loadDeletedLocalUserScriptMarkers(), saveKey: Keys.deletedLocalUserScriptNames)
+        mergeDeletedLocalUserScriptNames([name])
     }
 
     func clearDeletedLocalUserScriptName(_ name: String, identity: String? = nil) {
         if let identity = CloudSyncLocalUserScriptReconciler.normalizedIdentity(identity) {
-            clearDeletedMarkers(
-                [identity],
-                markers: loadDeletedLocalUserScriptIdentityMarkers(),
-                saveKey: Keys.deletedLocalUserScriptIdentities
-            )
+            clearDeletedLocalUserScriptIdentities([identity])
             // Stable identity records do not participate in the legacy name
             // tombstone namespace; clearing by name could affect a duplicate.
             return
         }
-        let normalized = CloudSyncLocalUserScriptReconciler.normalizedName(name)
-        guard !normalized.isEmpty else { return }
-        clearDeletedMarkers([normalized], markers: loadDeletedLocalUserScriptMarkers(), saveKey: Keys.deletedLocalUserScriptNames)
+        clearDeletedLocalUserScriptNames([name])
     }
 
     private func clearDeletedLocalUserScriptNames(_ names: Set<String>) {
-        let normalizedNames = Set(names.map(CloudSyncLocalUserScriptReconciler.normalizedName).filter { !$0.isEmpty })
-        let markers = loadDeletedLocalUserScriptMarkers()
-        clearDeletedMarkers(normalizedNames, markers: markers, saveKey: Keys.deletedLocalUserScriptNames)
+        clearNormalizedMarkers(names, key: Keys.deletedLocalUserScriptNames, normalize: CloudSyncLocalUserScriptReconciler.normalizedName)
     }
 
     private func clearDeletedLocalUserScriptIdentities(_ identities: Set<String>) {
-        let normalized = Set(identities.compactMap(CloudSyncLocalUserScriptReconciler.normalizedIdentity))
-        let markers = loadDeletedLocalUserScriptIdentityMarkers()
-        clearDeletedMarkers(normalized, markers: markers, saveKey: Keys.deletedLocalUserScriptIdentities)
+        clearNormalizedMarkers(identities, key: Keys.deletedLocalUserScriptIdentities, normalize: { CloudSyncLocalUserScriptReconciler.normalizedIdentity($0) ?? "" })
     }
 
     func attach(filterManager: AppFilterManager) {
@@ -475,11 +457,13 @@ final class CloudSyncManager: ObservableObject {
             lastErrorMessage = nil
             defer { finishSyncCycle() }
 
+            let baseBeforeDownload = await loadSyncBaseAsync()
             try await applyRemotePayload(
                 payload,
                 trigger: trigger,
                 localPayloadBaseline: localPayloadBaseline,
-                localMutationBaseline: localMutationBaseline
+                localMutationBaseline: localMutationBaseline,
+                adoptingLegacyPayload: baseBeforeDownload == nil && (payload.writerGeneration ?? 0) < 4
             )
             logger.info("✅ Applied remote sync payload (\(trigger, privacy: .public))")
             return true
@@ -936,6 +920,10 @@ final class CloudSyncManager: ObservableObject {
             // is no telling a local edit from staleness, so iCloud wins.
             let base = await loadSyncBaseAsync()
             if let base, let remoteContentHash, remoteContentHash == base.contentHash {
+                if hasPendingAdGuardHandover() {
+                    logger.info("⏳ Deferring pre-handover LocalNewer sync upload until AdGuard → uBO handover settles")
+                    return
+                }
                 setStatus(.uploading)
                 await uploadLatestPayload(
                     trigger: "\(trigger)-LocalNewer",
@@ -976,6 +964,10 @@ final class CloudSyncManager: ObservableObject {
                 return
             }
             if let base, remotePayload.contentHash == base.contentHash {
+                if hasPendingAdGuardHandover() {
+                    logger.info("⏳ Deferring pre-handover LocalNewer sync upload until AdGuard → uBO handover settles")
+                    return
+                }
                 setStatus(.uploading)
                 await uploadLatestPayload(
                     trigger: "\(trigger)-LocalNewer",
@@ -991,7 +983,8 @@ final class CloudSyncManager: ObservableObject {
                 remotePayload,
                 trigger: trigger,
                 localPayloadBaseline: base ?? localPayload,
-                localMutationBaseline: localMutationBaseline
+                localMutationBaseline: localMutationBaseline,
+                adoptingLegacyPayload: base == nil && (remotePayload.writerGeneration ?? 0) < 4
             )
         } catch {
             setLastSyncError(error)
@@ -1004,8 +997,11 @@ final class CloudSyncManager: ObservableObject {
         _ payload: SyncPayload,
         trigger: String,
         localPayloadBaseline: SyncPayload,
-        localMutationBaseline: LocalMutationRevisionSnapshot
+        localMutationBaseline: LocalMutationRevisionSnapshot,
+        adoptingLegacyPayload: Bool = false
     ) async throws {
+        let isLegacyRemotePayload = (payload.writerGeneration ?? 0) < 4
+        var didMutateBlockingState = false
         let currentContent = try await buildPayloadContent()
         logger.info("⬇️ Applying remote payload (\(trigger, privacy: .public))")
         let additionsAtStart = pendingRemoteScriptAdditions()
@@ -1024,143 +1020,70 @@ final class CloudSyncManager: ObservableObject {
         isApplyingRemoteChanges = true
         defer { isApplyingRemoteChanges = false }
 
-        // Merge each settings field independently. Local changes win only their own
-        // field; unrelated values from the newer remote payload still apply.
         let currentSettings = currentContent.settings
-        if currentSettings.selectedBlockingLevel == settingsBaseline.selectedBlockingLevel,
-           currentSettings.selectedBlockingLevel != payload.settings.selectedBlockingLevel {
-            await dataManager.setSelectedBlockingLevel(payload.settings.selectedBlockingLevel)
+        func applySetting<T: Equatable>(_ cur: T, _ base: T, _ remote: T, _ set: (T) async -> Void) async -> Bool {
+            guard cur == base, cur != remote else { return false }
+            await set(remote); return true
         }
-        if currentSettings.isBadgeCounterEnabled == settingsBaseline.isBadgeCounterEnabled,
-           currentSettings.isBadgeCounterEnabled != payload.settings.isBadgeCounterEnabled {
-            await dataManager.setIsBadgeCounterEnabled(payload.settings.isBadgeCounterEnabled)
+        _ = await applySetting(currentSettings.selectedBlockingLevel, settingsBaseline.selectedBlockingLevel, payload.settings.selectedBlockingLevel) { await dataManager.setSelectedBlockingLevel($0) }
+        _ = await applySetting(currentSettings.isBadgeCounterEnabled, settingsBaseline.isBadgeCounterEnabled, payload.settings.isBadgeCounterEnabled) { await dataManager.setIsBadgeCounterEnabled($0) }
+        let autoEnabledChanged = await applySetting(currentSettings.autoUpdateEnabled, settingsBaseline.autoUpdateEnabled, payload.settings.autoUpdateEnabled) { await dataManager.setAutoUpdateEnabled($0) }
+        let autoIntervalChanged = await applySetting(currentSettings.autoUpdateIntervalHours, settingsBaseline.autoUpdateIntervalHours, payload.settings.autoUpdateIntervalHours) { await dataManager.setAutoUpdateIntervalHours($0) }
+        if autoEnabledChanged || autoIntervalChanged { await SharedAutoUpdateManager.shared.resetScheduleAfterConfigurationChange() }
+        _ = await applySetting(currentSettings.userScriptShowEnabledOnly, settingsBaseline.userScriptShowEnabledOnly, payload.settings.userScriptShowEnabledOnly) { dataManager.setUserScriptShowEnabledOnly($0) }
+        if let remote = payload.settings.tubeCleanerFeatures {
+            let current = TubeCleanerDeArrowPreference.features()
+            let merged = remote.merged(local: current, baseline: settingsBaseline.tubeCleanerFeatures, isLegacyRemote: isLegacyRemotePayload)
+            if merged != current { userScriptManager.setTubeCleanerFeatures(merged) }
         }
-        var autoUpdateConfigChanged = false
-        if currentSettings.autoUpdateEnabled == settingsBaseline.autoUpdateEnabled,
-           currentSettings.autoUpdateEnabled != payload.settings.autoUpdateEnabled {
-            autoUpdateConfigChanged = true
-            await dataManager.setAutoUpdateEnabled(payload.settings.autoUpdateEnabled)
+        if let remote = payload.settings.tubeCleanerDeArrow {
+            _ = await applySetting(currentSettings.tubeCleanerDeArrow, settingsBaseline.tubeCleanerDeArrow, Optional(remote)) { _ in userScriptManager.setTubeCleanerDeArrow(remote) }
         }
-        if currentSettings.autoUpdateIntervalHours == settingsBaseline.autoUpdateIntervalHours,
-           currentSettings.autoUpdateIntervalHours != payload.settings.autoUpdateIntervalHours {
-            autoUpdateConfigChanged = true
-            await dataManager.setAutoUpdateIntervalHours(payload.settings.autoUpdateIntervalHours)
+        if let remote = payload.settings.playerCleanerFeatures {
+            _ = await applySetting(currentSettings.playerCleanerFeatures, settingsBaseline.playerCleanerFeatures, Optional(remote)) { _ in userScriptManager.setPlayerCleanerFeatures(remote) }
         }
-        if autoUpdateConfigChanged {
-            await SharedAutoUpdateManager.shared.resetScheduleAfterConfigurationChange()
-        }
-        if currentSettings.userScriptShowEnabledOnly == settingsBaseline.userScriptShowEnabledOnly,
-           currentSettings.userScriptShowEnabledOnly != payload.settings.userScriptShowEnabledOnly {
-            dataManager.setUserScriptShowEnabledOnly(payload.settings.userScriptShowEnabledOnly)
-        }
-        if let remote = payload.settings.tubeCleanerFeatures,
-           currentSettings.tubeCleanerFeatures == settingsBaseline.tubeCleanerFeatures,
-           currentSettings.tubeCleanerFeatures != remote {
-            userScriptManager.setTubeCleanerFeatures(remote)
-        }
-        if let remote = payload.settings.tubeCleanerDeArrow,
-           currentSettings.tubeCleanerDeArrow == settingsBaseline.tubeCleanerDeArrow,
-           currentSettings.tubeCleanerDeArrow != remote {
-            userScriptManager.setTubeCleanerDeArrow(remote)
-        }
-        if let remote = payload.settings.playerCleanerFeatures,
-           currentSettings.playerCleanerFeatures == settingsBaseline.playerCleanerFeatures,
-           currentSettings.playerCleanerFeatures != remote {
-            userScriptManager.setPlayerCleanerFeatures(remote)
-        }
-        let mergedExcluded = CloudSyncMerge.strings(
+        let desiredExcluded = Set(CloudSyncMerge.strings(
             local: currentSettings.excludedDefaultUserScriptURLs,
             baseline: settingsBaseline.excludedDefaultUserScriptURLs,
             remote: payload.settings.excludedDefaultUserScriptURLs
-        )
+        ))
         let currentExcluded = Set(dataManager.getExcludedDefaultUserScriptURLs())
-        let desiredExcluded = Set(mergedExcluded)
-        for url in desiredExcluded.subtracting(currentExcluded) {
-            dataManager.addExcludedDefaultUserScriptURL(url)
-        }
-        for url in currentExcluded.subtracting(desiredExcluded) {
-            dataManager.removeExcludedDefaultUserScriptURL(url)
-        }
+        desiredExcluded.subtracting(currentExcluded).forEach { dataManager.addExcludedDefaultUserScriptURL($0) }
+        currentExcluded.subtracting(desiredExcluded).forEach { dataManager.removeExcludedDefaultUserScriptURL($0) }
 
 
-        // Merge domain sets independently so a local whitelist edit does not discard a
-        // simultaneous remote filter-only exception (or vice versa).
-        let mergedWhitelist = CloudSyncMerge.strings(
-            local: currentContent.whitelistDomains,
-            baseline: whitelistBaseline,
-            remote: payload.whitelistDomains
-        )
-        if mergedWhitelist != currentContent.whitelistDomains {
-            await dataManager.setWhitelistedDomains(mergedWhitelist)
+        func mergeList(_ local: [String], _ baseline: [String], _ remote: [String], apply: ([String]) async -> Void) async {
+            let merged = CloudSyncMerge.strings(local: local, baseline: baseline, remote: remote)
+            if merged != local { await apply(merged); didMutateBlockingState = true }
         }
-        // A 2.2.0 payload omits these 3.0.0-only keys. Nil means no remote opinion:
-        // keep local. A present empty collection still means remote cleared the set.
-        if let remoteFilterDisabledDomains = payload.filterDisabledDomains {
-            let currentFilterDisabled = currentContent.filterDisabledDomains ?? []
-            let mergedFilterDisabled = CloudSyncMerge.strings(
-                local: currentFilterDisabled,
-                baseline: filterDisabledBaseline ?? [],
-                remote: remoteFilterDisabledDomains
-            )
-            if mergedFilterDisabled != currentFilterDisabled {
-                await dataManager.setFilterDisabledDomains(mergedFilterDisabled)
-            }
+        await mergeList(currentContent.whitelistDomains, whitelistBaseline, payload.whitelistDomains) { await dataManager.setWhitelistedDomains($0) }
+        if let remote = payload.filterDisabledDomains {
+            await mergeList(currentContent.filterDisabledDomains ?? [], filterDisabledBaseline ?? [], remote) { await dataManager.setFilterDisabledDomains($0) }
         }
-
-        let currentNoAutoplayEnabled = currentContent.noAutoplayEnabled ?? false
-        let baselineNoAutoplayEnabled = noAutoplayEnabledBaseline ?? false
-        if currentNoAutoplayEnabled == baselineNoAutoplayEnabled,
-           let remoteNoAutoplayEnabled = payload.noAutoplayEnabled,
-           currentNoAutoplayEnabled != remoteNoAutoplayEnabled
-        {
-            await dataManager.setNoAutoplayEnabled(remoteNoAutoplayEnabled)
+        if (currentContent.noAutoplayEnabled ?? false) == (noAutoplayEnabledBaseline ?? false),
+           let remote = payload.noAutoplayEnabled, (currentContent.noAutoplayEnabled ?? false) != remote {
+            await dataManager.setNoAutoplayEnabled(remote); didMutateBlockingState = true
         }
-        let currentGPCEnabled = currentContent.globalPrivacyControlEnabled ?? false
-        if currentGPCEnabled == (gpcEnabledBaseline ?? false),
-           let remoteGPCEnabled = payload.globalPrivacyControlEnabled,
-           currentGPCEnabled != remoteGPCEnabled
-        {
-            await dataManager.setGlobalPrivacyControlEnabled(remoteGPCEnabled)
+        if (currentContent.globalPrivacyControlEnabled ?? false) == (gpcEnabledBaseline ?? false),
+           let remote = payload.globalPrivacyControlEnabled, (currentContent.globalPrivacyControlEnabled ?? false) != remote {
+            await dataManager.setGlobalPrivacyControlEnabled(remote); didMutateBlockingState = true
         }
-        if let remoteNoAutoplayAllowedSites = payload.noAutoplayAllowedSites {
-            let currentAllowed = currentContent.noAutoplayAllowedSites ?? []
-            let mergedAllowed = CloudSyncMerge.strings(
-                local: currentAllowed,
-                baseline: noAutoplayAllowedBaseline ?? [],
-                remote: remoteNoAutoplayAllowedSites
-            )
-            if mergedAllowed != currentAllowed {
-                await dataManager.setNoAutoplayAllowedSites(mergedAllowed)
-            }
+        if let remote = payload.noAutoplayAllowedSites {
+            await mergeList(currentContent.noAutoplayAllowedSites ?? [], noAutoplayAllowedBaseline ?? [], remote) { await dataManager.setNoAutoplayAllowedSites($0) }
         }
-        if let remoteNoAutoplayBlockedSites = payload.noAutoplayBlockedSites {
-            let currentBlocked = currentContent.noAutoplayBlockedSites ?? []
-            let mergedBlocked = CloudSyncMerge.strings(
-                local: currentBlocked,
-                baseline: localPayloadBaseline.noAutoplayBlockedSites ?? [],
-                remote: remoteNoAutoplayBlockedSites
-            )
-            if mergedBlocked != currentBlocked {
-                await dataManager.setNoAutoplayBlockedSites(mergedBlocked)
-            }
+        if let remote = payload.noAutoplayBlockedSites {
+            await mergeList(currentContent.noAutoplayBlockedSites ?? [], localPayloadBaseline.noAutoplayBlockedSites ?? [], remote) { await dataManager.setNoAutoplayBlockedSites($0) }
         }
-        if let remoteUserScriptsDisabledSites = payload.userScriptsDisabledSites {
-            let currentDisabled = currentContent.userScriptsDisabledSites ?? []
-            let mergedDisabled = CloudSyncMerge.strings(
-                local: currentDisabled,
-                baseline: localPayloadBaseline.userScriptsDisabledSites ?? [],
-                remote: remoteUserScriptsDisabledSites
-            )
-            if mergedDisabled != currentDisabled {
-                await dataManager.setUserScriptsDisabledSites(mergedDisabled)
-            }
+        if let remote = payload.userScriptsDisabledSites {
+            await mergeList(currentContent.userScriptsDisabledSites ?? [], localPayloadBaseline.userScriptsDisabledSites ?? [], remote) { await dataManager.setUserScriptsDisabledSites($0) }
         }
+        let cosmeticBefore = CosmeticFilteringPreference.sites()
         applyRemoteCosmeticSites(payload, current: currentContent, baseline: localPayloadBaseline)
+        if CosmeticFilteringPreference.sites() != cosmeticBefore { didMutateBlockingState = true }
         if currentSettings.isBlockedRequestCountEnabled == settingsBaseline.isBlockedRequestCountEnabled,
-           let remoteBlockedRequestCount = payload.settings.isBlockedRequestCountEnabled,
-           currentSettings.isBlockedRequestCountEnabled != remoteBlockedRequestCount
-        {
-            await dataManager.setBlockedRequestCountEnabled(remoteBlockedRequestCount)
+           let remote = payload.settings.isBlockedRequestCountEnabled,
+           currentSettings.isBlockedRequestCountEnabled != remote {
+            await dataManager.setBlockedRequestCountEnabled(remote); didMutateBlockingState = true
         }
 
         // Merge each host's zapper selectors and the disabled hosts as sets.
@@ -1174,23 +1097,40 @@ final class CloudSyncManager: ObservableObject {
         } else {
             mergedZapperRules = currentContent.zapperRules ?? [:]
         }
-        let mergedZapperDisabled: [String]
+        var mergedZapperDisabled: [String]
         if let remoteZapperDisabledDomains = payload.zapperDisabledDomains {
             mergedZapperDisabled = CloudSyncMerge.strings(
                 local: currentContent.zapperDisabledDomains ?? [],
                 baseline: zapperDisabledBaseline ?? [],
                 remote: remoteZapperDisabledDomains
             )
+            // 3.2.3 omits switch-only disabled Zapper hosts (hosts with no saved
+            // rules). Keep local rule-less disabled hosts when a 3.x peer uploads.
+            if isLegacyRemotePayload {
+                let localDisabled = Set(currentContent.zapperDisabledDomains ?? [])
+                let hostsWithRules = Set((currentContent.zapperRules ?? [:]).keys).union(Set((payload.zapperRules ?? [:]).keys))
+                let switchOnlyDisabled = localDisabled.subtracting(hostsWithRules)
+                if !switchOnlyDisabled.isEmpty {
+                    mergedZapperDisabled = Array(Set(mergedZapperDisabled).union(switchOnlyDisabled)).sorted()
+                }
+            }
         } else {
             mergedZapperDisabled = currentContent.zapperDisabledDomains ?? []
         }
+        if mergedZapperRules != (currentContent.zapperRules ?? [:])
+            || mergedZapperDisabled != (currentContent.zapperDisabledDomains ?? []) {
+            didMutateBlockingState = true
+        }
         await applyRemoteZapperRules(mergedZapperRules, disabledDomains: mergedZapperDisabled)
 
-        try await applyRemoteFilters(
+        let filtersMutated = try await applyRemoteFilters(
             payload.filters,
             baselineFilters: filtersBaseline,
-            localSelectionRevisionAtStart: filterSelectionRevisionAtStart
+            localSelectionRevisionAtStart: filterSelectionRevisionAtStart,
+            isLegacyRemotePayload: isLegacyRemotePayload,
+            adoptLegacyAddresses: adoptingLegacyPayload
         )
+        if filtersMutated { didMutateBlockingState = true }
 
         // User scripts (remote URLs + local imports)
         let keptUnsyncedLocalScripts = await applyRemoteUserScripts(
@@ -1210,9 +1150,10 @@ final class CloudSyncManager: ObservableObject {
 
         await ConcurrentLogManager.shared.operation("icloud-download", fields: ["result": "received", "trigger": trigger])
 
-        // Rebuild blockers so the synced config takes effect. A local toggle can happen
-        // during this await, so hash finalization is deliberately after the rebuild.
-        if let filterManager {
+        // Rebuild blockers only when synced blocking/filter state actually changed
+        // (or pending changes already existed), so a 3.x peer cannot force redundant
+        // full rebuilds on every sync cycle.
+        if let filterManager, (didMutateBlockingState || filterManager.hasUnappliedChanges) {
             await filterManager.applyChanges(allowUserInteraction: true)
         }
 
@@ -1220,7 +1161,8 @@ final class CloudSyncManager: ObservableObject {
         // other-platform built-in entries (e.g. AdGuard Mobile Filter on iOS)
         // carried in the base are reflected in finalLocalPayload's hash.
         // Built-in lists it can't name keep their previous baseline
-        // (CloudSyncCustomFilterReconciler.baselineSelection).
+        // (CloudSyncCustomFilterReconciler.baselineSelection), and any 4.0-only
+        // field omitted by a 3.x peer carries the previous baseline forward.
         var base = payload
         let baseSelection = CloudSyncCustomFilterReconciler.baselineSelection(
             remote: (payload.filters.selectedURLs, payload.filters.knownURLs),
@@ -1228,9 +1170,20 @@ final class CloudSyncManager: ObservableObject {
             local: (currentContent.filters.selectedURLs, currentContent.filters.knownURLs ?? []),
             remoteCustomURLs: Set(payload.filters.customLists.map(\.url)),
             canonicalize: FilterListLoader.canonicalFilterURLString,
-            olderVersionsReconcile: { FilterListLoader.threeXAddresses[$0] != nil })
+            olderVersionsReconcile: { FilterListLoader.threeXAddresses[$0] != nil },
+            adoptLegacyAddresses: adoptingLegacyPayload)
         base.filters.selectedURLs = baseSelection.selected
         base.filters.knownURLs = baseSelection.known
+        base.filters.siteScopes = base.filters.siteScopes ?? filtersBaseline.siteScopes
+        base.noAutoplayBlockedSites = base.noAutoplayBlockedSites ?? localPayloadBaseline.noAutoplayBlockedSites
+        base.userScriptsDisabledSites = base.userScriptsDisabledSites ?? localPayloadBaseline.userScriptsDisabledSites
+        base.cosmeticFilteringSites = base.cosmeticFilteringSites ?? localPayloadBaseline.cosmeticFilteringSites
+        base.genericCosmeticFilteringEnabled = base.genericCosmeticFilteringEnabled ?? localPayloadBaseline.genericCosmeticFilteringEnabled
+        base.settings.isBlockedRequestCountEnabled = base.settings.isBlockedRequestCountEnabled ?? settingsBaseline.isBlockedRequestCountEnabled
+        if isLegacyRemotePayload {
+            base.settings.tubeCleanerFeatures = base.settings.tubeCleanerFeatures?.carryingForwardMissingNewKeys(
+                from: settingsBaseline.tubeCleanerFeatures) ?? settingsBaseline.tubeCleanerFeatures
+        }
         saveSyncBase(base)
 
         // Finalize from a payload that no mutation slipped past: drags made during its awaits are
@@ -1257,6 +1210,10 @@ final class CloudSyncManager: ObservableObject {
             defaults.set(payload.contentHash, forKey: Keys.lastUploadedHash)
             defaults.set(Date().timeIntervalSince1970, forKey: Keys.lastSyncAt)
             refreshStatusFromDefaults()
+        } else if localPayloadDiffersFromRemote && isLegacyRemotePayload {
+            // A 3.x peer overwrote iCloud after our earlier upload. Clear lastUploadedHash
+            // so the scheduled upload re-asserts 4.0 state instead of skipping on a stale hash match.
+            defaults.removeObject(forKey: Keys.lastUploadedHash)
         }
 
         // A local userscript that was never synced, or a local toggle made during apply, needs
@@ -1350,11 +1307,14 @@ final class CloudSyncManager: ObservableObject {
         }
     }
 
+    @discardableResult
     private func applyRemoteFilters(
         _ filters: SyncPayload.Filters,
         baselineFilters: SyncPayload.Filters,
-        localSelectionRevisionAtStart: UInt64
-    ) async throws {
+        localSelectionRevisionAtStart: UInt64,
+        isLegacyRemotePayload: Bool = false,
+        adoptLegacyAddresses: Bool = false
+    ) async throws -> Bool {
         // Inline-content reads suspend after capturing filter metadata. Retry if
         // a category edit would otherwise be invisible to conflict detection.
         let currentFilters = try await StableSnapshot.build(
@@ -1393,7 +1353,8 @@ final class CloudSyncManager: ObservableObject {
             remoteKnown: filters.knownURLs,
             remoteCustomURLs: Set(filters.customLists.map(\.url)),
             canonicalize: FilterListLoader.canonicalFilterURLString,
-            olderVersionsReconcile: { FilterListLoader.threeXAddresses[$0] != nil }
+            olderVersionsReconcile: { FilterListLoader.threeXAddresses[$0] != nil },
+            adoptLegacyAddresses: adoptLegacyAddresses
         )
         let storage = CloudSyncFilterStorageAdapter(filterManager: filterManager, dataManager: dataManager)
         var filterLists = storage.filterLists
@@ -1428,6 +1389,7 @@ final class CloudSyncManager: ObservableObject {
             nonSelectionChanged = true
         }
 
+        var adoptedHandoverIDs: Set<UUID> = []
         for index in filterLists.indices where !filterLists[index].isCustom {
             let url = FilterListLoader.canonicalFilterURLString(filterLists[index].url.absoluteString)
             if let enabled = automaticUpdates[url], filterLists[index].updatesAutomatically != enabled {
@@ -1444,6 +1406,29 @@ final class CloudSyncManager: ObservableObject {
             if filterLists[index].isSelected != selected {
                 filterLists[index].isSelected = selected
                 selectionChanged = true
+            }
+            if adoptLegacyAddresses && selected && FilterListLoader.isReplacedList(filterLists[index]) {
+                adoptedHandoverIDs.insert(filterLists[index].id)
+            }
+        }
+        // When adopting a 3.x iCloud payload on a fresh 4.0 device, map withdrawn
+        // selected AdGuard lists (Tracking Protection, Russian, Ukrainian, macOS Mobile)
+        // to their 4.0 catalog replacements instead of dropping them.
+        if adoptLegacyAddresses && mayApplyRemoteSelection {
+            var adoptedReplacementNames: Set<String> = []
+            for selectedURL in filters.selectedURLs {
+                if let replacements = FilterListLoader.withdrawnReplacementNames(forURL: selectedURL) {
+                    adoptedReplacementNames.formUnion(replacements)
+                }
+            }
+            for index in filterLists.indices where !filterLists[index].isCustom && adoptedReplacementNames.contains(filterLists[index].name) {
+                if !filterLists[index].isSelected {
+                    filterLists[index].isSelected = true
+                    selectionChanged = true
+                }
+            }
+            if !adoptedHandoverIDs.isEmpty, let filterManager {
+                filterManager.adGuardHandoverPending.formUnion(adoptedHandoverIDs)
             }
         }
 
@@ -1477,73 +1462,43 @@ final class CloudSyncManager: ObservableObject {
                         filterLists[index].updatesAutomatically = enabled
                         updateSettingsChanged = true
                     }
-                    if filterLists[index].name != remoteCustom.name {
-                        filterLists[index].name = remoteCustom.name
-                        nonSelectionChanged = true
+                    func assign<T: Equatable>(_ kp: WritableKeyPath<FilterList, T>, _ value: T) {
+                        if filterLists[index][keyPath: kp] != value { filterLists[index][keyPath: kp] = value; nonSelectionChanged = true }
                     }
-                    if filterLists[index].hasUserProvidedName != remoteCustom.resolvedUserProvidedName {
-                        filterLists[index].hasUserProvidedName = remoteCustom.resolvedUserProvidedName
-                        nonSelectionChanged = true
-                    }
-                    if let description = remoteCustom.resolvedDescription,
-                       filterLists[index].description != description
-                    {
-                        filterLists[index].description = description
-                        nonSelectionChanged = true
-                    }
-                    if filterLists[index].hasUserProvidedDescription != remoteCustom.resolvedUserProvidedDescription {
-                        filterLists[index].hasUserProvidedDescription = remoteCustom.resolvedUserProvidedDescription
-                        nonSelectionChanged = true
-                    }
-                    if filterLists[index].category != category {
-                        filterLists[index].category = category
-                        nonSelectionChanged = true
-                    }
-                    if let languages = remoteCustom.languages, filterLists[index].languages != languages {
-                        filterLists[index].languages = languages
-                        nonSelectionChanged = true
-                    }
-                    let syncedTopic = filterLists[index].category == .annoyances ? remoteCustom.annoyanceTopic : nil
-                    if filterLists[index].annoyanceTopic != syncedTopic {
-                        filterLists[index].annoyanceTopic = syncedTopic
-                    }
+                    assign(\.name, remoteCustom.name)
+                    assign(\.hasUserProvidedName, remoteCustom.resolvedUserProvidedName)
+                    if let description = remoteCustom.resolvedDescription { assign(\.description, description) }
+                    assign(\.hasUserProvidedDescription, remoteCustom.resolvedUserProvidedDescription)
+                    assign(\.category, category)
+                    if let languages = remoteCustom.languages { assign(\.languages, languages) }
+                    let syncedTopic: String? = filterLists[index].category == .annoyances
+                        ? ((isLegacyRemotePayload && remoteCustom.annoyanceTopic == nil) ? filterLists[index].annoyanceTopic : remoteCustom.annoyanceTopic)
+                        : nil
+                    if filterLists[index].annoyanceTopic != syncedTopic { filterLists[index].annoyanceTopic = syncedTopic; nonSelectionChanged = true }
                     if let scope = remoteCustom.siteScope, scope != SyncPayload.SiteScope.of(filterLists[index]) {
-                        scope.apply(to: &filterLists[index])
-                        nonSelectionChanged = true
+                        scope.apply(to: &filterLists[index]); nonSelectionChanged = true
                     }
                     if mayApplyRemoteSelection, filterLists[index].isSelected != remoteCustom.isSelected {
-                        filterLists[index].isSelected = remoteCustom.isSelected
-                        selectionChanged = true
+                        filterLists[index].isSelected = remoteCustom.isSelected; selectionChanged = true
                     }
                     continue
                 }
             }
-            var added = FilterList(
-                id: Self.inlineUserListID(from: remoteCustom.url) ?? UUID(),
-                name: remoteCustom.name,
+            filterLists.append(remoteCustom.makeFilterList(
                 url: url,
-                category: category,
-                isCustom: true,
                 isSelected: mayApplyRemoteSelection ? remoteCustom.isSelected : false,
-                updatesAutomatically: remoteCustom.updatesAutomatically ?? existingUpdatesAutomatically ?? true,
-                description: remoteCustom.resolvedDescription ?? "",
-                sourceRuleCount: nil,
-                languages: remoteCustom.languages ?? [],
-                annoyanceTopic: category == .annoyances ? remoteCustom.annoyanceTopic : nil,
-                hasUserProvidedName: remoteCustom.resolvedUserProvidedName,
-                hasUserProvidedDescription: remoteCustom.resolvedUserProvidedDescription
-            )
-            remoteCustom.siteScope?.apply(to: &added)
-            filterLists.append(added)
+                updatesAutomatically: remoteCustom.updatesAutomatically ?? existingUpdatesAutomatically ?? true
+            ))
             nonSelectionChanged = true
         }
 
-        guard selectionChanged || nonSelectionChanged || updateSettingsChanged else { return }
+        guard selectionChanged || nonSelectionChanged || updateSettingsChanged else { return false }
         await storage.commit(
             filterLists,
             selectionChanged: selectionChanged,
             nonSelectionChanged: nonSelectionChanged
         )
+        return true
     }
 
     /// Remote custom lists this device may import (CloudSyncCustomFilterReconciler.isImportable).
@@ -1796,6 +1751,7 @@ final class CloudSyncManager: ObservableObject {
 
         let missingRemoteScripts = desiredRemoteScripts.filter { remote in
             guard let url = CloudSyncRemoteUserScriptReconciler.canonicalURL(remote.url) else { return false }
+            guard userScriptManager.isSupportedOnCurrentOS(url: url) else { return false }
             return userScriptManager.userScripts.first(where: { $0.url == url }) == nil
         }
 
@@ -2013,65 +1969,24 @@ final class CloudSyncManager: ObservableObject {
 
         let localCustomURLs = currentLocalCustomURLs()
         let remoteCustomURLs = Set(remotePayload.filters.customLists.map(\.url))
-
-        let deletedURLsToClear = CloudSyncCustomFilterReconciler.deletedURLsToClearDuringReconciliation(
-            existingDeletedURLMarkers: loadDeletedCustomURLMarkers(),
-            remoteCustomURLs: remoteCustomURLs,
-            localCustomURLs: localCustomURLs,
-            remoteUpdatedAt: remotePayload.updatedAt
-        )
-        if !deletedURLsToClear.isEmpty {
-            clearDeletedCustomListURLs(deletedURLsToClear)
-        }
-
-        let remoteDeleted = CloudSyncCustomFilterReconciler.deletedURLsToMergeDuringUploadReconciliation(
-            remoteDeletedURLs: Set(remotePayload.filters.deletedCustomURLs ?? []),
-            localCustomURLs: localCustomURLs.union(remoteCustomURLs)
-        )
-        if !remoteDeleted.isEmpty {
-            mergeDeletedCustomListURLs(remoteDeleted)
-        }
+        clearDeletedCustomListURLs(CloudSyncCustomFilterReconciler.deletedURLsToClearDuringReconciliation(
+            existingDeletedURLMarkers: loadDeletedCustomURLMarkers(), remoteCustomURLs: remoteCustomURLs,
+            localCustomURLs: localCustomURLs, remoteUpdatedAt: remotePayload.updatedAt))
+        mergeDeletedCustomListURLs(CloudSyncCustomFilterReconciler.deletedURLsToMergeDuringUploadReconciliation(
+            remoteDeletedURLs: Set(remotePayload.filters.deletedCustomURLs ?? []), localCustomURLs: localCustomURLs.union(remoteCustomURLs)))
 
         let remoteDeletedLocalNames = Set(remotePayload.userScripts.deletedLocalNames ?? [])
         let remoteDeletedLocalIdentities = Set(remotePayload.userScripts.deletedLocalIdentities ?? [])
         let localScripts = (await userScriptManager.cloudSyncLocalUserScripts()).map(CloudSyncLocalUserScript.init)
         let localNames = localScripts.map(\.name)
-
-        let deletedLocalNamesToClear =
-            CloudSyncLocalUserScriptReconciler.deletedNamesToClearDuringUploadReconciliation(
-                existingDeletedNames: deletedLocalUserScriptNameSet(),
-                localNames: localNames
-            )
-        if !deletedLocalNamesToClear.isEmpty {
-            clearDeletedLocalUserScriptNames(deletedLocalNamesToClear)
-        }
-
-        let deletedLocalIdentitiesToClear =
-            CloudSyncLocalUserScriptReconciler.deletedIdentitiesToClearDuringUploadReconciliation(
-                existingDeletedIdentities: deletedLocalUserScriptIdentitySet(),
-                localScripts: localScripts
-            )
-        if !deletedLocalIdentitiesToClear.isEmpty {
-            clearDeletedLocalUserScriptIdentities(deletedLocalIdentitiesToClear)
-        }
-
-        let remoteDeletedLocalNamesToMerge =
-            CloudSyncLocalUserScriptReconciler.deletedNamesToMergeDuringUploadReconciliation(
-                remoteDeletedNames: remoteDeletedLocalNames,
-                localNames: localNames
-            )
-        if !remoteDeletedLocalNamesToMerge.isEmpty {
-            mergeDeletedLocalUserScriptNames(remoteDeletedLocalNamesToMerge)
-        }
-
-        let remoteDeletedLocalIdentitiesToMerge =
-            CloudSyncLocalUserScriptReconciler.deletedIdentitiesToMergeDuringUploadReconciliation(
-                remoteDeletedIdentities: remoteDeletedLocalIdentities,
-                localScripts: localScripts
-            )
-        if !remoteDeletedLocalIdentitiesToMerge.isEmpty {
-            mergeDeletedLocalUserScriptIdentities(remoteDeletedLocalIdentitiesToMerge)
-        }
+        clearDeletedLocalUserScriptNames(CloudSyncLocalUserScriptReconciler.deletedNamesToClearDuringUploadReconciliation(
+            existingDeletedNames: deletedLocalUserScriptNameSet(), localNames: localNames))
+        clearDeletedLocalUserScriptIdentities(CloudSyncLocalUserScriptReconciler.deletedIdentitiesToClearDuringUploadReconciliation(
+            existingDeletedIdentities: deletedLocalUserScriptIdentitySet(), localScripts: localScripts))
+        mergeDeletedLocalUserScriptNames(CloudSyncLocalUserScriptReconciler.deletedNamesToMergeDuringUploadReconciliation(
+            remoteDeletedNames: remoteDeletedLocalNames, localNames: localNames))
+        mergeDeletedLocalUserScriptIdentities(CloudSyncLocalUserScriptReconciler.deletedIdentitiesToMergeDuringUploadReconciliation(
+            remoteDeletedIdentities: remoteDeletedLocalIdentities, localScripts: localScripts))
 
         let deletedCustomURLs = deletedCustomURLSet()
         if !deletedCustomURLs.isEmpty {
@@ -2118,60 +2033,38 @@ final class CloudSyncManager: ObservableObject {
         let remoteRemoteScripts = remotePayload.userScripts.remote
         let remoteDeletedRemoteURLs = Set(remotePayload.userScripts.deletedRemoteURLs ?? [])
 
-        let deletedRemoteURLsToClear =
-            CloudSyncRemoteUserScriptReconciler.deletedURLsToClearDuringUploadReconciliation(
-                existingDeletedURLs: deletedRemoteUserScriptURLSet(),
-                localRemoteScriptURLs: localRemoteScriptURLs,
-                locallyAddedURLs: locallyAddedURLs
-            )
-        if !deletedRemoteURLsToClear.isEmpty {
-            clearDeletedRemoteUserScriptURLs(deletedRemoteURLsToClear)
-        }
-
-        let remoteDeletedURLsToMerge =
-            CloudSyncRemoteUserScriptReconciler.deletedURLsToMergeDuringUploadReconciliation(
-                remoteDeletedURLs: remoteDeletedRemoteURLs,
-                localRemoteScriptURLs: localRemoteScriptURLs,
-                locallyAddedURLs: locallyAddedURLs
-            )
-        if !remoteDeletedURLsToMerge.isEmpty {
-            mergeDeletedRemoteUserScriptURLs(remoteDeletedURLsToMerge)
-        }
+        clearDeletedRemoteUserScriptURLs(CloudSyncRemoteUserScriptReconciler.deletedURLsToClearDuringUploadReconciliation(
+            existingDeletedURLs: deletedRemoteUserScriptURLSet(), localRemoteScriptURLs: localRemoteScriptURLs, locallyAddedURLs: locallyAddedURLs))
+        mergeDeletedRemoteUserScriptURLs(CloudSyncRemoteUserScriptReconciler.deletedURLsToMergeDuringUploadReconciliation(
+            remoteDeletedURLs: remoteDeletedRemoteURLs, localRemoteScriptURLs: localRemoteScriptURLs, locallyAddedURLs: locallyAddedURLs))
 
         let deletedRemoteURLs = deletedRemoteUserScriptURLSet()
         if !deletedRemoteURLs.isEmpty {
-            let scriptsToDelete = userScriptManager.userScripts.filter { script in
-                guard !script.isLocal, let urlString = script.url?.absoluteString else {
-                    return false
-                }
-                return deletedRemoteURLs.contains(
-                    CloudSyncRemoteUserScriptReconciler.normalizedURL(urlString))
-            }
-            for script in scriptsToDelete {
+            for script in userScriptManager.userScripts where !script.isLocal {
                 guard userScriptManager.localMutationRevision == userScriptMutationRevisionAtStart else { break }
-                await userScriptManager.removeUserScript(script, origin: .remoteSync)
+                if let urlString = script.url?.absoluteString,
+                   deletedRemoteURLs.contains(CloudSyncRemoteUserScriptReconciler.normalizedURL(urlString)) {
+                    await userScriptManager.removeUserScript(script, origin: .remoteSync)
+                }
             }
         }
 
         let missingRemoteScripts = remoteRemoteScripts.filter { remote in
             let normalizedURL = CloudSyncRemoteUserScriptReconciler.normalizedURL(remote.url)
-            return !normalizedURL.isEmpty
-                && !deletedRemoteURLs.contains(normalizedURL)
-                && !localRemoteScriptURLs.contains(normalizedURL)
+            guard !normalizedURL.isEmpty,
+                  !deletedRemoteURLs.contains(normalizedURL),
+                  !localRemoteScriptURLs.contains(normalizedURL),
+                  let url = CloudSyncRemoteUserScriptReconciler.canonicalURL(remote.url)
+            else { return false }
+            return userScriptManager.isSupportedOnCurrentOS(url: url)
         }
 
-        let remoteLocalScripts = remotePayload.userScripts.local
         let currentLocalScripts = (await userScriptManager.cloudSyncLocalUserScripts()).map(CloudSyncLocalUserScript.init)
         let missingLocalScripts = CloudSyncLocalUserScriptReconciler.missingRemoteScriptsToRestore(
-            remoteScripts: remoteLocalScripts,
-            localScripts: currentLocalScripts,
-            deletedNames: deletedLocalNames,
-            deletedIdentities: deletedLocalIdentities
+            remoteScripts: remotePayload.userScripts.local, localScripts: currentLocalScripts,
+            deletedNames: deletedLocalNames, deletedIdentities: deletedLocalIdentities
         )
-
-        guard !missingCustoms.isEmpty || !missingRemoteScripts.isEmpty || !missingLocalScripts.isEmpty else {
-            return
-        }
+        guard !missingCustoms.isEmpty || !missingRemoteScripts.isEmpty || !missingLocalScripts.isEmpty else { return }
 
         isApplyingRemoteChanges = true
         defer { isApplyingRemoteChanges = false }
@@ -2179,38 +2072,24 @@ final class CloudSyncManager: ObservableObject {
         if !missingCustoms.isEmpty {
             let storage = CloudSyncFilterStorageAdapter(filterManager: filterManager, dataManager: dataManager)
             var filterLists = storage.filterLists
-            let mayApplyRemoteSelection =
-                storage.selectionMutationRevision.map { $0 == filterSelectionRevisionAtStart } ?? true
+            let mayApplyRemoteSelection = storage.selectionMutationRevision.map { $0 == filterSelectionRevisionAtStart } ?? true
             var existingCustomURLs = Set(filterLists.filter(\.isCustom).map { $0.url.absoluteString })
             var changed = false
             for remoteCustom in missingCustoms where !existingCustomURLs.contains(remoteCustom.url) {
-                guard let url = URL(string: remoteCustom.url),
-                      url.scheme != "wblock-invalid-filter" else { continue }
+                guard let url = URL(string: remoteCustom.url), url.scheme != "wblock-invalid-filter" else { continue }
                 if let inlineID = Self.inlineUserListID(from: remoteCustom.url) {
                     guard let content = remoteCustom.content else { continue }
                     Self.writeInlineUserListContent(id: inlineID, content: content)
                 }
-                filterLists.append(FilterList(
-                    id: Self.inlineUserListID(from: remoteCustom.url) ?? UUID(),
-                    name: remoteCustom.name,
+                filterLists.append(remoteCustom.makeFilterList(
                     url: url,
-                    category: remoteCustom.resolvedCategory,
-                    isCustom: true,
                     isSelected: mayApplyRemoteSelection ? remoteCustom.isSelected : false,
-                    updatesAutomatically: remoteCustom.resolvedUpdatesAutomatically,
-                    description: remoteCustom.resolvedDescription ?? "",
-                    sourceRuleCount: nil,
-                    languages: remoteCustom.languages ?? [],
-                    annoyanceTopic: remoteCustom.resolvedCategory == .annoyances ? remoteCustom.annoyanceTopic : nil,
-                    hasUserProvidedName: remoteCustom.resolvedUserProvidedName,
-                    hasUserProvidedDescription: remoteCustom.resolvedUserProvidedDescription
+                    updatesAutomatically: remoteCustom.resolvedUpdatesAutomatically
                 ))
                 existingCustomURLs.insert(remoteCustom.url)
                 changed = true
             }
-            if changed {
-                await storage.commit(filterLists, nonSelectionChanged: true)
-            }
+            if changed { await storage.commit(filterLists, nonSelectionChanged: true) }
         }
 
         if !missingRemoteScripts.isEmpty {
@@ -2287,6 +2166,7 @@ final class CloudSyncManager: ObservableObject {
         let updatedAt = defaults.double(forKey: Keys.lastLocalUpdatedAt)
         return SyncPayload(
             schemaVersion: CloudSyncSchemaPolicy.currentSchemaVersion,
+            writerGeneration: 4,
             updatedAt: max(0, updatedAt),
             contentHash: contentHash,
             settings: content.settings,
@@ -2306,6 +2186,31 @@ final class CloudSyncManager: ObservableObject {
         )
     }
 
+    private func pendingHandoverDeferredCanonicalURLs(in filterLists: [FilterList]) -> Set<String> {
+        guard let filterManager else { return [] }
+        let pending = filterManager.adGuardHandoverPending
+        guard !pending.isEmpty else { return [] }
+        let catalogURLs = Set(FilterListLoader().getDefaultFilterLists().map(\.url))
+        let candidates = FilterListLoader.adGuardHandoverCandidates(
+            filterLists,
+            pending: pending,
+            catalogURLs: catalogURLs
+        )
+        guard !candidates.isEmpty else { return [] }
+        let targetNames = Set(candidates.flatMap { FilterListLoader.listReplacements[$0.name] ?? [] })
+        var deferred: Set<String> = []
+        for list in filterLists where !list.isCustom {
+            if candidates.contains(where: { $0.id == list.id }) || targetNames.contains(list.name) {
+                deferred.insert(FilterListLoader.canonicalFilterURLString(list.url.absoluteString))
+            }
+        }
+        return deferred
+    }
+
+    private func hasPendingAdGuardHandover() -> Bool {
+        !pendingHandoverDeferredCanonicalURLs(in: currentFilterLists()).isEmpty
+    }
+
     private func buildPayloadContent() async throws -> SyncPayload.Content {
         // A popup can persist site choices while the app is suspended. Flush
         // local edits through the atomic disk merge before reading the snapshot.
@@ -2318,35 +2223,44 @@ final class CloudSyncManager: ObservableObject {
             autoUpdateIntervalHours: dataManager.autoUpdateIntervalHours,
             userScriptShowEnabledOnly: dataManager.getUserScriptShowEnabledOnly(),
             excludedDefaultUserScriptURLs: dataManager.getExcludedDefaultUserScriptURLs().sorted(),
-            tubeCleanerFeatures: TubeCleanerDeArrowPreference.features(),
+            tubeCleanerFeatures: TubeCleanerDeArrowPreference.SyncFeatures(
+                from: TubeCleanerDeArrowPreference.features(),
+                omitDefaultNewKeys: true
+            ),
             tubeCleanerDeArrow: TubeCleanerDeArrowPreference.settings(),
             playerCleanerFeatures: PlayerCleanerPreference.features(),
             isBlockedRequestCountEnabled: dataManager.isBlockedRequestCountEnabled
         )
 
         let filterLists = currentFilterLists()
+        // While an AdGuard -> uBO handover is still pending on this device, omit
+        // the pending AdGuard candidates and their replacement targets from what
+        // this device asserts to iCloud so pre-handover state cannot revert an
+        // already-migrated 4.0 peer (or turn off AdGuard Mobile on iPhone from iPad).
+        let deferredHandoverURLs = pendingHandoverDeferredCanonicalURLs(in: filterLists)
         let localBuiltInCanonicalURLs = Set(
             filterLists.filter { !$0.isCustom }
                 .map { FilterListLoader.canonicalFilterURLString($0.url.absoluteString) }
         )
         var knownURLSet = Set(
             filterLists
-                .filter { !$0.isCustom }
+                .filter { !$0.isCustom && !deferredHandoverURLs.contains(FilterListLoader.canonicalFilterURLString($0.url.absoluteString)) }
                 .map { FilterListLoader.syncAddress($0.url.absoluteString) }
         )
         var selectedURLSet = Set(
             filterLists
-                .filter { $0.isSelected && !$0.isCustom }
+                .filter { $0.isSelected && !$0.isCustom && !deferredHandoverURLs.contains(FilterListLoader.canonicalFilterURLString($0.url.absoluteString)) }
                 .map { FilterListLoader.syncAddress($0.url.absoluteString) }
         )
         var automaticUpdates = Self.builtInAutomaticUpdates(filterLists)
         var siteScopes = Self.builtInSiteScopes(filterLists)
 
-        // Preserve platform-only built-ins from the last sync base (e.g. AdGuard Mobile
-        // Filter from iOS when running on macOS) so this platform neither drops them from
-        // iCloud nor enters an upload ping-pong against the other platform.
-        let otherPlatformURLs = FilterListLoader.otherPlatformBuiltInURLs.subtracting(localBuiltInCanonicalURLs)
-        if !otherPlatformURLs.isEmpty, let baseFilters = loadSyncBase()?.filters {
+        // Preserve platform-only built-ins (e.g. AdGuard Mobile Filter on macOS) and
+        // any temporarily deferred pending-handover entries from the last sync base.
+        let preservedFromBaseURLs = FilterListLoader.otherPlatformBuiltInURLs
+            .subtracting(localBuiltInCanonicalURLs)
+            .union(deferredHandoverURLs)
+        if !preservedFromBaseURLs.isEmpty, let baseFilters = loadSyncBase()?.filters {
             let baseKnown = Set((baseFilters.knownURLs ?? []).map(FilterListLoader.canonicalFilterURLString))
             let baseSelected = Set(baseFilters.selectedURLs.map(FilterListLoader.canonicalFilterURLString))
             let baseAutoUpdates = baseFilters.automaticUpdates.map {
@@ -2354,18 +2268,20 @@ final class CloudSyncManager: ObservableObject {
                            uniquingKeysWith: { _, latest in latest })
             } ?? [:]
             let baseSiteScopes = Self.canonicalSiteScopes(baseFilters.siteScopes) ?? [:]
-            for url in otherPlatformURLs {
+            for url in preservedFromBaseURLs {
                 if baseKnown.contains(url) {
                     knownURLSet.insert(FilterListLoader.syncAddress(url))
                 }
                 if baseSelected.contains(url) {
                     selectedURLSet.insert(FilterListLoader.syncAddress(url))
                 }
-                if let enabled = baseAutoUpdates[url] {
-                    automaticUpdates[url] = enabled
-                }
-                if let scope = baseSiteScopes[url] {
-                    siteScopes[url] = scope
+                if !localBuiltInCanonicalURLs.contains(url) {
+                    if let enabled = baseAutoUpdates[url] {
+                        automaticUpdates[url] = enabled
+                    }
+                    if let scope = baseSiteScopes[url] {
+                        siteScopes[url] = scope
+                    }
                 }
             }
         }
@@ -2581,41 +2497,30 @@ final class CloudSyncManager: ObservableObject {
     private func fetchRecord(desiredKeys: [CKRecord.FieldKey]? = nil) async throws -> CKRecord? {
         guard isCloudKitAvailable, let database else { throw CloudSyncError.cloudKitUnavailable }
         do {
-            if let desiredKeys {
-                return try await CloudSyncErrorPolicy.perform {
-                    try await withCheckedThrowingContinuation { continuation in
-                        let operation = CKFetchRecordsOperation(recordIDs: [self.recordID])
-                        operation.desiredKeys = desiredKeys
-                        var fetchedRecord: CKRecord?
-                        var recordError: Error?
-                        operation.perRecordResultBlock = { _, result in
-                            switch result {
-                            case .success(let record):
-                                fetchedRecord = record
-                            case .failure(let error):
-                                recordError = error
-                            }
-                        }
-                        operation.fetchRecordsResultBlock = { result in
-                            switch result {
-                            case .success:
-                                if let recordError {
-                                    continuation.resume(throwing: recordError)
-                                } else {
-                                    continuation.resume(returning: fetchedRecord)
-                                }
-                            case .failure(let error):
-                                continuation.resume(throwing: recordError ?? error)
-                            }
-                        }
-                        database.add(operation)
+            guard let desiredKeys else { return try await CloudSyncErrorPolicy.perform { try await database.record(for: recordID) } }
+            return try await CloudSyncErrorPolicy.perform {
+                try await withCheckedThrowingContinuation { continuation in
+                    let operation = CKFetchRecordsOperation(recordIDs: [self.recordID])
+                    operation.desiredKeys = desiredKeys
+                    var fetchedRecord: CKRecord?
+                    var recordError: Error?
+                    operation.perRecordResultBlock = { _, result in
+                        if case .success(let record) = result { fetchedRecord = record }
+                        else if case .failure(let error) = result { recordError = error }
                     }
+                    operation.fetchRecordsResultBlock = { result in
+                        switch result {
+                        case .success:
+                            if let recordError { continuation.resume(throwing: recordError) }
+                            else { continuation.resume(returning: fetchedRecord) }
+                        case .failure(let error):
+                            continuation.resume(throwing: recordError ?? error)
+                        }
+                    }
+                    database.add(operation)
                 }
             }
-            return try await CloudSyncErrorPolicy.perform { try await database.record(for: recordID) }
-        } catch let error as CKError where error.code == .unknownItem {
-            return nil
-        }
+        } catch let error as CKError where error.code == .unknownItem { return nil }
     }
 
     /// Low-level save with bounded retry for transient errors only (network, quota, etc.).
@@ -2810,12 +2715,7 @@ final class CloudSyncManager: ObservableObject {
 
     private func loadSyncBase() -> SyncPayload? {
         if hasLoadedSyncBase { return cachedSyncBase }
-        guard let url = Self.syncBaseURL, let data = try? Data(contentsOf: url) else {
-            hasLoadedSyncBase = true
-            cachedSyncBase = nil
-            return nil
-        }
-        let decoded = try? JSONDecoder().decode(SyncPayload.self, from: data)
+        let decoded = Self.syncBaseURL.flatMap { try? Data(contentsOf: $0) }.flatMap { try? JSONDecoder().decode(SyncPayload.self, from: $0) }
         hasLoadedSyncBase = true
         cachedSyncBase = decoded
         return decoded
@@ -2824,8 +2724,7 @@ final class CloudSyncManager: ObservableObject {
     private func loadSyncBaseAsync() async -> SyncPayload? {
         if hasLoadedSyncBase { return cachedSyncBase }
         let decoded = await Task.detached(priority: .utility) { () -> SyncPayload? in
-            guard let url = Self.syncBaseURL, let data = try? Data(contentsOf: url) else { return nil }
-            return try? JSONDecoder().decode(SyncPayload.self, from: data)
+            Self.syncBaseURL.flatMap { try? Data(contentsOf: $0) }.flatMap { try? JSONDecoder().decode(SyncPayload.self, from: $0) }
         }.value
         hasLoadedSyncBase = true
         cachedSyncBase = decoded
@@ -2837,10 +2736,7 @@ final class CloudSyncManager: ObservableObject {
         guard let payload, !payload.contentHash.isEmpty else {
             cachedSyncBase = nil
             lastSyncedTriggerFingerprint = nil
-            Task.detached(priority: .utility) {
-                guard let url = Self.syncBaseURL else { return }
-                try? FileManager.default.removeItem(at: url)
-            }
+            Task.detached(priority: .utility) { Self.syncBaseURL.map { try? FileManager.default.removeItem(at: $0) } }
             return
         }
         if cachedSyncBase?.contentHash == payload.contentHash, preencodedData == nil {
@@ -2849,9 +2745,9 @@ final class CloudSyncManager: ObservableObject {
         }
         cachedSyncBase = payload
         Task.detached(priority: .utility) {
-            guard let url = Self.syncBaseURL else { return }
-            guard let data = preencodedData ?? (try? Self.encodePayloadOffMain(payload)) else { return }
-            if let existing = try? Data(contentsOf: url), existing == data { return }
+            guard let url = Self.syncBaseURL,
+                  let data = preencodedData ?? (try? Self.encodePayloadOffMain(payload)) else { return }
+            if (try? Data(contentsOf: url)) == data { return }
             try? data.write(to: url, options: .atomic)
         }
     }
@@ -2859,11 +2755,9 @@ final class CloudSyncManager: ObservableObject {
     private func loadSharedUserScriptEnabledStates() -> [String: Bool] {
         defaults.dictionary(forKey: Keys.sharedUserScriptEnabledStates) as? [String: Bool] ?? [:]
     }
-
     private func saveSharedUserScriptEnabledStates(_ states: [String: Bool]) {
         defaults.set(states, forKey: Keys.sharedUserScriptEnabledStates)
     }
-
     private func freezeCurrentUserScriptEnabledStates() {
         var states = loadSharedUserScriptEnabledStates()
         for script in userScriptManager.userScripts {
@@ -2871,261 +2765,124 @@ final class CloudSyncManager: ObservableObject {
         }
         saveSharedUserScriptEnabledStates(states)
     }
-
     private func refreshSharedUserScriptEnabledStates(from payload: SyncPayload) {
         var states = loadSharedUserScriptEnabledStates()
         for script in payload.userScripts.remote {
-            if let key = CloudSyncUserScriptEnabledStatePolicy.remoteKey(script.url) {
-                states[key] = script.isEnabled
-            }
+            if let key = CloudSyncUserScriptEnabledStatePolicy.remoteKey(script.url) { states[key] = script.isEnabled }
         }
         for script in payload.userScripts.local {
             states[CloudSyncUserScriptEnabledStatePolicy.localKey(identity: script.localImportIdentity, name: script.name)] = script.isEnabled
         }
         saveSharedUserScriptEnabledStates(states)
     }
-
     private func pendingRemoteScriptAdditions() -> [String: String] {
         defaults.dictionary(forKey: Keys.pendingRemoteScriptAdditions) as? [String: String] ?? [:]
     }
-
     private func acknowledgeRemoteScriptAdditions(_ snapshot: [String: String], syncedPayload: SyncPayload) {
-        let remaining = CloudSyncRemoteUserScriptReconciler.additionsAfterAcknowledging(
+        defaults.set(CloudSyncRemoteUserScriptReconciler.additionsAfterAcknowledging(
             current: pendingRemoteScriptAdditions(), snapshot: snapshot,
             syncedURLs: Set(syncedPayload.userScripts.remote.map(\.url))
-        )
-        defaults.set(remaining, forKey: Keys.pendingRemoteScriptAdditions)
+        ), forKey: Keys.pendingRemoteScriptAdditions)
     }
 
     private static func inlineUserListID(from urlString: String) -> UUID? {
-        guard let url = URL(string: urlString) else { return nil }
-        guard url.scheme?.lowercased() == "wblock" else { return nil }
-        guard url.host?.lowercased() == "userlist" else { return nil }
-        let idString = url.pathComponents.dropFirst().first
-        guard let idString, let id = UUID(uuidString: idString) else { return nil }
-        return id
+        guard let url = URL(string: urlString),
+              url.scheme?.lowercased() == "wblock",
+              url.host?.lowercased() == "userlist",
+              let idString = url.pathComponents.dropFirst().first else { return nil }
+        return UUID(uuidString: idString)
     }
 
-    /// Reads all inline user-list files in one off-actor pass so the main actor
-    /// isn't blocked by synchronous disk I/O during payload assembly.
+    private static func inlineUserListFileURL(id: UUID) -> URL? {
+        FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: GroupIdentifier.shared.value)?
+            .appendingPathComponent("custom-\(id.uuidString).txt")
+    }
+
     private static func readInlineUserListContents(for urlStringList: [String]) async throws -> [String: String] {
-        // Resolve which files to read on the main actor (inlineUserListID is main-actor-isolated);
-        // only the actual disk reads run off-actor.
-        let fileURLs: [(String, String)] = urlStringList.compactMap { urlString in
-            guard let id = inlineUserListID(from: urlString) else { return nil }
-            return (urlString, "custom-\(id.uuidString).txt")
+        let pairs: [(String, UUID)] = urlStringList.compactMap { url in inlineUserListID(from: url).map { (url, $0) } }
+        guard !pairs.isEmpty else { return [:] }
+        let fileURLs: [(String, URL)] = try pairs.map { url, id in
+            guard let fileURL = inlineUserListFileURL(id: id) else { throw CocoaError(.fileReadNoSuchFile) }
+            return (url, fileURL)
         }
-        guard !fileURLs.isEmpty else { return [:] }
-        guard let containerURL = FileManager.default.containerURL(
-            forSecurityApplicationGroupIdentifier: GroupIdentifier.shared.value) else {
-            throw CocoaError(.fileReadNoSuchFile)
-        }
-        let resolvedFileURLs = fileURLs.map { ($0.0, containerURL.appendingPathComponent($0.1)) }
-        return try await CloudSyncInlineFilterContents.read(resolvedFileURLs)
+        return try await CloudSyncInlineFilterContents.read(fileURLs)
     }
 
     private static func writeInlineUserListContent(id: UUID, content: String) {
-        guard let containerURL = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: GroupIdentifier.shared.value) else {
-            return
-        }
-        let fileURL = containerURL.appendingPathComponent("custom-\(id.uuidString).txt")
-        do {
-            try content.write(to: fileURL, atomically: true, encoding: .utf8)
-        } catch {
-            Logger(subsystem: "skula.wBlock", category: "CloudSync").error(
-                "Failed writing inline user list content: \(error.localizedDescription, privacy: .public)"
-            )
-        }
+        guard let fileURL = inlineUserListFileURL(id: id) else { return }
+        do { try content.write(to: fileURL, atomically: true, encoding: .utf8) }
+        catch { Logger(subsystem: "skula.wBlock", category: "CloudSync").error("Failed writing inline user list content: \(error.localizedDescription, privacy: .public)") }
     }
 
     private static func deleteInlineUserListContentIfNeeded(urlString: String) {
-        guard let id = inlineUserListID(from: urlString) else { return }
-        guard let containerURL = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: GroupIdentifier.shared.value) else {
-            return
-        }
-        let fileURL = containerURL.appendingPathComponent("custom-\(id.uuidString).txt")
+        guard let id = inlineUserListID(from: urlString), let fileURL = inlineUserListFileURL(id: id) else { return }
         try? FileManager.default.removeItem(at: fileURL)
     }
 
-    private func deletedCustomURLSet() -> Set<String> {
-        let markers = loadDeletedCustomURLMarkers()
-        return Set(markers.keys)
-    }
+    private static let normScriptIdentity: (String) -> String = { CloudSyncLocalUserScriptReconciler.normalizedIdentity($0) ?? "" }
 
-    private func loadDeletedCustomURLMarkers() -> [String: TimeInterval] {
-        loadDeletedMarkers(forKey: Keys.deletedCustomURLs)
-    }
-
-    private func clearDeletedCustomListURLs(_ urls: Set<String>) {
-        guard !urls.isEmpty else { return }
-        let normalizedURLs = Set(urls.map(CloudSyncCustomFilterReconciler.normalizedURL).filter { !$0.isEmpty })
-        let markers = loadDeletedCustomURLMarkers()
-        clearDeletedMarkers(normalizedURLs, markers: markers, saveKey: Keys.deletedCustomURLs)
-    }
-
-    private func mergeDeletedCustomListURLs(_ urls: Set<String>) {
-        let markers = loadDeletedCustomURLMarkers()
-        mergeDeletedMarkers(urls, markers: markers, saveKey: Keys.deletedCustomURLs)
-    }
+    private func deletedCustomURLSet() -> Set<String> { Set(loadDeletedCustomURLMarkers().keys) }
+    private func loadDeletedCustomURLMarkers() -> [String: TimeInterval] { loadDeletedMarkers(forKey: Keys.deletedCustomURLs) }
+    private func clearDeletedCustomListURLs(_ urls: Set<String>) { clearNormalizedMarkers(urls, key: Keys.deletedCustomURLs, normalize: CloudSyncCustomFilterReconciler.normalizedURL) }
+    private func mergeDeletedCustomListURLs(_ urls: Set<String>) { mergeNormalizedMarkers(urls, key: Keys.deletedCustomURLs) }
 
     // MARK: - Deleted Marker Helpers (shared across custom lists, local scripts, remote scripts)
 
-    private static func parseDeletedTimestamp(_ value: Any?) -> TimeInterval? {
-        if let t = value as? TimeInterval { return t }
-        if let d = value as? Double { return d }
-        if let n = value as? NSNumber { return n.doubleValue }
-        return nil
-    }
-
-    private func loadDeletedMarkers(
-        forKey key: String,
-        normalize: (String) -> String = { $0 }
-    ) -> [String: TimeInterval] {
-        let raw = defaults.dictionary(forKey: key) ?? [:]
+    private func loadDeletedMarkers(forKey key: String, normalize: (String) -> String = { $0 }) -> [String: TimeInterval] {
         var result: [String: TimeInterval] = [:]
-        for (rawKey, value) in raw {
+        for (rawKey, value) in defaults.dictionary(forKey: key) ?? [:] {
             let normalizedKey = normalize(rawKey)
-            guard !normalizedKey.isEmpty, let t = Self.parseDeletedTimestamp(value) else { continue }
-            result[normalizedKey] = t
+            if !normalizedKey.isEmpty, let t = (value as? TimeInterval) ?? (value as? NSNumber)?.doubleValue { result[normalizedKey] = t }
         }
         let pruned = pruneDeletedMarkers(result)
-        if pruned.count != result.count {
-            saveDeletedMarkers(pruned, forKey: key)
-        }
+        if pruned.count != result.count { saveDeletedMarkers(pruned, forKey: key) }
         return pruned
     }
 
     private func pruneDeletedMarkers(_ markers: [String: TimeInterval]) -> [String: TimeInterval] {
-        let ttl = deletedMarkerTTLDays * 24 * 60 * 60
-        let now = Date().timeIntervalSince1970
-        return markers.filter { _, deletedAt in
-            deletedAt > 0 && (now - deletedAt) <= ttl
-        }
+        let ttl = deletedMarkerTTLDays * 24 * 60 * 60, now = Date().timeIntervalSince1970
+        return markers.filter { $0.value > 0 && (now - $0.value) <= ttl }
     }
 
     private func saveDeletedMarkers(_ markers: [String: TimeInterval], forKey key: String) {
-        let pruned = pruneDeletedMarkers(markers)
-        defaults.set(pruned, forKey: key)
+        defaults.set(pruneDeletedMarkers(markers), forKey: key)
     }
 
-    private func mergeDeletedMarkers(_ entries: Set<String>, markers: [String: TimeInterval], saveKey: String) {
-        guard !entries.isEmpty else { return }
-        var updated = markers
-        let now = Date().timeIntervalSince1970
-        for entry in entries {
-            if !entry.isEmpty, updated[entry] == nil {
-                updated[entry] = now
-            }
-        }
-        saveDeletedMarkers(updated, forKey: saveKey)
-    }
-
-    private func clearDeletedMarkers(_ entries: Set<String>, markers: [String: TimeInterval], saveKey: String) {
-        guard !entries.isEmpty else { return }
-        var updated = markers
-        var changed = false
-        for entry in entries where !entry.isEmpty {
-            if updated.removeValue(forKey: entry) != nil {
-                changed = true
-            }
-        }
-        if changed {
-            saveDeletedMarkers(updated, forKey: saveKey)
-        }
-    }
-
-    private func localUserScriptNames(in payload: SyncPayload) -> Set<String> {
-        Set(
-            payload.userScripts.local
-                .map { CloudSyncLocalUserScriptReconciler.normalizedName($0.name) }
-                .filter { !$0.isEmpty }
-        )
-    }
-
-    private func localUserScriptIdentities(in payload: SyncPayload) -> Set<String> {
-        Set(
-            payload.userScripts.local
-                .compactMap { CloudSyncLocalUserScriptReconciler.normalizedIdentity($0.localImportIdentity) }
-        )
-    }
-
-    private func lastSyncedLocalUserScriptNameSet() -> Set<String> {
-        let raw = defaults.array(forKey: Keys.lastSyncedLocalUserScriptNames) as? [String] ?? []
-        return Set(raw.map(CloudSyncLocalUserScriptReconciler.normalizedName).filter { !$0.isEmpty })
-    }
-
-    private func lastSyncedLocalUserScriptIdentitySet() -> Set<String> {
-        let raw = defaults.array(forKey: Keys.lastSyncedLocalUserScriptIdentities) as? [String] ?? []
-        return Set(raw.compactMap(CloudSyncLocalUserScriptReconciler.normalizedIdentity))
-    }
-
-    private func setLastSyncedLocalUserScriptNames(_ names: Set<String>) {
-        let normalized = Set(
-            names.map(CloudSyncLocalUserScriptReconciler.normalizedName).filter { !$0.isEmpty }
-        )
-        defaults.set(normalized.sorted(), forKey: Keys.lastSyncedLocalUserScriptNames)
-    }
-
-    private func setLastSyncedLocalUserScriptIdentities(_ identities: Set<String>) {
-        let normalized = Set(identities.compactMap(CloudSyncLocalUserScriptReconciler.normalizedIdentity))
-        defaults.set(normalized.sorted(), forKey: Keys.lastSyncedLocalUserScriptIdentities)
-    }
-
-    private func loadDeletedLocalUserScriptIdentityMarkers() -> [String: TimeInterval] {
-        loadDeletedMarkers(
-            forKey: Keys.deletedLocalUserScriptIdentities,
-            normalize: { CloudSyncLocalUserScriptReconciler.normalizedIdentity($0) ?? "" }
-        )
-    }
-
-    private func deletedLocalUserScriptNameSet() -> Set<String> {
-        let markers = loadDeletedLocalUserScriptMarkers()
-        return Set(markers.keys)
-    }
-
-    private func deletedLocalUserScriptIdentitySet() -> Set<String> {
-        Set(loadDeletedLocalUserScriptIdentityMarkers().keys)
-    }
-
-    private func loadDeletedLocalUserScriptMarkers() -> [String: TimeInterval] {
-        loadDeletedMarkers(forKey: Keys.deletedLocalUserScriptNames, normalize: CloudSyncLocalUserScriptReconciler.normalizedName)
-    }
-
-    private func mergeDeletedLocalUserScriptNames(_ names: Set<String>) {
-        let normalized = Set(names.map(CloudSyncLocalUserScriptReconciler.normalizedName).filter { !$0.isEmpty })
-        let markers = loadDeletedLocalUserScriptMarkers()
-        mergeDeletedMarkers(normalized, markers: markers, saveKey: Keys.deletedLocalUserScriptNames)
-    }
-
-    private func mergeDeletedLocalUserScriptIdentities(_ identities: Set<String>) {
-        let normalized = Set(identities.compactMap(CloudSyncLocalUserScriptReconciler.normalizedIdentity))
+    private func mergeNormalizedMarkers(_ entries: Set<String>, key: String, normalize: (String) -> String = { $0 }) {
+        let normalized = Set(entries.map(normalize).filter { !$0.isEmpty })
         guard !normalized.isEmpty else { return }
-        let markers = loadDeletedLocalUserScriptIdentityMarkers()
-        mergeDeletedMarkers(normalized, markers: markers, saveKey: Keys.deletedLocalUserScriptIdentities)
+        var updated = loadDeletedMarkers(forKey: key, normalize: normalize)
+        let now = Date().timeIntervalSince1970
+        for entry in normalized where updated[entry] == nil { updated[entry] = now }
+        saveDeletedMarkers(updated, forKey: key)
     }
 
-    private func deletedRemoteUserScriptURLSet() -> Set<String> {
-        let markers = loadDeletedRemoteUserScriptURLMarkers()
-        return Set(markers.keys)
+    private func clearNormalizedMarkers(_ entries: Set<String>, key: String, normalize: (String) -> String) {
+        let normalized = Set(entries.map(normalize).filter { !$0.isEmpty })
+        guard !normalized.isEmpty else { return }
+        var updated = loadDeletedMarkers(forKey: key, normalize: normalize)
+        var changed = false
+        for entry in normalized where updated.removeValue(forKey: entry) != nil { changed = true }
+        if changed { saveDeletedMarkers(updated, forKey: key) }
     }
 
-    private func loadDeletedRemoteUserScriptURLMarkers() -> [String: TimeInterval] {
-        loadDeletedMarkers(forKey: Keys.deletedRemoteUserScriptURLs, normalize: CloudSyncRemoteUserScriptReconciler.normalizedURL)
+    private func normalizedSet(from strings: [String], normalize: (String) -> String) -> Set<String> {
+        Set(strings.map(normalize).filter { !$0.isEmpty })
     }
 
-    private func clearDeletedRemoteUserScriptURLs(_ urls: Set<String>) {
-        guard !urls.isEmpty else { return }
-        let normalizedURLs = Set(urls.map(CloudSyncRemoteUserScriptReconciler.normalizedURL).filter { !$0.isEmpty })
-        guard !normalizedURLs.isEmpty else { return }
-        let markers = loadDeletedRemoteUserScriptURLMarkers()
-        clearDeletedMarkers(normalizedURLs, markers: markers, saveKey: Keys.deletedRemoteUserScriptURLs)
-    }
-
-    private func mergeDeletedRemoteUserScriptURLs(_ urls: Set<String>) {
-        let normalizedURLs = Set(urls.map(CloudSyncRemoteUserScriptReconciler.normalizedURL).filter { !$0.isEmpty })
-        let markers = loadDeletedRemoteUserScriptURLMarkers()
-        mergeDeletedMarkers(normalizedURLs, markers: markers, saveKey: Keys.deletedRemoteUserScriptURLs)
-    }
+    private func localUserScriptNames(in payload: SyncPayload) -> Set<String> { normalizedSet(from: payload.userScripts.local.map(\.name), normalize: CloudSyncLocalUserScriptReconciler.normalizedName) }
+    private func localUserScriptIdentities(in payload: SyncPayload) -> Set<String> { normalizedSet(from: payload.userScripts.local.compactMap(\.localImportIdentity), normalize: Self.normScriptIdentity) }
+    private func lastSyncedLocalUserScriptNameSet() -> Set<String> { normalizedSet(from: defaults.array(forKey: Keys.lastSyncedLocalUserScriptNames) as? [String] ?? [], normalize: CloudSyncLocalUserScriptReconciler.normalizedName) }
+    private func lastSyncedLocalUserScriptIdentitySet() -> Set<String> { normalizedSet(from: defaults.array(forKey: Keys.lastSyncedLocalUserScriptIdentities) as? [String] ?? [], normalize: Self.normScriptIdentity) }
+    private func setLastSyncedLocalUserScriptNames(_ names: Set<String>) { defaults.set(normalizedSet(from: Array(names), normalize: CloudSyncLocalUserScriptReconciler.normalizedName).sorted(), forKey: Keys.lastSyncedLocalUserScriptNames) }
+    private func setLastSyncedLocalUserScriptIdentities(_ identities: Set<String>) { defaults.set(normalizedSet(from: Array(identities), normalize: Self.normScriptIdentity).sorted(), forKey: Keys.lastSyncedLocalUserScriptIdentities) }
+    private func deletedLocalUserScriptNameSet() -> Set<String> { Set(loadDeletedMarkers(forKey: Keys.deletedLocalUserScriptNames, normalize: CloudSyncLocalUserScriptReconciler.normalizedName).keys) }
+    private func deletedLocalUserScriptIdentitySet() -> Set<String> { Set(loadDeletedMarkers(forKey: Keys.deletedLocalUserScriptIdentities, normalize: Self.normScriptIdentity).keys) }
+    private func mergeDeletedLocalUserScriptNames(_ names: Set<String>) { mergeNormalizedMarkers(names, key: Keys.deletedLocalUserScriptNames, normalize: CloudSyncLocalUserScriptReconciler.normalizedName) }
+    private func mergeDeletedLocalUserScriptIdentities(_ identities: Set<String>) { mergeNormalizedMarkers(identities, key: Keys.deletedLocalUserScriptIdentities, normalize: Self.normScriptIdentity) }
+    private func deletedRemoteUserScriptURLSet() -> Set<String> { Set(loadDeletedMarkers(forKey: Keys.deletedRemoteUserScriptURLs, normalize: CloudSyncRemoteUserScriptReconciler.normalizedURL).keys) }
+    private func clearDeletedRemoteUserScriptURLs(_ urls: Set<String>) { clearNormalizedMarkers(urls, key: Keys.deletedRemoteUserScriptURLs, normalize: CloudSyncRemoteUserScriptReconciler.normalizedURL) }
+    private func mergeDeletedRemoteUserScriptURLs(_ urls: Set<String>) { mergeNormalizedMarkers(urls, key: Keys.deletedRemoteUserScriptURLs, normalize: CloudSyncRemoteUserScriptReconciler.normalizedURL) }
 }
 
 private struct SyncPayload: Codable, Sendable {
@@ -3164,7 +2921,7 @@ private struct SyncPayload: Codable, Sendable {
         let autoUpdateIntervalHours: Double
         let userScriptShowEnabledOnly: Bool
         let excludedDefaultUserScriptURLs: [String]
-        var tubeCleanerFeatures: TubeCleanerDeArrowPreference.Features? = nil
+        var tubeCleanerFeatures: TubeCleanerDeArrowPreference.SyncFeatures? = nil
         var tubeCleanerDeArrow: TubeCleanerDeArrowPreference.Settings? = nil
         var playerCleanerFeatures: PlayerCleanerPreference.Features? = nil
         var isBlockedRequestCountEnabled: Bool? = nil
@@ -3275,9 +3032,12 @@ private struct SyncPayload: Codable, Sendable {
     }
 
     let schemaVersion: Int
+    /// Additive major-generation marker (4 for wBlock 4.x; absent in 3.x payloads)
+    /// outside `Content` so it distinguishes 3.x vs 4.x writers without altering hashes.
+    var writerGeneration: Int? = nil
     let updatedAt: TimeInterval
     let contentHash: String
-    let settings: Settings
+    var settings: Settings
     var filters: Filters
     let userScripts: UserScripts
     let whitelistDomains: [String]
@@ -3294,7 +3054,18 @@ private struct SyncPayload: Codable, Sendable {
 }
 
 private extension SyncPayload.CustomFilterList {
-    var resolvedCategory: FilterListCategory {
-        FilterListCategory(rawValue: category ?? "") ?? .custom
+    var resolvedCategory: FilterListCategory { FilterListCategory(rawValue: category ?? "") ?? .custom }
+
+    @MainActor func makeFilterList(url: URL, isSelected: Bool, updatesAutomatically: Bool) -> FilterList {
+        let id = (url.scheme?.lowercased() == "wblock" && url.host?.lowercased() == "userlist")
+            ? (url.pathComponents.dropFirst().first.flatMap(UUID.init(uuidString:)) ?? UUID()) : UUID()
+        var list = FilterList(
+            id: id, name: name, url: url, category: resolvedCategory, isCustom: true, isSelected: isSelected,
+            updatesAutomatically: updatesAutomatically, description: resolvedDescription ?? "", sourceRuleCount: nil,
+            languages: languages ?? [], annoyanceTopic: resolvedCategory == .annoyances ? annoyanceTopic : nil,
+            hasUserProvidedName: resolvedUserProvidedName, hasUserProvidedDescription: resolvedUserProvidedDescription
+        )
+        siteScope?.apply(to: &list)
+        return list
     }
 }

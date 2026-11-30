@@ -92,6 +92,9 @@ private final class AppDataDecodeCache: @unchecked Sendable {
     private let capacity = 4
 
     func decode(_ bytes: Data) throws -> (appData: Wblock_Data_AppData, repaired: Bool) {
+        guard !bytes.isEmpty else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
         if let cached = lookup(bytes) {
             return (cached.appData, cached.repaired)
         }
@@ -896,271 +899,84 @@ public class ProtobufDataManager: ObservableObject {
         appData.settings.selectedBlockingLevel
     }
 
-    @MainActor
-    @discardableResult
+    @MainActor @discardableResult
     public func setHasCompletedOnboarding(_ value: Bool) async -> Bool {
         guard await saveDataImmediately() else { return false }
         return await updateDataImmediately { $0.settings.hasCompletedOnboarding_p = value }
     }
 
-    @MainActor
-    public func setSelectedBlockingLevel(_ value: String) async {
-        await updateData { $0.settings.selectedBlockingLevel = value }
-    }
-    public var hasCompletedOnboarding: Bool {
-        appData.settings.hasCompletedOnboarding_p
-    }
+    public var hasCompletedOnboarding: Bool { appData.settings.hasCompletedOnboarding_p }
+    public var hasEnabledContentBlockers: Bool { appData.settings.hasEnabledContentBlockers_p }
+    public var hasEnabledPlatformExtension: Bool { appData.settings.hasEnabledPlatformExtension_p }
+    public var hasSetAllWebsitesPermission: Bool { appData.settings.hasSetAllWebsitesPermission_p }
+    public var isForeignFiltersExpanded: Bool { appData.settings.isForeignFiltersExpanded }
+    public var isBadgeCounterEnabled: Bool { appData.settings.isBadgeCounterEnabled }
+    public var isBlockedRequestCountEnabled: Bool { appData.settings.blockedRequestCountEnabled }
+    public var autoUpdateEnabled: Bool { appData.autoUpdate.enabled }
+    public var autoUpdateIntervalHours: Double { appData.autoUpdate.intervalHours }
+    /// Stored inverted so proto3 default (false) keeps the macOS background agent enabled.
+    public var backgroundAgentDisabled: Bool { appData.autoUpdate.backgroundAgentDisabled }
+    public var autoUpdateLastCheckTime: Int64 { autoUpdateState.lastCheckTime }
+    public var autoUpdateLastSuccessfulTime: Int64 { autoUpdateState.lastSuccessfulTime }
+    public var autoUpdateNextEligibleTime: Int64 { autoUpdateState.nextEligibleTime }
+    public var autoUpdateForceNext: Bool { autoUpdateState.forceNext }
+    public var autoUpdateIsRunning: Bool { autoUpdateState.isRunning }
+    public var autoUpdateRunningSinceTimestamp: Int64 { autoUpdateState.runningSinceTimestamp }
+    public var filterLastModified: [String: String] { autoUpdateState.filterLastModified }
 
-    // MARK: - Critical Setup State
-
-    /// Indicates if all content blocker extensions have been enabled
-    public var hasEnabledContentBlockers: Bool {
-        appData.settings.hasEnabledContentBlockers_p
-    }
-
-    /// Indicates if wBlock Scripts has been enabled
-    public var hasEnabledPlatformExtension: Bool {
-        appData.settings.hasEnabledPlatformExtension_p
-    }
-
-    /// Indicates if all extensions have been set to "Allow on All Websites"
-    public var hasSetAllWebsitesPermission: Bool {
-        appData.settings.hasSetAllWebsitesPermission_p
-    }
-
-    @MainActor
-    public func setHasEnabledContentBlockers(_ value: Bool) async {
-        await updateData { $0.settings.hasEnabledContentBlockers_p = value }
-    }
-
-    @MainActor
-    public func setHasEnabledPlatformExtension(_ value: Bool) async {
-        await updateData { $0.settings.hasEnabledPlatformExtension_p = value }
-    }
-
-    @MainActor
-    public func setHasSetAllWebsitesPermission(_ value: Bool) async {
-        await updateData { $0.settings.hasSetAllWebsitesPermission_p = value }
-    }
-
-    // MARK: - Filter UI State
-
-    /// Indicates if the foreign filters section is expanded
-    public var isForeignFiltersExpanded: Bool {
-        appData.settings.isForeignFiltersExpanded
-    }
-
-    /// The current value and each change, for a view that should not redraw
-    /// on every save of everything else. Stored, so a view gets the same
-    /// publisher on every redraw.
-    public private(set) lazy var isForeignFiltersExpandedChanges =
-        appDataChanges(\.settings.isForeignFiltersExpanded)
-
-    /// Every stored Last-Modified header and each change to them.
+    public private(set) lazy var isForeignFiltersExpandedChanges = appDataChanges(\.settings.isForeignFiltersExpanded)
     public private(set) lazy var filterLastModifiedChanges: AnyPublisher<[String: String], Never> =
         $autoUpdateState.map(\.filterLastModified).removeDuplicates().eraseToAnyPublisher()
 
-    private func appDataChanges<Value: Equatable>(
-        _ keyPath: KeyPath<Wblock_Data_AppData, Value>
-    ) -> AnyPublisher<Value, Never> {
+    private func appDataChanges<Value: Equatable>(_ keyPath: KeyPath<Wblock_Data_AppData, Value>) -> AnyPublisher<Value, Never> {
         $appData.map(keyPath).removeDuplicates().eraseToAnyPublisher()
     }
 
-    @MainActor
-    public func setIsForeignFiltersExpanded(_ value: Bool) async {
-        await updateData { $0.settings.isForeignFiltersExpanded = value }
-    }
-
-    // MARK: - Badge Counter Setting
-
-    /// Indicates if badge counter is enabled
-    public var isBadgeCounterEnabled: Bool {
-        appData.settings.isBadgeCounterEnabled
-    }
-
-    @MainActor
-    public func setIsBadgeCounterEnabled(_ value: Bool) async {
-        await updateData { $0.settings.isBadgeCounterEnabled = value }
-    }
-
-    /// Shows Safari's per-page count of requests blocked by wBlock's counting
-    /// DNR rules on the toolbar icon.
-    public var isBlockedRequestCountEnabled: Bool {
-        appData.settings.blockedRequestCountEnabled
-    }
-
-    @MainActor
-    @discardableResult
-    public func setBlockedRequestCountEnabled(_ enabled: Bool) async -> Bool {
-        await updateDataImmediately { $0.settings.blockedRequestCountEnabled = enabled }
-    }
-
-    // MARK: - Auto-Update Settings
-
-    /// Indicates if auto-update is enabled
-    public var autoUpdateEnabled: Bool {
-        appData.autoUpdate.enabled
-    }
-
-    @MainActor
-    public func setAutoUpdateEnabled(_ value: Bool) async {
-        await updateData { $0.autoUpdate.enabled = value }
-    }
-
-    /// Auto-update interval in hours
-    public var autoUpdateIntervalHours: Double {
-        appData.autoUpdate.intervalHours
-    }
-
-    @MainActor
-    public func setAutoUpdateIntervalHours(_ value: Double) async {
-        await updateData { $0.autoUpdate.intervalHours = value }
-    }
-
-    /// User preference to opt out of the persistent macOS background agent
-    /// (login item) while keeping auto-updates enabled. Stored inverted so the
-    /// proto3 default (false) preserves the historical behavior of running the
-    /// agent whenever auto-update is enabled.
-    public var backgroundAgentDisabled: Bool {
-        appData.autoUpdate.backgroundAgentDisabled
-    }
-
-    @MainActor
-    public func setBackgroundAgentDisabled(_ value: Bool) async {
-        await updateData { $0.autoUpdate.backgroundAgentDisabled = value }
-    }
-
-    /// Last auto-update check time (Unix timestamp)
-    public var autoUpdateLastCheckTime: Int64 {
-        autoUpdateState.lastCheckTime
-    }
-
-    @MainActor
-    public func setAutoUpdateLastCheckTime(_ value: Int64) async {
-        await updateAutoUpdateState { $0.lastCheckTime = value }
-    }
-
-    /// Last successful auto-update time (Unix timestamp)
-    public var autoUpdateLastSuccessfulTime: Int64 {
-        autoUpdateState.lastSuccessfulTime
-    }
-
-    @MainActor
-    public func setAutoUpdateLastSuccessfulTime(_ value: Int64) async {
-        await updateAutoUpdateState { $0.lastSuccessfulTime = value }
-    }
-
-    /// Next eligible auto-update time (Unix timestamp)
-    public var autoUpdateNextEligibleTime: Int64 {
-        autoUpdateState.nextEligibleTime
-    }
-
-    @MainActor
-    public func setAutoUpdateNextEligibleTime(_ value: Int64) async {
-        await updateAutoUpdateState { $0.nextEligibleTime = value }
-    }
-
-    /// Force next auto-update
-    public var autoUpdateForceNext: Bool {
-        autoUpdateState.forceNext
-    }
-
-    @MainActor
-    public func setAutoUpdateForceNext(_ value: Bool) async {
-        await updateAutoUpdateState { $0.forceNext = value }
-    }
-
-    /// Indicates if auto-update is currently running
-    public var autoUpdateIsRunning: Bool {
-        autoUpdateState.isRunning
-    }
-
-    /// When the running flag was last set or refreshed (Unix timestamp), 0 when clear.
-    public var autoUpdateRunningSinceTimestamp: Int64 {
-        autoUpdateState.runningSinceTimestamp
-    }
+    @MainActor public func setSelectedBlockingLevel(_ value: String) async { await updateData { $0.settings.selectedBlockingLevel = value } }
+    @MainActor public func setHasEnabledContentBlockers(_ value: Bool) async { await updateData { $0.settings.hasEnabledContentBlockers_p = value } }
+    @MainActor public func setHasEnabledPlatformExtension(_ value: Bool) async { await updateData { $0.settings.hasEnabledPlatformExtension_p = value } }
+    @MainActor public func setHasSetAllWebsitesPermission(_ value: Bool) async { await updateData { $0.settings.hasSetAllWebsitesPermission_p = value } }
+    @MainActor public func setIsForeignFiltersExpanded(_ value: Bool) async { await updateData { $0.settings.isForeignFiltersExpanded = value } }
+    @MainActor public func setIsBadgeCounterEnabled(_ value: Bool) async { await updateData { $0.settings.isBadgeCounterEnabled = value } }
+    @MainActor @discardableResult public func setBlockedRequestCountEnabled(_ enabled: Bool) async -> Bool { await updateDataImmediately { $0.settings.blockedRequestCountEnabled = enabled } }
+    @MainActor public func setAutoUpdateEnabled(_ value: Bool) async { await updateData { $0.autoUpdate.enabled = value } }
+    @MainActor public func setAutoUpdateIntervalHours(_ value: Double) async { await updateData { $0.autoUpdate.intervalHours = value } }
+    @MainActor public func setBackgroundAgentDisabled(_ value: Bool) async { await updateData { $0.autoUpdate.backgroundAgentDisabled = value } }
+    @MainActor public func setAutoUpdateLastCheckTime(_ value: Int64) async { await updateAutoUpdateState { $0.lastCheckTime = value } }
+    @MainActor public func setAutoUpdateLastSuccessfulTime(_ value: Int64) async { await updateAutoUpdateState { $0.lastSuccessfulTime = value } }
+    @MainActor public func setAutoUpdateNextEligibleTime(_ value: Int64) async { await updateAutoUpdateState { $0.nextEligibleTime = value } }
+    @MainActor public func setAutoUpdateForceNext(_ value: Bool) async { await updateAutoUpdateState { $0.forceNext = value } }
 
     @MainActor
     public func setAutoUpdateIsRunning(_ value: Bool) async {
-        let nowTimestamp = Int64(Date().timeIntervalSince1970)
+        let nowTimestamp = Self.currentUnixTimestamp()
         await updateAutoUpdateState { state in
-            // When the flag isn't actually changing, only refresh the heartbeat timestamp.
-            guard state.isRunning != value else {
-                if value {
-                    state.runningSinceTimestamp = nowTimestamp
-                } else {
-                    state.runningSinceTimestamp = 0
-                }
-                return
-            }
             state.isRunning = value
             state.runningSinceTimestamp = value ? nowTimestamp : 0
         }
     }
 
-    /// Get ETag for a specific filter UUID
-    public func getFilterEtag(_ uuid: String) -> String? {
-        autoUpdateState.filterEtags[uuid]
+    public func getFilterEtag(_ uuid: String) -> String? { autoUpdateState.filterEtags[uuid] }
+    public func getFilterLastModified(_ uuid: String) -> String? { autoUpdateState.filterLastModified[uuid] }
+    public func getFilterLastChecked(_ uuid: String) -> Int64? { autoUpdateState.filterLastChecked[uuid].flatMap { $0 > 0 ? $0 : nil } }
+    public func getScriptLastChecked(_ uuid: String) -> Int64? { autoUpdateState.scriptLastChecked[uuid].flatMap { $0 > 0 ? $0 : nil } }
+
+    @MainActor public func setFilterValidators(_ uuid: String, etag: String?, lastModified: String?) async {
+        await recordFilterCheckProgress(validators: [uuid: (etag, lastModified)], checkedTimes: [:])
     }
-
-    /// Get Last-Modified header for a specific filter UUID
-    public func getFilterLastModified(_ uuid: String) -> String? {
-        autoUpdateState.filterLastModified[uuid]
+    @MainActor public func setFilterValidators(_ updates: [String: (etag: String?, lastModified: String?)]) async {
+        await recordFilterCheckProgress(validators: updates, checkedTimes: [:])
     }
-
-    /// Every stored Last-Modified header, keyed by filter UUID string.
-    public var filterLastModified: [String: String] { autoUpdateState.filterLastModified }
-
-    /// Sets both ETag and Last-Modified validators for a filter in a single write.
-    @MainActor
-    public func setFilterValidators(_ uuid: String, etag: String?, lastModified: String?) async {
-        await setFilterValidators([uuid: (etag, lastModified)])
+    @MainActor public func setFilterLastChecked(_ times: [String: Int64]) async {
+        await recordFilterCheckProgress(validators: [:], checkedTimes: times)
     }
-
-    /// Unix time of the last successful conditional check for a filter UUID.
-    public func getFilterLastChecked(_ uuid: String) -> Int64? {
-        guard let value = autoUpdateState.filterLastChecked[uuid], value > 0 else { return nil }
-        return value
-    }
-
-    /// Records successful per-filter checks with one write so a retried apply
-    /// can resume from the lists that actually failed.
-    @MainActor
-    public func setFilterLastChecked(_ times: [String: Int64]) async {
+    @MainActor public func setScriptLastChecked(_ times: [String: Int64]) async {
         guard !times.isEmpty else { return }
-        await updateAutoUpdateState { state in
-            for (uuid, time) in times {
-                state.filterLastChecked[uuid] = time
-            }
-        }
+        await updateAutoUpdateState { state in for (uuid, time) in times { state.scriptLastChecked[uuid] = time } }
     }
-
-    /// Unix time of the last successful update check for a userscript UUID.
-    public func getScriptLastChecked(_ uuid: String) -> Int64? {
-        guard let value = autoUpdateState.scriptLastChecked[uuid], value > 0 else { return nil }
-        return value
-    }
-
-    /// Records successful per-script checks with one write so Apply can skip
-    /// scripts already verified inside the auto-update interval (#646).
-    @MainActor
-    public func setScriptLastChecked(_ times: [String: Int64]) async {
-        guard !times.isEmpty else { return }
-        await updateAutoUpdateState { state in
-            for (uuid, time) in times {
-                state.scriptLastChecked[uuid] = time
-            }
-        }
-    }
-
-    @MainActor
-    func removeScriptLastChecked(ids: Set<String>) async {
+    @MainActor func removeScriptLastChecked(ids: Set<String>) async {
         guard !ids.isEmpty else { return }
-        await updateAutoUpdateState { state in
-            for id in ids {
-                state.scriptLastChecked.removeValue(forKey: id)
-            }
-        }
+        await updateAutoUpdateState { state in for id in ids { state.scriptLastChecked.removeValue(forKey: id) } }
     }
 
     /// Batch-updates validators and last-checked timestamps with one persisted write.
@@ -1172,42 +988,10 @@ public class ProtobufDataManager: ObservableObject {
         guard !validators.isEmpty || !checkedTimes.isEmpty else { return }
         await updateAutoUpdateState { state in
             for (uuid, update) in validators {
-                if let etag = update.etag {
-                    state.filterEtags[uuid] = etag
-                } else {
-                    state.filterEtags.removeValue(forKey: uuid)
-                }
-
-                if let lastModified = update.lastModified {
-                    state.filterLastModified[uuid] = lastModified
-                } else {
-                    state.filterLastModified.removeValue(forKey: uuid)
-                }
+                state.filterEtags[uuid] = update.etag
+                state.filterLastModified[uuid] = update.lastModified
             }
-            for (uuid, time) in checkedTimes {
-                state.filterLastChecked[uuid] = time
-            }
-        }
-    }
-
-    /// Batch-updates validators for multiple filters with one persisted write.
-    @MainActor
-    public func setFilterValidators(_ updates: [String: (etag: String?, lastModified: String?)]) async {
-        guard !updates.isEmpty else { return }
-        await updateAutoUpdateState { state in
-            for (uuid, update) in updates {
-                if let etag = update.etag {
-                    state.filterEtags[uuid] = etag
-                } else {
-                    state.filterEtags.removeValue(forKey: uuid)
-                }
-
-                if let lastModified = update.lastModified {
-                    state.filterLastModified[uuid] = lastModified
-                } else {
-                    state.filterLastModified.removeValue(forKey: uuid)
-                }
-            }
+            for (uuid, time) in checkedTimes { state.filterLastChecked[uuid] = time }
         }
     }
 
@@ -1220,72 +1004,37 @@ public class ProtobufDataManager: ObservableObject {
         )
     }
 
-    @MainActor
-    public func recordAutoUpdateTaskScheduleAttempt(
-        _ kind: AutoUpdateDiagnosticTaskKind,
-        result: AutoUpdateDiagnosticResult,
-        error: String? = nil
-    ) async {
+    @MainActor public func recordAutoUpdateTaskScheduleAttempt(_ kind: AutoUpdateDiagnosticTaskKind, result: AutoUpdateDiagnosticResult, error: String? = nil) async {
         let timestamp = Self.currentUnixTimestamp()
-        await updateBackgroundTaskDiagnostics(kind) { diagnostics in
-            diagnostics.lastScheduleAttemptTime = timestamp
-            diagnostics.lastScheduleResult = result.rawValue
-            diagnostics.lastScheduleError = error ?? ""
+        await updateBackgroundTaskDiagnostics(kind) {
+            $0.lastScheduleAttemptTime = timestamp; $0.lastScheduleResult = result.rawValue; $0.lastScheduleError = error ?? ""
         }
     }
-
-    @MainActor
-    public func recordAutoUpdateTaskStart(_ kind: AutoUpdateDiagnosticTaskKind) async {
+    @MainActor public func recordAutoUpdateTaskStart(_ kind: AutoUpdateDiagnosticTaskKind) async {
         let timestamp = Self.currentUnixTimestamp()
-        await updateBackgroundTaskDiagnostics(kind) { diagnostics in
-            diagnostics.lastStartTime = timestamp
-        }
+        await updateBackgroundTaskDiagnostics(kind) { $0.lastStartTime = timestamp }
     }
-
-    @MainActor
-    public func recordAutoUpdateTaskCompletion(
-        _ kind: AutoUpdateDiagnosticTaskKind,
-        result: AutoUpdateDiagnosticResult
-    ) async {
+    @MainActor public func recordAutoUpdateTaskCompletion(_ kind: AutoUpdateDiagnosticTaskKind, result: AutoUpdateDiagnosticResult) async {
         let timestamp = Self.currentUnixTimestamp()
-        await updateBackgroundTaskDiagnostics(kind) { diagnostics in
-            diagnostics.lastCompletionTime = timestamp
-            diagnostics.lastCompletionResult = result.rawValue
-        }
+        await updateBackgroundTaskDiagnostics(kind) { $0.lastCompletionTime = timestamp; $0.lastCompletionResult = result.rawValue }
     }
-
-    @MainActor
-    public func recordAutoUpdateTaskExpiration(_ kind: AutoUpdateDiagnosticTaskKind) async {
+    @MainActor public func recordAutoUpdateTaskExpiration(_ kind: AutoUpdateDiagnosticTaskKind) async {
         let timestamp = Self.currentUnixTimestamp()
-        await updateBackgroundTaskDiagnostics(kind) { diagnostics in
-            diagnostics.lastExpirationTime = timestamp
-        }
+        await updateBackgroundTaskDiagnostics(kind) { $0.lastExpirationTime = timestamp }
     }
-
-    @MainActor
-    public func recordAutoUpdateForegroundCatchUp(reason: AutoUpdateDiagnosticResult) async {
+    @MainActor public func recordAutoUpdateForegroundCatchUp(reason: AutoUpdateDiagnosticResult) async {
         let timestamp = Self.currentUnixTimestamp()
-        await updateAutoUpdateState { state in
-            state.lastForegroundCatchUpTime = timestamp
-            state.lastForegroundCatchUpReason = reason.rawValue
-        }
+        await updateAutoUpdateState { $0.lastForegroundCatchUpTime = timestamp; $0.lastForegroundCatchUpReason = reason.rawValue }
     }
 
-    private static func currentUnixTimestamp() -> Int64 {
-        Int64(Date().timeIntervalSince1970)
-    }
+    private static func currentUnixTimestamp() -> Int64 { Int64(Date().timeIntervalSince1970) }
 
-    private func backgroundTaskDiagnosticsSnapshot(
-        from diagnostics: Wblock_Data_BackgroundTaskDiagnostics
-    ) -> BackgroundTaskDiagnosticsSnapshot {
+    private func backgroundTaskDiagnosticsSnapshot(from d: Wblock_Data_BackgroundTaskDiagnostics) -> BackgroundTaskDiagnosticsSnapshot {
         BackgroundTaskDiagnosticsSnapshot(
-            lastScheduleAttemptTime: diagnostics.lastScheduleAttemptTime,
-            lastScheduleResult: diagnostics.lastScheduleResult,
-            lastScheduleError: diagnostics.lastScheduleError,
-            lastStartTime: diagnostics.lastStartTime,
-            lastCompletionTime: diagnostics.lastCompletionTime,
-            lastCompletionResult: diagnostics.lastCompletionResult,
-            lastExpirationTime: diagnostics.lastExpirationTime
+            lastScheduleAttemptTime: d.lastScheduleAttemptTime, lastScheduleResult: d.lastScheduleResult,
+            lastScheduleError: d.lastScheduleError, lastStartTime: d.lastStartTime,
+            lastCompletionTime: d.lastCompletionTime, lastCompletionResult: d.lastCompletionResult,
+            lastExpirationTime: d.lastExpirationTime
         )
     }
 
@@ -1296,10 +1045,8 @@ public class ProtobufDataManager: ObservableObject {
     ) async {
         await updateAutoUpdateState { state in
             switch kind {
-            case .appRefresh:
-                mutate(&state.bgAppRefresh)
-            case .processing:
-                mutate(&state.bgProcessing)
+            case .appRefresh: mutate(&state.bgAppRefresh)
+            case .processing: mutate(&state.bgProcessing)
             }
         }
     }
@@ -1308,6 +1055,7 @@ public class ProtobufDataManager: ObservableObject {
     private func updateAutoUpdateState(
         _ body: @escaping @Sendable (inout Wblock_Data_AutoUpdateMetadata) -> Void
     ) async {
+        await waitUntilLoaded()
         let generation = storageGeneration
         let directory = getDataDirectoryURL()
         let seedSnapshot = appData.autoUpdate
@@ -1380,27 +1128,7 @@ public class ProtobufDataManager: ObservableObject {
     /// Preserves the host's `disabled` flag so content-script syncs cannot reset it.
     @MainActor
     public func setZapperRules(forHost host: String, rules: [String]) async {
-        let filtered = rules.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
-        await updateDataImmediately { data in
-            let existing = data.extensionData.zapperRulesByHost[host]
-            if filtered.isEmpty {
-                guard existing != nil else { return }
-                var empty = Wblock_Data_ZapperRuleList()
-                empty.disabled = existing?.disabled ?? false
-                data.extensionData.zapperRulesByHost[host] = empty.disabled ? empty : nil
-            } else {
-                if let existing,
-                   existing.selectors == filtered,
-                   existing.pendingDeletions.isEmpty {
-                    return
-                }
-                var ruleList = Wblock_Data_ZapperRuleList()
-                ruleList.selectors = filtered
-                ruleList.disabled = existing?.disabled ?? false
-                data.extensionData.zapperRulesByHost[host] = ruleList
-            }
-            data.extensionData.lastUpdated = Int64(Date().timeIntervalSince1970)
-        }
+        await applyZapperRulesBatch(rulesByHost: [host: rules])
     }
 
     /// Batched form of setZapperRules / deleteAllZapperRules / setZapperRulesDisabled
@@ -1532,20 +1260,12 @@ public class ProtobufDataManager: ObservableObject {
         return saved ? getZapperRules(forHost: host) : nil
     }
 
-    /// Removes a single selector. If the selectors array becomes empty, removes the host key
-    /// (but keeps it if there are pending deletions the extension hasn't consumed yet).
-    @MainActor
-    public func deleteZapperRule(_ selector: String, forHost host: String) async {
+    @MainActor public func deleteZapperRule(_ selector: String, forHost host: String) async {
         await updateDataImmediately { data in
-            var ruleList = data.extensionData.zapperRulesByHost[host] ?? Wblock_Data_ZapperRuleList()
-            guard ruleList.selectors.contains(selector) else { return }
-            ruleList.selectors.removeAll { $0 == selector }
-            if !ruleList.pendingDeletions.contains(selector) { ruleList.pendingDeletions.append(selector) }
-            if ruleList.selectors.isEmpty && ruleList.pendingDeletions.isEmpty && !ruleList.disabled {
-                data.extensionData.zapperRulesByHost.removeValue(forKey: host)
-            } else {
-                data.extensionData.zapperRulesByHost[host] = ruleList
-            }
+            guard var rules = data.extensionData.zapperRulesByHost[host], rules.selectors.contains(selector) else { return }
+            rules.selectors.removeAll { $0 == selector }
+            if !rules.pendingDeletions.contains(selector) { rules.pendingDeletions.append(selector) }
+            Self.storeZapperRuleList(rules, forHost: host, in: &data)
             data.extensionData.lastUpdated = Int64(Date().timeIntervalSince1970)
         }
     }
@@ -1559,11 +1279,7 @@ public class ProtobufDataManager: ObservableObject {
             guard !ruleList.selectors.isEmpty else { return }
             ruleList.pendingDeletions = Array(Set(ruleList.pendingDeletions + ruleList.selectors)).sorted()
             ruleList.selectors.removeAll()
-            if ruleList.pendingDeletions.isEmpty && !ruleList.disabled {
-                data.extensionData.zapperRulesByHost.removeValue(forKey: host)
-            } else {
-                data.extensionData.zapperRulesByHost[host] = ruleList
-            }
+            Self.storeZapperRuleList(ruleList, forHost: host, in: &data)
             data.extensionData.lastUpdated = Int64(Date().timeIntervalSince1970)
         }
     }
@@ -1749,6 +1465,10 @@ public class ProtobufDataManager: ObservableObject {
 
     @Published public private(set) var isLoading = true
     @Published public private(set) var lastError: Error?
+    /// True when initial load failed and fell back to freshly generated defaults
+    /// (not a backup copy). Callers must not delete user files or burn one-time
+    /// upgrade flags when the store had to fall back to defaults.
+    public private(set) var didRecoverToDefaultData = false
 
     private let didSaveDataSubject = PassthroughSubject<Void, Never>()
     
@@ -2050,6 +1770,7 @@ public class ProtobufDataManager: ObservableObject {
     // MARK: - Data Loading
     public func loadData() async {
         isLoading = true
+        didRecoverToDefaultData = false
 
         do {
             // Load protobuf data
@@ -2121,6 +1842,7 @@ public class ProtobufDataManager: ObservableObject {
             lastLoadedDataFileModificationDate = recovered.modificationDate
             lastLoadedDataVersion = recovered.version
             lastError = nil
+            didRecoverToDefaultData = !recovered.recoveredFromBackup
 
             if recovered.recoveredFromBackup {
                 logger.warning("Recovered corrupt protobuf data from last-known-good backup")

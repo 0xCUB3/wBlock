@@ -37,7 +37,7 @@ public enum PurgedFilterLists {
 
     /// A custom list matches only the kept copies, so a user's own custom list at a purged built-in address stays.
     public static func contains(_ url: URL, isCustom: Bool) -> Bool {
-        let key = FilterListURLSupport.identityKey(for: url)
+        let key = FilterListURLSupport.identityKey(for: url).lowercased()
         return (isCustom ? keptCopyFragments : builtInFragments + keptCopyFragments).contains { key.contains($0) }
     }
 }

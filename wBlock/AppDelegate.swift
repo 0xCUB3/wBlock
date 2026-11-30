@@ -702,18 +702,23 @@ extension AppDelegate: UIApplicationDelegate {
     @MainActor
     private func scheduleBackgroundUpdate(request: BGTaskRequest, kind: AutoUpdateDiagnosticTaskKind) {
         let data = ProtobufDataManager.shared
+        guard !data.isLoading else { return }
         guard data.autoUpdateEnabled else {
             BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: request.identifier)
             Task { await ConcurrentLogManager.shared.operation("background-cancel", fields: ["task": request.identifier, "reason": "auto-update-disabled"]) }
             return
         }
         let now = Date()
-        let dueDate = BackgroundUpdateSchedule.earliestBeginDate(
+        var dueDate = BackgroundUpdateSchedule.earliestBeginDate(
             now: now,
             intervalHours: configuredAutoUpdateIntervalHours(),
             nextEligibleTime: data.autoUpdateNextEligibleTime,
             lastCheckTime: data.autoUpdateLastCheckTime
         )
+        // Avoid a tight 60-second BGTask spin while waiting for the user to open 4.0 once.
+        if !SharedAutoUpdateManager.appHasAppliedCurrentVersion() {
+            dueDate = max(dueDate, now.addingTimeInterval(3600))
+        }
         let delaySeconds = dueDate.timeIntervalSince(now)
         request.earliestBeginDate = dueDate
         let scheduleFields = ["task": request.identifier, "dueUnix": String(dueDate.timeIntervalSince1970),

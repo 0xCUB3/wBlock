@@ -652,8 +652,13 @@ if (window.wBlockUserscriptInjectorHasRun) {
                 delete globalThis.__wblockFrameInitialization;
                 const response = await initialization;
                 // No reply at all is asked again below, directly.
-                if (response) return { userScripts: response.userScripts || [],
-                    error: response.userScriptsError || response.error };
+                if (response) {
+                    const hasScripts = Array.isArray(response.userScripts);
+                    return {
+                        userScripts: hasScripts ? response.userScripts : [],
+                        error: hasScripts ? response.userScriptsError : (response.userScriptsError || response.error)
+                    };
+                }
             }
             const requestId = payload.requestId || this.generateRequestId(action);
             const messagePayload = { ...payload, requestId };

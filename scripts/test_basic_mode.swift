@@ -2,6 +2,7 @@ import Foundation
 import wBlockCoreService
 
 @main
+@MainActor
 struct BasicModeTests {
     static func main() {
         testAppModeDefaultsAndSeeding()
@@ -42,6 +43,26 @@ struct BasicModeTests {
         precondition(
             AppMode.seedIfNeeded(hasCompletedOnboarding: true, hasCustomContent: true, defaults: defaults) == .basic,
             "seedIfNeeded must preserve existing stored choice"
+        )
+
+        // Retired built-ins kept as custom (e.g. Adblock Warning Removal List) must not force Advanced mode
+        let retired207 = FilterList(
+            name: "Adblock Warning Removal List",
+            url: URL(string: "https://raw.githubusercontent.com/AdguardTeam/FiltersRegistry/master/platforms/extension/safari/filters/207_optimized.txt")!,
+            category: .annoyances, isCustom: true, isSelected: true
+        )
+        let userCustom = FilterList(
+            name: "My Custom List",
+            url: URL(string: "https://example.com/custom.txt")!,
+            category: .custom, isCustom: true, isSelected: true
+        )
+        precondition(
+            !AppMode.detectCustomContent(filterLists: [retired207], isRetiredBuiltInURL: FilterListLoader.isRetiredBuiltInURL),
+            "Retired built-in converted to custom must not count as user-added custom content"
+        )
+        precondition(
+            AppMode.detectCustomContent(filterLists: [retired207, userCustom], isRetiredBuiltInURL: FilterListLoader.isRetiredBuiltInURL),
+            "User-added custom list must still detect custom content"
         )
     }
 

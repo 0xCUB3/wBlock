@@ -112,7 +112,6 @@ class AppFilterManager: ObservableObject {
 
     // New ViewModel-based progress tracking
     @Published var applyProgressViewModel = ApplyChangesViewModel()
-    private var validatorClearIDs: [String] = []
     /// `applyOnce` keys whose changes setup has not saved yet.
     private var onceKeysAwaitingSave: [String] = []
 
@@ -304,8 +303,12 @@ class AppFilterManager: ObservableObject {
     /// Swaps the remaining EasyList annoyance topics (Pop-ups & Banners, Social, Chat) to AdGuard (#1112).
     private static let adGuardTopicAnnoyancesKey = "wBlock.adGuardTopicAnnoyances.4"
     private static let generalAnnoyancesOffKey = "wBlock.generalAnnoyancesOff.4"
+    /// Purges custom copies of retired/allowlist lists left over from 3.x/beta once,
+    /// so any custom list a 4.0 user deliberately adds later is not deleted on relaunch.
+    private static let purgedKeptCopiesKey = "wBlock.purgedKeptCopies.4.0"
     private static let oneTimeMigrationKeys = [
-        changedDefaultsKey, adGuardAnnoyancesKey, adGuardTopicAnnoyancesKey, generalAnnoyancesOffKey,
+        changedDefaultsKey, adGuardAnnoyancesKey, adGuardTopicAnnoyancesKey,
+        generalAnnoyancesOffKey, purgedKeptCopiesKey,
     ]
 
     /// Marks one-time upgrade migrations and the 4.0 welcome notice as already
@@ -331,7 +334,9 @@ class AppFilterManager: ObservableObject {
     private func applyOnce(_ key: String, _ change: ([FilterList]) -> [FilterList], to lists: inout [FilterList]) -> Bool {
         guard !UpgradeStateStore.hasCompletedMigration(key) else { return false }
         guard dataManager.hasCompletedOnboarding else {
-            UpgradeStateStore.markMigrationCompleted(key)
+            if dataManager.lastError == nil && !dataManager.didRecoverToDefaultData {
+                UpgradeStateStore.markMigrationCompleted(key)
+            }
             return false
         }
         let updated = change(lists)
@@ -501,15 +506,26 @@ class AppFilterManager: ObservableObject {
             || (autoApplyTask != nil && hasUnappliedChanges)
             || (includeUnqueued && hasUnappliedChanges)
         guard shouldFlush else { return }
-        autoApplyTask?.cancel()
-        autoApplyTask = nil
-        hasQueuedBasicAutoApply = false
-        guard !pausedComponents.contains(.filters) else { return }
+        guard !pausedComponents.contains(.filters) else {
+            if !isApplyInFlight && !isLoading {
+                autoApplyTask?.cancel()
+                autoApplyTask = nil
+            }
+            hasQueuedBasicAutoApply = false
+            return
+        }
         if isApplyInFlight || isLoading {
+            // Never cancel an active apply (for example the 4.0 upgrade rebuild)
+            // when the user switches layouts or backgrounds the app; queue a
+            // follow-up apply instead so the current pipeline finishes cleanly.
             needsFollowUpBasicApply = true
+            hasQueuedBasicAutoApply = false
             applyProgressViewModel.announcesOutcome = false
             return
         }
+        autoApplyTask?.cancel()
+        autoApplyTask = nil
+        hasQueuedBasicAutoApply = false
         guard hasUnappliedChanges else { return }
         Task { @MainActor [weak self] in
             guard let self else { return }
@@ -874,18 +890,6 @@ class AppFilterManager: ObservableObject {
         await dataManager.waitUntilLoaded()
         let migrationSaveTask = setup()
         await migrationSaveTask?.value
-        if !validatorClearIDs.isEmpty {
-            let clearedValidators = Dictionary(
-                uniqueKeysWithValues: validatorClearIDs.map { ($0, (etag: String?.none, lastModified: String?.none)) }
-            )
-            // 0 is the stored "never checked" value: getFilterLastChecked returns nil for it.
-            let clearedTimes = Dictionary(uniqueKeysWithValues: validatorClearIDs.map { ($0, Int64(0)) })
-            await dataManager.recordFilterCheckProgress(
-                validators: clearedValidators,
-                checkedTimes: clearedTimes
-            )
-            validatorClearIDs.removeAll()
-        }
 
         // Launch readiness is complete once catalog/URL migrations and validator resets
         // are settled. Disk maintenance and DNR rule preparation run off the readiness
@@ -945,99 +949,131 @@ class AppFilterManager: ObservableObject {
         // boundary unique even when older or concurrent data supplies repeats.
         var storedFilterLists = deduplicateFilterIDs(dataManager.getFilterLists())
         var selectedDeprecatedListWasRemoved = false
+        var deprecatedListsChanged = false
 
         // Built-in lists wBlock no longer ships. A selected one becomes a custom
         // list so the user keeps it, unless it's purged (with any copy an
-        // earlier release kept); the rest are deleted.
-        let deprecatedFilterLists = storedFilterLists.filter(FilterListLoader.isRetiredBuiltIn)
-        if !deprecatedFilterLists.isEmpty {
-            let removedFilters = deprecatedFilterLists.filter {
-                !$0.isSelected || FilterListLoader.isPurgedBuiltIn($0)
+        // earlier release kept, purged once); the rest are deleted.
+        let shouldPurgeCustomKeptCopies = dataManager.hasCompletedOnboarding
+            && !UpgradeStateStore.hasCompletedMigration(Self.purgedKeptCopiesKey)
+        let deprecatedFilterLists = storedFilterLists.filter { filter in
+            if filter.isCustom {
+                return shouldPurgeCustomKeptCopies && FilterListLoader.isPurgedBuiltIn(filter)
             }
-            let removedFilterIDs = Set(removedFilters.map(\.id))
+            return FilterListLoader.isRetiredBuiltIn(filter)
+        }
+        let containerURL = loader.getSharedContainerURL()
+        func dropCaches(_ lists: [FilterList]) {
+            guard let containerURL else { return }
+            for filter in lists { _ = try? ContentBlockerIncrementalCache.removeFilterCacheFiles(for: filter, containerURL: containerURL) }
+        }
+        if !deprecatedFilterLists.isEmpty {
+            let removedFilters = deprecatedFilterLists.filter { !$0.isSelected || FilterListLoader.isPurgedBuiltIn($0) }
+            let removedFilterIDs = Set(removedFilters.map(\.id)), deprecatedIDs = Set(deprecatedFilterLists.map(\.id))
             storedFilterLists = storedFilterLists.compactMap { filter in
-                guard FilterListLoader.isRetiredBuiltIn(filter) else { return filter }
+                guard deprecatedIDs.contains(filter.id) else { return filter }
                 guard !removedFilterIDs.contains(filter.id) else { return nil }
                 var kept = filter
                 kept.isCustom = true
                 kept.hasUserProvidedName = true
+                if let containerURL {
+                    let oldName = ContentBlockerIncrementalCache.localFilename(for: filter)
+                    let newName = ContentBlockerIncrementalCache.localFilename(for: kept)
+                    for prefix in ["", "diff-baseline-"] {
+                        FilterListLoader.migrateFileIfNeeded(
+                            from: containerURL.appendingPathComponent(prefix + oldName),
+                            to: containerURL.appendingPathComponent(prefix + newName))
+                    }
+                }
                 return kept
             }
-
-            removeFilterLists(removedFilters)
+            dropCaches(removedFilters)
+            deprecatedListsChanged = true
             Task {
                 await ConcurrentLogManager.shared.info(
                     .system, LocalizedStrings.text("Removed deprecated filter list(s)"),
                     metadata: ["filters": deprecatedFilterLists.map(\.name).joined(separator: ", ")]
                 )
             }
-
             if deprecatedFilterLists.contains(where: \.isSelected) {
                 selectedDeprecatedListWasRemoved = true
                 markNonSelectionChangesPending()
             }
         }
+        if shouldPurgeCustomKeptCopies && deprecatedListsChanged {
+            onceKeysAwaitingSave.append(Self.purgedKeptCopiesKey)
+        } else if dataManager.lastError == nil && !dataManager.didRecoverToDefaultData
+                    && !UpgradeStateStore.hasCompletedMigration(Self.purgedKeptCopiesKey) {
+            UpgradeStateStore.markMigrationCompleted(Self.purgedKeptCopiesKey)
+        }
 
         var migratedFilterLists = loader.migrateFilterURLs(in: storedFilterLists)
         let defaultLists = loader.getDefaultFilterLists()
-        for defaultFilter in defaultLists {
-            loader.migrateBuiltInFilterFilesIfNeeded(defaultFilter)
-        }
+        for defaultFilter in defaultLists { loader.migrateBuiltInFilterFilesIfNeeded(defaultFilter) }
         var addedDefaultFilters = false
-        let originalURLsByID = Dictionary(
-            storedFilterLists.map { ($0.id, $0.url) },
-            uniquingKeysWith: { first, _ in first }
-        )
+        let originalURLsByID = Dictionary(storedFilterLists.map { ($0.id, $0.url) }, uniquingKeysWith: { first, _ in first })
+        // Compute 3.x URL-migration IDs before hydrate folds custom mirror URLs.
+        let migratedFrom3xIDs = Set(migratedFilterLists.compactMap { filter in
+            originalURLsByID[filter.id].map { $0 != filter.url } == true ? filter.id : nil
+        })
 
-        // Merge any new default filters added in app updates
         if !migratedFilterLists.isEmpty {
-            let existingURLs = Set(migratedFilterLists.map { $0.url })
-
-            for defaultFilter in defaultLists {
-                if !existingURLs.contains(defaultFilter.url) {
-                    // New filter from app update - add unselected, except the
-                    // hosts that used to be built in
-                    var newFilter = defaultFilter
-                    newFilter.isSelected = defaultFilter.url == FilterListLoader.adTrackingHostsURL
-                        && migratedFilterLists.contains(where: \.isSelected)
-                    migratedFilterLists.append(newFilter)
-                    addedDefaultFilters = true
-                }
+            let existingURLs = Set(migratedFilterLists.map(\.url))
+            for defaultFilter in defaultLists where !existingURLs.contains(defaultFilter.url) {
+                var newFilter = defaultFilter
+                newFilter.isSelected = defaultFilter.url == FilterListLoader.adTrackingHostsURL
+                    && migratedFilterLists.contains(where: \.isSelected)
+                migratedFilterLists.append(newFilter)
+                addedDefaultFilters = true
             }
         }
-        // AdGuard lists that uBO lists replaced in wBlock 4 hand over once, in
-        // the next apply, which first downloads the replacements
-        // (completeAdGuardHandover); start it at once. Withdrawn ones that are
-        // off go now.
+        let customBeforeHydrate = migratedFilterLists.filter(\.isCustom)
+        migratedFilterLists = FilterListSetup.hydrate(migratedFilterLists, defaults: defaultLists)
+        let survivingCustomIDs = Set(migratedFilterLists.filter(\.isCustom).map(\.id))
+        let foldedCustomFilters = customBeforeHydrate.filter { !survivingCustomIDs.contains($0.id) }
+        let foldedCustomCopies = !foldedCustomFilters.isEmpty
+        dropCaches(foldedCustomFilters)
+
+        let withdrawnLanguages = ["AdGuard Russian filter": ["ru"], "AdGuard Ukrainian filter": ["uk"]]
+        for index in migratedFilterLists.indices where !migratedFilterLists[index].isCustom && migratedFilterLists[index].languages.isEmpty {
+            if let langs = withdrawnLanguages[migratedFilterLists[index].name] { migratedFilterLists[index].languages = langs }
+        }
+
         recordAdGuardHandoverIfNeeded(migratedFilterLists)
         let defaultURLs = Set(defaultLists.map(\.url))
         let offAdGuard = FilterListLoader.handingOverReplacedAdGuardLists(
             migratedFilterLists, pending: adGuardHandoverPending, catalogURLs: defaultURLs, hasContent: { _ in false })
         migratedFilterLists = offAdGuard.lists
-        removeFilterLists(offAdGuard.removed)
+        dropCaches(offAdGuard.removed)
         adGuardHandoverPending.subtract(offAdGuard.settled)
         let handedOverSelections = !FilterListLoader.adGuardHandoverCandidates(
             migratedFilterLists, pending: adGuardHandoverPending, catalogURLs: defaultURLs).isEmpty
-        let customCountBeforeHydrate = migratedFilterLists.filter(\.isCustom).count
-        migratedFilterLists = FilterListSetup.hydrate(migratedFilterLists, defaults: defaultLists)
-        let changedDefaults = applyOnce(Self.changedDefaultsKey, FilterListLoader.applyingChangedDefaults, to: &migratedFilterLists)
-        let swappedAnnoyances = applyOnce(Self.adGuardAnnoyancesKey, FilterListLoader.swappingToAdGuardAnnoyances,
-                                          to: &migratedFilterLists)
-        let swappedTopicAnnoyances = applyOnce(Self.adGuardTopicAnnoyancesKey, FilterListLoader.swappingToAdGuardTopicAnnoyances,
-                                               to: &migratedFilterLists)
+
+        let isThreeXUpgrade = !migratedFrom3xIDs.isEmpty || (storedUpgradeSignature()?.hasPrefix("3.") == true)
+        let changedDefaults: Bool
+        if isThreeXUpgrade {
+            if !UpgradeStateStore.hasCompletedMigration(Self.changedDefaultsKey) { onceKeysAwaitingSave.append(Self.changedDefaultsKey) }
+            changedDefaults = false
+        } else {
+            changedDefaults = applyOnce(Self.changedDefaultsKey, FilterListLoader.applyingChangedDefaults, to: &migratedFilterLists)
+        }
+        let swappedAnnoyances = applyOnce(Self.adGuardAnnoyancesKey, FilterListLoader.swappingToAdGuardAnnoyances, to: &migratedFilterLists)
+        let swappedTopicAnnoyances = applyOnce(
+            Self.adGuardTopicAnnoyancesKey,
+            { FilterListLoader.swappingToAdGuardTopicAnnoyances($0, excludingIDs: migratedFrom3xIDs) },
+            to: &migratedFilterLists
+        )
         let generalOff = applyOnce(Self.generalAnnoyancesOffKey, AnnoyanceChoice.turningOffGeneral, to: &migratedFilterLists)
         let migratedAnnoyances = swappedAnnoyances || swappedTopicAnnoyances || generalOff
-        let foldedCustomCopies = migratedFilterLists.filter(\.isCustom).count < customCountBeforeHydrate
         migratedFilterLists = deduplicateFilterIDs(migratedFilterLists)
         // A list whose URL moved keeps validators, a last check and a delta baseline
         // from its old source. Clear them and its last update, so the planner treats
         // the list as due and no old `! Diff-Path:` resolves against the new URL.
-        let containerURL = loader.getSharedContainerURL()
-        validatorClearIDs = []
+        var clearIDs: [String] = []
         for index in migratedFilterLists.indices {
             let filter = migratedFilterLists[index]
             guard let originalURL = originalURLsByID[filter.id], originalURL != filter.url else { continue }
-            validatorClearIDs.append(filter.id.uuidString)
+            clearIDs.append(filter.id.uuidString)
             migratedFilterLists[index].lastUpdated = nil
             if let containerURL {
                 try? FileManager.default.removeItem(
@@ -1048,16 +1084,20 @@ class AppFilterManager: ObservableObject {
         filterLists = migratedFilterLists
         markCurrentStateApplied()
 
-        // Persist URL migrations and newly added defaults. Catalog metadata is hydrated in memory
-        // because older app data does not store languages/trust levels.
-        let hasURLMigrations = !validatorClearIDs.isEmpty
+        let hasURLMigrations = !clearIDs.isEmpty
         var migrationSaveTask: Task<Void, Never>?
-        if hasURLMigrations || addedDefaultFilters || selectedDeprecatedListWasRemoved || foldedCustomCopies || !offAdGuard.removed.isEmpty
-            || changedDefaults || migratedAnnoyances {
+        if hasURLMigrations || addedDefaultFilters || deprecatedListsChanged || selectedDeprecatedListWasRemoved
+            || foldedCustomCopies || !offAdGuard.removed.isEmpty || changedDefaults || migratedAnnoyances
+            || !onceKeysAwaitingSave.isEmpty {
             let onceKeys = onceKeysAwaitingSave
             onceKeysAwaitingSave = []
             migrationSaveTask = Task {
                 guard await self.saveFilterLists() else { return }
+                if !clearIDs.isEmpty {
+                    let clearedValidators = Dictionary(uniqueKeysWithValues: clearIDs.map { ($0, (etag: String?.none, lastModified: String?.none)) })
+                    let clearedTimes = Dictionary(uniqueKeysWithValues: clearIDs.map { ($0, Int64(0)) })
+                    await self.dataManager.recordFilterCheckProgress(validators: clearedValidators, checkedTimes: clearedTimes)
+                }
                 for key in onceKeys { UpgradeStateStore.markMigrationCompleted(key) }
             }
         }
@@ -1090,7 +1130,12 @@ class AppFilterManager: ObservableObject {
                 || migratedAnnoyances || signatureMismatch)
         if needsRebuild {
             markNonSelectionChangesPending()
-            if let delay = ContentBlockerService.automaticRebuildDelay(
+            #if os(macOS)
+            let allowAutomaticRebuild = !HeadlessLaunch.isHeadlessProcess
+            #else
+            let allowAutomaticRebuild = true
+            #endif
+            if allowAutomaticRebuild, let delay = ContentBlockerService.automaticRebuildDelay(
                 signatureMismatch: signatureMismatch,
                 failedCurrentUpgrade: storedFailedUpgradeSignature() == currentSignature,
                 handoverPending: handedOverSelections,
@@ -1155,11 +1200,12 @@ class AppFilterManager: ObservableObject {
     /// hands over those whose replacements all arrived
     /// (FilterListLoader.handingOverReplacedAdGuardLists). One that cannot
     /// hand over yet keeps protecting and is retried on the next apply.
-    func completeAdGuardHandover() async {
+    @discardableResult
+    func completeAdGuardHandover() async -> Bool {
         let pending = adGuardHandoverPending, catalogURLs = catalogURLs
         let needed = Set(FilterListLoader.adGuardHandoverCandidates(filterLists, pending: pending, catalogURLs: catalogURLs)
             .flatMap { FilterListLoader.listReplacements[$0.name] ?? [] })
-        guard !needed.isEmpty else { return }
+        guard !needed.isEmpty else { return false }
         for list in filterLists where !list.isCustom && needed.contains(list.name) && !loader.filterFileExists(list) {
             _ = await filterUpdater.fetchAndProcessFilter(list)
         }
@@ -1177,6 +1223,7 @@ class AppFilterManager: ObservableObject {
         }
         // After the selection is saved, so a crash in between retries the handover.
         adGuardHandoverPending = pending.subtracting(handover.settled)
+        return !handover.handedOver.isEmpty
     }
 
     /// Deletes built-in lists that left the catalog, with their cached files.
@@ -1204,11 +1251,14 @@ class AppFilterManager: ObservableObject {
         refreshMissingItems()
 
         let dirtyBeforeRun = selectedFilterIDs.symmetricDifference(appliedSelectedFilterIDs)
+        var didHandOverAdGuardLists = false
         let started = await performExclusiveApply {
-            // Before the snapshot, so the run compiles the handed-over selection.
-            await self.completeAdGuardHandover()
             self.prepareApplyRunState(announcesOutcome: announcesOutcome)
             self.showingApplyProgressSheet = showProgress
+            // Download handover replacements inside the visible progress state,
+            // then refresh the apply snapshot so the run compiles the handed-over selection.
+            didHandOverAdGuardLists = await self.completeAdGuardHandover()
+            self.captureApplySnapshot()
 
             if downloadMissing ?? checkForUpdates, !self.missingFilters.isEmpty || !self.missingUserScripts.isEmpty {
                 await self.downloadMissingItemsSilently()
@@ -1221,6 +1271,9 @@ class AppFilterManager: ObservableObject {
         }
 
         if started {
+            if didHandOverAdGuardLists {
+                await checkForDuplicateLists()
+            }
             if lastApplySucceeded && !hasError && failedReloadTargets.isEmpty {
                 lastBasicApplyFailed = false
                 lastBasicApplyFailedFilterIDs = []

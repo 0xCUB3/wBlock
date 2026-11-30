@@ -75,14 +75,23 @@ class FilterListLoader {
 
     /// Swaps selected EasyList pop-up, social, and chat lists to AdGuard's,
     /// combining settings when multiple predecessors map to the same list.
-    static func swappingToAdGuardTopicAnnoyances(_ lists: [FilterList]) -> [FilterList] {
-        swappingLists(lists, map: adGuardTopicAnnoyanceSwaps)
+    /// `excludingIDs` lets a 3.2.3 upgrade keep a user's deliberate Fanboy's Social
+    /// selection (which migrated to EasyList – Social Widgets on this launch).
+    static func swappingToAdGuardTopicAnnoyances(
+        _ lists: [FilterList],
+        excludingIDs: Set<UUID> = []
+    ) -> [FilterList] {
+        swappingLists(lists, map: adGuardTopicAnnoyanceSwaps, excludingIDs: excludingIDs)
     }
 
-    private static func swappingLists(_ lists: [FilterList], map: [String: [String]]) -> [FilterList] {
+    private static func swappingLists(
+        _ lists: [FilterList],
+        map: [String: [String]],
+        excludingIDs: Set<UUID> = []
+    ) -> [FilterList] {
         var predecessors: [String: [FilterList]] = [:]
         var swappedIDs: Set<UUID> = []
-        for list in lists where !list.isCustom && list.isSelected {
+        for list in lists where !list.isCustom && list.isSelected && !excludingIDs.contains(list.id) {
             guard let targets = map[list.name] else { continue }
             let existingTargets = targets.filter { target in
                 lists.contains { !$0.isCustom && $0.name == target }
@@ -143,6 +152,22 @@ class FilterListLoader {
 
     static func isReplacedList(_ list: FilterList) -> Bool {
         !list.isCustom && listReplacements[list.name] != nil
+    }
+
+    /// Replacement catalog names for a withdrawn 3.x list URL (one no longer in
+    /// the 4.0 catalog on this platform), used when restoring a 3.2.3 backup or
+    /// adopting a 3.2.3 iCloud setup on a new 4.0 device.
+    static func withdrawnReplacementNames(forURL urlString: String) -> [String]? {
+        guard let url = URL(string: urlString),
+              let id = FilterListURLMirror.adGuardFilterID(for: url)
+        else { return nil }
+        switch id {
+        case 1: return listReplacements["AdGuard Russian filter"]
+        case 3: return listReplacements["AdGuard Tracking Protection Filter"]
+        case 11: return isPhone ? nil : listReplacements[mobileAdsFilterName]
+        case 23: return listReplacements["AdGuard Ukrainian filter"]
+        default: return nil
+        }
     }
 
     /// AdGuard lists due to hand over: on, and either withdrawn from the

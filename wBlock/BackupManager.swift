@@ -30,6 +30,9 @@ struct WBlockBackup: Codable, Sendable {
     var cosmeticFilteringEnabled: Bool?
     var cosmeticFilteringSites: CosmeticFilteringPreference.Sites?
     var tubeCleanerFeatures: TubeCleanerDeArrowPreference.Features?
+    /// Tracks which 4.0-only Tube Cleaner keys were explicitly present in a decoded backup
+    /// so restoring a 3.2.3 backup preserves local 4.0 toggle values.
+    var tubeCleanerExplicitNewKeys: Set<String>? = nil
     var tubeCleanerDeArrow: TubeCleanerDeArrowPreference.Settings?
     var playerCleanerFeatures: PlayerCleanerPreference.Features?
     var darkReaderFollowsSystemAppearance: Bool?
@@ -268,24 +271,10 @@ struct WBlockBackup: Codable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case version
-        case createdAt
-        case appVersion
-        case filterSelections
-        case customFilterLists
-        case whitelistedDomains
-        case filterDisabledDomains
-        case noAutoplayEnabled
-        case noAutoplayAllowedSites
-        case noAutoplayBlockedSites
-        case userScriptsDisabledSites
-        case zapperRules
-        case disabledZapperDomains
-        case userScripts
-        case autoUpdateEnabled
-        case autoUpdateIntervalHours
-        case lockPortraitOrientation
-        case appearance
+        case version, createdAt, appVersion, filterSelections, customFilterLists
+        case whitelistedDomains, filterDisabledDomains, noAutoplayEnabled, noAutoplayAllowedSites, noAutoplayBlockedSites
+        case userScriptsDisabledSites, zapperRules, disabledZapperDomains, userScripts
+        case autoUpdateEnabled, autoUpdateIntervalHours, lockPortraitOrientation, appearance
         case cosmeticFilteringEnabled, cosmeticFilteringSites, tubeCleanerFeatures, tubeCleanerDeArrow, playerCleanerFeatures
         case darkReaderFollowsSystemAppearance, globalPrivacyControlEnabled
         case filtersShowEnabledOnly, userScriptsShowEnabledOnly, regexRedirectRules
@@ -314,6 +303,9 @@ struct WBlockBackup: Codable, Sendable {
         cosmeticFilteringEnabled = try container.decodeIfPresent(Bool.self, forKey: .cosmeticFilteringEnabled)
         cosmeticFilteringSites = try container.decodeIfPresent(CosmeticFilteringPreference.Sites.self, forKey: .cosmeticFilteringSites)
         tubeCleanerFeatures = try container.decodeIfPresent(TubeCleanerDeArrowPreference.Features.self, forKey: .tubeCleanerFeatures)
+        if let rawFeatures = try? container.decodeIfPresent([String: Bool].self, forKey: .tubeCleanerFeatures) {
+            tubeCleanerExplicitNewKeys = Set(rawFeatures.keys)
+        }
         tubeCleanerDeArrow = try container.decodeIfPresent(TubeCleanerDeArrowPreference.Settings.self, forKey: .tubeCleanerDeArrow)
         playerCleanerFeatures = try container.decodeIfPresent(PlayerCleanerPreference.Features.self, forKey: .playerCleanerFeatures)
         darkReaderFollowsSystemAppearance = try container.decodeIfPresent(Bool.self, forKey: .darkReaderFollowsSystemAppearance)
@@ -357,6 +349,7 @@ enum BackupCustomFilterRestorer {
 
     struct RestoreResult {
         let lists: [FilterList]
+        let foldedSelectedBuiltInIDs: Set<UUID>
         fileprivate let previous: [URL: Data?]
         fileprivate let published: [(url: URL, bytes: Data)]
 
@@ -395,6 +388,7 @@ enum BackupCustomFilterRestorer {
         into existing: [FilterList],
         localFileURL: (FilterList) -> URL?,
         currentAddress: (URL) -> URL,
+        preservedCustomIDs: Set<UUID> = [],
         readData: (URL) throws -> Data? = { url in
             guard FileManager.default.fileExists(atPath: url.path) else { return nil }
             return try Data(contentsOf: url)
@@ -410,8 +404,9 @@ enum BackupCustomFilterRestorer {
 
         var lists = existing
         var writes: [URL: Data] = [:]
+        var foldedSelectedBuiltInIDs: Set<UUID> = []
         // A restore replaces the custom set. Lists the backup can't restore stay.
-        var keptCustomIDs = Set(entries.filter(\.isUnavailable).flatMap { entry in
+        var keptCustomIDs = preservedCustomIDs.union(entries.filter(\.isUnavailable).flatMap { entry in
             existing.filter { $0.isCustom && FilterListURLSupport.isSameList($0.url, PersistedFilterURL.resolve(entry.url).url) }.map(\.id)
         })
         for entry in entries where !entry.isUnavailable {
@@ -449,6 +444,7 @@ enum BackupCustomFilterRestorer {
                 let address = currentAddress(remoteURL)
                 if let index = lists.firstIndex(where: { !$0.isCustom && FilterListURLSupport.isSameList($0.url, address) }) {
                     lists[index].isSelected = lists[index].isSelected || entry.isSelected
+                    if entry.isSelected { foldedSelectedBuiltInIDs.insert(lists[index].id) }
                     continue
                 }
             }
@@ -513,12 +509,18 @@ enum BackupCustomFilterRestorer {
             let original = error
             let rollbackFailures = RestoreResult(
                 lists: lists,
+                foldedSelectedBuiltInIDs: foldedSelectedBuiltInIDs,
                 previous: previous,
                 published: published
             ).rollback(readData: readData, writeData: writeData, removeFile: removeFile)
             throw RestoreWriteError(original: original, rollbackFailures: rollbackFailures)
         }
-        return RestoreResult(lists: lists, previous: previous, published: published)
+        return RestoreResult(
+            lists: lists,
+            foldedSelectedBuiltInIDs: foldedSelectedBuiltInIDs,
+            previous: previous,
+            published: published
+        )
     }
 }
 
@@ -662,27 +664,66 @@ enum BackupManager {
     static func restoreBackup(_ backup: WBlockBackup, filterManager: AppFilterManager) async throws {
         let loader = FilterListLoader()
         let originalLists = filterManager.filterLists
+        let isPre4Backup = !backup.appVersion.hasPrefix("4.")
+        // Preserve existing retired-but-kept custom copies (e.g. Adblock Warning Removal,
+        // AdGuard Mail Tracking) that a 3.2.3 backup still names under filterSelections.
+        let backupSelectionByCanonical = Dictionary(
+            backup.filterSelections.map { (FilterListLoader.canonicalFilterURLString($0.url), $0) },
+            uniquingKeysWith: { _, latest in latest }
+        )
+        let preservedRetiredCustomIDs = Set(originalLists.compactMap { list -> UUID? in
+            guard list.isCustom, FilterListLoader.isRetiredBuiltInURL(list.url) else { return nil }
+            let key = FilterListLoader.canonicalFilterURLString(list.url.absoluteString)
+            return backupSelectionByCanonical[key]?.isSelected == true ? list.id : nil
+        })
         let restored = try BackupCustomFilterRestorer.restoreWithReceipt(
             backup.customFilterLists,
             into: originalLists,
             localFileURL: loader.localFileURL(for:),
-            currentAddress: { FilterListLoader.migratedURL(for: $0.absoluteString) ?? $0 }
+            currentAddress: { FilterListLoader.migratedURL(for: $0.absoluteString) ?? $0 },
+            preservedCustomIDs: preservedRetiredCustomIDs
         )
         var lists = restored.lists
         // 1. Restore built-in filter selections by URL. A 3.2.3 backup names lists
         // by the address 3.2.3 used, so each address is canonicalized first.
         var handoverIDs: Set<UUID> = []
+        var withdrawnReplacements: [(name: String, updatesAutomatically: Bool?)] = []
         for selection in backup.filterSelections {
             let url = FilterListLoader.canonicalFilterURLString(selection.url)
             if let index = lists.firstIndex(where: { !$0.isCustom && $0.url.absoluteString == url }) {
-                lists[index].isSelected = selection.isSelected
+                let foldedOn = restored.foldedSelectedBuiltInIDs.contains(lists[index].id)
+                lists[index].isSelected = selection.isSelected || foldedOn
                 if let enabled = selection.updatesAutomatically {
                     lists[index].updatesAutomatically = enabled
                 }
                 lists[index].uniqueRuleCount = nil
-                if selection.isSelected && FilterListLoader.isReplacedList(lists[index]) {
+                if (isPre4Backup || selection.url != url), lists[index].isSelected, FilterListLoader.isReplacedList(lists[index]) {
                     handoverIDs.insert(lists[index].id)
                 }
+            } else if selection.isSelected,
+                      let replacements = FilterListLoader.withdrawnReplacementNames(forURL: selection.url) {
+                for name in replacements {
+                    withdrawnReplacements.append((name, selection.updatesAutomatically))
+                }
+            } else if let customIdx = lists.firstIndex(where: {
+                $0.isCustom && preservedRetiredCustomIDs.contains($0.id)
+                    && FilterListLoader.canonicalFilterURLString($0.url.absoluteString) == url
+            }) {
+                lists[customIdx].isSelected = selection.isSelected
+                if let enabled = selection.updatesAutomatically {
+                    lists[customIdx].updatesAutomatically = enabled
+                }
+            }
+        }
+        // Apply withdrawn AdGuard replacements (Tracking Protection, Russian, Ukrainian, macOS Mobile)
+        // after restoring direct selections so an explicit off on EasyPrivacy in 3.2.3 does not undo it.
+        for item in withdrawnReplacements {
+            if let index = lists.firstIndex(where: { !$0.isCustom && $0.name == item.name }) {
+                if !lists[index].isSelected, let auto = item.updatesAutomatically {
+                    lists[index].updatesAutomatically = auto
+                }
+                lists[index].isSelected = true
+                lists[index].uniqueRuleCount = nil
             }
         }
         filterManager.filterLists = lists
@@ -779,7 +820,15 @@ enum BackupManager {
             CosmeticFilteringPreference.setSites(sites)
         }
 
-        if let features = backup.tubeCleanerFeatures { UserScriptManager.shared.setTubeCleanerFeatures(features) }
+        if var features = backup.tubeCleanerFeatures {
+            if let explicitKeys = backup.tubeCleanerExplicitNewKeys {
+                let current = TubeCleanerDeArrowPreference.features()
+                if !explicitKeys.contains("disableAutoplay") { features.disableAutoplay = current.disableAutoplay }
+                if !explicitKeys.contains("disableStableVolume") { features.disableStableVolume = current.disableStableVolume }
+                if !explicitKeys.contains("disableAmbientMode") { features.disableAmbientMode = current.disableAmbientMode }
+            }
+            UserScriptManager.shared.setTubeCleanerFeatures(features)
+        }
         if let settings = backup.tubeCleanerDeArrow { UserScriptManager.shared.setTubeCleanerDeArrow(settings) }
         if let features = backup.playerCleanerFeatures { UserScriptManager.shared.setPlayerCleanerFeatures(features) }
         if let follows = backup.darkReaderFollowsSystemAppearance {

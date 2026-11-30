@@ -73,6 +73,25 @@ final class AutoUpdateLaunchAgentManager {
         SMAppService.agent(plistName: Self.plistName)
     }
 
+    private static let registeredVersionKey = "wBlock.registeredBackgroundAgentVersion"
+
+    private var currentAgentVersionToken: String {
+        let info = Bundle.main.infoDictionary
+        let short = info?["CFBundleShortVersionString"] as? String ?? ""
+        let build = info?["CFBundleVersion"] as? String ?? ""
+        return "\(short)|\(build)"
+    }
+
+    private var needsAgentBinaryRefresh: Bool {
+        let defaults = UserDefaults(suiteName: GroupIdentifier.shared.value)
+        return defaults?.string(forKey: Self.registeredVersionKey) != currentAgentVersionToken
+    }
+
+    private func recordRegisteredAgentVersion() {
+        UserDefaults(suiteName: GroupIdentifier.shared.value)?
+            .set(currentAgentVersionToken, forKey: Self.registeredVersionKey)
+    }
+
     @available(macOS 13.0, *)
     private func reconcileModernService(_ enabled: Bool) -> RegistrationStatus {
         let service = modernService
@@ -80,8 +99,15 @@ final class AutoUpdateLaunchAgentManager {
 
         do {
             if enabled {
-                if current != .enabled && current != .requiresApproval {
+                if current == .enabled && needsAgentBinaryRefresh {
+                    try? service.unregister()
                     try service.register()
+                    recordRegisteredAgentVersion()
+                } else if current != .enabled && current != .requiresApproval {
+                    try service.register()
+                    recordRegisteredAgentVersion()
+                } else if current == .enabled {
+                    recordRegisteredAgentVersion()
                 }
             } else if current == .enabled || current == .requiresApproval {
                 try service.unregister()
@@ -110,10 +136,16 @@ final class AutoUpdateLaunchAgentManager {
             return notFoundStatus()
         }
 
+        if enabled && needsAgentBinaryRefresh {
+            _ = SMLoginItemSetEnabled(Self.loginItemBundleIdentifier as CFString, false)
+        }
         let succeeded = SMLoginItemSetEnabled(Self.loginItemBundleIdentifier as CFString, enabled)
         guard succeeded else {
             logger.error("Legacy login item reconcile failed")
             return unavailableStatus()
+        }
+        if enabled {
+            recordRegisteredAgentVersion()
         }
 
         return enabled ? enabledStatus() : notRegisteredStatus()

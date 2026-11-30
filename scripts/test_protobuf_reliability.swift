@@ -347,6 +347,12 @@ struct ProtobufReliabilityTests {
         await restarted.loadData()
         expect(restarted.selectedBlockingLevel == "recover-me", "missing main must recover backup settings")
         expect((try! Data(contentsOf: backup)) == knownGood, "restart must not overwrite good backup with defaults")
+        // Zero-byte truncated main must also recover from the backup instead of decoding as an empty protobuf.
+        try! Data().write(to: main, options: .atomic)
+        let afterZeroByte = await makeManager(root: root)
+        await afterZeroByte.loadData()
+        expect(afterZeroByte.selectedBlockingLevel == "recover-me" && !afterZeroByte.didRecoverToDefaultData,
+               "zero-byte main must recover backup instead of falling back to empty protobuf")
         var script = UserScript(name: "Dated", url: URL(string: "https://example.com/dated.user.js"))
         script.lastUpdated = Date()
         let saved = await restarted.updateUserScripts([script])

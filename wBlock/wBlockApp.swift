@@ -40,16 +40,18 @@ struct wBlockApp: App {
 
         Task {
             await WBlockLaunchSetup.run()
+            // Wait for AppFilterManager's launch migrations (retired list cleanup,
+            // custom copy folding, and handover recording) before seeding AppMode
+            // or starting CloudSync so neither sees pre-migration 3.2.3 state.
+            await filterManager.waitUntilReady()
             await MainActor.run {
                 AppMode.seedIfNeeded(
                     hasCompletedOnboarding: ProtobufDataManager.shared.hasCompletedOnboarding,
-                    hasCustomContent: AppMode.detectCustomContent()
+                    hasCustomContent: AppMode.detectCustomContent(
+                        filterLists: filterManager.filterLists,
+                        isRetiredBuiltInURL: FilterListLoader.isRetiredBuiltInURL
+                    )
                 )
-            }
-            // Migration and the auto-rebuild run in AppFilterManager's setup task. The launch
-            // CloudSync sync must not read or write settings while they are in flight.
-            await filterManager.waitUntilReady()
-            await MainActor.run {
                 hasCompletedLaunchSetup = true
                 CloudSyncManager.shared.activateAfterLaunchSetup()
             }

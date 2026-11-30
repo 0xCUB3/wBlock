@@ -1135,7 +1135,7 @@ Pentru a le reactiva, dezactivează alte filtre mari și aplică din nou modific
 "A new engine" = "Un motor nou";
 "wBlock's new engine reads lists like uBlock Origin. Your enabled AdGuard lists were swapped for matching uBO lists." = "Noul motor al wBlock citește listele ca uBlock Origin. Listele AdGuard activate au fost înlocuite cu listele uBO corespunzătoare.";
 "What stays the same" = "Ce rămâne la fel";
-"Your custom lists, userscripts, Element Zapper rules and site settings are unchanged. Most AdGuard lists are still in Filters if you want them back." = "Listele tale personalizate, userscripturile, regulile Element Zapper și setările pentru site-uri nu se schimbă. Majoritatea listelor AdGuard sunt încă în Filtre, dacă vrei să le revii.";
+"Your custom lists, userscripts, Element Zapper rules, and site settings stay with you, aside from a few retired lists removed for compatibility. Most AdGuard lists remain available under Show All Lists if you want them back." = "Listele personalizate, userscripturile, regulile Element Zapper și setările site-urilor rămân cu tine, cu excepția câtorva liste retrase eliminate pentru compatibilitate. Majoritatea listelor AdGuard rămân disponibile în Afișează toate listele.";
 "Resuming blocking timed out. Try again." = "Reluarea blocării a expirat. Încearcă din nou.";
 "If a site breaks" = "Dacă un site nu mai merge";
 "Turn wBlock off for that site using the wBlock button in Safari, then report it on [GitHub](https://github.com/0xCUB3/wBlock/issues)." = "Oprește wBlock pentru acel site cu butonul wBlock din Safari, apoi raportează-l pe [GitHub](https://github.com/0xCUB3/wBlock/issues).";
@@ -1188,7 +1188,6 @@ Pentru a le reactiva, dezactivează alte filtre mari și aplică din nou modific
 "More" = "Mai multe";
 "Also on" = "De asemenea activ";
 "%d lists" = "%d liste";
-"Show All Filter Lists" = "Arată toate listele de filtre";
 "What this blocks" = "Ce blochează";
 "Active lists" = "Liste active";
 "Reset to Recommended" = "Resetează la recomandate";
@@ -1246,7 +1245,7 @@ Pentru a le reactiva, dezactivează alte filtre mari și aplică din nou modific
 "1 list" = "1 listă";
 "Basic and Advanced modes" = "Modurile Simplu și Avansat";
 "Basic is wBlock's new simpler view, alongside the full Advanced interface. You stayed in Advanced so nothing moved, and you can switch anytime in Settings or try Basic below." = "Simplu este noua interfață mai curată a wBlock, alături de vederea Avansată completă. Ai rămas în Avansat ca să nu se schimbe nimic și poți comuta oricând din Configurări sau poți încerca Simplu mai jos.";
-"This upgrade replaces the AdGuard converter with wBlock's own engine built for uBlock Origin rules, so more rules work in Safari. Your enabled AdGuard lists were swapped for matching uBO lists." = "Această actualizare înlocuiește convertorul AdGuard cu motorul propriu al wBlock pentru reguli uBlock Origin, astfel încât mai multe reguli funcționează în Safari. Listele AdGuard active au fost înlocuite cu listele uBO corespunzătoare.";
+"This upgrade replaces the AdGuard converter with wBlock's own engine built for uBlock Origin rules, so more rules work in Safari. Your enabled AdGuard lists are swapped for matching uBO lists once downloaded." = "Această actualizare înlocuiește convertorul AdGuard cu motorul propriu al wBlock pentru reguli uBlock Origin, astfel încât mai multe reguli funcționează în Safari. Listele AdGuard active sunt înlocuite cu listele uBO corespunzătoare după descărcare.";
 "Try Basic Mode" = "Încearcă modul Simplu";
 "Standard" = "Standard";
 "Same engine and filter lists either way. You can switch anytime in Settings." = "Același motor și aceleași liste de filtre în ambele moduri. Poți comuta oricând din Configurări.";
@@ -1288,9 +1287,11 @@ Pentru a le reactiva, dezactivează alte filtre mari și aplică din nou modific
 "Choose Filter Lists Myself" = "Aleg singur listele de filtre";
 "A simpler layout option" = "O opțiune de aspect mai simplă";
 "Try Simpler Layout" = "Încearcă aspectul mai simplu";
-"wBlock now opens with a simpler layout, with a few switches in place of the long list. It uses the same engine, and every list and userscript you had on is still on. To see the full list view, tap Show All Filter Lists at the bottom of Filters or turn on Show All Lists in Settings → Advanced." = "wBlock se deschide acum cu un aspect mai simplu, cu câteva comutatoare în locul listei lungi. Folosește același motor, iar toate listele și scripturile active rămân pornite. Pentru lista completă, atinge Afișează toate listele de filtre în josul secțiunii Filtre sau activează Afișează toate listele în Setări → Avansat.";
-"wBlock has a new simpler layout with a few switches in place of the long list. You have custom lists or userscripts, so wBlock kept showing all your lists and nothing moved. Try the simpler layout below or toggle Show All Lists anytime in Settings → Advanced." = "wBlock are un nou aspect mai simplu, cu câteva comutatoare în locul listei lungi. Deoarece ai liste sau scripturi personalizate, wBlock a continuat să afișeze toate listele fără modificări. Încearcă aspectul mai simplu mai jos sau comută Afișează toate listele oricând în Setări → Avansat.";
+"wBlock now opens with a simpler layout, with a few switches in place of the long list. It uses the same engine, and your enabled protection stays active. Turn on Show All Lists in Settings → General anytime, or choose Show All Lists below." = "wBlock se deschide acum cu un aspect mai simplu, cu câteva comutatoare în locul listei lungi. Folosește același motor, iar protecția activată rămâne activă. Activează Afișează toate listele în Setări → General oricând sau alege Afișează toate listele mai jos.";
+"wBlock has a new simpler layout with a few switches in place of the long list. Because you have custom lists or userscripts, wBlock kept showing all your lists. Try the simpler layout below or toggle Show All Lists anytime in Settings → General." = "wBlock are un nou aspect mai simplu cu câteva comutatoare în locul listei lungi. Deoarece ai liste personalizate sau userscripturi, wBlock continuă să afișeze toate listele tale. Încearcă aspectul mai simplu mai jos sau comută Afișează toate listele în Setări → General.";
 "Customize Lists" = "Personalizează listele";
 "Filters are up to date." = "Filtrele sunt actualizate.";
 "Checking for updates…" = "Se verifică actualizările…";
 "Looking for newer filter lists and extras." = "Se caută liste de filtre și opțiuni extra mai noi.";
+"Remove Userscript?" = "Elimini userscriptul?";
+"Remove \"%@\"? This deletes the script and removes it from your synced devices." = "Elimini «%@»? Scriptul va fi șters și eliminat și de pe dispozitivele sincronizate.";

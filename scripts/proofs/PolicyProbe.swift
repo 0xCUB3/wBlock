@@ -98,7 +98,12 @@ final class ResumeCount: @unchecked Sendable { var count = 0 }
           return (selected ? [address] : [], [address])
         }
         return values.map { e -> Values in
-          let previous = payload(e.b("prevNamed"), e.b("prevSel")), first = payload(e.b("named1"), e.b("sel1"))
+          // A previous baseline that did not name `current` omits it (e.g. a new 4.0 list),
+          // whereas `first` / `second` remote payloads from 3.x name moved lists via `old`.
+          let previous: (selected: [String], known: [String]?) = e.b("prevNamed")
+            ? (e.b("prevSel") ? [current] : [], [current])
+            : ([], [])
+          let first = payload(e.b("named1"), e.b("sel1"))
           let second = payload(e.b("named2"), e.b("sel2"))
           let localStart = e.b("localStart") ? [current] : []
           let customs1: Set<String> = e.b("custom1") ? [current] : []

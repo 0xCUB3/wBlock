@@ -69,6 +69,58 @@ public enum TubeCleanerDeArrowPreference {
         }
     }
 
+    /// Optional-preserving wire form for iCloud Sync so 3.2.3 peers omitting
+    /// 4.0-only keys never reset them or cause a hash ping-pong loop when off.
+    public struct SyncFeatures: Codable, Equatable, Sendable {
+        public var chapters, captions, pictureInPicture, backgroundPlayback, sponsorBlock, resumePosition, toolbar, hideShorts: Bool
+        public var disableAutoplay, disableStableVolume, disableAmbientMode: Bool?
+
+        public init(from f: Features, omitDefaultNewKeys: Bool = true) {
+            (chapters, captions, pictureInPicture, backgroundPlayback) = (f.chapters, f.captions, f.pictureInPicture, f.backgroundPlayback)
+            (sponsorBlock, resumePosition, toolbar, hideShorts) = (f.sponsorBlock, f.resumePosition, f.toolbar, f.hideShorts)
+            disableAutoplay = (omitDefaultNewKeys && !f.disableAutoplay) ? nil : f.disableAutoplay
+            disableStableVolume = (omitDefaultNewKeys && !f.disableStableVolume) ? nil : f.disableStableVolume
+            disableAmbientMode = (omitDefaultNewKeys && !f.disableAmbientMode) ? nil : f.disableAmbientMode
+        }
+
+        public init(from decoder: Decoder) throws {
+            let d = Features(), c = try decoder.container(keyedBy: CodingKeys.self)
+            func v(_ k: CodingKeys, _ fb: Bool) throws -> Bool { try c.decodeIfPresent(Bool.self, forKey: k) ?? fb }
+            (chapters, captions, pictureInPicture, backgroundPlayback) = try (v(.chapters, d.chapters), v(.captions, d.captions), v(.pictureInPicture, d.pictureInPicture), v(.backgroundPlayback, d.backgroundPlayback))
+            (sponsorBlock, resumePosition, toolbar, hideShorts) = try (v(.sponsorBlock, d.sponsorBlock), v(.resumePosition, d.resumePosition), v(.toolbar, d.toolbar), v(.hideShorts, d.hideShorts))
+            (disableAutoplay, disableStableVolume, disableAmbientMode) = try (c.decodeIfPresent(Bool.self, forKey: .disableAutoplay), c.decodeIfPresent(Bool.self, forKey: .disableStableVolume), c.decodeIfPresent(Bool.self, forKey: .disableAmbientMode))
+        }
+
+        public func merged(local: Features, baseline: SyncFeatures?, isLegacyRemote: Bool = true) -> Features {
+            func pick(_ l: Bool, _ b: Bool?, _ r: Bool) -> Bool { (b != nil && l != b) ? l : r }
+            func pickNew(_ l: Bool, _ b: Bool?, _ r: Bool?) -> Bool {
+                if let r { return pick(l, b, r) }
+                return isLegacyRemote ? l : pick(l, b ?? false, false)
+            }
+            var out = local
+            out.chapters = pick(local.chapters, baseline?.chapters, chapters)
+            out.captions = pick(local.captions, baseline?.captions, captions)
+            out.pictureInPicture = pick(local.pictureInPicture, baseline?.pictureInPicture, pictureInPicture)
+            out.backgroundPlayback = pick(local.backgroundPlayback, baseline?.backgroundPlayback, backgroundPlayback)
+            out.sponsorBlock = pick(local.sponsorBlock, baseline?.sponsorBlock, sponsorBlock)
+            out.resumePosition = pick(local.resumePosition, baseline?.resumePosition, resumePosition)
+            out.toolbar = pick(local.toolbar, baseline?.toolbar, toolbar)
+            out.hideShorts = pick(local.hideShorts, baseline?.hideShorts, hideShorts)
+            out.disableAutoplay = pickNew(local.disableAutoplay, baseline?.disableAutoplay, disableAutoplay)
+            out.disableStableVolume = pickNew(local.disableStableVolume, baseline?.disableStableVolume, disableStableVolume)
+            out.disableAmbientMode = pickNew(local.disableAmbientMode, baseline?.disableAmbientMode, disableAmbientMode)
+            return out
+        }
+
+        public func carryingForwardMissingNewKeys(from previous: SyncFeatures?) -> SyncFeatures {
+            var copy = self
+            copy.disableAutoplay = copy.disableAutoplay ?? previous?.disableAutoplay
+            copy.disableStableVolume = copy.disableStableVolume ?? previous?.disableStableVolume
+            copy.disableAmbientMode = copy.disableAmbientMode ?? previous?.disableAmbientMode
+            return copy
+        }
+    }
+
     public static let storageKey = "tubeCleanerDeArrow"
     public static let featuresStorageKey = "tubeCleanerFeatures"
     public static let storageSuiteName = "group.skula.wBlock"

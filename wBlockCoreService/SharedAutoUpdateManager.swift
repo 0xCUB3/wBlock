@@ -53,20 +53,19 @@ public enum UpgradeStateStore {
 
     public static let filename = "upgrade-state.json"
     private static let lock = NSLock()
+    private static let fileLockTimeout: TimeInterval = 5.0
     private static let legacyNoticeKey = "wBlock.upgradeNotice.4.0"
     private static let legacyFailedSignatureKey = "wBlock.lastFailedUpgradeSignature"
 
+    private enum LoadResult { case missing, loaded(State), corrupt, ioError }
+
     public static func defaultStoreURL(groupIdentifier: String = GroupIdentifier.shared.value) -> URL {
         let fm = FileManager.default
-        let baseDir: URL
-        if let containerURL = fm.containerURL(forSecurityApplicationGroupIdentifier: groupIdentifier) {
-            baseDir = containerURL.appendingPathComponent("ProtobufData", isDirectory: true)
-        } else {
-            let appSupport = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-                ?? fm.temporaryDirectory
-            baseDir = appSupport.appendingPathComponent("wBlock", isDirectory: true)
+        let baseDir = fm.containerURL(forSecurityApplicationGroupIdentifier: groupIdentifier)?
+            .appendingPathComponent("ProtobufData", isDirectory: true)
+            ?? (fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first ?? fm.temporaryDirectory)
+                .appendingPathComponent("wBlock", isDirectory: true)
                 .appendingPathComponent("ProtobufData", isDirectory: true)
-        }
         return baseDir.appendingPathComponent(filename)
     }
 
@@ -74,174 +73,153 @@ public enum UpgradeStateStore {
         UserDefaults(suiteName: groupIdentifier)
     }
 
-    private static func loadUnlocked(from url: URL) -> State {
-        guard let data = try? Data(contentsOf: url),
-              let state = try? JSONDecoder().decode(State.self, from: data) else {
-            return State()
-        }
-        return state
+    private static func withStoreLock<T>(url: URL, _ body: () -> T) -> T {
+        lock.lock(); defer { lock.unlock() }
+        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        return (try? FileLock.withLock(at: url.appendingPathExtension("lock"), timeout: fileLockTimeout, body)) ?? body()
     }
 
-    private static func saveUnlocked(_ state: State, to url: URL) {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys]
-        guard let data = try? encoder.encode(state) else { return }
-        let directory = url.deletingLastPathComponent()
-        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        try? data.write(to: url, options: .atomic)
+    private static func loadUnlocked(from url: URL) -> LoadResult {
+        guard FileManager.default.fileExists(atPath: url.path) else { return .missing }
+        guard let data = try? Data(contentsOf: url) else { return .ioError }
+        guard let state = try? JSONDecoder().decode(State.self, from: data) else { return .corrupt }
+        return .loaded(state)
     }
 
-    public static func hasSeenUpgradeNotice(
-        storeURL: URL? = nil,
-        legacyDefaults: UserDefaults? = nil
-    ) -> Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        let url = storeURL ?? defaultStoreURL()
-        var state = loadUnlocked(from: url)
-        if let seen = state.upgradeNoticeSeen { return seen }
-        let defaults = legacyDefaults ?? (storeURL == nil ? defaultLegacyDefaults() : nil)
-        if defaults?.bool(forKey: legacyNoticeKey) == true {
-            state.upgradeNoticeSeen = true
-            saveUnlocked(state, to: url)
+    private static func quarantineCorruptFile(at url: URL) {
+        let corruptURL = url.appendingPathExtension("corrupt")
+        try? FileManager.default.removeItem(at: corruptURL)
+        try? FileManager.default.moveItem(at: url, to: corruptURL)
+    }
+
+    @discardableResult
+    private static func saveUnlocked(_ state: State, to url: URL) -> Bool {
+        let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys]
+        guard let data = try? encoder.encode(state) else { return false }
+        do {
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try data.write(to: url, options: .atomic)
             return true
+        } catch { return false }
+    }
+
+    private static func read<T>(
+        storeURL: URL?,
+        legacyDefaults: UserDefaults?,
+        legacyKey: String,
+        get: (State) -> T?,
+        set: (inout State, T) -> Void,
+        readLegacy: (UserDefaults, String) -> T?
+    ) -> T? {
+        let url = storeURL ?? defaultStoreURL()
+        return withStoreLock(url: url) {
+            let loaded = loadUnlocked(from: url)
+            if case .loaded(let state) = loaded, let value = get(state) { return value }
+            let defaults = legacyDefaults ?? (storeURL == nil ? defaultLegacyDefaults() : nil)
+            guard let defaults, let legacy = readLegacy(defaults, legacyKey) else { return nil }
+            if case .ioError = loaded { return legacy }
+            if case .corrupt = loaded { quarantineCorruptFile(at: url) }
+            var state = { if case .loaded(let s) = loaded { return s } else { return State() } }()
+            set(&state, legacy)
+            if saveUnlocked(state, to: url) { defaults.removeObject(forKey: legacyKey) }
+            return legacy
         }
-        return false
+    }
+
+    private static func write(
+        storeURL: URL?,
+        legacyKey: String? = nil,
+        clearLegacyAlways: Bool = false,
+        mutate: (inout State) -> Bool
+    ) {
+        let url = storeURL ?? defaultStoreURL()
+        withStoreLock(url: url) {
+            let loaded = loadUnlocked(from: url)
+            if case .ioError = loaded { return }
+            if case .corrupt = loaded { quarantineCorruptFile(at: url) }
+            var state = { if case .loaded(let s) = loaded { return s } else { return State() } }()
+            if mutate(&state) {
+                if saveUnlocked(state, to: url), storeURL == nil, let legacyKey {
+                    defaultLegacyDefaults()?.removeObject(forKey: legacyKey)
+                }
+            } else if clearLegacyAlways, storeURL == nil, let legacyKey {
+                defaultLegacyDefaults()?.removeObject(forKey: legacyKey)
+            }
+        }
+    }
+
+    public static func hasSeenUpgradeNotice(storeURL: URL? = nil, legacyDefaults: UserDefaults? = nil) -> Bool {
+        read(storeURL: storeURL, legacyDefaults: legacyDefaults, legacyKey: legacyNoticeKey,
+             get: \.upgradeNoticeSeen, set: { $0.upgradeNoticeSeen = $1 },
+             readLegacy: { $0.bool(forKey: $1) ? true : nil }) ?? false
     }
 
     public static func markUpgradeNoticeSeen(storeURL: URL? = nil) {
-        lock.lock()
-        defer { lock.unlock() }
-        let url = storeURL ?? defaultStoreURL()
-        var state = loadUnlocked(from: url)
-        guard state.upgradeNoticeSeen != true else { return }
-        state.upgradeNoticeSeen = true
-        saveUnlocked(state, to: url)
+        write(storeURL: storeURL, legacyKey: legacyNoticeKey) {
+            guard $0.upgradeNoticeSeen != true else { return false }
+            $0.upgradeNoticeSeen = true; return true
+        }
     }
 
-    public static func lastAppliedUpgradeSignature(
-        storeURL: URL? = nil,
-        legacyDefaults: UserDefaults? = nil
-    ) -> String? {
-        lock.lock()
-        defer { lock.unlock() }
-        let url = storeURL ?? defaultStoreURL()
-        var state = loadUnlocked(from: url)
-        if let signature = state.lastAppliedUpgradeSignature { return signature }
-        let defaults = legacyDefaults ?? (storeURL == nil ? defaultLegacyDefaults() : nil)
-        if let legacy = defaults?.string(forKey: SharedAutoUpdateManager.lastAppliedUpgradeSignatureKey) {
-            state.lastAppliedUpgradeSignature = legacy
-            saveUnlocked(state, to: url)
-            return legacy
-        }
-        return nil
+    public static func lastAppliedUpgradeSignature(storeURL: URL? = nil, legacyDefaults: UserDefaults? = nil) -> String? {
+        read(storeURL: storeURL, legacyDefaults: legacyDefaults, legacyKey: SharedAutoUpdateManager.lastAppliedUpgradeSignatureKey,
+             get: \.lastAppliedUpgradeSignature, set: { $0.lastAppliedUpgradeSignature = $1 },
+             readLegacy: { $0.string(forKey: $1) })
     }
 
     public static func setLastAppliedUpgradeSignature(_ signature: String?, storeURL: URL? = nil) {
-        lock.lock()
-        defer { lock.unlock() }
-        let url = storeURL ?? defaultStoreURL()
-        var state = loadUnlocked(from: url)
-        guard state.lastAppliedUpgradeSignature != signature else { return }
-        state.lastAppliedUpgradeSignature = signature
-        saveUnlocked(state, to: url)
+        write(storeURL: storeURL, legacyKey: SharedAutoUpdateManager.lastAppliedUpgradeSignatureKey, clearLegacyAlways: signature == nil) {
+            guard $0.lastAppliedUpgradeSignature != signature else { return false }
+            $0.lastAppliedUpgradeSignature = signature; return true
+        }
     }
 
-    public static func lastFailedUpgradeSignature(
-        storeURL: URL? = nil,
-        legacyDefaults: UserDefaults? = nil
-    ) -> String? {
-        lock.lock()
-        defer { lock.unlock() }
-        let url = storeURL ?? defaultStoreURL()
-        var state = loadUnlocked(from: url)
-        if let signature = state.lastFailedUpgradeSignature { return signature }
-        let defaults = legacyDefaults ?? (storeURL == nil ? defaultLegacyDefaults() : nil)
-        if let legacy = defaults?.string(forKey: legacyFailedSignatureKey) {
-            state.lastFailedUpgradeSignature = legacy
-            saveUnlocked(state, to: url)
-            return legacy
-        }
-        return nil
+    public static func lastFailedUpgradeSignature(storeURL: URL? = nil, legacyDefaults: UserDefaults? = nil) -> String? {
+        read(storeURL: storeURL, legacyDefaults: legacyDefaults, legacyKey: legacyFailedSignatureKey,
+             get: \.lastFailedUpgradeSignature, set: { $0.lastFailedUpgradeSignature = $1 },
+             readLegacy: { $0.string(forKey: $1) })
     }
 
     public static func setLastFailedUpgradeSignature(_ signature: String?, storeURL: URL? = nil) {
-        lock.lock()
-        defer { lock.unlock() }
-        let url = storeURL ?? defaultStoreURL()
-        var state = loadUnlocked(from: url)
-        guard state.lastFailedUpgradeSignature != signature else { return }
-        state.lastFailedUpgradeSignature = signature
-        saveUnlocked(state, to: url)
+        write(storeURL: storeURL, legacyKey: legacyFailedSignatureKey, clearLegacyAlways: signature == nil) {
+            guard $0.lastFailedUpgradeSignature != signature else { return false }
+            $0.lastFailedUpgradeSignature = signature; return true
+        }
     }
 
     /// Returns nil only before the device has recorded its handover list.
-    public static func adGuardHandoverPending(
-        legacyKey: String,
-        storeURL: URL? = nil,
-        legacyDefaults: UserDefaults? = nil
-    ) -> Set<UUID>? {
-        lock.lock()
-        defer { lock.unlock() }
-        let url = storeURL ?? defaultStoreURL()
-        var state = loadUnlocked(from: url)
-        if let raw = state.adGuardHandoverPending {
-            return Set(raw.compactMap(UUID.init))
-        }
-        let defaults = legacyDefaults ?? (storeURL == nil ? defaultLegacyDefaults() : nil)
-        if let legacy = defaults?.stringArray(forKey: legacyKey) {
-            state.adGuardHandoverPending = legacy
-            saveUnlocked(state, to: url)
-            return Set(legacy.compactMap(UUID.init))
-        }
-        return nil
+    public static func adGuardHandoverPending(legacyKey: String, storeURL: URL? = nil, legacyDefaults: UserDefaults? = nil) -> Set<UUID>? {
+        read(storeURL: storeURL, legacyDefaults: legacyDefaults, legacyKey: legacyKey,
+             get: \.adGuardHandoverPending, set: { $0.adGuardHandoverPending = $1 },
+             readLegacy: { $0.stringArray(forKey: $1) })
+            .map { Set($0.compactMap(UUID.init)) }
     }
 
     public static func setAdGuardHandoverPending(_ ids: Set<UUID>, storeURL: URL? = nil) {
-        lock.lock()
-        defer { lock.unlock() }
-        let url = storeURL ?? defaultStoreURL()
-        var state = loadUnlocked(from: url)
         let sorted = ids.map(\.uuidString).sorted()
-        guard state.adGuardHandoverPending != sorted else { return }
-        state.adGuardHandoverPending = sorted
-        saveUnlocked(state, to: url)
+        write(storeURL: storeURL) {
+            guard $0.adGuardHandoverPending != sorted else { return false }
+            $0.adGuardHandoverPending = sorted; return true
+        }
     }
 
-    public static func hasCompletedMigration(
-        _ key: String,
-        storeURL: URL? = nil,
-        legacyDefaults: UserDefaults? = nil
-    ) -> Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        let url = storeURL ?? defaultStoreURL()
-        var state = loadUnlocked(from: url)
-        if state.completedMigrations[key] == true { return true }
-        let defaults = legacyDefaults ?? (storeURL == nil ? defaultLegacyDefaults() : nil)
-        if defaults?.bool(forKey: key) == true {
-            state.completedMigrations[key] = true
-            saveUnlocked(state, to: url)
-            return true
-        }
-        return false
+    public static func hasCompletedMigration(_ key: String, storeURL: URL? = nil, legacyDefaults: UserDefaults? = nil) -> Bool {
+        read(storeURL: storeURL, legacyDefaults: legacyDefaults, legacyKey: key,
+             get: { $0.completedMigrations[key] == true ? true : nil },
+             set: { $0.completedMigrations[key] = $1 },
+             readLegacy: { $0.bool(forKey: $1) ? true : nil }) ?? false
     }
 
     public static func markMigrationCompleted(_ key: String, storeURL: URL? = nil) {
-        lock.lock()
-        defer { lock.unlock() }
-        let url = storeURL ?? defaultStoreURL()
-        var state = loadUnlocked(from: url)
-        guard state.completedMigrations[key] != true else { return }
-        state.completedMigrations[key] = true
-        saveUnlocked(state, to: url)
+        write(storeURL: storeURL, legacyKey: key) {
+            guard $0.completedMigrations[key] != true else { return false }
+            $0.completedMigrations[key] = true; return true
+        }
     }
 
     public static func reset(storeURL: URL? = nil) {
-        lock.lock()
-        defer { lock.unlock() }
         let url = storeURL ?? defaultStoreURL()
-        try? FileManager.default.removeItem(at: url)
+        withStoreLock(url: url) { try? FileManager.default.removeItem(at: url) }
     }
 }
 #if canImport(UIKit)
@@ -930,10 +908,6 @@ public actor SharedAutoUpdateManager {
 
     public static func appHasAppliedCurrentVersion() -> Bool {
         UpgradeStateStore.lastAppliedUpgradeSignature() == ContentBlockerService.upgradeSignature
-    }
-
-    public static func appHasAppliedCurrentVersion(defaults: UserDefaults) -> Bool {
-        defaults.string(forKey: lastAppliedUpgradeSignatureKey) == ContentBlockerService.upgradeSignature
     }
 
     /// Per-request timeout for update checks. Background runs use a shorter one so a dead

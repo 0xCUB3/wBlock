@@ -227,7 +227,9 @@ public enum FilterUpdatePopupStatus {
                 state = .failed
                 checkedFilters = 0
                 updatedFilters = 0
-                error = "Update skipped: \(reason)."
+                error = reason == "awaiting_app_upgrade"
+                    ? "Open wBlock to finish updating."
+                    : "Update skipped: \(reason)."
             }
 
             defaults.set(state.rawValue, forKey: stateKey)

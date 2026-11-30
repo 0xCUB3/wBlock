@@ -289,5 +289,14 @@
   "popup_cosmetic_filtering_off_globally": {
     "message": "已在设置中关闭元素隐藏过滤。",
     "description": "Hint shown under the cosmetic filtering switch when cosmetic filtering is disabled globally in Settings."
+  },
+  "popup_status_pending": {
+    "message": "待处理"
+  },
+  "popup_status_update_pending": {
+    "message": "待完成更新"
+  },
+  "popup_warning_open_app_to_finish_update": {
+    "message": "打开 wBlock 以完成更新并恢复脚本与外观过滤屏蔽。"
   }
 }

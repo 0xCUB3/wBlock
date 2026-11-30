@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -113,6 +113,22 @@ function check(name, cond, detail = '') {
       && upgradeNotice.includes('.wBlockSetAppModeRequest'),
     'UpgradeNoticeView must post .wBlockSetAppModeRequest instead of mutating appMode directly',
   );
+  const noticeBodies = [
+    'wBlock now opens with a simpler layout, with a few switches in place of the long list. It uses the same engine, and your enabled protection stays active. Turn on Show All Lists in Settings → General anytime, or choose Show All Lists below.',
+    'wBlock has a new simpler layout with a few switches in place of the long list. Because you have custom lists or userscripts, wBlock kept showing all your lists. Try the simpler layout below or toggle Show All Lists anytime in Settings → General.',
+    "This upgrade replaces the AdGuard converter with wBlock's own engine built for uBlock Origin rules, so more rules work in Safari. Your enabled AdGuard lists are swapped for matching uBO lists once downloaded.",
+    'Your custom lists, userscripts, Element Zapper rules, and site settings stay with you, aside from a few retired lists removed for compatibility. Most AdGuard lists remain available under Show All Lists if you want them back.',
+  ];
+  for (const dir of readdirSync(resolve(root, 'wBlock')).filter((d) => d.endsWith('.lproj'))) {
+    const loc = read(`wBlock/${dir}/Localizable.strings`);
+    for (const key of noticeBodies) {
+      check(
+        `${dir} localizes UpgradeNoticeView copy`,
+        loc.includes(`"${key}" =`),
+        `Missing UpgradeNoticeView localization key in wBlock/${dir}/Localizable.strings`,
+      );
+    }
+  }
 
   const wBlockApp = read('wBlock/wBlockApp.swift');
   check(

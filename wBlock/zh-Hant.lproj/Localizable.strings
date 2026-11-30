@@ -1135,7 +1135,7 @@ To re-enable these filters, disable other large filters and apply changes again.
 "A new engine" = "全新引擎";
 "wBlock's new engine reads lists like uBlock Origin. Your enabled AdGuard lists were swapped for matching uBO lists." = "wBlock 的新引擎可以像 uBlock Origin 一樣讀取清單。你啟用的 AdGuard 清單已換成對應的 uBO 清單。";
 "What stays the same" = "維持不變的部分";
-"Your custom lists, userscripts, Element Zapper rules and site settings are unchanged. Most AdGuard lists are still in Filters if you want them back." = "你的自訂清單、使用者腳本、Element Zapper 規則和網站設定都沒有改變。如果你想換回大多數 AdGuard 清單，它們仍在「過濾器」中。";
+"Your custom lists, userscripts, Element Zapper rules, and site settings stay with you, aside from a few retired lists removed for compatibility. Most AdGuard lists remain available under Show All Lists if you want them back." = "除了少數因相容性移除的停用清單外，你的自訂清單、使用者腳本、Element Zapper 規則與網站設定都會保留。大多數 AdGuard 清單仍可在「顯示所有清單」中找到。";
 "Resuming blocking timed out. Try again." = "恢復封鎖逾時。請再試一次。";
 "If a site breaks" = "如果網站出了問題";
 "Turn wBlock off for that site using the wBlock button in Safari, then report it on [GitHub](https://github.com/0xCUB3/wBlock/issues)." = "在 Safari 中點按 wBlock 按鈕，為該網站關閉 wBlock，然後在 [GitHub](https://github.com/0xCUB3/wBlock/issues) 上回報。";
@@ -1188,7 +1188,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "More" = "更多";
 "Also on" = "同時開啟";
 "%d lists" = "%d 個清單";
-"Show All Filter Lists" = "顯示所有過濾清單";
 "What this blocks" = "封鎖項目";
 "Active lists" = "已啟用清單";
 "Reset to Recommended" = "重設為推薦設定";
@@ -1246,7 +1245,7 @@ To re-enable these filters, disable other large filters and apply changes again.
 "1 list" = "1 個清單";
 "Basic and Advanced modes" = "基礎模式與進階模式";
 "Basic is wBlock's new simpler view, alongside the full Advanced interface. You stayed in Advanced so nothing moved, and you can switch anytime in Settings or try Basic below." = "基礎模式是 wBlock 全新的簡潔介面，與完整的進階檢視並存。你已維持在進階模式，原有配置不變，隨時可在設定中切換，或在下方試用基礎模式。";
-"This upgrade replaces the AdGuard converter with wBlock's own engine built for uBlock Origin rules, so more rules work in Safari. Your enabled AdGuard lists were swapped for matching uBO lists." = "這次更新以 wBlock 自研的 uBlock Origin 規則引擎取代 AdGuard 轉換器，讓更多規則能在 Safari 中生效。你已啟用的 AdGuard 清單也已替換為對應的 uBO 清單。";
+"This upgrade replaces the AdGuard converter with wBlock's own engine built for uBlock Origin rules, so more rules work in Safari. Your enabled AdGuard lists are swapped for matching uBO lists once downloaded." = "這次更新以 wBlock 自研的 uBlock Origin 規則引擎取代 AdGuard 轉換器，讓更多規則能在 Safari 中生效。你已啟用的 AdGuard 清單會在下載完成後替換為對應的 uBO 清單。";
 "Try Basic Mode" = "試用基礎模式";
 "Standard" = "標準";
 "Same engine and filter lists either way. You can switch anytime in Settings." = "兩種模式使用相同的引擎與過濾清單，隨時可在設定中切換。";
@@ -1288,9 +1287,11 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Choose Filter Lists Myself" = "自行選擇過濾清單";
 "A simpler layout option" = "更簡潔的版面選項";
 "Try Simpler Layout" = "試用簡潔版面";
-"wBlock now opens with a simpler layout, with a few switches in place of the long list. It uses the same engine, and every list and userscript you had on is still on. To see the full list view, tap Show All Filter Lists at the bottom of Filters or turn on Show All Lists in Settings → Advanced." = "wBlock 現在以更簡潔的版面開啟，用幾個開關取代了長清單。引擎完全相同，你先前啟用的所有清單和使用者腳本都保持開啟。若要檢視完整清單，請點一下「過濾器」底部的「顯示所有過濾清單」，或在「設定 → 進階」中開啟「顯示所有清單」。";
-"wBlock has a new simpler layout with a few switches in place of the long list. You have custom lists or userscripts, so wBlock kept showing all your lists and nothing moved. Try the simpler layout below or toggle Show All Lists anytime in Settings → Advanced." = "wBlock 新增了更簡潔的版面，用幾個開關取代了長清單。因為你有自訂清單或使用者腳本，wBlock 維持顯示所有清單且未做任何更動。你可以在下方試用簡潔版面，或隨時在「設定 → 進階」中切換「顯示所有清單」。";
+"wBlock now opens with a simpler layout, with a few switches in place of the long list. It uses the same engine, and your enabled protection stays active. Turn on Show All Lists in Settings → General anytime, or choose Show All Lists below." = "wBlock 現在會以更簡潔的版面開啟，用幾個開關取代長清單。引擎完全相同，你已啟用的防護會持續生效。你隨時可以在「設定 → 一般」中開啟「顯示所有清單」，或在下方選擇「顯示所有清單」。";
+"wBlock has a new simpler layout with a few switches in place of the long list. Because you have custom lists or userscripts, wBlock kept showing all your lists. Try the simpler layout below or toggle Show All Lists anytime in Settings → General." = "wBlock 新增了更簡潔的版面，用幾個開關取代長清單。因為你有自訂清單或使用者腳本，wBlock 保留了顯示所有清單的檢視方式。你可以在下方試用簡潔版面，或隨時在「設定 → 一般」中切換「顯示所有清單」。";
 "Customize Lists" = "自訂清單";
 "Filters are up to date." = "過濾清單已是最新。";
 "Checking for updates…" = "正在檢查更新…";
 "Looking for newer filter lists and extras." = "正在尋找較新的過濾清單與額外功能。";
+"Remove Userscript?" = "移除使用者腳本？";
+"Remove \"%@\"? This deletes the script and removes it from your synced devices." = "要移除「%@」嗎？這會刪除該腳本，並從你同步的裝置中一併移除。";

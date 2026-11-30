@@ -100,6 +100,16 @@ enum CloudSyncCustomFilterReconciler {
     /// this device's change since the last sync (`baseline`) wins over the
     /// remote's (CloudSyncMerge.strings), and the remote's choice applies to the
     /// lists it names usably (usableAddresses).
+    ///
+    /// This device's own `local` and `baseline` are canonicalized unconditionally
+    /// (never filtered by `olderVersionsReconcile`): when this device upgrades
+    /// from 3.2.3, its saved sync base still holds 3.x addresses, and filtering
+    /// those out would turn unchanged lists into fake local additions that undo
+    /// another 4.0 device's deselections.
+    ///
+    /// When `adoptLegacyAddresses` is true (a fresh 4.0 device adopting a 3.x
+    /// iCloud setup with no local base), every canonicalized remote address is
+    /// accepted so the user's 3.x choices migrate cleanly instead of dropping.
     static func remoteBuiltInSelection(
         local: [String],
         baseline: [String],
@@ -107,41 +117,71 @@ enum CloudSyncCustomFilterReconciler {
         remoteKnown: [String]?,
         remoteCustomURLs: Set<String>,
         canonicalize: (String) -> String,
-        olderVersionsReconcile: (String) -> Bool
+        olderVersionsReconcile: (String) -> Bool,
+        adoptLegacyAddresses: Bool = false
     ) -> (selected: Set<String>, known: Set<String>) {
-        func usable(_ urls: [String]) -> [String] {
-            usableAddresses(urls, customURLs: remoteCustomURLs, canonicalize: canonicalize,
-                            olderVersionsReconcile: olderVersionsReconcile)
+        let customs = Set(remoteCustomURLs.map(canonicalize))
+        func canonicalNonCustom(_ urls: [String]) -> [String] {
+            urls.compactMap { url in
+                let address = canonicalize(url)
+                return customs.contains(address) ? nil : address
+            }
         }
-        let selected = CloudSyncMerge.strings(local: usable(local), baseline: usable(baseline), remote: usable(remote))
-        return (Set(selected), Set(remoteKnown.map(usable) ?? selected))
+        func remoteUsable(_ urls: [String]) -> [String] {
+            if adoptLegacyAddresses {
+                return canonicalNonCustom(urls)
+            }
+            return usableAddresses(urls, customURLs: remoteCustomURLs, canonicalize: canonicalize,
+                                   olderVersionsReconcile: olderVersionsReconcile)
+        }
+        let selected = CloudSyncMerge.strings(
+            local: canonicalNonCustom(local),
+            baseline: canonicalNonCustom(baseline),
+            remote: remoteUsable(remote)
+        )
+        return (Set(selected), Set(remoteKnown.map(remoteUsable) ?? selected))
     }
 
     /// The built-in selection to keep as the sync baseline after applying a
     /// remote payload, by current address. It moves to the remote's choice only
     /// for lists the remote names usably. For the rest (a 3.x payload names
     /// moved lists by addresses this device leaves out) it keeps the previous
-    /// baseline's, so a change made here still reads as one and another
-    /// device's later change still applies. A list neither names takes this
-    /// device's choice from before the apply.
+    /// baseline's (fully canonicalized), so a change made here still reads as
+    /// one and another device's later change still applies. A list neither names
+    /// takes this device's choice from before the apply.
     static func baselineSelection(
         remote: (selected: [String], known: [String]?),
         previous: (selected: [String], known: [String]?),
         local: (selected: [String], known: [String]),
         remoteCustomURLs: Set<String>,
         canonicalize: (String) -> String,
-        olderVersionsReconcile: (String) -> Bool
+        olderVersionsReconcile: (String) -> Bool,
+        adoptLegacyAddresses: Bool = false
     ) -> (selected: [String], known: [String]) {
-        // The remote's custom lists make only its own entries ambiguous.
-        func usable(_ urls: [String], _ customURLs: Set<String>) -> Set<String> {
-            Set(usableAddresses(urls, customURLs: customURLs, canonicalize: canonicalize,
-                                olderVersionsReconcile: olderVersionsReconcile))
+        func remoteUsable(_ urls: [String]) -> Set<String> {
+            if adoptLegacyAddresses {
+                let customs = Set(remoteCustomURLs.map(canonicalize))
+                return Set(urls.map(canonicalize).filter { !customs.contains($0) })
+            }
+            return Set(usableAddresses(urls, customURLs: remoteCustomURLs, canonicalize: canonicalize,
+                                       olderVersionsReconcile: olderVersionsReconcile))
         }
-        let payloads: [(source: (selected: [String], known: [String]?), customURLs: Set<String>)] =
-            [(remote, remoteCustomURLs), (previous, []), ((local.selected, local.known), [])]
-        let sources = payloads.map {
-            (named: usable($0.source.known ?? $0.source.selected, $0.customURLs), selected: usable($0.source.selected, $0.customURLs))
+        func canonical(_ urls: [String]) -> Set<String> {
+            Set(urls.map(canonicalize))
         }
+        let remoteSource = (
+            named: remoteUsable(remote.known ?? remote.selected),
+            selected: remoteUsable(remote.selected)
+        )
+        let previousSource = (
+            named: canonical(previous.known ?? previous.selected),
+            selected: canonical(previous.selected)
+        )
+        let localSource = (
+            named: canonical(local.known),
+            selected: canonical(local.selected)
+        )
+        let sources = [remoteSource, previousSource, localSource]
         let lists = sources.reduce(into: Set<String>()) { $0.formUnion($1.named) }
         let selected = lists.filter { list in sources.first { $0.named.contains(list) }!.selected.contains(list) }
         return (selected.sorted(), lists.sorted())

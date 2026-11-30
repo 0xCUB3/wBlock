@@ -19,6 +19,7 @@ struct BasicExtrasView: View {
     @State private var downloadingScriptIDs = Set<UUID>()
     @State private var pendingBetaScript: UserScript?
     @State private var selectedScriptInfo: UserScript?
+    @State private var scriptPendingDeletion: UserScript?
     @State private var selectedScriptAction: ScriptActionSelection?
     @State private var selectedScriptSettings: ScriptActionSelection?
     @State private var selectedScriptPatterns: ScriptActionSelection?
@@ -124,6 +125,32 @@ struct BasicExtrasView: View {
 
     var body: some View {
         extrasContainer
+            .confirmationDialog(
+                scriptPendingDeletion?.isUserStyle == true ? "Remove Style?" : "Remove Userscript?",
+                isPresented: Binding(
+                    get: { scriptPendingDeletion != nil },
+                    set: { if !$0 { scriptPendingDeletion = nil } }
+                ),
+                presenting: scriptPendingDeletion
+            ) { script in
+                Button("Remove", role: .destructive) {
+                    scriptPendingDeletion = nil
+                    removeAlsoOnScript(script)
+                }
+                Button("Cancel", role: .cancel) {
+                    scriptPendingDeletion = nil
+                }
+            } message: { script in
+                Text(
+                    String.localizedStringWithFormat(
+                        NSLocalizedString(
+                            "Remove \"%@\"? This deletes the script and removes it from your synced devices.",
+                            comment: "Confirm deleting custom script from Standard Extras"
+                        ),
+                        script.name
+                    )
+                )
+            }
             .infoPresentation(item: $selectedScriptInfo) { script in
                 UserScriptInfoView(
                     scriptId: script.id,
@@ -271,7 +298,11 @@ struct BasicExtrasView: View {
 
                 if allowsRemove && !isEnabled && !isInFlight {
                     Button {
-                        removeAlsoOnScript(script)
+                        if isCustom {
+                            scriptPendingDeletion = script
+                        } else {
+                            removeAlsoOnScript(script)
+                        }
                     } label: {
                         Image(systemName: isCustom ? "trash" : "minus.circle")
                             .font(.subheadline)
@@ -314,9 +345,13 @@ struct BasicExtrasView: View {
             } label: {
                 Label("Info", systemImage: "info.circle")
             }
-            if allowsRemove {
+            if allowsRemove && !isEnabled && !isInFlight {
                 Button(role: .destructive) {
-                    removeAlsoOnScript(script)
+                    if isCustom {
+                        scriptPendingDeletion = script
+                    } else {
+                        removeAlsoOnScript(script)
+                    }
                 } label: {
                     Label(removeLabel, systemImage: isCustom ? "trash" : "minus.circle")
                 }
