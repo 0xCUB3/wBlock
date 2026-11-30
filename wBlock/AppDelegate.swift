@@ -216,7 +216,8 @@ private extension AppDelegate {
 
             await self.showOverLimitFailure(after: outcome)
             if logSchedule {
-                await ConcurrentLogManager.shared.info(.autoUpdate, scheduleMessage(from: status), metadata: [:])
+                let postRunStatus = await SharedAutoUpdateManager.shared.nextScheduleStatus()
+                await ConcurrentLogManager.shared.info(.autoUpdate, scheduleMessage(from: postRunStatus), metadata: [:])
             }
         }
     }

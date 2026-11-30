@@ -2132,13 +2132,14 @@ public actor SharedAutoUpdateManager {
         func recordFailure(filterName: String, error: Error) {
             hadErrors = true
             errorCount += 1
-            failures.append("\(filterName): \(error.localizedDescription)")
+            let described = LogErrorDescriber.describe(error)
+            failures.append("\(filterName): \(described)")
             os_log(
                 "Update fetch error for %{public}@ – %{public}@",
                 log: log,
                 type: .error,
                 filterName,
-                error.localizedDescription
+                described
             )
         }
 

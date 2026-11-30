@@ -315,6 +315,9 @@ struct FilterDownloadProcessorTests {
             )
             fatalError("publication with an unwritable revision store must fail")
         } catch {
+            let described = LogErrorDescriber.describe(error)
+            expect(described.contains("Failed to publish filter:"),
+                   "failed publication must preserve the underlying cause, got: \(described)")
             let leftovers = try FileManager.default.contentsOfDirectory(atPath: blockedContainerURL.path)
                 .filter { $0.hasPrefix(".pending-filter-") && $0.hasSuffix(".txt") }
             expectEqual(leftovers, [], "a failed publication must remove its staged file")

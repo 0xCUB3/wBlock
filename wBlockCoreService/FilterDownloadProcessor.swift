@@ -27,10 +27,21 @@ public enum FilterDownloadProcessor {
         }
     }
 
-    private enum ProcessingError: Error {
+    private enum ProcessingError: Error, LocalizedError {
         case invalidContent
         case decodingFailed
-        case publicationFailed
+        case publicationFailed(underlying: Error)
+
+        var errorDescription: String? {
+            switch self {
+            case .invalidContent:
+                return "Downloaded content is not a valid filter list"
+            case .decodingFailed:
+                return "Downloaded filter list could not be decoded"
+            case .publicationFailed(let underlying):
+                return "Failed to publish filter: \(LogErrorDescriber.describe(underlying))"
+            }
+        }
     }
 
     /// A list after normalization and include expansion, ready to stage.
@@ -85,42 +96,44 @@ public enum FilterDownloadProcessor {
             PendingFilterUpdateRevisions.filename,
             isDirectory: false
         )
-        guard PendingFilterUpdateRevisions.markDownloaded(
-            filterID: uuid,
-            etag: etag,
-            lastModified: lastModified,
-            version: updatedFilter.version.isEmpty ? nil : updatedFilter.version,
-            sourceSHA256: sourceSHA256,
-            sourceFilename: filename,
-            stagedFilename: stagedFileURL.lastPathComponent,
-            storeURL: revisionStoreURL,
-            publish: {
-                // Clear stale delta state before exposing a new source. If writing
-                // the new baseline later fails, future updates safely use a full fetch.
-                if FileManager.default.fileExists(atPath: baselineURL.path) {
-                    do {
-                        try FileManager.default.removeItem(at: baselineURL)
-                    } catch {
-                        try FilterArtifactStorage.write(Data(), to: baselineURL)
+        do {
+            try PendingFilterUpdateRevisions.markDownloadedThrowing(
+                filterID: uuid,
+                etag: etag,
+                lastModified: lastModified,
+                version: updatedFilter.version.isEmpty ? nil : updatedFilter.version,
+                sourceSHA256: sourceSHA256,
+                sourceFilename: filename,
+                stagedFilename: stagedFileURL.lastPathComponent,
+                storeURL: revisionStoreURL,
+                publish: {
+                    // Clear stale delta state before exposing a new source. If writing
+                    // the new baseline later fails, future updates safely use a full fetch.
+                    if FileManager.default.fileExists(atPath: baselineURL.path) {
+                        do {
+                            try FileManager.default.removeItem(at: baselineURL)
+                        } catch {
+                            try FilterArtifactStorage.write(Data(), to: baselineURL)
+                        }
+                    }
+                    // mmap'd by wbe; replace atomically with POSIX rename(2) in the same
+                    // container instead of FileManager.replaceItemAt, which creates a temp
+                    // directory that can fail inside App Group containers on iOS.
+                    guard rename(stagedFileURL.path, fileURL.path) == 0 else {
+                        throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+                    }
+                    if !filter.isCustom { FilterArtifactStorage.excludeFromBackup(fileURL) }
+                    if let baselineData {
+                        do {
+                            try FilterArtifactStorage.write(baselineData, to: baselineURL, sharingBlocksWith: fileURL)
+                        } catch {
+                            try? FileManager.default.removeItem(at: baselineURL)
+                        }
                     }
                 }
-                if FileManager.default.fileExists(atPath: fileURL.path) {
-                    // mmap'd by wbe; replace only by atomic rename
-                    _ = try FileManager.default.replaceItemAt(fileURL, withItemAt: stagedFileURL)
-                } else {
-                    try FileManager.default.moveItem(at: stagedFileURL, to: fileURL)
-                }
-                if !filter.isCustom { FilterArtifactStorage.excludeFromBackup(fileURL) }
-                if let baselineData {
-                    do {
-                        try FilterArtifactStorage.write(baselineData, to: baselineURL, sharingBlocksWith: fileURL)
-                    } catch {
-                        try? FileManager.default.removeItem(at: baselineURL)
-                    }
-                }
-            }
-        ) != nil else {
-            throw ProcessingError.publicationFailed
+            )
+        } catch {
+            throw ProcessingError.publicationFailed(underlying: error)
         }
 
         return (filter: updatedFilter, strippedDirectives: strippedDirectives)

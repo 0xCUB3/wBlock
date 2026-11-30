@@ -9,6 +9,26 @@ import Foundation
 /// from suspending. Once suspension is imminent it refuses new locks, and the
 /// process suspends as soon as the held ones are released. macOS has no API
 /// for this, so there the guard is nil.
+enum FileLockError: Error, LocalizedError, Equatable {
+    case openFailed(filename: String, code: POSIXErrorCode)
+    case suspensionImminent(filename: String)
+    case suspensionStartTimedOut(filename: String)
+    case contendedTimedOut(filename: String)
+
+    var errorDescription: String? {
+        switch self {
+        case let .openFailed(filename, code):
+            return "Could not open lock \(filename): \(String(cString: strerror(code.rawValue)))"
+        case .suspensionImminent(let filename):
+            return "Lock \(filename) refused: suspension imminent"
+        case .suspensionStartTimedOut(let filename):
+            return "Lock \(filename) refused: expiring activity did not start in time"
+        case .contendedTimedOut(let filename):
+            return "Lock \(filename) timed out waiting for another holder"
+        }
+    }
+}
+
 final class FileLock {
     private let fileDescriptor: Int32
     private let suspension: SuspensionGuard?
@@ -28,7 +48,7 @@ final class FileLock {
     /// One attempt; false when another holder has it or suspension is imminent.
     func tryLock() -> Bool {
         if isLocked { return true }
-        guard suspension?.enter() ?? true else { return false }
+        guard suspension?.enter(before: nil) ?? .acquired == .acquired else { return false }
         guard acquireKernelLock() else {
             suspension?.leave()
             return false
@@ -40,17 +60,33 @@ final class FileLock {
     /// Waits for the lock until `limit`; false when it was not acquired. The
     /// suspension count is taken once for the whole wait, not on every poll.
     func lock(before limit: Date) -> Bool {
-        if isLocked { return true }
-        guard suspension?.enter() ?? true else { return false }
+        (try? acquire(before: limit, filename: "")) != nil
+    }
+
+    private func acquire(before limit: Date, filename: String) throws {
+        if isLocked { return }
+        if let suspension {
+            switch suspension.enter(before: limit) {
+            case .acquired:
+                break
+            case .suspensionImminent:
+                throw FileLockError.suspensionImminent(filename: filename)
+            case .startTimedOut:
+                throw FileLockError.suspensionStartTimedOut(filename: filename)
+            }
+        }
         while !acquireKernelLock() {
-            guard Date() < limit, suspension?.isRefusing != true else {
+            if suspension?.isRefusing == true {
                 suspension?.leave()
-                return false
+                throw FileLockError.suspensionImminent(filename: filename)
+            }
+            guard Date() < limit else {
+                suspension?.leave()
+                throw FileLockError.contendedTimedOut(filename: filename)
             }
             usleep(10_000)
         }
         isLocked = true
-        return true
     }
 
     private func acquireKernelLock() -> Bool {
@@ -67,13 +103,19 @@ final class FileLock {
     }
 
     /// Runs `body` holding the lock at `url`, creating its directory if needed.
-    static func withLock<T>(at url: URL, timeout: TimeInterval, _ body: () throws -> T) throws -> T {
+    static func withLock<T>(
+        at url: URL,
+        timeout: TimeInterval,
+        suspension: SuspensionGuard? = SuspensionGuard.shared,
+        _ body: () throws -> T
+    ) throws -> T {
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        guard let lock = FileLock(filePath: url.path) else {
-            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        let filename = url.lastPathComponent
+        guard let lock = FileLock(filePath: url.path, suspension: suspension) else {
+            throw FileLockError.openFailed(filename: filename, code: POSIXErrorCode(rawValue: errno) ?? .EIO)
         }
         let limit = timeout.isFinite ? Date().addingTimeInterval(timeout) : .distantFuture
-        guard lock.lock(before: limit) else { throw POSIXError(.ETIMEDOUT) }
+        try lock.acquire(before: limit, filename: filename)
         defer { lock.unlock() }
         return try body()
     }
@@ -82,6 +124,12 @@ final class FileLock {
 /// Counts the app group locks this process holds and keeps a
 /// suspension-deferring activity open while the count is above zero.
 final class SuspensionGuard: @unchecked Sendable {
+    enum EnterResult: Equatable {
+        case acquired
+        case suspensionImminent
+        case startTimedOut
+    }
+
     /// Starts an expiring activity and calls `body(false)` on another thread,
     /// holding its assertion until that call returns. `body(true)` comes
     /// instead, or concurrently, when suspension is imminent.
@@ -95,10 +143,15 @@ final class SuspensionGuard: @unchecked Sendable {
     static let shared: SuspensionGuard? = nil
     #endif
 
-    private static let startTimeout: TimeInterval = 1
+    /// Default start wait for non-blocking `tryLock()` calls.
+    private static let defaultStartTimeout: TimeInterval = 1
+    /// Upper bound for waiting on `performExpiringActivity` during a timed lock.
+    private static let defaultMaxStartTimeout: TimeInterval = 5
     /// How long an expired activity waits for held locks before letting go.
     private static let unwindTimeout: TimeInterval = 3
 
+    private let startTimeout: TimeInterval
+    private let maxStartTimeout: TimeInterval
     private let beginActivity: BeginActivity
     private let condition = NSCondition()
     private var held = 0
@@ -109,7 +162,13 @@ final class SuspensionGuard: @unchecked Sendable {
     /// abandoned activity that starts late does nothing.
     private var generation = 0
 
-    init(beginActivity: @escaping BeginActivity) {
+    init(
+        startTimeout: TimeInterval = defaultStartTimeout,
+        maxStartTimeout: TimeInterval = defaultMaxStartTimeout,
+        beginActivity: @escaping BeginActivity
+    ) {
+        self.startTimeout = startTimeout
+        self.maxStartTimeout = maxStartTimeout
         self.beginActivity = beginActivity
     }
 
@@ -120,36 +179,54 @@ final class SuspensionGuard: @unchecked Sendable {
         return activityOpen && expired
     }
 
-    /// Counts a lock about to be taken. False when suspension is imminent, or
-    /// when the activity did not start in time: then no lock may be taken.
-    func enter() -> Bool {
+    /// Counts a lock about to be taken. Fails when suspension is imminent, or
+    /// when the activity did not start before the caller's deadline.
+    func enter(before limit: Date? = nil) -> EnterResult {
         condition.lock()
         defer { condition.unlock() }
         // Counted first, so a newly started activity sees the lock it covers.
         held += 1
-        if !activityOpen {
-            activityOpen = true
-            activityStarted = false
-            expired = false
-            generation += 1
-            let opened = generation
-            condition.unlock()
-            beginActivity { [self] isExpired in activity(expired: isExpired, generation: opened) }
-            condition.lock()
-        }
-        let watched = generation
-        let deadline = Date().addingTimeInterval(Self.startTimeout)
-        while !activityStarted && condition.wait(until: deadline) {}
-        guard activityStarted, !expired else {
-            held -= 1
-            if !activityStarted && generation == watched {
-                activityOpen = false
+        let maxDeadline = Date().addingTimeInterval(maxStartTimeout)
+        let deadline = limit.map { min($0, maxDeadline) }
+            ?? Date().addingTimeInterval(startTimeout)
+
+        while true {
+            let watched: Int
+            if !activityOpen {
+                activityOpen = true
+                activityStarted = false
+                expired = false
                 generation += 1
+                watched = generation
+                condition.unlock()
+                beginActivity { [self] isExpired in activity(expired: isExpired, generation: watched) }
+                condition.lock()
+            } else {
+                watched = generation
             }
-            condition.broadcast()
-            return false
+
+            while !activityStarted && activityOpen && generation == watched && condition.wait(until: deadline) {}
+
+            if activityStarted && generation == watched {
+                guard !expired, activityOpen else {
+                    held -= 1
+                    condition.broadcast()
+                    return .suspensionImminent
+                }
+                return .acquired
+            }
+
+            if Date() >= deadline {
+                if !activityStarted && activityOpen && generation == watched {
+                    activityOpen = false
+                    generation += 1
+                }
+                held -= 1
+                condition.broadcast()
+                return .startTimedOut
+            }
+            // Another waiter abandoned `watched` before our deadline; retry with a fresh activity.
         }
-        return true
     }
 
     func leave() {

@@ -63,7 +63,7 @@ public enum PendingFilterUpdateRevisions {
     public static let filename = "pending-filter-update-revisions.json"
 
     private static let lock = NSLock()
-    private static let fileLockTimeoutSeconds: TimeInterval = 2
+    private static let fileLockTimeoutSeconds: TimeInterval = 5
     private static let digestCacheLock = NSLock()
     /// SHA-256 digests keyed by path, size, and mtime of the opened file.
     /// Writers replace files by rename, so a changed file has a new key.
@@ -115,6 +115,35 @@ public enum PendingFilterUpdateRevisions {
         storeURL: URL,
         publish: () throws -> Void = {}
     ) -> Revision? {
+        try? markDownloadedThrowing(
+            filterID: filterID,
+            etag: etag,
+            lastModified: lastModified,
+            version: version,
+            sourceSHA256: sourceSHA256,
+            sourceFilename: sourceFilename,
+            stagedFilename: stagedFilename,
+            token: token,
+            now: now,
+            storeURL: storeURL,
+            publish: publish
+        )
+    }
+
+    @discardableResult
+    public static func markDownloadedThrowing(
+        filterID: String,
+        etag: String? = nil,
+        lastModified: String? = nil,
+        version: String? = nil,
+        sourceSHA256: String? = nil,
+        sourceFilename: String? = nil,
+        stagedFilename: String? = nil,
+        token: String = UUID().uuidString,
+        now: TimeInterval = Date().timeIntervalSince1970,
+        storeURL: URL,
+        publish: () throws -> Void = {}
+    ) throws -> Revision {
         let revision = Revision(
             filterID: filterID,
             token: token,
@@ -128,24 +157,20 @@ public enum PendingFilterUpdateRevisions {
         )
         lock.lock()
         defer { lock.unlock() }
-        do {
-            try withFileLock(for: storeURL) {
-                let previous = loadStateUnlocked(from: storeURL)
-                var next = previous
-                next.revisionsByFilterID[filterID] = revision
-                try saveStateUnlocked(next, to: storeURL)
-                do {
-                    // Keep apply snapshots blocked until the matching source is visible.
-                    try publish()
-                } catch {
-                    try saveStateUnlocked(previous, to: storeURL)
-                    throw error
-                }
+        try withFileLock(for: storeURL) {
+            let previous = loadStateUnlocked(from: storeURL)
+            var next = previous
+            next.revisionsByFilterID[filterID] = revision
+            try saveStateUnlocked(next, to: storeURL)
+            do {
+                // Keep apply snapshots blocked until the matching source is visible.
+                try publish()
+            } catch {
+                try? saveStateUnlocked(previous, to: storeURL)
+                throw error
             }
-            return revision
-        } catch {
-            return nil
         }
+        return revision
     }
 
     public static func contains(
@@ -444,21 +469,13 @@ public enum PendingFilterUpdateRevisions {
         guard let stagedFilename = safeFilename(revision.stagedFilename) else { return false }
         let stagedURL = directory.appendingPathComponent(stagedFilename, isDirectory: false)
         guard sha256Hex(of: stagedURL) == expectedDigest else { return false }
-        do {
-            if FileManager.default.fileExists(atPath: sourceURL.path) {
-                _ = try FileManager.default.replaceItemAt(sourceURL, withItemAt: stagedURL)
-            } else {
-                try FileManager.default.moveItem(at: stagedURL, to: sourceURL)
-            }
-            let baselineURL = directory.appendingPathComponent(
-                "diff-baseline-\(sourceFilename)",
-                isDirectory: false
-            )
-            try? FileManager.default.removeItem(at: baselineURL)
-            return sha256Hex(of: sourceURL) == expectedDigest
-        } catch {
-            return false
-        }
+        guard rename(stagedURL.path, sourceURL.path) == 0 else { return false }
+        let baselineURL = directory.appendingPathComponent(
+            "diff-baseline-\(sourceFilename)",
+            isDirectory: false
+        )
+        try? FileManager.default.removeItem(at: baselineURL)
+        return sha256Hex(of: sourceURL) == expectedDigest
     }
 
     private static func hasSourceIdentity(_ revision: Revision) -> Bool {

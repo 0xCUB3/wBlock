@@ -130,6 +130,82 @@ struct FileLockSuspensionTest {
         expect(!stalledLock.tryLock(), "a second attempt is refused the same way")
         expect(stalledBegins.value == 2, "an abandoned activity is reopened on the next attempt")
 
+        // A timed lock waits past the short tryLock start timeout up to its own deadline.
+        let slowGuardian = SuspensionGuard(startTimeout: 0.15, maxStartTimeout: 2) { body in
+            Thread.detachNewThread {
+                Thread.sleep(forTimeInterval: 0.35)
+                body(false)
+            }
+        }
+        let slowLock = FileLock(filePath: otherPath, suspension: slowGuardian)!
+        expect(!slowLock.tryLock(), "tryLock still respects the short start timeout")
+        expect(slowLock.lock(before: Date().addingTimeInterval(1.5)), "timed lock waits for a slow activity start up to its deadline")
+        slowLock.unlock()
+
+        // When one waiter abandons a stalled activity, a concurrent waiter with time left retries and succeeds.
+        let attemptCount = Counter()
+        let retryGuardian = SuspensionGuard(startTimeout: 0.15, maxStartTimeout: 2) { body in
+            attemptCount.increment()
+            let attempt = attemptCount.value
+            if attempt == 1 { return }
+            Thread.detachNewThread { body(false) }
+        }
+        let shortWaiterDone = DispatchSemaphore(value: 0)
+        var longWaiterSucceeded = false
+        let longWaiterDone = DispatchSemaphore(value: 0)
+        Thread.detachNewThread {
+            let shortLock = FileLock(filePath: path, suspension: retryGuardian)!
+            expect(!shortLock.lock(before: Date().addingTimeInterval(0.15)), "first waiter times out on stalled attempt")
+            shortWaiterDone.signal()
+        }
+        Thread.sleep(forTimeInterval: 0.03)
+        Thread.detachNewThread {
+            let longLock = FileLock(filePath: otherPath, suspension: retryGuardian)!
+            longWaiterSucceeded = longLock.lock(before: Date().addingTimeInterval(1.5))
+            longLock.unlock()
+            longWaiterDone.signal()
+        }
+        expect(shortWaiterDone.wait(timeout: .now() + 2) == .success, "short waiter finishes")
+        expect(longWaiterDone.wait(timeout: .now() + 2) == .success, "long waiter finishes")
+        expect(longWaiterSucceeded, "concurrent waiter recovers after an abandoned activity")
+        expect(attemptCount.value == 2, "second attempt opened after the stalled first was abandoned")
+
+        // FileLock.withLock distinguishes suspension refusal, slow activity start, and flock contention.
+        let lockFileURL = directory.appendingPathComponent("typed.lock")
+        system.noBackgroundTime = true
+        do {
+            try FileLock.withLock(at: lockFileURL, timeout: 0.5, suspension: guardian) {}
+            expect(false, "withLock must fail when suspension is imminent")
+        } catch let error as FileLockError {
+            expect(error == .suspensionImminent(filename: "typed.lock"), "reports suspensionImminent, got \(error)")
+        } catch {
+            expect(false, "unexpected error: \(error)")
+        }
+        system.noBackgroundTime = false
+
+        let fastStalled = SuspensionGuard(startTimeout: 0.1, maxStartTimeout: 0.1) { _ in }
+        do {
+            try FileLock.withLock(at: lockFileURL, timeout: 0.5, suspension: fastStalled) {}
+            expect(false, "withLock must fail when activity never starts")
+        } catch let error as FileLockError {
+            expect(error == .suspensionStartTimedOut(filename: "typed.lock"), "reports suspensionStartTimedOut, got \(error)")
+        } catch {
+            expect(false, "unexpected error: \(error)")
+        }
+
+        let contendedHolder = FileLock(filePath: lockFileURL.path, suspension: nil)!
+        expect(contendedHolder.tryLock(), "holder acquires typed lock")
+        do {
+            try FileLock.withLock(at: lockFileURL, timeout: 0.15, suspension: guardian) {}
+            expect(false, "withLock must fail on contention")
+        } catch let error as FileLockError {
+            expect(error == .contendedTimedOut(filename: "typed.lock"), "reports contendedTimedOut, got \(error)")
+        } catch {
+            expect(false, "unexpected error: \(error)")
+        }
+        contendedHolder.unlock()
+        expect(system.waitForActivities(0), "typed error tests leave no activity open")
+
         print("file lock suspension: ok")
     }
 }
