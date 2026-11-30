@@ -31,6 +31,11 @@
   :root {
     --dur-move: 0ms;
   }
+
+  #resume-blocking[aria-busy="true"]::before,
+  #update-filters.is-running .icon-refresh {
+    animation: none;
+  }
 }
 
 @supports (color: AccentColor) {

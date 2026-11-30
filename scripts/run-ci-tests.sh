@@ -134,13 +134,13 @@ compile_direct_test() {
 
 # Standalone Foundation and AppKit tests.
 compile_direct_test native-list-reordering \
-  wBlock/MacReorderableList.swift wBlock/Haptics.swift wBlock/ListDisplayOrder.swift scripts/test_native_list_reordering.swift
+  wBlock/MacReorderableList.swift wBlock/LiquidGlassDesignSystem.swift wBlock/SwiftUICompatibility.swift wBlock/Haptics.swift wBlock/ListDisplayOrder.swift scripts/test_native_list_reordering.swift
 compile_direct_test native-list-header-heights \
-  wBlock/MacReorderableList.swift wBlock/Haptics.swift wBlock/ListDisplayOrder.swift scripts/test_native_list_header_heights.swift
+  wBlock/MacReorderableList.swift wBlock/LiquidGlassDesignSystem.swift wBlock/SwiftUICompatibility.swift wBlock/Haptics.swift wBlock/ListDisplayOrder.swift scripts/test_native_list_header_heights.swift
 compile_direct_test list-display-order-sync \
   wBlock/ListDisplayOrder.swift wBlock/StableSnapshot.swift scripts/test_list_display_order_sync.swift
 compile_direct_test popover-window-shield \
-  wBlock/InfoPresentation.swift wBlock/MacReorderableList.swift wBlock/Haptics.swift scripts/test_popover_window_shield.swift
+  wBlock/InfoPresentation.swift wBlock/MacReorderableList.swift wBlock/LiquidGlassDesignSystem.swift wBlock/SwiftUICompatibility.swift wBlock/Haptics.swift scripts/test_popover_window_shield.swift
 compile_direct_test swipe-back-navigation \
   wBlock/SwipeBackNavigation.swift scripts/test_swipe_back_navigation.swift
 compile_direct_test info-popover-state \
@@ -224,7 +224,7 @@ compile_core_test issue-729-headless-rebuild-gate scripts/test_issue_729_headles
 compile_core_test foreign-filter-groups scripts/test_foreign_filter_groups.swift \
   wBlock/AnnoyanceTopic.swift wBlock/LocalizationHelpers.swift wBlock/FilterListLoader.swift wBlock/ConcurrentLogManager.swift wBlock/LogTimeZone.swift
 compile_core_test filter-list-presentation scripts/test_filter_list_presentation.swift \
-  wBlock/FilterListPresentation.swift wBlock/ListDisplayOrder.swift wBlock/ContentRowMetadata.swift \
+  wBlock/FilterListPresentation.swift wBlock/ListDisplayOrder.swift wBlock/ContentRowMetadata.swift wBlock/LiquidGlassDesignSystem.swift \
   wBlock/SwiftUICompatibility.swift wBlock/AnnoyanceTopic.swift wBlock/LocalizationHelpers.swift wBlock/FilterListLoader.swift wBlock/ConcurrentLogManager.swift wBlock/LogTimeZone.swift
 compile_core_test filter-url-mirrors scripts/test_filter_url_mirrors.swift
 compile_core_test filter-list-duplicates scripts/test_filter_list_duplicates.swift \

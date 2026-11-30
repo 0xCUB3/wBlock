@@ -201,7 +201,6 @@ struct OnboardingView: View {
     #if os(macOS)
         // Clamp sheet height to host window so footer buttons never hang off-screen.
         .macSheetSize(width: 470, idealHeight: 680)
-        .controlSize(.small)
         .environment(\.controlActiveState, .active)
     #endif
     #if os(iOS)
@@ -658,6 +657,9 @@ struct OnboardingView: View {
                             ))
                             .labelsHidden()
                             .toggleStyle(.switch)
+                            #if os(macOS)
+                            .controlSize(.small)
+                            #endif
                             .fixedSize()
                         }
                         .padding(.horizontal, 12)
@@ -742,6 +744,9 @@ struct OnboardingView: View {
             ))
             .labelsHidden()
             .toggleStyle(.switch)
+            #if os(macOS)
+            .controlSize(.small)
+            #endif
             .fixedSize()
         }
         .padding(.horizontal, 12)
@@ -1512,6 +1517,9 @@ struct OnboardingView: View {
                 Spacer()
                 Toggle("Sync across devices", isOn: $wantsCloudSync)
                     .toggleStyle(.switch)
+                    #if os(macOS)
+                    .controlSize(.small)
+                    #endif
                     .labelsHidden()
             }
         }
