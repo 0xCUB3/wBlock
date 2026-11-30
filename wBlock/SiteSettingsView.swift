@@ -522,6 +522,7 @@ struct SiteSettingsView: View {
             newDomain = ""
             isAddingDomain = false
             isTextFieldFocused = true
+            Haptics.play(.success)
             withSiteRowAnimation { _ = expandedDomains.insert(normalizedDomain) }
         }
     }
@@ -551,6 +552,7 @@ struct SiteSettingsView: View {
     }
 
     private func resetSite(_ domain: String) {
+        Haptics.play(.tap)
         mutateSite(domain) {
             let currentDomains = DisabledSitesNormalizer.normalizedDomains(from: dataManager.disabledSites)
             if currentDomains.contains(domain) { await dataManager.setWhitelistedDomains(currentDomains.filter { $0 != domain }) }

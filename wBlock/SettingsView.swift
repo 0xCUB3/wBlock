@@ -512,7 +512,10 @@ struct SettingsView: View {
 
     /// A card that scrolls to the section it summarizes (#999).
     private func pillButton<Label: View>(to section: SettingsSection, @ViewBuilder label: () -> Label) -> some View {
-        Button { scrollTarget = section } label: {
+        Button {
+            Haptics.play(.toggle)
+            scrollTarget = section
+        } label: {
             label()
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         }
@@ -1522,7 +1525,10 @@ struct PauseBlockingControls: View {
     private var pauseAll: Binding<Bool> {
         Binding(
             get: { filterManager.pausedComponents == .all },
-            set: { newValue in Task { await filterManager.setBlockingPaused(newValue) } }
+            set: { newValue in
+                if newValue { Haptics.play(.paused) }
+                Task { await filterManager.setBlockingPaused(newValue) }
+            }
         )
     }
 
@@ -1530,6 +1536,7 @@ struct PauseBlockingControls: View {
         Binding(
             get: { filterManager.pausedComponents.contains(component) },
             set: { newValue in
+                if newValue { Haptics.play(.paused) }
                 var components = filterManager.pausedComponents
                 if newValue { components.insert(component) } else { components.remove(component) }
                 Task { await filterManager.setPausedComponents(components) }
@@ -1574,6 +1581,7 @@ struct PauseBlockingBanner: View {
             Spacer(minLength: 8)
 
             Button {
+                Haptics.play(.tap)
                 Task { await filterManager.setBlockingPaused(false) }
             } label: {
                 if filterManager.isLoading {

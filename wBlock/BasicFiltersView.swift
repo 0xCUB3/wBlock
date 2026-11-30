@@ -145,6 +145,7 @@ struct BasicFiltersView: View {
     }
 
     private func removeAlsoOnFilter(_ filter: FilterList) {
+        Haptics.play(.tap)
         var next = rememberedAlsoOnFilterIDs
         next.remove(filter.id)
         saveRememberedAlsoOnFilterIDs(next)
@@ -213,51 +214,26 @@ struct BasicFiltersView: View {
     }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                heroSection
-                    .background(ScrollOffsetTracker())
-
-                coreTrioSection
-
-                annoyancesSection
-
-                moreSection
-
-                footerSection
+        basicFiltersContainer
+            .coordinateSpace(name: "basicFiltersScroll")
+            .onPreferenceChange(BasicScrollOffsetKey.self) { offset in
+                scrollOffset = offset
+                onHeroVisibilityChange(offset < 110)
             }
-            .padding(.horizontal, 16)
-            .padding(.top, 4)
-            .padding(.bottom, 28)
-            .frame(maxWidth: 680)
-            .frame(maxWidth: .infinity)
-        }
-        .background(alignment: .top) {
-            ProtectionAtmosphereWash(tone: healthStatus.tone, scrollFade: atmosphereFade)
-        }
-        .coordinateSpace(name: "basicFiltersScroll")
-        .onPreferenceChange(BasicScrollOffsetKey.self) { offset in
-            scrollOffset = offset
-            onHeroVisibilityChange(offset < 110)
-        }
-        .refreshable {
-            guard !filterManager.isLoading else { return }
-            await filterManager.checkForUpdates(scope: .filters, presentation: .refresh, autoApply: true)
-        }
-        .infoPresentation(item: $peekBundle) { bundle in
-            BasicBundlePeekView(
-                bundle: bundle,
-                filterManager: filterManager,
-                state: bundle.state(in: filterManager.filterLists),
-                onToggle: { turnOn in
-                    toggleBundle(bundle, turnOn: turnOn)
-                },
-                onResetToRecommended: {
-                    resetBundleToRecommended(bundle)
-                }
-            )
-            .id(bundle.id)
-        }
+            .infoPresentation(item: $peekBundle) { bundle in
+                BasicBundlePeekView(
+                    bundle: bundle,
+                    filterManager: filterManager,
+                    state: bundle.state(in: filterManager.filterLists),
+                    onToggle: { turnOn in
+                        toggleBundle(bundle, turnOn: turnOn)
+                    },
+                    onResetToRecommended: {
+                        resetBundleToRecommended(bundle)
+                    }
+                )
+                .id(bundle.id)
+            }
         .infoPresentation(item: $unownedSheetItem) { _ in
             ScopedBundleListsSheet(
                 title: String(localized: "Also on"),
@@ -308,6 +284,78 @@ struct BasicFiltersView: View {
                 filterManager.flushPendingSave()
                 filterManager.scheduleBasicAutoApply()
             }
+        }
+    }
+
+    // MARK: - Native Container
+
+    @ViewBuilder
+    private var basicFiltersContainer: some View {
+        #if os(iOS)
+        ZStack(alignment: .top) {
+            Color(uiColor: .systemGroupedBackground)
+                .ignoresSafeArea()
+            ProtectionAtmosphereWash(tone: healthStatus.tone, scrollFade: atmosphereFade)
+            List {
+                basicFiltersSections
+            }
+            .unifiedTabListStyle()
+            .modifier(BasicFiltersTopMarginCompat())
+            .hideEditorBackgroundCompat()
+            .refreshable {
+                guard !filterManager.isLoading else { return }
+                // Let the pull-to-refresh control dismiss immediately so the
+                // Hero's progress ring is the single indicator during refresh.
+                Task {
+                    await filterManager.checkForUpdates(scope: .filters, presentation: .refresh, autoApply: true)
+                }
+            }
+        }
+        #else
+        ZStack(alignment: .top) {
+            ProtectionAtmosphereWash(tone: healthStatus.tone, scrollFade: atmosphereFade)
+            Form {
+                basicFiltersSections
+            }
+            .groupedFormStyleCompat()
+            .hideEditorBackgroundCompat()
+        }
+        #endif
+    }
+
+    @ViewBuilder
+    private var basicFiltersSections: some View {
+        if dynamicTypeSize.isAccessibilitySize {
+            Section {
+                heroSection
+                    .background(ScrollOffsetTracker())
+                    .frame(maxWidth: .infinity)
+                    .unifiedTabCardSectionRow()
+            }
+
+            Section {
+                stackedCoreRows
+            }
+        } else {
+            Section {
+                VStack(spacing: 16) {
+                    heroSection
+                        .background(ScrollOffsetTracker())
+                        .frame(maxWidth: .infinity)
+
+                    coreTrioSection
+                }
+                .unifiedTabCardSectionRow()
+            }
+        }
+
+        annoyancesSection
+
+        moreSection
+
+        Section {
+            footerSection
+                .unifiedTabCardSectionRow()
         }
     }
 
@@ -414,15 +462,16 @@ struct BasicFiltersView: View {
             }
             .padding(12)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
+            .background {
+                #if os(iOS)
+                RoundedRectangle(cornerRadius: 20, style: .continuous)
                     .fill(cardBackground)
-            )
-            .overlay {
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .strokeBorder(cardBorderColor, lineWidth: 1)
+                #else
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(.regularMaterial)
+                #endif
             }
-            .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
         }
         .buttonStyle(.plain)
         .noFocusRingCompat()
@@ -432,59 +481,79 @@ struct BasicFiltersView: View {
         .accessibilityAddTraits(.isButton)
     }
 
-    private var stackedCoreCard: some View {
-        groupedCard {
-            ForEach(Array(CoreProtectionBundle.allCases.enumerated()), id: \.element.id) { index, core in
-                let bundle = BasicBundle.core(core)
-                let state = bundle.state(in: filterManager.filterLists)
+    private var stackedCoreRows: some View {
+        ForEach(CoreProtectionBundle.allCases) { core in
+            stackedCoreRow(core)
+        }
+    }
 
-                Button {
-                    peekBundle = bundle
-                } label: {
-                    HStack(spacing: 12) {
-                        CoreTileBadge(
-                            bundle: core,
-                            state: state,
-                            size: IconBadge.defaultSize,
-                            ringPhase: ringPhase(for: bundle),
-                            showsFailedDot: hasFailed(for: bundle),
-                            cutoutBackground: cardBackground
-                        )
+    private func stackedCoreRow(_ core: CoreProtectionBundle) -> some View {
+        let bundle = BasicBundle.core(core)
+        let state = bundle.state(in: filterManager.filterLists)
 
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(core.localizedTitle)
-                                .font(.body.weight(.medium))
-                                .foregroundStyle(.primary)
-                                .infoPopoverAnchor(bundle.id, capturesClicks: false)
-                            Text(core.subtitle)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(2)
-                        }
+        return Button {
+            peekBundle = bundle
+        } label: {
+            HStack(spacing: 12) {
+                CoreTileBadge(
+                    bundle: core,
+                    state: state,
+                    size: IconBadge.defaultSize,
+                    ringPhase: ringPhase(for: bundle),
+                    showsFailedDot: hasFailed(for: bundle),
+                    cutoutBackground: cardBackground
+                )
 
-                        Spacer(minLength: 8)
-
-                        Text(state.accessibilityLabel)
-                            .font(.subheadline)
-                            .foregroundStyle(state == .partlyOn ? Color.orange : Color.secondary)
-
-                        RowDisclosureChevron()
-                    }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 11)
-                    .contentShape(Rectangle())
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(core.localizedTitle)
+                        .font(.body.weight(.medium))
+                        .foregroundStyle(.primary)
+                        .infoPopoverAnchor(bundle.id, capturesClicks: false)
+                    Text(core.subtitle)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
                 }
-                .buttonStyle(.plain)
-                .noFocusRingCompat()
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(Text(core.localizedTitle))
-                .accessibilityValue(Text(state.accessibilityLabel))
-                .accessibilityAddTraits(.isButton)
 
+                Spacer(minLength: 8)
+
+                Text(state.accessibilityLabel)
+                    .font(.subheadline)
+                    .foregroundStyle(state == .partlyOn ? Color.orange : Color.secondary)
+
+                RowDisclosureChevron()
+            }
+            .padding(.vertical, 2)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .noFocusRingCompat()
+        .insetListRowSeparatorCompat(leading: IconBadge.defaultSize + 12)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(core.localizedTitle))
+        .accessibilityValue(Text(state.accessibilityLabel))
+        .accessibilityAddTraits(.isButton)
+    }
+
+    private var stackedCoreCard: some View {
+        VStack(spacing: 0) {
+            ForEach(Array(CoreProtectionBundle.allCases.enumerated()), id: \.element.id) { index, core in
+                stackedCoreRow(core)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
                 if index < CoreProtectionBundle.allCases.count - 1 {
-                    Divider().padding(.leading, 56)
+                    Divider().padding(.leading, 60)
                 }
             }
+        }
+        .background {
+            #if os(iOS)
+            RoundedRectangle(cornerRadius: 24, style: .continuous)
+                .fill(cardBackground)
+            #else
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(.regularMaterial)
+            #endif
         }
     }
 
@@ -512,36 +581,22 @@ struct BasicFiltersView: View {
         let primary = primaryAnnoyances
         let stricter = stricterAnnoyances
 
-        return VStack(alignment: .leading, spacing: 8) {
-            sectionTitle("Annoyances")
-            groupedCard {
-                ForEach(Array(primary.enumerated()), id: \.element.id) { index, choice in
-                    annoyanceRow(choice)
-                    Divider().padding(.leading, 56)
-                }
-
-                stricterBlockingRow
-
-                VStack(spacing: 0) {
-                    if showStricterBlocking {
-                        VStack(spacing: 0) {
-                            ForEach(Array(stricter.enumerated()), id: \.element.id) { _, choice in
-                                Divider().padding(.leading, 56)
-                                annoyanceRow(choice)
-                            }
-                        }
-                        .transition(.opacity.combined(with: .move(edge: .top)))
-                    }
-                }
-                .clipped()
+        return Section {
+            ForEach(primary) { choice in
+                annoyanceRow(choice)
             }
-            .clipped()
-            .animation(.spring(response: 0.32, dampingFraction: 0.86), value: showStricterBlocking)
+
+            stricterBlockingRow
+
+            if showStricterBlocking {
+                ForEach(stricter) { choice in
+                    annoyanceRow(choice)
+                }
+            }
+        } header: {
+            Text("Annoyances")
+        } footer: {
             Text("Cookie Notices is recommended by default. The other filters can sometimes break parts of a website.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 4)
-                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -555,6 +610,7 @@ struct BasicFiltersView: View {
             : NSLocalizedString("Off", comment: "Stricter blocking inactive value")
 
         return Button {
+            Haptics.play(.toggle)
             withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {
                 showStricterBlocking.toggle()
             }
@@ -590,12 +646,12 @@ struct BasicFiltersView: View {
                     .rotationEffect(.degrees(showStricterBlocking ? 180 : 0))
                     .accessibilityHidden(true)
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
+            .padding(.vertical, 2)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .noFocusRingCompat()
+        .insetListRowSeparatorCompat(leading: IconBadge.defaultSize + 12)
     }
 
     private func annoyanceRow(_ choice: AnnoyanceChoice) -> some View {
@@ -660,22 +716,18 @@ struct BasicFiltersView: View {
             .toggleStyle(.switch)
             .fixedSize()
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
+        .padding(.vertical, 2)
+        .insetListRowSeparatorCompat(leading: IconBadge.defaultSize + 12)
     }
 
     // MARK: - More
 
     private var moreSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            sectionTitle("More")
-            groupedCard {
-                languagesRow
+        Section("More") {
+            languagesRow
 
-                if !unownedFilters.isEmpty {
-                    Divider().padding(.leading, 56)
-                    alsoOnRow
-                }
+            if !unownedFilters.isEmpty {
+                alsoOnRow
             }
         }
     }
@@ -717,12 +769,12 @@ struct BasicFiltersView: View {
 
                 RowDisclosureChevron()
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
+            .padding(.vertical, 2)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .noFocusRingCompat()
+        .insetListRowSeparatorCompat(leading: IconBadge.defaultSize + 12)
     }
 
     private var alsoOnSummary: String {
@@ -789,12 +841,12 @@ struct BasicFiltersView: View {
 
                 RowDisclosureChevron()
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
+            .padding(.vertical, 2)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .noFocusRingCompat()
+        .insetListRowSeparatorCompat(leading: IconBadge.defaultSize + 12)
     }
 
     // MARK: - Footer
@@ -807,7 +859,7 @@ struct BasicFiltersView: View {
                 .font(.footnote.weight(.medium))
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity)
-                .padding(.vertical, 6)
+                .padding(.vertical, 4)
         }
         .buttonStyle(.plain)
         .noFocusRingCompat()
@@ -894,37 +946,12 @@ struct BasicFiltersView: View {
 
     // MARK: - Chrome Helpers
 
-    private func sectionTitle(_ title: LocalizedStringKey) -> some View {
-        Text(title)
-            .font(.footnote.weight(.semibold))
-            .foregroundStyle(.secondary)
-            .padding(.horizontal, 4)
-    }
-
-    private func groupedCard<Content: View>(@ViewBuilder content: () -> Content) -> some View {
-        VStack(spacing: 0) {
-            content()
-        }
-        .background(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(cardBackground)
-        )
-        .overlay {
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .strokeBorder(cardBorderColor, lineWidth: 1)
-        }
-    }
-
     private var cardBackground: Color {
         #if os(iOS)
         Color(uiColor: .secondarySystemGroupedBackground)
         #else
         colorScheme == .dark ? Color.white.opacity(0.055) : Color.white.opacity(0.82)
         #endif
-    }
-
-    private var cardBorderColor: Color {
-        colorScheme == .dark ? Color.white.opacity(0.08) : Color.black.opacity(0.06)
     }
 }
 
@@ -1351,6 +1378,16 @@ struct ScopedBundleListsSheet: View {
 }
 
 #if os(iOS)
+private struct BasicFiltersTopMarginCompat: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(iOS 17.0, *) {
+            content.contentMargins(.top, 0, for: .scrollContent)
+        } else {
+            content
+        }
+    }
+}
+
 private struct AlsoOnSheetDetentsCompat: ViewModifier {
     func body(content: Content) -> some View {
         if #available(iOS 16.0, *) {

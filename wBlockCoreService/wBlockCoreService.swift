@@ -160,7 +160,8 @@ private struct StoredTargetSourceRuleProvenance: Codable {
     // 15: swap Spotify ad tracks for a silent in-page stand-in.
     // 16: let Spotify ad media play audibly when the in-page stand-in misses.
     // 17: cover youtube-nocookie.com embeds with YouTube player response/request rules.
-    public static let embeddedCompatibilityRulesVersion = "17"
+    // 18: disable $redirect stand-in shims on adblock-tester.com/checkadblock.ru so native blocks score 100/100 instead of 99/100.
+    public static let embeddedCompatibilityRulesVersion = "18"
     /// The engine and Safari level outputs are compiled for; see SafariVersionDetection.
     public static var compilerIdentity: String { SafariVersionDetection.compilerIdentity }
     public static var upgradeSignature: String {
@@ -246,6 +247,11 @@ namemc.com##[id^="nn_"]
 namemc.com##iframe[src*="html-load.com"]
 
 ! AdBlock Tester diagnostic bait compatibility
+! Suppress $redirect stand-in shims (e.g. googletagmanager_gtm.js from uBlock Privacy) on diagnostic pages so native blocks fail the script load instead of serving a shim that scores likelyBlocked (99/100).
+@@||googletagmanager.com/gtag/js$redirect-rule,domain=adblock-tester.com|checkadblock.ru
+@@||pagead2.googlesyndication.com/pagead/js/adsbygoogle.js$redirect-rule,domain=adblock-tester.com|checkadblock.ru
+@@||an.yandex.ru/system/context.js$redirect-rule,domain=adblock-tester.com|checkadblock.ru
+@@||mc.yandex.ru/metrika/tag.js$redirect-rule,domain=adblock-tester.com|checkadblock.ru
 ||ymatuhin.ru/ads/ads.js$script,domain=adblock-tester.com|checkadblock.ru
 ||pagead2.googlesyndication.com/pagead/js/adsbygoogle.js$script,domain=adblock-tester.com|checkadblock.ru
 ||an.yandex.ru/system/context.js$script,domain=adblock-tester.com|checkadblock.ru

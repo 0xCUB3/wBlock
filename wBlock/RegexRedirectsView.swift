@@ -195,6 +195,7 @@ struct RegexRedirectsView: View {
         )
         patternInput = ""
         replacementInput = ""
+        Haptics.play(.success)
         commit(rules + [newRule])
     }
 
@@ -207,12 +208,14 @@ struct RegexRedirectsView: View {
 
     private func undo() {
         guard let previous = undoStack.popLast() else { return }
+        Haptics.play(.toggle)
         redoStack.append(rules)
         apply(previous)
     }
 
     private func redo() {
         guard let next = redoStack.popLast() else { return }
+        Haptics.play(.toggle)
         undoStack.append(rules)
         apply(next)
     }

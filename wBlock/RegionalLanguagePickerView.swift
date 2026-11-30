@@ -125,6 +125,7 @@ struct RegionalLanguageList: View {
     private var list: some View {
         List(visible) { language in
             Button {
+                Haptics.play(.toggle)
                 if selectedLanguages.contains(language.code) {
                     selectedLanguages.remove(language.code)
                 } else {

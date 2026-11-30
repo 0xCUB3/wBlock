@@ -110,7 +110,15 @@ struct FilterInfoView: View {
                 InfoMetadataRow(title: "Type", value: NSLocalizedString("Filters", comment: "Content type"), valueStyle: .typeBadge)
                 if isDownloaded || isRemote { InfoMetadataRow.downloadStatus(isDownloaded) }
                 if liveFilter.isSelected, let submitted = liveFilter.uniqueRuleCount {
-                    InfoMetadataRow(title: "Source Rules", value: submitted.formatted())
+                    let ruleDetail: String = {
+                        if let total = liveFilter.sourceRuleCount, total > submitted {
+                            return "\(submitted.formatted()) / \(total.formatted())"
+                        }
+                        return submitted.formatted()
+                    }()
+                    InfoMetadataRow(title: "Source Rules", value: ruleDetail)
+                } else if let total = liveFilter.sourceRuleCount, total > 0 {
+                    InfoMetadataRow(title: "Source Rules", value: total.formatted())
                 }
                 if isDownloaded, !liveFilter.version.isEmpty { InfoMetadataRow(title: "Version", value: liveFilter.version) }
                 if let size = cachedByteCount {

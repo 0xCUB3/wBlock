@@ -377,6 +377,15 @@ extension View {
             self
         }
     }
+
+    @ViewBuilder
+    func insetListRowSeparatorCompat(leading inset: CGFloat) -> some View {
+        if #available(iOS 16.0, macOS 13.0, *) {
+            alignmentGuide(.listRowSeparatorLeading) { $0[.leading] + inset }
+        } else {
+            self
+        }
+    }
 }
 
 struct CompatibleLabeledContent<Label: View, Content: View>: View {
@@ -616,6 +625,7 @@ private struct TintDimmingReader: UIViewRepresentable {
 struct ApplyChangesButton<Label: View>: View {
     let isDisabled: Bool
     let hasPendingChanges: Bool
+    var showsSpinner: Bool = true
     let onTap: () -> Void
     let onBusyTap: () -> Void
     @ViewBuilder let label: Label
@@ -627,8 +637,8 @@ struct ApplyChangesButton<Label: View>: View {
             // A background apply shows no sheet, so the button itself says it
             // is working instead of reading Apply until the run ends (#921).
             label
-                .opacity(isDisabled ? 0 : 1)
-                .overlay { if isDisabled { ProgressView().controlSize(.small) } }
+                .opacity(isDisabled ? (showsSpinner ? 0 : 0.4) : 1)
+                .overlay { if isDisabled && showsSpinner { ProgressView().controlSize(.small) } }
         }
         .accessibilityLabel(isDisabled ? Text("Updating…") : hasPendingChanges ? Text("Apply Changes") : Text("Check for Updates"))
         .help(isDisabled ? Text("Updating…") : hasPendingChanges ? Text("Apply your pending changes") : Text("Check for Updates"))

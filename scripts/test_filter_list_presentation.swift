@@ -98,6 +98,18 @@ struct FilterListPresentationTests {
         downloaded.downloadedIDs = [changed.id]
         let downloadedText = try await FilterListPresentation.prepare(downloaded).rowText[changed.id]!
         precondition(downloadedText.name == "Alpha" && downloadedText.metadata.contains("123"), "Row text follows the refreshed snapshot")
+
+        var verbose = a
+        verbose.isSelected = true
+        verbose.rawSourceRuleCount = 24_118
+        verbose.sourceRuleCount = 23_668
+        verbose.uniqueRuleCount = 23_481
+        verbose.version = "Mon, 30 Nov 2026 06:12:11 +0000"
+        var verboseInput = input([verbose])
+        verboseInput.downloadedIDs = [verbose.id]
+        let verboseMeta = try await FilterListPresentation.prepare(verboseInput).rowText[verbose.id]!.metadata
+        precondition(verboseMeta.contains("23,481") && !verboseMeta.contains("expanded") && !verboseMeta.contains("Mon, 30 Nov"),
+                     "Filter row metadata should stay compact without triple counts or raw timestamp versions: \(verboseMeta)")
         precondition(all.rowText[regional.id]!.languages == "Deutsch, français" && all.rowText[a.id]!.languages.isEmpty)
         let disabled = try await FilterListPresentation.prepare(input([changed, b], enabled: true))
         precondition(ids(disabled).isEmpty)

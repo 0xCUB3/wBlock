@@ -29,35 +29,27 @@ struct FilterListPresentation: Sendable {
             let updated = HTTPModifiedDate.date(from: lastModified) ?? filter.lastUpdated
             metadata = filter.isRemoteURL && !isDownloaded ? "" : ContentRowMetadata.summary([
                 Self.ruleCountSummary(filter),
-                Self.appliedSummary(filter),
-                ContentRowMetadata.versionLabel(filter.version),
                 ContentRowMetadata.updatedLabel(updated),
             ])
-        }
-
-        /// Source rules the last apply handed to the converter (#742), shown
-        /// when rules another list already supplied were left out. Apply
-        /// clears the count of every list it left out, so the text follows
-        /// the last apply rather than the switch, which changes nothing until
-        /// the next one.
-        private static func appliedSummary(_ filter: FilterList) -> String? {
-            guard let applied = filter.uniqueRuleCount,
-                  applied < filter.sourceRuleCount ?? 0 else { return nil }
-            return String.localizedStringWithFormat(
-                NSLocalizedString("%@ applied", comment: "Source rules this list added to the last apply after duplicates in other lists were removed"),
-                applied.formatted()
-            )
         }
 
         private static func ruleCountSummary(_ filter: FilterList) -> String? {
             if filter.isCustom && !filter.isInlineUserList && filter.isSelected && filter.sourceRuleCount == nil {
                 return NSLocalizedString("Not Downloaded", comment: "Filter has no local content")
             }
-            if let rawCount = filter.rawSourceRuleCount, let expandedCount = filter.sourceRuleCount, rawCount != expandedCount {
-                return String.localizedStringWithFormat(
-                    NSLocalizedString("%@ source → %@ expanded rules", comment: "Filter rule expansion summary"),
-                    rawCount.formatted(), expandedCount.formatted()
-                )
+            if filter.isSelected, let applied = filter.uniqueRuleCount {
+                if applied == 0, (filter.sourceRuleCount ?? 0) > 0 {
+                    return String.localizedStringWithFormat(
+                        NSLocalizedString("%@ applied", comment: "Source rules this list added to the last apply after duplicates in other lists were removed"),
+                        applied.formatted()
+                    )
+                }
+                if applied > 0 {
+                    return String.localizedStringWithFormat(
+                        NSLocalizedString("%@ rules", comment: "Filter rule count summary"),
+                        applied.formatted()
+                    )
+                }
             }
             if let count = filter.sourceRuleCount, count > 0 {
                 return String.localizedStringWithFormat(

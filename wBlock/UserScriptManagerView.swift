@@ -172,6 +172,20 @@ struct UserScriptManagerView: View {
     @State private var handledAddRequest = 0
     @State private var handledSearchRequest = 0
 
+    private var totalScriptsCount: Int {
+        scripts.filter { !$0.isUserStyle }.count
+    }
+
+    private var totalStylesCount: Int {
+        scripts.filter(\.isUserStyle).count
+    }
+
+    private var enabledScriptsCount: Int {
+        scripts.filter { script in
+            userScriptManager.userScriptToggleState(for: script.id)?.desired ?? script.isEnabled
+        }.count
+    }
+
     private var trimmedSearchText: String {
         searchText.trimmingCharacters(in: .whitespacesAndNewlines)
     }
@@ -311,6 +325,13 @@ struct UserScriptManagerView: View {
         let sections = displayedScriptSections
         #if os(iOS)
         List {
+            if !scripts.isEmpty {
+                Section {
+                    statsCardsView
+                        .unifiedTabCardSectionRow()
+                }
+            }
+
             if scripts.isEmpty {
                 Section {
                     emptyStateView
@@ -341,7 +362,7 @@ struct UserScriptManagerView: View {
         #else
         MacReorderableList(
             sections: scripts.isEmpty || sections.isEmpty ? [] : macScriptSections,
-            header: nil,
+            header: scripts.isEmpty ? nil : AnyView(statsCardsView.padding(.horizontal, 16).padding(.top, 16).padding(.bottom, 4)),
             emptyContent: scripts.isEmpty ? AnyView(emptyStateView.padding(.vertical, 40))
                 : (sections.isEmpty ? AnyView(noSearchResultsView.padding(.vertical, 40)) : nil),
             onMove: commitScriptMove
@@ -598,6 +619,39 @@ struct UserScriptManagerView: View {
         }
     }
 
+    private var statsCardsView: some View {
+        StatsCardsView {
+            StatCard(
+                title: "Enabled",
+                value: enabledScriptsCount.formatted(),
+                icon: "checkmark.circle",
+                valueColor: enabledScriptsCount > 0 ? .primary : .secondary
+            )
+
+            #if os(macOS)
+            StatCard(
+                title: "Scripts",
+                value: totalScriptsCount.formatted(),
+                icon: "doc.text"
+            )
+
+            if totalStylesCount > 0 {
+                StatCard(
+                    title: "Styles",
+                    value: totalStylesCount.formatted(),
+                    icon: "paintbrush"
+                )
+            }
+            #else
+            StatCard(
+                title: totalStylesCount > 0 ? "Total" : "Scripts",
+                value: scripts.count.formatted(),
+                icon: totalStylesCount > 0 ? "square.stack.3d.up" : "doc.text"
+            )
+            #endif
+        }
+    }
+
     private func scriptRowView(script: UserScriptListItem) -> some View {
         let managedScript = userScriptManager.userScript(withId: script.id)
         let toggleState = userScriptManager.userScriptToggleState(for: script.id)
@@ -631,10 +685,9 @@ struct UserScriptManagerView: View {
             // One metadata line: kind, version, and update time. The Info
             // sheet carries the full detail.
             Text(script.metadataSummary)
-                .font(.caption2)
-                .foregroundStyle(.gray)
-                .lineLimit(2)
-                .fixedSize(horizontal: false, vertical: true)
+                .font(.caption2.monospacedDigit())
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
 
             if displayedEnabled && !script.isDownloaded && script.isLocal {
                 Badge(text: "Not Downloaded", color: .red)
@@ -924,7 +977,7 @@ private extension UserScript {
 }
 
 /// Opens the pattern list in its own sheet, so long lists no longer stretch the info panel.
-private struct ScriptMatchPatternsSheet: View {
+struct ScriptMatchPatternsSheet: View {
     let script: UserScript
     @Environment(\.dismiss) private var dismiss
 

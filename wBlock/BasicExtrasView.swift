@@ -11,11 +11,19 @@ struct BasicExtrasView: View {
     let onRefresh: () async -> Void
     let onSwitchToAdvanced: () -> Void
 
+    private struct ScriptActionSelection: Identifiable {
+        let id: UUID
+        let action: UserScriptContextMenuAction
+    }
+
     private static let rememberedAlsoOnScriptIDsKey = "wBlock.basicRememberedAlsoOnScriptIDs"
     @State private var downloadingScriptIDs = Set<UUID>()
     @State private var pendingBetaScript: UserScript?
+    @State private var selectedScriptInfo: UserScript?
+    @State private var selectedScriptAction: ScriptActionSelection?
+    @State private var selectedScriptSettings: ScriptActionSelection?
+    @State private var selectedScriptPatterns: ScriptActionSelection?
     @State private var rememberedAlsoOnScriptIDs: Set<UUID> = BasicExtrasView.readRememberedAlsoOnScriptIDs()
-    @Environment(\.colorScheme) private var colorScheme
 
     private static var sharedDefaults: UserDefaults {
         UserDefaults(suiteName: GroupIdentifier.shared.value) ?? .standard
@@ -100,6 +108,7 @@ struct BasicExtrasView: View {
     }
 
     private func removeAlsoOnScript(_ script: UserScript) {
+        Haptics.play(.tap)
         var next = rememberedAlsoOnScriptIDs
         next.remove(script.id)
         saveRememberedAlsoOnScriptIDs(next)
@@ -114,90 +123,122 @@ struct BasicExtrasView: View {
     }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                let protection = featuredScripts(in: .protection)
-                if !protection.isEmpty {
-                    groupSection(title: "Protection", scripts: protection)
-                }
-
-                let video = featuredScripts(in: .video)
-                if !video.isEmpty {
-                    groupSection(title: "Video", scripts: video)
-                }
-
-                let reading = featuredScripts(in: .reading)
-                if !reading.isEmpty {
-                    groupSection(title: "Reading", scripts: reading)
-                }
-
-                if !alsoOnScripts.isEmpty {
-                    groupSection(title: "Also on", scripts: alsoOnScripts, allowsRemove: true)
-                }
-
-                Button {
-                    onSwitchToAdvanced()
-                } label: {
-                    Text("Show All Userscripts")
-                        .font(.footnote.weight(.medium))
-                        .foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 6)
-                }
-                .buttonStyle(.plain)
-                .noFocusRingCompat()
+        extrasContainer
+            .infoPresentation(item: $selectedScriptInfo) { script in
+                UserScriptInfoView(
+                    scriptId: script.id,
+                    userScriptManager: userScriptManager,
+                    onDownload: {
+                        handleToggle(script, enabled: true)
+                    },
+                    onAction: macOSWindowAction { action in
+                        let routed = ScriptActionSelection(id: script.id, action: action)
+                        switch action {
+                        case .settings: selectedScriptSettings = routed
+                        case .matchPatterns: selectedScriptPatterns = routed
+                        default: selectedScriptAction = routed
+                        }
+                    }
+                )
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 14)
-            .frame(maxWidth: 680)
-            .frame(maxWidth: .infinity)
+            .infoPresentation(item: $selectedScriptSettings) { selection in
+                UserScriptSettingsView(scriptID: selection.id, userScriptManager: userScriptManager)
+                    .infoSheetPresentationCompat()
+            }
+            .infoPresentation(item: $selectedScriptPatterns) { selection in
+                if let script = userScriptManager.userScript(withId: selection.id) {
+                    ScriptMatchPatternsSheet(script: script)
+                        .infoSheetPresentationCompat()
+                }
+            }
+            .sheet(item: $selectedScriptAction) { selection in
+                UserScriptContentView(
+                    scriptId: selection.id,
+                    userScriptManager: userScriptManager,
+                    startsEditing: selection.action == .editContent,
+                    metadataOnly: selection.action == .editInfo
+                )
+            }
+            .alert("Enable Beta Feature?", isPresented: Binding(
+                get: { pendingBetaScript != nil },
+                set: { if !$0 { pendingBetaScript = nil } }
+            ), presenting: pendingBetaScript) { script in
+                Button("Cancel", role: .cancel) { pendingBetaScript = nil }
+                Button("Enable") {
+                    pendingBetaScript = nil
+                    BetaUserscriptWarning.acknowledge()
+                    setScriptEnabled(script, enabled: true)
+                }
+            } message: { _ in
+                Text("These are beta features that we're still testing. They may behave strangely on some sites. You can disable them anytime.")
+            }
+            .onAppear {
+                syncRememberedAlsoOnScriptIDs()
+            }
+            .onChangeCompat(of: userScriptManager.userScripts) { _, _ in
+                syncRememberedAlsoOnScriptIDs()
+            }
+    }
+
+    @ViewBuilder
+    private var extrasContainer: some View {
+        #if os(iOS)
+        List {
+            extrasSections
         }
+        .unifiedTabListStyle()
         .refreshable {
             await onRefresh()
         }
-        .alert("Enable Beta Feature?", isPresented: Binding(
-            get: { pendingBetaScript != nil },
-            set: { if !$0 { pendingBetaScript = nil } }
-        ), presenting: pendingBetaScript) { script in
-            Button("Cancel", role: .cancel) { pendingBetaScript = nil }
-            Button("Enable") {
-                pendingBetaScript = nil
-                BetaUserscriptWarning.acknowledge()
-                setScriptEnabled(script, enabled: true)
+        #else
+        Form {
+            extrasSections
+        }
+        .groupedFormStyleCompat()
+        #endif
+    }
+
+    @ViewBuilder
+    private var extrasSections: some View {
+        let protection = featuredScripts(in: .protection)
+        if !protection.isEmpty {
+            groupSection(title: "Protection", scripts: protection)
+        }
+
+        let video = featuredScripts(in: .video)
+        if !video.isEmpty {
+            groupSection(title: "Video", scripts: video)
+        }
+
+        let reading = featuredScripts(in: .reading)
+        if !reading.isEmpty {
+            groupSection(title: "Reading", scripts: reading)
+        }
+
+        if !alsoOnScripts.isEmpty {
+            groupSection(title: "Also on", scripts: alsoOnScripts, allowsRemove: true)
+        }
+
+        Section {
+            Button {
+                onSwitchToAdvanced()
+            } label: {
+                Text("Show All Userscripts")
+                    .font(.footnote.weight(.medium))
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 4)
             }
-        } message: { _ in
-            Text("These are beta features that we're still testing. They may behave strangely on some sites. You can disable them anytime.")
-        }
-        .onAppear {
-            syncRememberedAlsoOnScriptIDs()
-        }
-        .onChangeCompat(of: userScriptManager.userScripts) { _, _ in
-            syncRememberedAlsoOnScriptIDs()
+            .buttonStyle(.plain)
+            .noFocusRingCompat()
+            .unifiedTabCardSectionRow()
         }
     }
 
     private func groupSection(title: LocalizedStringKey, scripts: [UserScript], allowsRemove: Bool = false) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(title)
-                .font(.footnote.weight(.semibold))
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 4)
-
-            VStack(spacing: 0) {
-                ForEach(Array(scripts.enumerated()), id: \.element.id) { index, script in
-                    extraRow(script, allowsRemove: allowsRemove)
-                    if index < scripts.count - 1 {
-                        Divider().padding(.leading, 56)
-                    }
-                }
-            }
-            .background(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(cardBackground)
-            )
-            .overlay {
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .strokeBorder(cardBorderColor, lineWidth: 1)
+        Section(title) {
+            ForEach(scripts) { script in
+                extraRow(script, allowsRemove: allowsRemove)
             }
         }
     }
@@ -213,78 +254,80 @@ struct BasicExtrasView: View {
             ? NSLocalizedString(script.isUserStyle ? "Delete Style" : "Delete Script", comment: "Delete custom script or style action")
             : NSLocalizedString("Remove", comment: "Remove script from Also on action")
 
-        return HStack(alignment: .top, spacing: 12) {
-            badgeView(for: script, isOn: isEnabled, ringPhase: ringPhase)
-                .padding(.top, 2)
-
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 6) {
-                    Text(script.localizedDisplayName)
-                        .font(.body.weight(.medium))
-                        .foregroundStyle(.primary)
-                        .fixedSize(horizontal: false, vertical: true)
-                    if isBeta {
-                        Text("Beta")
-                            .font(.caption2.weight(.medium))
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 1.5)
-                            .background(Color.primary.opacity(0.07), in: Capsule())
-                    }
-                }
-
-                let subtitle = plainDescription(for: script)
-                if !subtitle.isEmpty {
-                    Text(subtitle)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(2)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-
-                // Inline settings pills reveal ONLY when toggled ON.
-                if isEnabled {
-                    inlineSettingsControls(for: script)
-                        .padding(.top, 4)
-                        .transition(.opacity.combined(with: .move(edge: .top)))
-                }
-            }
-
-            Spacer(minLength: 8)
-
-            if allowsRemove && !isEnabled && !isInFlight {
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .center, spacing: 10) {
                 Button {
-                    removeAlsoOnScript(script)
+                    selectedScriptInfo = script
                 } label: {
-                    Image(systemName: isCustom ? "trash" : "minus.circle")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .frame(width: 28, height: 28)
-                        .contentShape(Rectangle())
+                    HStack(alignment: .top, spacing: 12) {
+                        badgeView(for: script, isOn: isEnabled, ringPhase: ringPhase)
+                            .padding(.top, 2)
+
+                        VStack(alignment: .leading, spacing: 3) {
+                            extraTitleView(name: script.localizedDisplayName, isBeta: isBeta, scriptID: script.id)
+
+                            let subtitle = plainDescription(for: script)
+                            if !subtitle.isEmpty {
+                                Text(subtitle)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(2)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .noFocusRingCompat()
-                .accessibilityLabel(removeLabel)
-                .help(removeLabel)
-                .padding(.top, 2)
+
+                if allowsRemove && !isEnabled && !isInFlight {
+                    Button {
+                        removeAlsoOnScript(script)
+                    } label: {
+                        Image(systemName: isCustom ? "trash" : "minus.circle")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .frame(width: 28, height: 28)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .noFocusRingCompat()
+                    .accessibilityLabel(removeLabel)
+                    .help(removeLabel)
+                }
+
+                Toggle("", isOn: Binding(
+                    get: { isEnabled },
+                    set: { newValue in
+                        handleToggle(script, enabled: newValue)
+                    }
+                ))
+                .labelsHidden()
+                .toggleStyle(.switch)
+                .fixedSize()
+                .disabled(isInFlight)
             }
 
-            Toggle("", isOn: Binding(
-                get: { isEnabled },
-                set: { newValue in
-                    handleToggle(script, enabled: newValue)
-                }
-            ))
-            .labelsHidden()
-            .toggleStyle(.switch)
-            .fixedSize()
-            .disabled(isInFlight)
-            .padding(.top, 2)
+            // Inline settings pills span the full row width underneath the switch
+            // so controls like SponsorBlock Backups + Features fit on one line.
+            if isEnabled {
+                inlineSettingsControls(for: script)
+                    .padding(.leading, IconBadge.defaultSize + 12)
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+            }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 11)
+        .padding(.vertical, 2)
+        .insetListRowSeparatorCompat(leading: IconBadge.defaultSize + 12)
         .animation(.easeInOut(duration: 0.2), value: isEnabled)
         .contextMenu {
+            Button {
+                selectedScriptInfo = script
+            } label: {
+                Label("Info", systemImage: "info.circle")
+            }
             if allowsRemove {
                 Button(role: .destructive) {
                     removeAlsoOnScript(script)
@@ -293,6 +336,63 @@ struct BasicExtrasView: View {
                 }
             }
         }
+    }
+
+    @ViewBuilder
+    private func extraTitleView(name: String, isBeta: Bool, scriptID: UUID) -> some View {
+        let titleText = inlineDisclosedTitle(name)
+            .fixedSize(horizontal: false, vertical: true)
+            .infoPopoverAnchor(scriptID, capturesClicks: false)
+
+        if isBeta {
+            if #available(iOS 16.0, macOS 13.0, *) {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 6) {
+                        inlineDisclosedTitle(name)
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                            .infoPopoverAnchor(scriptID, capturesClicks: false)
+                        betaPill
+                    }
+                    VStack(alignment: .leading, spacing: 3) {
+                        titleText
+                        betaPill
+                    }
+                }
+            } else {
+                HStack(spacing: 6) {
+                    titleText
+                    betaPill
+                }
+            }
+        } else {
+            titleText
+        }
+    }
+
+    private func inlineDisclosedTitle(_ name: String) -> Text {
+        #if os(iOS)
+        Text(name)
+            .font(.body.weight(.medium))
+            .foregroundColor(.primary)
+            + Text(" ")
+            + Text(Image(systemName: "chevron.right"))
+                .font(.caption2.weight(.semibold))
+                .foregroundColor(Color(uiColor: .tertiaryLabel))
+        #else
+        Text(name)
+            .font(.body.weight(.medium))
+            .foregroundColor(.primary)
+        #endif
+    }
+
+    private var betaPill: some View {
+        Text("Beta")
+            .font(.caption2.weight(.medium))
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 1.5)
+            .background(Color.primary.opacity(0.07), in: Capsule())
     }
 
     @ViewBuilder
@@ -456,17 +556,5 @@ struct BasicExtrasView: View {
             return ""
         }
         return desc
-    }
-
-    private var cardBackground: Color {
-        #if os(iOS)
-        Color(uiColor: .secondarySystemGroupedBackground)
-        #else
-        colorScheme == .dark ? Color.white.opacity(0.055) : Color.white.opacity(0.82)
-        #endif
-    }
-
-    private var cardBorderColor: Color {
-        colorScheme == .dark ? Color.white.opacity(0.08) : Color.black.opacity(0.06)
     }
 }

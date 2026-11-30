@@ -240,6 +240,7 @@ struct ElementZapperSettingsView: View {
         guard !isMutating else { return }
         let currentRules = ruleManager.rules(for: domain)
         guard index < currentRules.count, currentRules[index] == rule else { return }
+        Haptics.play(.tap)
         let version = beginMutation(invalidateUndo: true)
         let undo = UndoEntry(
             rule: rule,
@@ -268,6 +269,7 @@ struct ElementZapperSettingsView: View {
             pendingUndo = nil
             return
         }
+        Haptics.play(.toggle)
         let version = beginMutation(invalidateUndo: false)
         let insertIndex: Int
         if let nextRule = undo.nextRule, let nextIndex = currentRules.firstIndex(of: nextRule) {

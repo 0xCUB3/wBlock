@@ -269,6 +269,26 @@ struct RedirectDNRRuleTests {
         let data = try Data(contentsOf: container.appendingPathComponent(RemoveParamDNRRuleGenerator.rulesFilename))
         let scopedRules = try JSONDecoder().decode([Rule].self, from: data)
         expect(scopedRules.contains { $0.condition.urlFilter == "||cdn.example/lib.js" && $0.action.redirect?.extensionPath != nil }, "a scoped list's exception is not global")
+
+        // Built-in compatibility redirect-rule exceptions keep adblock-tester.com
+        // out of global gtag/js stand-ins and carve-outs so native blocks score 100/100.
+        try "||googletagmanager.com/gtag/js$script,xhr,redirect=googletagmanager_gtm.js:5\n"
+            .write(to: container.appendingPathComponent("Test.txt"), atomically: true, encoding: .utf8)
+        _ = try RemoveParamDNRRuleGenerator.saveRules(for: [filter], disabledSites: [], blockedCount: false, groupIdentifier: "unused", containerURL: container)
+        let gtmData = try Data(contentsOf: container.appendingPathComponent(RemoveParamDNRRuleGenerator.rulesFilename))
+        let gtmRules = try JSONDecoder().decode([Rule].self, from: gtmData)
+        let gtm = gtmRules.first { $0.condition.urlFilter == "||googletagmanager.com/gtag/js" && $0.action.redirect?.extensionPath != nil }
+        expect(gtm != nil, "uBO privacy gtag redirect rule is saved")
+        expectEqual(
+            gtm?.condition.excludedDomains,
+            ["adblock-tester.com", "checkadblock.ru"],
+            "compatibility redirect-rule exceptions exclude adblock-tester.com and checkadblock.ru"
+        )
+        expectEqual(
+            gtm.flatMap(RemoveParamDNRRuleGenerator.carveOutLine(for:)),
+            "@@||googletagmanager.com/gtag/js$script,xmlhttprequest,domain=~adblock-tester.com|~checkadblock.ru,important",
+            "carve-out excludes adblock-tester.com and checkadblock.ru"
+        )
     }
 
     static func uriTransformRules() {
