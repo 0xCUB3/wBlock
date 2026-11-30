@@ -717,11 +717,6 @@ public class UserScriptManager: ObservableObject {
         return BuiltInUserScripts.isEnabledByDefaultByURL[urlString] ?? false
     }
 
-    public func builtInDisplayRole(for userScript: UserScript) -> BuiltInUserScriptDisplayRole? {
-        guard let urlString = userScript.url?.absoluteString else { return nil }
-        return BuiltInUserScripts.displayRoleByURL[urlString]
-    }
-
     public func builtInLanguages(for userScript: UserScript) -> [String] {
         guard let urlString = userScript.url?.absoluteString else { return [] }
         return BuiltInUserScripts.languagesByURL[urlString] ?? []

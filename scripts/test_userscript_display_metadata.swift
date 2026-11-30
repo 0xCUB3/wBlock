@@ -57,6 +57,33 @@ struct UserScriptDisplayMetadataTests {
         local.isLocal = true
         local.parseMetadata()
         expect(local.description == "Header description", "local source edits retain header behavior")
+
+        // Userscript display categories match Extras (Protection, Video, Reading) + custom buckets (Experimental, Appearance, Other).
+        expect(
+            UserScriptDisplayCategory.allCases == [.protection, .video, .reading, .experimental, .appearance, .other],
+            "userscript categories must match Extras groups plus Experimental, Appearance, and Other"
+        )
+        for definition in BuiltInUserScripts.definitions {
+            let expected: UserScriptDisplayCategory
+            switch definition.basicGroup {
+            case .protection: expected = .protection
+            case .video: expected = .video
+            case .reading: expected = .reading
+            case nil: expected = definition.isBeta ? .experimental : .other
+            }
+            let actual = UserScriptDisplayCategorySupport.category(
+                isUserStyle: false,
+                builtInGroup: definition.basicGroup,
+                persistedCategory: .scripts,
+                isBeta: definition.isBeta
+            )
+            expect(actual == expected, "\(definition.name) must map to Extras group \(expected.rawValue), got \(actual.rawValue)")
+        }
+        expect(UserScriptDisplayCategorySupport.category(isUserStyle: false, builtInGroup: nil, persistedCategory: .scriptBlocking) == .protection, "legacy scriptBlocking maps to Protection")
+        expect(UserScriptDisplayCategorySupport.category(isUserStyle: false, builtInGroup: nil, persistedCategory: .scriptFunctionality) == .other, "legacy scriptFunctionality maps to Other")
+        expect(UserScriptDisplayCategorySupport.category(isUserStyle: true, builtInGroup: nil, persistedCategory: .scripts) == .appearance, "uncategorized userstyle defaults to Appearance")
+        expect(UserScriptDisplayCategorySupport.category(isUserStyle: false, builtInGroup: nil, persistedCategory: .scriptExperimental) == .experimental, "custom experimental persists")
+
         print("PASS: built-in display metadata stays localizable; custom headers and edits remain intact")
     }
 

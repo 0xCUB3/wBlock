@@ -40,6 +40,9 @@ nonisolated enum Wblock_Data_FilterListCategory: SwiftProtobuf.Enum, Swift.CaseI
   case scriptAppearance // = 14
   case scriptOther // = 15
   case scriptExperimental // = 16
+  case scriptProtection // = 17
+  case scriptVideo // = 18
+  case scriptReading // = 19
   case UNRECOGNIZED(Int)
 
   init() {
@@ -65,6 +68,9 @@ nonisolated enum Wblock_Data_FilterListCategory: SwiftProtobuf.Enum, Swift.CaseI
     case 14: self = .scriptAppearance
     case 15: self = .scriptOther
     case 16: self = .scriptExperimental
+    case 17: self = .scriptProtection
+    case 18: self = .scriptVideo
+    case 19: self = .scriptReading
     default: self = .UNRECOGNIZED(rawValue)
     }
   }
@@ -88,6 +94,9 @@ nonisolated enum Wblock_Data_FilterListCategory: SwiftProtobuf.Enum, Swift.CaseI
     case .scriptAppearance: return 14
     case .scriptOther: return 15
     case .scriptExperimental: return 16
+    case .scriptProtection: return 17
+    case .scriptVideo: return 18
+    case .scriptReading: return 19
     case .UNRECOGNIZED(let i): return i
     }
   }
@@ -111,6 +120,9 @@ nonisolated enum Wblock_Data_FilterListCategory: SwiftProtobuf.Enum, Swift.CaseI
     .scriptAppearance,
     .scriptOther,
     .scriptExperimental,
+    .scriptProtection,
+    .scriptVideo,
+    .scriptReading,
   ]
 
 }
@@ -950,7 +962,7 @@ nonisolated struct Wblock_Data_AutoUpdateMetadata: @unchecked Sendable {
 fileprivate nonisolated let _protobuf_package = "wblock.data"
 
 nonisolated extension Wblock_Data_FilterListCategory: SwiftProtobuf._ProtoNameProviding {
-  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{2}\0FILTER_LIST_CATEGORY_UNSPECIFIED\0\u{1}FILTER_LIST_CATEGORY_ALL\0\u{1}FILTER_LIST_CATEGORY_ADS\0\u{1}FILTER_LIST_CATEGORY_PRIVACY\0\u{1}FILTER_LIST_CATEGORY_SECURITY\0\u{1}FILTER_LIST_CATEGORY_MULTIPURPOSE\0\u{1}FILTER_LIST_CATEGORY_ANNOYANCES\0\u{1}FILTER_LIST_CATEGORY_EXPERIMENTAL\0\u{1}FILTER_LIST_CATEGORY_CUSTOM\0\u{1}FILTER_LIST_CATEGORY_FOREIGN\0\u{1}FILTER_LIST_CATEGORY_SCRIPTS\0\u{1}FILTER_LIST_CATEGORY_ALLOWLISTS\0\u{1}FILTER_LIST_CATEGORY_SCRIPT_BLOCKING\0\u{1}FILTER_LIST_CATEGORY_SCRIPT_FUNCTIONALITY\0\u{1}FILTER_LIST_CATEGORY_SCRIPT_APPEARANCE\0\u{1}FILTER_LIST_CATEGORY_SCRIPT_OTHER\0\u{1}FILTER_LIST_CATEGORY_SCRIPT_EXPERIMENTAL\0")
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{2}\0FILTER_LIST_CATEGORY_UNSPECIFIED\0\u{1}FILTER_LIST_CATEGORY_ALL\0\u{1}FILTER_LIST_CATEGORY_ADS\0\u{1}FILTER_LIST_CATEGORY_PRIVACY\0\u{1}FILTER_LIST_CATEGORY_SECURITY\0\u{1}FILTER_LIST_CATEGORY_MULTIPURPOSE\0\u{1}FILTER_LIST_CATEGORY_ANNOYANCES\0\u{1}FILTER_LIST_CATEGORY_EXPERIMENTAL\0\u{1}FILTER_LIST_CATEGORY_CUSTOM\0\u{1}FILTER_LIST_CATEGORY_FOREIGN\0\u{1}FILTER_LIST_CATEGORY_SCRIPTS\0\u{1}FILTER_LIST_CATEGORY_ALLOWLISTS\0\u{1}FILTER_LIST_CATEGORY_SCRIPT_BLOCKING\0\u{1}FILTER_LIST_CATEGORY_SCRIPT_FUNCTIONALITY\0\u{1}FILTER_LIST_CATEGORY_SCRIPT_APPEARANCE\0\u{1}FILTER_LIST_CATEGORY_SCRIPT_OTHER\0\u{1}FILTER_LIST_CATEGORY_SCRIPT_EXPERIMENTAL\0\u{1}FILTER_LIST_CATEGORY_SCRIPT_PROTECTION\0\u{1}FILTER_LIST_CATEGORY_SCRIPT_VIDEO\0\u{1}FILTER_LIST_CATEGORY_SCRIPT_READING\0")
 }
 
 nonisolated extension Wblock_Data_Platform: SwiftProtobuf._ProtoNameProviding {

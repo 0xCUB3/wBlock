@@ -420,6 +420,63 @@ import SwiftUI
         reorderOutline.clearPressedRow()
         precondition(!tappableCell.pressState.isPressed && !tapped, "clearPressedRow must reset isPressed")
 
-        print("PASS \(cases) insertion cases, filtered persistence, native source restrictions, hover/cancel/commit, stale deletion, header disclosure, selection, card boundaries, wrapping, scrolling, row reuse, shrink clamping, press highlight and rapid result replacement")
+        // Switching system/app appearance while MacReorderableList is mounted inside TabView + scrollingUnderToolbar()
+        // must re-render hosted row contrast in both Light -> Dark and Dark -> Light directions.
+        struct AppearanceTabView: View {
+            @State var tab = 1
+            let rowID = UUID()
+            var body: some View {
+                TabView(selection: $tab) {
+                    Text("Filters").tag(0).tabItem { Label("Filters", systemImage: "shield") }
+                    MacReorderableList(
+                        sections: [MacListSection(id: "appearance", header: AnyView(Text("Protection")), rows: [
+                            MacListRow(rowID) {
+                                Text("AdGuard Popup Blocker").font(.headline).foregroundStyle(.primary).padding(16)
+                            }
+                        ])],
+                        header: AnyView(Text("Scripts 12").font(.title2.bold()).foregroundStyle(.primary).padding(16)),
+                        onMove: { _ in false }
+                    )
+                    .scrollingUnderToolbar()
+                    .tag(1)
+                    .tabItem { Label("Userscripts", systemImage: "puzzlepiece") }
+                }
+                .preferredColorScheme(nil)
+            }
+        }
+        func sampleContrast(_ view: NSView) -> (dark: Int, light: Int) {
+            let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds)!
+            view.cacheDisplay(in: view.bounds, to: rep)
+            var dark = 0, light = 0
+            for y in stride(from: 60, to: Int(rep.pixelsHigh) - 20, by: 4) {
+                for x in stride(from: 20, to: Int(rep.pixelsWide) - 20, by: 4) {
+                    guard let c = rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { continue }
+                    let lum = 0.2126 * c.redComponent + 0.7152 * c.greenComponent + 0.0722 * c.blueComponent
+                    if lum < 0.25 { dark += 1 } else if lum > 0.75 { light += 1 }
+                }
+            }
+            return (dark, light)
+        }
+        let savedAppearance = NSApp.appearance
+        defer { NSApp.appearance = savedAppearance }
+        NSApp.appearance = NSAppearance(named: .aqua)
+        let tabHost = NSHostingView(rootView: AppearanceTabView())
+        tabHost.frame = NSRect(x: 0, y: 0, width: 540, height: 480)
+        let tabWin = NSWindow(contentRect: tabHost.frame, styleMask: [.titled], backing: .buffered, defer: false)
+        tabWin.contentView = tabHost
+        tabWin.orderFrontRegardless()
+        try await settle(tabHost)
+        precondition(sampleContrast(tabHost).dark > 30, "light mode must render dark text pixels")
+        NSApp.appearance = NSAppearance(named: .darkAqua)
+        try await settle(tabHost)
+        try await Task.sleep(nanoseconds: 150_000_000)
+        precondition(sampleContrast(tabHost).light > 30, "switching to dark mode in place must render light text pixels")
+        NSApp.appearance = NSAppearance(named: .aqua)
+        try await settle(tabHost)
+        try await Task.sleep(nanoseconds: 150_000_000)
+        precondition(sampleContrast(tabHost).dark > 30, "switching back to light mode in place must render dark text pixels")
+        tabWin.orderOut(nil)
+
+        print("PASS \(cases) insertion cases, filtered persistence, native source restrictions, hover/cancel/commit, stale deletion, header disclosure, selection, card boundaries, wrapping, scrolling, row reuse, shrink clamping, press highlight, live appearance switching and rapid result replacement")
     }
 }

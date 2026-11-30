@@ -193,6 +193,12 @@ final class MacReorderableOutlineView: NSOutlineView {
     }
 
     var widthChanged: () -> Void = {}
+    var appearanceChanged: () -> Void = {}
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        appearanceChanged()
+    }
 
     override func setFrameSize(_ newSize: NSSize) {
         let oldSize = frame.size
@@ -328,6 +334,8 @@ struct MacReorderableList: NSViewRepresentable {
     var scrollToTopToken: Int = 0
     let onMove: (MacListMove) -> Bool
     private var topContentInset: CGFloat? = nil
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
 
     init(
         sections: [MacListSection], header: AnyView? = nil, emptyContent: AnyView? = nil,
@@ -391,6 +399,7 @@ struct MacReorderableList: NSViewRepresentable {
         // Rows are measured up front: automatic heights start from an estimate
         // and resize the document as each row scrolls in, which stutters.
         outline.widthChanged = { [weak coordinator = context.coordinator] in coordinator?.widthChanged() }
+        outline.appearanceChanged = { [weak coordinator = context.coordinator] in coordinator?.appearanceChanged() }
         outline.floatsGroupRows = false
         outline.verticalMotionCanBeginDrag = true
         outline.draggingDestinationFeedbackStyle = .gap
@@ -599,6 +608,16 @@ struct MacReorderableList: NSViewRepresentable {
                 view.setContent(hosted(node))
             }
             return indexes
+        }
+
+        /// Keep hosted cells in sync when macOS switches Light/Dark mode in place.
+        func appearanceChanged() {
+            guard !dragging, let outline else { return }
+            let isDark = outline.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            let liveScheme: ColorScheme = isDark ? .dark : .light
+            guard environment.colorScheme != liveScheme else { return }
+            environment.colorScheme = liveScheme
+            refreshVisibleRows()
         }
 
         /// A live resize re-measures only visible rows; the rest follow once it ends.
@@ -899,6 +918,7 @@ struct MacReorderableList: NSViewRepresentable {
             accepted = false
             lastDropTarget = nil
             noteConcealableSections()
+            appearanceChanged()
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
                 self.update(self.model, environment: self.environment)

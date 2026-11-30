@@ -11,21 +11,30 @@ import UniformTypeIdentifiers
 
 private extension FilterListCategory {
     static var userScriptCategories: [FilterListCategory] {
-        [.scriptBlocking, .scriptFunctionality, .scriptExperimental, .scriptAppearance, .scriptOther]
+        [.scriptProtection, .scriptVideo, .scriptReading, .scriptExperimental, .scriptAppearance, .scriptOther]
     }
 
     var userScriptCategoryName: String {
         if self == .scriptExperimental { return NSLocalizedString("Experimental", comment: "Userscript category") }
-        return (isUserScriptOnly ? self : .scriptOther).localizedName
+        return normalizedUserScriptCategory.localizedName
+    }
+
+    var normalizedUserScriptCategory: FilterListCategory {
+        switch self {
+        case .scriptBlocking: return .scriptProtection
+        case .scriptFunctionality: return .scriptOther
+        default: return Self.userScriptCategories.contains(self) ? self : .scriptOther
+        }
     }
 
     var userScriptDisplayCategory: UserScriptDisplayCategory? {
         switch self {
-        case .scriptBlocking: return .blocking
-        case .scriptFunctionality: return .functionality
+        case .scriptProtection, .scriptBlocking: return .protection
+        case .scriptVideo: return .video
+        case .scriptReading: return .reading
         case .scriptExperimental: return .experimental
         case .scriptAppearance: return .appearance
-        case .scriptOther: return .other
+        case .scriptOther, .scriptFunctionality: return .other
         default: return nil
         }
     }
@@ -67,7 +76,7 @@ private struct UserScriptListItem: Identifiable, Hashable {
         script: UserScript,
         isDownloaded: Bool,
         isBuiltIn: Bool,
-        builtInDisplayRole: BuiltInUserScriptDisplayRole?,
+        builtInBasicGroup: BuiltInUserScriptBasicGroup?,
         isBeta: Bool = false,
         isDarkReader: Bool = false,
         isTubeCleaner: Bool = false,
@@ -97,7 +106,7 @@ private struct UserScriptListItem: Identifiable, Hashable {
         category = script.category
         displayCategory = UserScriptDisplayCategorySupport.category(
             isUserStyle: script.isUserStyle,
-            builtInRole: builtInDisplayRole,
+            builtInGroup: builtInBasicGroup,
             persistedCategory: script.category,
             isBeta: isBeta
         )
@@ -224,7 +233,7 @@ struct UserScriptManagerView: View {
 
     private func moveScript(_ id: UUID, to category: UserScriptDisplayCategory) {
         guard let script = userScriptManager.userScript(withId: id),
-              let category = FilterListCategory.allCases.first(where: { $0.userScriptDisplayCategory == category }) else { return }
+              let category = FilterListCategory.userScriptCategories.first(where: { $0.userScriptDisplayCategory == category }) else { return }
         Task {
             await userScriptManager.setUserScript(script, category: category)
             refreshScripts()
@@ -415,7 +424,7 @@ struct UserScriptManagerView: View {
 
     private func commitScriptMove(_ move: MacListMove) -> Bool {
         guard let category = UserScriptDisplayCategory(rawValue: move.sectionID),
-              let persisted = FilterListCategory.allCases.first(where: { $0.userScriptDisplayCategory == category }),
+              let persisted = FilterListCategory.userScriptCategories.first(where: { $0.userScriptDisplayCategory == category }),
               let index = scripts.firstIndex(where: { $0.id == move.itemID }),
               userScriptManager.userScript(withId: move.itemID) != nil,
               // Built-in scripts keep the category wBlock gives them (#1028).
@@ -491,7 +500,7 @@ struct UserScriptManagerView: View {
                 script: script,
                 isDownloaded: userScriptManager.hasDownloadedContent(for: script),
                 isBuiltIn: userScriptManager.isDefaultUserScript(script),
-                builtInDisplayRole: userScriptManager.builtInDisplayRole(for: script),
+                builtInBasicGroup: userScriptManager.builtInBasicGroup(for: script),
                 isBeta: userScriptManager.isBeta(for: script),
                 isDarkReader: userScriptManager.isDarkReader(script),
                 isTubeCleaner: userScriptManager.isTubeCleaner(script),
@@ -1404,7 +1413,10 @@ private struct UserScriptMetadataSheet: View {
         _editedDescription = State(initialValue: script.description)
         _editedAuthor = State(initialValue: script.author ?? "")
         _editedHomepage = State(initialValue: script.homepage ?? "")
-        _selectedCategory = State(initialValue: script.category.isUserScriptOnly ? script.category : .scriptOther)
+        let initialCategory = script.category.isUserScriptOnly
+            ? script.category.normalizedUserScriptCategory
+            : (script.isUserStyle ? .scriptAppearance : .scriptOther)
+        _selectedCategory = State(initialValue: initialCategory)
     }
 
     var body: some View {
@@ -1431,9 +1443,12 @@ private struct UserScriptMetadataSheet: View {
     }
 
     private var hasChanges: Bool {
-        editedName != script.name || editedDescription != script.description
+        let initialCategory = script.category.isUserScriptOnly
+            ? script.category.normalizedUserScriptCategory
+            : (script.isUserStyle ? .scriptAppearance : .scriptOther)
+        return editedName != script.name || editedDescription != script.description
             || editedAuthor != (script.author ?? "") || editedHomepage != (script.homepage ?? "")
-            || selectedCategory != (script.category.isUserScriptOnly ? script.category : .scriptOther)
+            || selectedCategory != initialCategory
     }
 
     @MainActor private func save() async {
@@ -1629,7 +1644,7 @@ struct AddUserScriptView: View {
     @State private var importsURLList = false
     @State private var stagedName = ""
     @State private var stagedDescription = ""
-    @State private var selectedCategory: FilterListCategory = .scriptOther
+    @State private var selectedCategory: FilterListCategory
     @State private var editorMetadataState = EditorMetadataAutofillState()
     @State private var editorMetadataRefreshTask: Task<Void, Never>?
     @State private var metadataRefreshGeneration = 0
@@ -1661,6 +1676,7 @@ struct AddUserScriptView: View {
         self.userScriptManager = userScriptManager
         self.kind = kind
         self.onScriptAdded = onScriptAdded
+        _selectedCategory = State(initialValue: kind == .style ? .scriptAppearance : .scriptOther)
         _editorController = StateObject(wrappedValue: CodeMirrorEditorController(text: "", language: kind == .style ? .css : .javascript))
         _existingURLKeys = State(initialValue: Set(userScriptManager.userScripts.compactMap(\.url).map(FilterListURLSupport.identityKey(for:))))
     }
@@ -2135,7 +2151,7 @@ struct AddUserScriptView: View {
                     ? UserScriptURLSupport.displayName(forFilename: url.lastPathComponent)
                     : metadataName
                 stagedDescription = parsed.description.trimmingCharacters(in: .whitespacesAndNewlines)
-                selectedCategory = .scriptOther
+                selectedCategory = parsed.isUserStyle ? .scriptAppearance : .scriptOther
                 isStagingFile = false
             } catch {
                 guard generation == stagingGeneration else { return }

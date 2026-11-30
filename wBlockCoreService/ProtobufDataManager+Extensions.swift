@@ -538,6 +538,9 @@ extension ProtobufDataManager {
         case .scriptExperimental: return .scriptExperimental
         case .scriptAppearance: return .scriptAppearance
         case .scriptOther: return .scriptOther
+        case .scriptProtection: return .scriptProtection
+        case .scriptVideo: return .scriptVideo
+        case .scriptReading: return .scriptReading
         case .UNRECOGNIZED(_), .unspecified: return .all
         }
     }
@@ -559,6 +562,9 @@ extension ProtobufDataManager {
         case .scriptExperimental: return .scriptExperimental
         case .scriptAppearance: return .scriptAppearance
         case .scriptOther: return .scriptOther
+        case .scriptProtection: return .scriptProtection
+        case .scriptVideo: return .scriptVideo
+        case .scriptReading: return .scriptReading
         }
     }
     

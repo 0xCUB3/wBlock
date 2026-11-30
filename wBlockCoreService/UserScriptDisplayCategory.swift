@@ -1,13 +1,9 @@
 import Foundation
 
-public enum BuiltInUserScriptDisplayRole: String, Hashable, Sendable {
-    case blocking
-    case functionality
-}
-
 public enum UserScriptDisplayCategory: String, CaseIterable, Hashable, Sendable, Identifiable {
-    case blocking = "Blocking"
-    case functionality = "Functionality"
+    case protection = "Protection"
+    case video = "Video"
+    case reading = "Reading"
     case experimental = "Experimental"
     case appearance = "Appearance"
     case other = "Other"
@@ -18,30 +14,28 @@ public enum UserScriptDisplayCategory: String, CaseIterable, Hashable, Sendable,
 public struct UserScriptDisplayCategorySupport {
     public static func category(
         isUserStyle: Bool,
-        builtInRole: BuiltInUserScriptDisplayRole?,
+        builtInGroup: BuiltInUserScriptBasicGroup?,
         persistedCategory: FilterListCategory,
         isBeta: Bool = false
     ) -> UserScriptDisplayCategory {
         switch persistedCategory {
-        case .scriptBlocking: return .blocking
-        case .scriptFunctionality: return .functionality
+        case .scriptProtection, .scriptBlocking: return .protection
+        case .scriptVideo: return .video
+        case .scriptReading: return .reading
         case .scriptExperimental: return .experimental
         case .scriptAppearance: return .appearance
-        case .scriptOther: return .other
+        case .scriptOther, .scriptFunctionality: return .other
         default: break
         }
         if isUserStyle { return .appearance }
-        if isBeta { return .experimental }
-        switch builtInRole {
-        case .blocking:
-            return .blocking
-        case .functionality:
-            return .functionality
-        case nil:
-            // FilterListCategory remains the persisted organization field. The
-            // existing Scripts/Custom values do not imply a display role.
-            _ = persistedCategory
-            return .other
+        if let builtInGroup {
+            switch builtInGroup {
+            case .protection: return .protection
+            case .video: return .video
+            case .reading: return .reading
+            }
         }
+        if isBeta { return .experimental }
+        return .other
     }
 }

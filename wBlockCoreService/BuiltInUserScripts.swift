@@ -20,7 +20,6 @@ struct BuiltInUserScriptDefinition {
     let isEnabledByDefault: Bool
     let description: String
     let languages: [String]
-    let displayRole: BuiltInUserScriptDisplayRole?
     let isBeta: Bool
     /// Shown before the script is downloaded and kept afterwards (#1106).
     let author: String
@@ -34,7 +33,6 @@ struct BuiltInUserScriptDefinition {
         isEnabledByDefault: Bool,
         description: String = "Default userscript",
         languages: [String] = [],
-        displayRole: BuiltInUserScriptDisplayRole? = nil,
         isBeta: Bool = false,
         author: String,
         homepage: String,
@@ -46,7 +44,6 @@ struct BuiltInUserScriptDefinition {
         self.isEnabledByDefault = isEnabledByDefault
         self.description = description
         self.languages = languages.map { $0.lowercased() }
-        self.displayRole = displayRole
         self.isBeta = isBeta
         self.author = author
         self.homepage = homepage
@@ -112,7 +109,6 @@ enum BuiltInUserScripts {
             url: tubeCleanerURL,
             isEnabledByDefault: false,
             description: tubeCleanerDescription,
-            displayRole: .functionality,
             isBeta: true,
             author: "wBlock",
             homepage: "https://github.com/0xCUB3/wBlock-userscripts",
@@ -124,7 +120,6 @@ enum BuiltInUserScripts {
             url: deArrowURL,
             isEnabledByDefault: false,
             description: deArrowDescription,
-            displayRole: .functionality,
             isBeta: true,
             author: "wBlock",
             homepage: "https://dearrow.ajay.app/",
@@ -136,7 +131,6 @@ enum BuiltInUserScripts {
             url: playerCleanerURL,
             isEnabledByDefault: false,
             description: playerCleanerDescription,
-            displayRole: .functionality,
             isBeta: true,
             author: "wBlock",
             homepage: "https://github.com/0xCUB3/wBlock-userscripts",
@@ -148,7 +142,6 @@ enum BuiltInUserScripts {
             url: darkReaderURL,
             isEnabledByDefault: false,
             description: darkReaderDescription,
-            displayRole: .functionality,
             isBeta: true,
             author: "Dark Reader Ltd. and wBlock",
             homepage: "https://darkreader.org/",
@@ -161,7 +154,6 @@ enum BuiltInUserScripts {
             url: disableAMPURL,
             isEnabledByDefault: false,
             description: disableAMPDescription,
-            displayRole: .functionality,
             author: "AdGuard",
             homepage: "https://adguard.com/",
             tier: .featured,
@@ -171,7 +163,6 @@ enum BuiltInUserScripts {
             name: "Return YouTube Dislike",
             url: "https://raw.githubusercontent.com/Anarios/return-youtube-dislike/main/Extensions/UserScript/Return%20Youtube%20Dislike.user.js",
             isEnabledByDefault: false,
-            displayRole: .functionality,
             author: "Anarios & JRWR",
             homepage: "https://www.returnyoutubedislike.com/",
             tier: .featured,
@@ -182,7 +173,6 @@ enum BuiltInUserScripts {
             url: "https://greasyfork.org/scripts/542351-bypass-paywalls-clean-en/code/Bypass%20Paywalls%20Clean%20(EN).user.js",
             isEnabledByDefault: false,
             languages: ["en"],
-            displayRole: .functionality,
             author: "magnolia1234",
             homepage: "https://gitflic.ru/project/magnolia1234/bypass-paywalls-clean-filters",
             tier: .featured,
@@ -193,7 +183,6 @@ enum BuiltInUserScripts {
             url: adGuardExtraURL,
             isEnabledByDefault: false,
             description: "Blocks Twitch ads and handles complicated anti-adblock cases on supported sites, from the AdGuard project.",
-            displayRole: .functionality,
             author: "AdGuard",
             homepage: "https://adguard.com/",
             tier: .featured,
@@ -204,7 +193,6 @@ enum BuiltInUserScripts {
             url: "https://raw.githubusercontent.com/ryanbr/TwitchAdSolutions/master/vaft/vaft.user.js",
             isEnabledByDefault: false,
             description: "Blocks Twitch ads with the vaft script from TwitchAdSolutions.",
-            displayRole: .blocking,
             author: "ryanbr (Fanboy)",
             homepage: "https://github.com/ryanbr/TwitchAdSolutions",
             tier: .featured,
@@ -215,7 +203,6 @@ enum BuiltInUserScripts {
             url: tinyShieldURL,
             isEnabledByDefault: true,
             description: tinyShieldDescription,
-            displayRole: .blocking,
             author: "PiQuark6046 and contributors",
             homepage: "https://github.com/FilteringDev/tinyShield",
             tier: .featured,
@@ -226,7 +213,6 @@ enum BuiltInUserScripts {
             url: popupBlockerStableURL,
             isEnabledByDefault: false,
             description: "Blocks pop-up and pop-under windows that pages open when you click, from the AdGuard project.",
-            displayRole: .blocking,
             author: "AdGuard",
             homepage: "https://popupblocker.adguard.com/release/v1",
             tier: .featured,
@@ -240,7 +226,6 @@ enum BuiltInUserScripts {
                     url: redirectGuardURL,
                     isEnabledByDefault: false,
                     description: redirectGuardDescription,
-                    displayRole: .blocking,
                     isBeta: true,
                     author: "wBlock",
                     homepage: "https://github.com/0xCUB3/wBlock-userscripts",
@@ -253,9 +238,6 @@ enum BuiltInUserScripts {
     }()
 
     static let protectedURLs = Set(definitions.map(\.url))
-    static let displayRoleByURL = Dictionary(uniqueKeysWithValues: definitions.compactMap { definition in
-        definition.displayRole.map { (definition.url, $0) }
-    })
     static let isBetaByURL = Dictionary(
         uniqueKeysWithValues: definitions.filter(\.isBeta).map { ($0.url, true) }
     )

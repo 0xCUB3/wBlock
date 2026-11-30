@@ -24,9 +24,16 @@ public enum FilterListCategory: String, CaseIterable, Identifiable, Codable, Sen
     case scriptExperimental = "ScriptExperimental"
     case scriptAppearance = "Appearance"
     case scriptOther = "Other"
+    case scriptProtection = "Protection"
+    case scriptVideo = "Video"
+    case scriptReading = "Reading"
 
     public var isUserScriptOnly: Bool {
-        [.scriptBlocking, .scriptFunctionality, .scriptExperimental, .scriptAppearance, .scriptOther].contains(self)
+        [
+            .scriptProtection, .scriptVideo, .scriptReading,
+            .scriptBlocking, .scriptFunctionality,
+            .scriptExperimental, .scriptAppearance, .scriptOther
+        ].contains(self)
     }
 
     public var id: String { self.rawValue }
