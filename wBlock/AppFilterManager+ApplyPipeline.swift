@@ -999,9 +999,6 @@ extension AppFilterManager {
         let publishedRuleCounts = stagedRuleCounts
         let publishedApproachingLimit = stagedApproachingLimit
         await MainActor.run {
-            self.lastRuleCount = overallSafariRulesApplied
-            self.ruleCountsByExtension = publishedRuleCounts
-            self.extensionsApproachingLimit = publishedApproachingLimit
             self.progress = 0.7
             self.applyProgressViewModel.updatePhaseCompletion(converting: true, reloading: false)
         }
@@ -1089,8 +1086,26 @@ extension AppFilterManager {
 
         let failedReloads = activeReloads.filter { !$0.success && !$0.disabledInSafari }
         let failedReloadNames = Set(failedReloads.map(\.blockerName))
+        let failedReloadIDs = Set(platformTargets.filter { failedReloadNames.contains($0.displayName) }.map(\.bundleIdentifier))
         await MainActor.run {
             self.failedReloadTargets = platformTargets.filter { failedReloadNames.contains($0.displayName) }
+            // Keep previously loaded counts for any blocker whose reload failed.
+            var mergedCounts = self.ruleCountsByExtension
+            var mergedApproaching = self.extensionsApproachingLimit
+            for target in platformTargets where !failedReloadIDs.contains(target.bundleIdentifier) {
+                let id = target.bundleIdentifier
+                if let count = publishedRuleCounts[id] {
+                    mergedCounts[id] = count
+                }
+                if publishedApproachingLimit.contains(id) {
+                    mergedApproaching.insert(id)
+                } else {
+                    mergedApproaching.remove(id)
+                }
+            }
+            self.ruleCountsByExtension = mergedCounts
+            self.extensionsApproachingLimit = mergedApproaching
+            self.lastRuleCount = platformTargets.reduce(0) { $0 + (mergedCounts[$1.bundleIdentifier] ?? 0) }
         }
         let skippedReloads = reloadSummary.metrics.filter(\.skipped)
         let retriedReloads = activeReloads.filter { $0.attempts > 1 }

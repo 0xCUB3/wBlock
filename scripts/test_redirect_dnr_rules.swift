@@ -170,6 +170,35 @@ struct RedirectDNRRuleTests {
         unchanged("||cdn.example^x$script,redirect=noopjs", "@@||cdn.example/x$script", "literal separator does not cover separator wildcard")
         unchanged("||cdn.example/audio/$media,redirect=noop-1s.mp4", "@@||cdn.example/Audio/$media,match-case", "case-sensitive exception is not widened")
         unchanged("||cdn.example/a.js$script,redirect=noopjs,domain=example.com", "@@||cdn.example^$script,domain=sub.example.com", "partial site subtraction preserves the parent scope")
+
+        // Narrower plain exceptions against catch-all or host-wide redirects emit
+        // higher-priority DNR `allow` rules so excepted media/scripts are not redirected.
+        let imdbList = """
+        *$media,redirect=noopmp3-0.1s,domain=imdb.com,3p
+        @@||media-imdb.com^$media,domain=imdb.com
+        @@||d28julafmv4ekl.cloudfront.net/*.mp3?$media,domain=imdb.com
+        ||wide.example^$script,redirect=noopjs
+        @@||wide.example/keep.js$script
+        @@||sub.wide.example^$script
+        ||firm-wide.example^$script,redirect=noopjs,important
+        @@||firm-wide.example/ignored.js$script
+        @@||firm-wide.example/allowed.js$script,important
+        """
+        let imdbExtracted = RemoveParamDNRRuleGenerator.extractRedirectLines(from: imdbList)
+        let imdbGenerated = RemoveParamDNRRuleGenerator.generateRules(from: "", redirectSources: [imdbExtracted])
+        let allows = imdbGenerated.rules.filter { $0.action.type == "allow" }
+        let allowByFilter = Dictionary(allows.map { ($0.condition.urlFilter ?? "", $0) }, uniquingKeysWith: { a, _ in a })
+        let imdbAllow = allowByFilter["||media-imdb.com^"]
+        expect(imdbAllow != nil, "IMDb trailer host exception must emit a DNR allow rule")
+        expectEqual(imdbAllow?.priority, 15_050, "normal redirect allow sits above normal redirect")
+        expectEqual(imdbAllow?.condition.domains, ["imdb.com"], "IMDb allow stays scoped to imdb.com")
+        expectEqual(imdbAllow?.condition.resourceTypes, ["media"], "IMDb allow stays scoped to media")
+        expectEqual(imdbAllow?.condition.domainType, "thirdParty", "IMDb allow inherits thirdParty scope")
+        expect(allowByFilter["||d28julafmv4ekl.cloudfront.net/*.mp3?"] != nil, "IMDb cloudfront exception emits allow rule")
+        expectEqual(allowByFilter["||wide.example/keep.js"]?.priority, 15_050, "narrow path exception emits allow rule")
+        expectEqual(allowByFilter["||sub.wide.example^"]?.priority, 15_050, "subdomain exception emits allow rule")
+        expect(allowByFilter["||firm-wide.example/ignored.js"] == nil, "non-important exception must not override important redirect")
+        expectEqual(allowByFilter["||firm-wide.example/allowed.js"]?.priority, 15_150, "important exception emits allow rule above important redirect")
     }
 
     /// The saved rules honor the built-in compatibility exceptions, and a

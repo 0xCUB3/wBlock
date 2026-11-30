@@ -265,6 +265,27 @@ struct AutoUpdateRuleCountTests {
         expectEqual(store.ruleCountsByCategory[idB], Int32(800), "an uncleared blocker must keep its stored count")
         expectEqual(store.lastRuleCount, 800, "the total must be the cleared zero plus the kept count")
         expectEqual(store.categoriesApproachingLimit, [idB], "an uncleared blocker must keep its stored flag")
+
+        // A partial rebuild keeps the stored count and approaching flag for any blocker whose reload failed.
+        let outcomeA = ContentBlockerService.ContentBlockerTargetOutcome(
+            safariRulesCount: 1200, truncatedRuleCount: 0, advancedRulesText: nil,
+            reusedCachedBase: false, outputChanged: true, admittedSourceRuleCountsByFilterID: [:]
+        )
+        let outcomeB = ContentBlockerService.ContentBlockerTargetOutcome(
+            safariRulesCount: 1400, truncatedRuleCount: 0, advancedRulesText: nil,
+            reusedCachedBase: false, outputChanged: true, admittedSourceRuleCountsByFilterID: [:]
+        )
+        let partialRebuild = await SharedAutoUpdateManager.recordRebuiltRuleCounts(
+            targets: targets,
+            outcomes: [idA: outcomeA, idB: outcomeB],
+            keepingStored: [idB],
+            dataManager: store
+        )
+        expect(partialRebuild, "partial rebuild with a failed reload must commit succeeded targets")
+        expectEqual(store.ruleCountsByCategory[idA], Int32(1200), "reloaded blocker must update its count")
+        expectEqual(store.ruleCountsByCategory[idB], Int32(800), "failed-reload blocker must keep its stored count")
+        expectEqual(store.lastRuleCount, 2000, "total must reflect reloaded count plus stored count for failed blocker")
+        expectEqual(store.categoriesApproachingLimit, [idB], "failed-reload blocker must keep its approaching flag")
     }
 
     private static func setPermissions(_ mode: Int, of dir: URL) {

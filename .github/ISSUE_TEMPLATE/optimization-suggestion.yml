@@ -1,0 +1,26 @@
+name: Optimization Suggestion
+description: Propose a performance, memory, or reliability optimization for wBlock.
+title: "[Optimization]"
+labels: ["enhancement"]
+assignees: []
+body:
+  - type: textarea
+    id: area
+    attributes:
+      label: Area or bottleneck
+      description: Which part of wBlock is affected (engine, extension, auto-update, UI, etc.) and what overhead or inefficiency you observed.
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed optimization
+      description: Describe the change you are suggesting and how it should work.
+  - type: textarea
+    id: measurement
+    attributes:
+      label: Expected impact / measurement
+      description: Benchmarks, profiling notes, or concrete reasoning for the expected improvement.
+  - type: textarea
+    id: additional-context
+    attributes:
+      label: Additional context
+      description: Links to relevant source files, logs, or alternatives considered.

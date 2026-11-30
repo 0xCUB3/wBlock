@@ -2528,19 +2528,24 @@ public actor SharedAutoUpdateManager {
     }
 
     /// Commits the Safari counts of a rebuild whose blocker outputs Safari has loaded. Writes
-    /// nothing unless every blocker has an outcome. Returns `false` when the commit was not
-    /// confirmed (see `updateAppliedRuleCounts`). Callers pass only compiles that were not truncated.
+    /// nothing unless every blocker has an outcome. Blockers in `keepingStored` failed to reload,
+    /// so they keep their stored count and flag instead of claiming the un-reloaded count.
+    /// Returns `false` when the commit was not confirmed (see `updateAppliedRuleCounts`).
     @discardableResult
     public static func recordRebuiltRuleCounts(
         targets: [ContentBlockerTargetInfo],
         outcomes: [String: ContentBlockerService.ContentBlockerTargetOutcome],
+        keepingStored: Set<String> = [],
         dataManager: ProtobufDataManager
     ) async -> Bool {
         let counts = outcomes.mapValues(\.safariRulesCount)
         guard targets.allSatisfy({ counts[$0.bundleIdentifier] != nil }) else { return false }
         let approaching = Set(counts.filter { $0.value >= ContentBlockerService.approachingRuleLimitThreshold }.keys)
         return await dataManager.updateAppliedRuleCounts(
-            countsByBundleIdentifier: counts, approachingIdentifiers: approaching, targets: targets
+            countsByBundleIdentifier: counts,
+            approachingIdentifiers: approaching,
+            targets: targets,
+            keepingStored: keepingStored
         )
     }
 
@@ -2908,17 +2913,21 @@ public actor SharedAutoUpdateManager {
             let counts = results.mapValues { $0.outcome?.safariRulesCount ?? 0 }
             reloadResults = try await reloadTargets(targets, ruleCounts: counts, policy: policy, force: false)
         }
-        // Counts describe what Safari has loaded, as the app's apply records them after its reload
-        // phase. A reload failure still records, as it does there; a cancelled run records nothing.
-        // A staged rebuild (no reload) leaves the counts of the last loaded state in place. An empty
-        // selection records zeros, as the app's empty apply does. A refused commit is logged, not
-        // thrown, as in the app, because Safari has already loaded these rules.
+        // Counts describe what Safari has loaded: targets whose reload failed keep their
+        // previously stored count instead of overwriting it with un-reloaded output.
         if reloadContentBlockers {
             try Task.checkCancellation()
+            let failedTargetIDs = Set(targets.compactMap { target -> String? in
+                guard let reload = reloadResults[target.bundleIdentifier] else { return target.bundleIdentifier }
+                return reload.success ? nil : target.bundleIdentifier
+            })
             let recorded = selectedFilters.isEmpty
-                ? await Self.recordClearedRuleCounts(targets: targets, dataManager: dataManager)
+                ? await Self.recordClearedRuleCounts(targets: targets, keepingStored: failedTargetIDs, dataManager: dataManager)
                 : await Self.recordRebuiltRuleCounts(
-                    targets: targets, outcomes: results.compactMapValues(\.outcome), dataManager: dataManager
+                    targets: targets,
+                    outcomes: results.compactMapValues(\.outcome),
+                    keepingStored: failedTargetIDs,
+                    dataManager: dataManager
                 )
             if !recorded { appendSharedLog("Failed to record rule counts for rebuilt blocker outputs") }
         }
