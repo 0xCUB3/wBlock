@@ -330,8 +330,9 @@ try {
 
 // --- Lifecycle event fidelity ---
 // Configuration latency must not install listeners that replace native events.
-// The one window listener allowed is a passive pageshow observer that restores
-// page styles after a bfcache restore; it reads the event and never stops it.
+// Passive pageshow/pagehide observers (bfcache restore and top-frame #861
+// onMessage detach) and passive contextmenu target capture (Zap Element) are
+// allowed; page lifecycle events (DOMContentLoaded, load, readystatechange) are never stopped or wrapped.
 const runLifecycleScenario = async ({ href, readyState, topLevel = true, title = "", pendingInit = false }) => {
   const documentListeners = [];
   const windowListeners = [];
@@ -414,25 +415,39 @@ const runLifecycleScenario = async ({ href, readyState, topLevel = true, title =
 
 try {
   const loading = await runLifecycleScenario({ href: "https://example.com/", readyState: "loading", pendingInit: true });
-  check("top-level HTTP(S) documents preserve native lifecycle events", loading.documentListeners.length === 0 && loading.windowListeners.every(name => name === "pageshow"));
+  check("top-level HTTP(S) documents preserve native lifecycle events",
+    loading.documentListeners.every(name => name === "contextmenu")
+    && loading.windowListeners.every(name => name === "pageshow" || name === "pagehide"));
 
   const subframe = await runLifecycleScenario({ href: "https://example.com/frame", readyState: "loading", topLevel: false, pendingInit: true });
-  check("HTTP(S) subframes preserve native lifecycle events", subframe.documentListeners.length === 0 && subframe.windowListeners.every(name => name === "pageshow"));
+  check("HTTP(S) subframes preserve native lifecycle events",
+    subframe.documentListeners.every(name => name === "contextmenu")
+    && subframe.windowListeners.every(name => name === "pageshow"));
 
   const blankTop = await runLifecycleScenario({ href: "about:blank", readyState: "loading" });
-  check("top-level blank documents preserve native lifecycle events", blankTop.documentListeners.length === 0 && blankTop.windowListeners.every(name => name === "pageshow"));
+  check("top-level blank documents preserve native lifecycle events",
+    blankTop.documentListeners.every(name => name === "contextmenu")
+    && blankTop.windowListeners.every(name => name === "pageshow" || name === "pagehide"));
 
   const blankFrame = await runLifecycleScenario({ href: "about:blank", readyState: "loading", topLevel: false, pendingInit: true });
-  check("blank frames preserve native lifecycle events", blankFrame.documentListeners.length === 0 && blankFrame.windowListeners.every(name => name === "pageshow"));
+  check("blank frames preserve native lifecycle events",
+    blankFrame.documentListeners.every(name => name === "contextmenu")
+    && blankFrame.windowListeners.every(name => name === "pageshow"));
 
   const dataFrame = await runLifecycleScenario({ href: "data:text/html,frame", readyState: "loading", topLevel: false });
-  check("data frames preserve native lifecycle events", dataFrame.documentListeners.length === 0 && dataFrame.windowListeners.every(name => name === "pageshow"));
+  check("data frames preserve native lifecycle events",
+    dataFrame.documentListeners.every(name => name === "contextmenu")
+    && dataFrame.windowListeners.every(name => name === "pageshow"));
 
   const interactive = await runLifecycleScenario({ href: "https://example.com/interactive", readyState: "interactive" });
-  check("interactive HTTP(S) documents do not add lifecycle listeners", interactive.documentListeners.length === 0 && interactive.windowListeners.every(name => name === "pageshow"));
+  check("interactive HTTP(S) documents do not add lifecycle listeners",
+    interactive.documentListeners.every(name => name === "contextmenu")
+    && interactive.windowListeners.every(name => name === "pageshow" || name === "pagehide"));
 
   const complete = await runLifecycleScenario({ href: "https://example.com/complete", readyState: "complete" });
-  check("complete documents do not add lifecycle listeners", complete.documentListeners.length === 0 && complete.windowListeners.every(name => name === "pageshow"));
+  check("complete documents do not add lifecycle listeners",
+    complete.documentListeners.every(name => name === "contextmenu")
+    && complete.windowListeners.every(name => name === "pageshow" || name === "pagehide"));
 
   const cloudflareFrame = await runLifecycleScenario({ href: "https://challenges.cloudflare.com/turnstile", readyState: "loading", topLevel: false });
   check("Cloudflare frames still skip initialization", !cloudflareFrame.sentMessages.some(message => message && message.type === "InitContentScript"));

@@ -117,6 +117,7 @@ minify_one "${SRC_DIR}/content.js" "content"
 minify_one "${SRC_DIR}/no-autoplay-gate.js" "no-autoplay-gate"
 minify_one "${SRC_DIR}/userscript-injector.js" "userscript-injector"
 minify_one "${SRC_DIR}/zapper-content.js" "zapper-content"
+minify_one "${SRC_DIR}/zapper-picker.js" "zapper-picker"
 minify_one "${ENGINE_JS_DIR}/procedural.js" "procedural"
 
 # One file per uBO scriptlet, generated from the engine's resources.
@@ -155,6 +156,10 @@ check_grep "procedural API use" "wbeProcedural" "${RES_DIR}/background.js"
 # background.js loads scriptlets/adguard.js on demand; the library itself must stay out of it.
 check_absent "bundled AdGuard runtime" "ExtendedCss|scriptletsMap" "${RES_DIR}/background.js"
 check_absent "retired AdGuard runtime" "adguard|ExtendedCss|getScriptletFunction|scriptletsMap" "${RES_DIR}/content.js"
+check_grep "zapper core bridge" "__wblockZapperCore" "${RES_DIR}/zapper-content.js"
+check_grep "zapper picker bridge" "__wblockZapperCore" "${RES_DIR}/zapper-picker.js"
+check_absent "picker UI in lightweight zapper-content" "wblock-zapper-root|wblock-zapper-highlight|wblock-overflow" "${RES_DIR}/zapper-content.js"
+check_grep "pageSupportProbe in content.js" "wblock:pageSupportProbe" "${RES_DIR}/content.js"
 
 if [[ "${FAIL}" -ne 0 ]]; then
   error "Minification verification failed."

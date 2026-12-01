@@ -101,6 +101,10 @@
     } catch (_) {}
     return false;
   };
+  if (isCloudflareChallengeFrameNow()) {
+    markCloudflareChallenge();
+    return;
+  }
   // Check markup only before applying a local payload or rewriting the URL.
   // Neither action needs an observer watching every parsing mutation.
   const isCloudflareChallenge = (checkMarkup = false) => {
@@ -142,7 +146,8 @@
         protectStyleElementContent(style);
         pageStyleApplied = true;
       }
-      if (configuration.procedural && configuration.procedural.length > 0) {
+      if (configuration.procedural && configuration.procedural.length > 0
+          && window.wbeProcedural && typeof window.wbeProcedural.apply === 'function') {
         window.wbeProcedural.apply(configuration.procedural.filter(rule => !/"type"\s*:\s*"matches-(?:prop|property)"/.test(rule)));
       }
       const scriptlets = configuration.scriptlets || [];
@@ -247,6 +252,31 @@
     }
     return frameStylesRestore;
   };
+  if (window.top === window && browser.runtime.onMessage && typeof browser.runtime.onMessage.addListener === 'function') {
+    const onMessage = message => {
+      if (message && message.type === 'wblock:pageSupportProbe') {
+        return Promise.resolve({
+          ok: true,
+          host: typeof location !== 'undefined' && typeof location.hostname === 'string' ? location.hostname : '',
+          protocol: typeof location !== 'undefined' && typeof location.protocol === 'string' ? location.protocol : ''
+        });
+      }
+    };
+    browser.runtime.onMessage.addListener(onMessage);
+    window.addEventListener('pagehide', () => {
+      if (typeof browser.runtime.onMessage.removeListener === 'function') {
+        browser.runtime.onMessage.removeListener(onMessage);
+      }
+    });
+    window.addEventListener('pageshow', event => {
+      if (event.persisted) browser.runtime.onMessage.addListener(onMessage);
+    });
+  }
+  if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+    document.addEventListener('contextmenu', event => {
+      globalThis.__wblockLastContextMenuTarget = typeof Element !== 'undefined' && event.target instanceof Element ? event.target : null;
+    }, { capture: true, passive: true });
+  }
   window.addEventListener('pageshow', event => {
     if (event.persisted) void restoreFrameStyles();
   });

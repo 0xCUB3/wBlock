@@ -676,14 +676,14 @@ async function injectZapperContentScript(tabId) {
     try {
         await browser.scripting.executeScript({
             target: { tabId, frameIds: [TOP_FRAME_ID] },
-            files: ['zapper-content.js'],
+            files: ['zapper-content.js', 'zapper-picker.js'],
         });
         return true;
     } catch (frameError) {
         try {
             await browser.scripting.executeScript({
                 target: { tabId },
-                files: ['zapper-content.js'],
+                files: ['zapper-content.js', 'zapper-picker.js'],
             });
             return true;
         } catch {
@@ -695,6 +695,9 @@ async function injectZapperContentScript(tabId) {
 
 async function activateZapperInTab(tabId) {
     const message = { type: 'wblock:zapper:activate' };
+    if (tabId && browser.scripting && typeof browser.scripting.executeScript === 'function') {
+        await injectZapperContentScript(tabId);
+    }
     try {
         return await sendTabMessageWithRetry(tabId, message, {
             validateResponse: isZapperCommandResponse,

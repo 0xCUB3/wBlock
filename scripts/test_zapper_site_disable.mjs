@@ -417,6 +417,23 @@ function loadScript(sandbox) {
     env.native.syncCalls.length === 0 && JSON.stringify(env.native.rules) === '[".share-rule"]');
 }
 
+// When wblock.zapperHasRules.v1 is false and no local rules/pending/legacy flags exist,
+// initial load skips the native getZapperRules round-trip; explicit reload still fetches.
+{
+  const env = makeSandbox({
+    nativeRules: [".newly-added"],
+    nativeDisabled: false,
+    localStorageSeed: { "wblock.zapperHasRules.v1": false },
+  });
+  loadScript(env.sandbox);
+  await new Promise((r) => setTimeout(r, 25));
+  check("skips native getZapperRules on initial load when zapperHasRules cache is false",
+    env.native.getRulesCalls === 0 && env.styleText() === null);
+  await env.sendRuntimeMessage({ type: "wblock:zapper:reloadRules" });
+  check("explicit reloadRules still fetches native rules even when zapperHasRules cache was false",
+    env.native.getRulesCalls === 1 && (env.styleText() ?? "").includes(".newly-added"));
+}
+
 if (failures > 0) {
   console.error(`\n${failures} zapper site-disable check(s) failed`);
   process.exit(1);

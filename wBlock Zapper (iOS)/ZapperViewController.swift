@@ -64,6 +64,7 @@ final class ZapperViewController: UIViewController, WKNavigationDelegate, WKScri
         let sources = [
             Self.resource("zapper-share-shim").map { $0.replacingOccurrences(of: "WBLOCK_MESSAGES", with: messagesJSON) },
             Self.resource("zapper-content"),
+            Self.resource("zapper-picker"),
         ]
         for source in sources.compactMap({ $0 }) {
             contentController.addUserScript(

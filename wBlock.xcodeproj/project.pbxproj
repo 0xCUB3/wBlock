@@ -355,6 +355,7 @@
 				Resources/scriptlets,
 				"Resources/userscript-injector.js",
 				"Resources/zapper-content.js",
+				"Resources/zapper-picker.js",
 			);
 			target = 867CCA172F696EA200719EFE /* wBlock Scripts */;
 		};
@@ -1497,6 +1498,7 @@
 			);
 			inputPaths = (
 				"$(SRCROOT)/wBlock Scripts (iOS)/Resources/zapper-content.js",
+				"$(SRCROOT)/wBlock Scripts (iOS)/Resources/zapper-picker.js",
 				"$(SRCROOT)/wBlock Scripts (iOS)/Resources/_locales",
 			);
 			name = "Copy Safari Zapper";
@@ -1504,11 +1506,12 @@
 			);
 			outputPaths = (
 				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/zapper-content.js",
+				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/zapper-picker.js",
 				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/_locales",
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = "set -eu\n# One Zapper: the share sheet runs the Safari extension's script and strings.\ncp \"${SCRIPT_INPUT_FILE_0}\" \"${SCRIPT_OUTPUT_FILE_0}\"\nrm -rf \"${SCRIPT_OUTPUT_FILE_1}\"\ncp -R \"${SCRIPT_INPUT_FILE_1}\" \"${SCRIPT_OUTPUT_FILE_1}\"\n";
+			shellScript = "set -eu\n# One Zapper: the share sheet runs the Safari extension's script and strings.\ncp \"${SCRIPT_INPUT_FILE_0}\" \"${SCRIPT_OUTPUT_FILE_0}\"\ncp \"${SCRIPT_INPUT_FILE_1}\" \"${SCRIPT_OUTPUT_FILE_1}\"\nrm -rf \"${SCRIPT_OUTPUT_FILE_2}\"\ncp -R \"${SCRIPT_INPUT_FILE_2}\" \"${SCRIPT_OUTPUT_FILE_2}\"\n";
 		};
 		C1D5F0022F7A000000000002 /* Stamp Manifest Version */ = {
 			isa = PBXShellScriptBuildPhase;

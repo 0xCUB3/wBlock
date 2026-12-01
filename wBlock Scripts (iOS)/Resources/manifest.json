@@ -22,9 +22,7 @@
     "content_scripts": [
         {
             "js": [
-                "content.js",
-                "zapper-content.js",
-                "procedural.js"
+                "content.js"
             ],
             "matches": [
                 "<all_urls>"
@@ -38,21 +36,6 @@
             "all_frames": true,
             "match_about_blank": true,
             "match_origin_as_fallback": true
-        },
-        {
-            "js": [
-                "userscript-injector.js"
-            ],
-            "matches": [
-                "<all_urls>"
-            ],
-            "exclude_matches": [
-                "*://challenges.cloudflare.com/*",
-                "*://*.challenges.cloudflare.com/*",
-                "*://*/cdn-cgi/challenge*"
-            ],
-            "run_at": "document_start",
-            "all_frames": true
         },
         {
             "js": [
