@@ -6,7 +6,7 @@
 
 use std::borrow::Cow;
 
-use crate::parse::cosmetic::{find_marker, is_comment, scriptlet_name, split_args};
+use crate::parse::cosmetic::{find_marker_from, is_comment, scriptlet_name, split_args};
 
 /// AdGuard scriptlet names that uBO only knows under another name. Names that
 /// are uBO names or aliases already need no entry.
@@ -26,13 +26,13 @@ const ADG_RENAMES: &[(&str, &str)] = &[
 ];
 
 pub fn adguard_to_ubo(line: &str) -> Cow<'_, str> {
-    if !line.contains('#') && !line.contains("$$") && !line.contains("$@$") {
-        return Cow::Borrowed(line);
-    }
     if is_comment(line) {
         return Cow::Borrowed(line);
     }
-    let Some((at, marker)) = find_marker(line) else {
+    let Some(first) = memchr::memchr2(b'#', b'$', line.as_bytes()) else {
+        return Cow::Borrowed(line);
+    };
+    let Some((at, marker)) = find_marker_from(line, first) else {
         return Cow::Borrowed(line);
     };
     let (domains, body) = (&line[..at], &line[at + marker.len()..]);

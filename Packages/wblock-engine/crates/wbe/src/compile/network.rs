@@ -860,16 +860,20 @@ fn emit(out: &mut Emitted, tier: Tier, t: &Trigger, ignore: bool, v: SafariVersi
         let top = |list: &[String]| v.at_least(15, 0) && list.iter().all(|d| d.is_ascii());
         match cond {
             Cond::IfDomain(list) => {
-                let span = DomainSpan { head, tail: head, domains: list.clone(), top: top(list) };
-                let (key, value) = span.json();
-                bytes.extend_from_slice(key);
-                bytes.extend_from_slice(&value);
-                domain = Some(Box::new(DomainSpan { tail: bytes.len(), ..span }));
+                let is_top = top(list);
+                DomainSpan::write_json_parts(is_top, list, bytes);
+                domain = Some(Box::new(DomainSpan {
+                    head,
+                    tail: bytes.len(),
+                    domains: list.clone(),
+                    top: is_top,
+                    dirty: false,
+                    cached_json: Vec::new(),
+                }));
             }
             Cond::UnlessDomain(list) if top(list) => {
-                let urls: Option<Vec<String>> = list.iter().map(|d| host_top_url(d)).collect();
                 bytes.extend_from_slice(b",\"unless-top-url\":");
-                json_write(bytes, &urls.expect("ASCII domains"));
+                super::write_top_url_array(list, bytes);
             }
             Cond::UnlessDomain(list) => {
                 bytes.extend_from_slice(b",\"unless-domain\":");
@@ -1136,6 +1140,7 @@ fn dedupe_and_merge(out: &mut Emitted) {
                 for d in incoming {
                     if !target.domains.contains(&d) {
                         target.domains.push(d);
+                        target.dirty = true;
                     }
                 }
                 keep[j] = false;

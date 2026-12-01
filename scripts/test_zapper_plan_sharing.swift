@@ -55,6 +55,9 @@ struct ZapperPlanSharingTests {
             try targets.map { try planInputs($0) }
         }
         if Set(inputs.map(\.requestJSON)).count != 1 { fail("zapper rules must not change the plan request") }
+        if !inputs[0].requestJSON.contains("\"cache_key\"") {
+            fail("enginePlanInputs must pre-populate list cache_key entries to skip Plan JSON round-trips")
+        }
         if Set(inputs.map { ObjectIdentifier($0.plan) }).count != 1 {
             fail("zapper rules must share one memoized WBEngine.Plan across all targets")
         }

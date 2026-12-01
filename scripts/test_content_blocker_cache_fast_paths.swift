@@ -196,6 +196,45 @@ struct ContentBlockerCacheFastPathsTests {
         check(baseChangedRun.outputChanged, "replaced baseJSON must bypass published-state fast path")
         check(baseChangedRun.safariRulesCount == 1 + updatedDisabled.count, "replaced baseJSON count propagates")
 
+        // 6b. Verified base state handles large base JSON site toggles without re-counting,
+        // while an unverified baseIdentity + tampered .count still fails as corrupt.
+        let toggleLargeFragment = #"{"trigger":{"url-filter":"example.com"},"action":{"type":"block"}}"#
+        let toggleLargeBase = Data(("[" + Array(repeating: toggleLargeFragment, count: 50_000).joined(separator: ",") + "]").utf8)
+        try toggleLargeBase.write(to: baseURL, options: .atomic)
+        try "50000".write(to: container.appendingPathComponent("\(baseFilename).count"), atomically: true, encoding: .utf8)
+        let largePrimed = try ContentBlockerService.fastUpdateDisabledSitesWithOutputChange(
+            groupIdentifier: groupIdentifier,
+            targetRulesFilename: target.rulesFilename,
+            disabledSites: updatedDisabled,
+            containerURL: container
+        )
+        check(largePrimed.outputChanged, "replaced 50k baseJSON primes PublishedOutputState")
+        check(largePrimed.safariRulesCount == 50_000 + updatedDisabled.count, "primed 50k baseJSON reports exact count")
+
+        let largeToggled = try ContentBlockerService.fastUpdateDisabledSitesWithOutputChange(
+            groupIdentifier: groupIdentifier,
+            targetRulesFilename: target.rulesFilename,
+            disabledSites: updatedDisabled + ["third.example"],
+            containerURL: container
+        )
+        check(largeToggled.outputChanged, "toggling site on verified 50k base updates output")
+        check(largeToggled.safariRulesCount == 50_000 + updatedDisabled.count + 1, "verified 50k toggle preserves exact rule count")
+
+        try updatedBaseJSON.write(to: baseURL, options: .atomic)
+        try "999".write(to: container.appendingPathComponent("\(baseFilename).count"), atomically: true, encoding: .utf8)
+        var caughtTamperedCount = false
+        do {
+            _ = try ContentBlockerService.fastUpdateDisabledSitesWithOutputChange(
+                groupIdentifier: groupIdentifier,
+                targetRulesFilename: target.rulesFilename,
+                disabledSites: updatedDisabled,
+                containerURL: container
+            )
+        } catch let error as CocoaError where error.code == .fileReadCorruptFile {
+            caughtTamperedCount = true
+        }
+        check(caughtTamperedCount, "unverified baseIdentity with mismatched .count must throw fileReadCorruptFile")
+
         // 7. Missing .advanced.txt must still invalidate coherence without reading file contents.
         let advancedURL = container.appendingPathComponent(
             ContentBlockerIncrementalCache.baseAdvancedRulesFilename(for: target.rulesFilename)

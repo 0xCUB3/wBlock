@@ -92,8 +92,9 @@ public enum WBEngine {
         /// The engine's message for `capacity`, nil when the plan fits.
         public let capacityMessage: String?
 
-        public init(requestJSON: String, cancellation: Cancellation? = nil) throws {
-            guard let raw = wbe_plan_new(Self.withFileKeys(requestJSON), cancellation?.handle) else {
+        public init(requestJSON: String, hasFileKeys: Bool = false, cancellation: Cancellation? = nil) throws {
+            let payload = hasFileKeys ? requestJSON : Self.withFileKeys(requestJSON)
+            guard let raw = wbe_plan_new(payload, cancellation?.handle) else {
                 throw WBEngine.lastError()
             }
             // `raw` has no owner until `handle` is set, and a throw here skips
@@ -142,7 +143,7 @@ public enum WBEngine {
         /// `path|inode|size|mtime`, which changes when the file is replaced or
         /// written. Read it before the file, so a change in between leaves the
         /// key stale rather than current.
-        static func fileKey(_ path: String) -> String? {
+        public static func fileKey(_ path: String) -> String? {
             var info = stat()
             guard stat(path, &info) == 0 else { return nil }
             return "\(path)|\(info.st_ino)|\(info.st_size)|\(info.st_mtimespec.tv_sec).\(info.st_mtimespec.tv_nsec)"
