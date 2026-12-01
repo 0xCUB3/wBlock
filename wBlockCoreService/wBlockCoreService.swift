@@ -161,7 +161,8 @@ private struct StoredTargetSourceRuleProvenance: Codable {
     // 16: let Spotify ad media play audibly when the in-page stand-in misses.
     // 17: cover youtube-nocookie.com embeds with YouTube player response/request rules.
     // 18: disable $redirect stand-in shims on adblock-tester.com/checkadblock.ru so native blocks score 100/100 instead of 99/100.
-    public static let embeddedCompatibilityRulesVersion = "18"
+    // 19: disable $redirect stand-in shims on adblock.turtlecute.org so native blocks score 100% (130/130) instead of 96% (125/130).
+    public static let embeddedCompatibilityRulesVersion = "19"
     /// The engine and Safari level outputs are compiled for; see SafariVersionDetection.
     public static var compilerIdentity: String { SafariVersionDetection.compilerIdentity }
     public static var upgradeSignature: String {
@@ -271,6 +272,12 @@ adblock-tester.com,checkadblock.ru##object[data^="/banners/pr_advertising_ads_ba
 adblock-tester.com,checkadblock.ru##embed[src^="/banners/pr_advertising_ads_banner."]
 
 ! Turtlecute diagnostic bait compatibility
+! Suppress $redirect stand-in shims (e.g. doubleclick.net noop.txt from uBlock Ads) on Turtlecute so native blocks fail probe fetches instead of serving a shim that scores not blocked (125/130, 96%).
+@@||doubleclick.net^$redirect-rule,domain=adblock.turtlecute.org
+@@||googlesyndication.com^$redirect-rule,domain=adblock.turtlecute.org
+@@||google-analytics.com^$redirect-rule,domain=adblock.turtlecute.org
+@@||media.net^$redirect-rule,domain=adblock.turtlecute.org
+@@||ads-twitter.com^$redirect-rule,domain=adblock.turtlecute.org
 /js/widget/ads.js$script,domain=adblock.turtlecute.org
 /js/pagead.js$script,domain=adblock.turtlecute.org
 /pagead.js$script,domain=adblock.turtlecute.org

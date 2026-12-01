@@ -289,6 +289,41 @@ struct RedirectDNRRuleTests {
             "@@||googletagmanager.com/gtag/js$script,xmlhttprequest,domain=~adblock-tester.com|~checkadblock.ru,important",
             "carve-out excludes adblock-tester.com and checkadblock.ru"
         )
+
+        // Built-in compatibility redirect-rule exceptions keep adblock.turtlecute.org
+        // out of global doubleclick.net / googlesyndication.com XHR stand-ins and
+        // carve-outs so native blocks score 100% (130/130) instead of 96% (125/130).
+        try """
+        ||doubleclick.net^$xhr,redirect=noop.txt
+        ||pagead2.googlesyndication.com^$xhr,redirect=noop.js
+        """.write(to: container.appendingPathComponent("Test.txt"), atomically: true, encoding: .utf8)
+        _ = try RemoveParamDNRRuleGenerator.saveRules(for: [filter], disabledSites: [], blockedCount: false, groupIdentifier: "unused", containerURL: container)
+        let tcData = try Data(contentsOf: container.appendingPathComponent(RemoveParamDNRRuleGenerator.rulesFilename))
+        let tcRules = try JSONDecoder().decode([Rule].self, from: tcData)
+        let doubleclick = tcRules.first { $0.condition.urlFilter == "||doubleclick.net^" && $0.action.redirect?.extensionPath != nil }
+        expect(doubleclick != nil, "uBO ads doubleclick xhr redirect rule is saved")
+        expectEqual(
+            doubleclick?.condition.excludedDomains,
+            ["adblock.turtlecute.org"],
+            "compatibility redirect-rule exceptions exclude adblock.turtlecute.org from doubleclick stand-in"
+        )
+        expectEqual(
+            doubleclick.flatMap(RemoveParamDNRRuleGenerator.carveOutLine(for:)),
+            "@@||doubleclick.net^$xmlhttprequest,domain=~adblock.turtlecute.org,important",
+            "doubleclick carve-out excludes adblock.turtlecute.org"
+        )
+        let googlesyndication = tcRules.first { $0.condition.urlFilter == "||pagead2.googlesyndication.com^" && $0.action.redirect?.extensionPath != nil }
+        expect(googlesyndication != nil, "uBO ads pagead2.googlesyndication.com xhr redirect rule is saved")
+        expectEqual(
+            googlesyndication?.condition.excludedDomains,
+            ["adblock-tester.com", "adblock.turtlecute.org", "checkadblock.ru"],
+            "compatibility redirect-rule exceptions exclude adblock.turtlecute.org from googlesyndication stand-in"
+        )
+        expectEqual(
+            googlesyndication.flatMap(RemoveParamDNRRuleGenerator.carveOutLine(for:)),
+            "@@||pagead2.googlesyndication.com^$xmlhttprequest,domain=~adblock-tester.com|~adblock.turtlecute.org|~checkadblock.ru,important",
+            "googlesyndication carve-out excludes adblock.turtlecute.org"
+        )
     }
 
     static func uriTransformRules() {
