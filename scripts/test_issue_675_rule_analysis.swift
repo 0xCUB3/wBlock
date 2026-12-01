@@ -118,6 +118,21 @@ struct Test {
         require(loaded.elementHidingByTarget[targets[0].bundleIdentifier] == 1, "first blocker hiding count")
         require(loaded.elementHidingByTarget[targets[1].bundleIdentifier] == 0, "second blocker hiding count")
 
+        let empty = FilterRuleAnalysis.analyze(content: "")
+        require(empty.lines.isEmpty, "empty content yields zero lines")
+
+        let trailingNewline = FilterRuleAnalysis.analyze(content: "! header\n\n||example.com^\n")
+        require(trailingNewline.lines.map(\.kind) == [.comment, .comment, .network], "blank line is comment and trailing newline does not add an extra line")
+        require(trailingNewline.lines.map(\.text) == ["! header", "", "||example.com^"], "trailing newline preserves exact lines")
+
+        let crlfContent = "! Title: CRLF\r\n||one.example^\r\n\r\nexample.com##.ad\r\n||one.example^"
+        let crlfAnalysis = FilterRuleAnalysis.analyze(content: crlfContent)
+        require(crlfAnalysis.lines.map(\.kind) == [.comment, .network, .comment, .elementHiding, .duplicate], "CRLF batch classification matches LF")
+        require(crlfAnalysis.lines.map(\.text) == ["! Title: CRLF", "||one.example^", "", "example.com##.ad", "||one.example^"], "CRLF line text preserves lines without CR")
+
+        let unicode = FilterRuleAnalysis.analyze(content: "||café.example^\nexample.com##.ad😀\n||café.example^")
+        require(unicode.lines.map(\.kind) == [.network, .elementHiding, .duplicate], "UTF-8 batch classification preserves indices across multi-byte lines")
+
         print("PASS test_issue_675_rule_analysis")
     }
 }

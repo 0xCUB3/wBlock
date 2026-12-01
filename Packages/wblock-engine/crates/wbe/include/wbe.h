@@ -4,9 +4,10 @@
  *
  * Ownership: every pointer returned by a function named *_new, *_build,
  * *_open or *_lookup, or by wbe_classify_line, is owned by the caller and
- * released with the matching free function. Accessors such as
- * wbe_compile_webkit_json return borrowed pointers that stay valid until
- * the owning WbeCompileResult is freed.
+ * released with the matching free function. Buffers written to *out by
+ * wbe_engine_build and wbe_classify_lines are released with wbe_bytes_free.
+ * Accessors such as wbe_compile_webkit_json return borrowed pointers that stay
+ * valid until the owning WbeCompileResult is freed.
  *
  * Failure: functions return NULL or false. wbe_last_error returns the
  * message for the last call on the calling thread; it is valid until that
@@ -102,6 +103,19 @@ char *wbe_registrable_domain(const char *host);
 /* ParsedLine JSON for one filter line, for the rule editor. */
 char *wbe_classify_line(const char *line);
 void wbe_string_free(char *s);
+
+/* Packed 1-byte tags written by wbe_classify_lines. */
+#define WBE_LINE_KIND_IGNORED        ((uint8_t)0)
+#define WBE_LINE_KIND_NETWORK        ((uint8_t)1)
+#define WBE_LINE_KIND_ELEMENT_HIDING ((uint8_t)2)
+#define WBE_LINE_KIND_ADVANCED       ((uint8_t)3)
+#define WBE_LINE_KIND_UNSUPPORTED    ((uint8_t)4)
+
+/* Classifies every line in text (UTF-8, \n or \r\n separated) in one call.
+ * On success *out holds *out_len packed WBE_LINE_KIND_* bytes (one per line);
+ * free with wbe_bytes_free. */
+bool wbe_classify_lines(const uint8_t *text, size_t text_len,
+                        uint8_t **out, size_t *out_len);
 
 #ifdef __cplusplus
 }

@@ -4,7 +4,7 @@
 //! Engine handles are not thread-safe; plans support concurrent compilation.
 
 use crate::apply::{Extra, Plan, PlanRequest};
-use crate::ast::SourceRef;
+use crate::ast::{CosmeticBody, ParsedLine, Rule, SourceRef};
 use crate::cancel::CancelToken;
 use crate::runtime::Engine;
 use std::cell::{Cell, RefCell};
@@ -337,7 +337,7 @@ pub unsafe extern "C" fn wbe_engine_build(
 }
 
 /// # Safety
-/// `bytes` must be NULL or come from `wbe_engine_build` with exactly `len`.
+/// `bytes` must be NULL or come from `wbe_engine_build` or `wbe_classify_lines` with exactly `len`.
 #[no_mangle]
 pub unsafe extern "C" fn wbe_bytes_free(bytes: *mut u8, len: usize) {
     if !bytes.is_null() {
@@ -386,6 +386,26 @@ pub unsafe extern "C" fn wbe_engine_free(engine: *mut Engine) {
     }
 }
 
+pub const WBE_LINE_KIND_IGNORED: u8 = 0;
+pub const WBE_LINE_KIND_NETWORK: u8 = 1;
+pub const WBE_LINE_KIND_ELEMENT_HIDING: u8 = 2;
+pub const WBE_LINE_KIND_ADVANCED: u8 = 3;
+pub const WBE_LINE_KIND_UNSUPPORTED: u8 = 4;
+
+fn classify_line_tag(line: &str) -> u8 {
+    let normalized = crate::normalize::adguard_to_ubo(line);
+    match crate::parse_line(&normalized, SourceRef::default()) {
+        ParsedLine::Ignored => WBE_LINE_KIND_IGNORED,
+        ParsedLine::Rule(Rule::Network(_)) => WBE_LINE_KIND_NETWORK,
+        ParsedLine::Rule(Rule::Cosmetic(rule)) => match rule.body {
+            CosmeticBody::Hide(_) => WBE_LINE_KIND_ELEMENT_HIDING,
+            CosmeticBody::Procedural(_) | CosmeticBody::Style(_) => WBE_LINE_KIND_ADVANCED,
+        },
+        ParsedLine::Rule(Rule::Scriptlet(_)) => WBE_LINE_KIND_ADVANCED,
+        ParsedLine::Unsupported { .. } | ParsedLine::Invalid { .. } => WBE_LINE_KIND_UNSUPPORTED,
+    }
+}
+
 /// Parses one line for the rule editor. Returns the `ParsedLine` JSON.
 ///
 /// # Safety
@@ -399,6 +419,105 @@ pub unsafe extern "C" fn wbe_classify_line(line: *const c_char) -> *mut c_char {
         let parsed = crate::parse_line(&normalized, SourceRef::default());
         let json = serde_json::to_string(&parsed).map_err(|e| e.to_string())?;
         Ok(to_c(json)?.into_raw())
+    })
+}
+
+fn classify_chunk(text: &str) -> Vec<u8> {
+    let mut tags = Vec::with_capacity(text.len() / 40);
+    for line in text.lines() {
+        tags.push(classify_line_tag(line));
+    }
+    tags
+}
+
+fn classify_lines_str(text: &str) -> Vec<u8> {
+    if text.is_empty() {
+        return Vec::new();
+    }
+    const PARALLEL_CHUNK_BYTES: usize = 128 * 1024;
+    const MAX_THREADS: usize = 8;
+    let max_threads = std::thread::available_parallelism()
+        .map_or(4, |n| n.get())
+        .min(MAX_THREADS);
+    let threads = (text.len() / PARALLEL_CHUNK_BYTES).min(max_threads);
+    if threads <= 1 {
+        return classify_chunk(text);
+    }
+
+    let bytes = text.as_bytes();
+    let chunk_size = text.len().div_ceil(threads);
+    let mut chunks: Vec<&str> = Vec::with_capacity(threads);
+    let mut start = 0;
+    while start < text.len() {
+        let target = (start + chunk_size).min(text.len());
+        let end = if target >= text.len() {
+            text.len()
+        } else {
+            match bytes[target..].iter().position(|&b| b == b'\n') {
+                Some(rel) => target + rel + 1,
+                None => text.len(),
+            }
+        };
+        chunks.push(&text[start..end]);
+        start = end;
+    }
+
+    if chunks.len() <= 1 {
+        return classify_chunk(chunks[0]);
+    }
+
+    let per_chunk: Vec<Vec<u8>> = std::thread::scope(|scope| {
+        let handles: Vec<_> = chunks
+            .into_iter()
+            .map(|chunk| scope.spawn(move || classify_chunk(chunk)))
+            .collect();
+        handles
+            .into_iter()
+            .map(|h| h.join().expect("classify_lines worker"))
+            .collect()
+    });
+
+    let total: usize = per_chunk.iter().map(Vec::len).sum();
+    let mut tags = Vec::with_capacity(total);
+    for chunk_tags in per_chunk {
+        tags.extend_from_slice(&chunk_tags);
+    }
+    tags
+}
+
+/// Classifies every newline-delimited line in `text` in a single FFI call,
+/// writing packed 1-byte `WBE_LINE_KIND_*` tags into `*out`.
+///
+/// # Safety
+/// `text` must be readable for `text_len` bytes when `text_len > 0` (and
+/// non-NULL even when empty); `out` and `out_len` must be valid pointers.
+/// Release `*out` with `wbe_bytes_free(*out, *out_len)`.
+#[no_mangle]
+pub unsafe extern "C" fn wbe_classify_lines(
+    text: *const u8,
+    text_len: usize,
+    out: *mut *mut u8,
+    out_len: *mut usize,
+) -> bool {
+    if out.is_null() || out_len.is_null() {
+        set_error("out is NULL");
+        return false;
+    }
+    *out = ptr::null_mut();
+    *out_len = 0;
+    guard(false, || {
+        if text.is_null() {
+            return Err("text is NULL".into());
+        }
+        let bytes = std::slice::from_raw_parts(text, text_len);
+        let text = std::str::from_utf8(bytes).map_err(|_| "text is not UTF-8".to_string())?;
+        let tags = classify_lines_str(text);
+        if !tags.is_empty() {
+            let boxed = tags.into_boxed_slice();
+            *out_len = boxed.len();
+            *out = Box::into_raw(boxed) as *mut u8;
+        }
+        Ok(true)
     })
 }
 
@@ -677,6 +796,123 @@ mod tests {
             wbe_compile_free(result);
             wbe_plan_free(plan);
             wbe_cancel_free(cancel);
+        }
+    }
+
+    #[test]
+    fn classify_lines_matches_single_line_classification() {
+        unsafe {
+            let lines = [
+                "! Title: Sample",
+                "[Adblock Plus 2.0]",
+                "",
+                "||ads.example.com^",
+                "example.com##.banner",
+                "example.com#?#.card:has(> .ad)",
+                "example.com#$#body { overflow: auto !important; }",
+                "example.com#%#//scriptlet('set-constant', 'adsEnabled', 'false')",
+                "||",
+                "@@||example.com^$jsinject",
+            ];
+            let expected: Vec<u8> = lines
+                .iter()
+                .map(|line| {
+                    let c_line = c(line);
+                    let json = take(wbe_classify_line(c_line.as_ptr()));
+                    let parsed: serde_json::Value = serde_json::from_str(&json).unwrap();
+                    match parsed["status"].as_str() {
+                        Some("ignored") => WBE_LINE_KIND_IGNORED,
+                        Some("rule") => match parsed["kind"].as_str() {
+                            Some("network") => WBE_LINE_KIND_NETWORK,
+                            Some("cosmetic") => {
+                                if parsed["body"]["type"].as_str() == Some("hide") {
+                                    WBE_LINE_KIND_ELEMENT_HIDING
+                                } else {
+                                    WBE_LINE_KIND_ADVANCED
+                                }
+                            }
+                            _ => WBE_LINE_KIND_ADVANCED,
+                        },
+                        _ => WBE_LINE_KIND_UNSUPPORTED,
+                    }
+                })
+                .collect();
+
+            for joined in [lines.join("\n"), format!("{}\n", lines.join("\n")), lines.join("\r\n")] {
+                let (mut out, mut len) = (ptr::null_mut(), 0);
+                assert!(
+                    wbe_classify_lines(joined.as_ptr(), joined.len(), &mut out, &mut len),
+                    "{}",
+                    last_error()
+                );
+                assert_eq!(len, expected.len());
+                let actual = std::slice::from_raw_parts(out, len).to_vec();
+                assert_eq!(actual, expected);
+                wbe_bytes_free(out, len);
+            }
+        }
+    }
+
+    #[test]
+    fn classify_lines_handles_empty_null_and_invalid_utf8() {
+        unsafe {
+            let (mut out, mut len) = (ptr::null_mut(), 0);
+            let empty = b"";
+            assert!(wbe_classify_lines(empty.as_ptr(), 0, &mut out, &mut len));
+            assert!(out.is_null());
+            assert_eq!(len, 0);
+
+            assert!(!wbe_classify_lines(empty.as_ptr(), 0, ptr::null_mut(), &mut len));
+            assert!(last_error().contains("out is NULL"));
+            assert!(!wbe_classify_lines(empty.as_ptr(), 0, &mut out, ptr::null_mut()));
+            assert!(last_error().contains("out is NULL"));
+
+            assert!(!wbe_classify_lines(ptr::null(), 0, &mut out, &mut len));
+            assert!(last_error().contains("text is NULL"));
+            assert!(out.is_null());
+            assert_eq!(len, 0);
+
+            let bad = [0x66_u8, 0xff_u8];
+            assert!(!wbe_classify_lines(bad.as_ptr(), bad.len(), &mut out, &mut len));
+            assert!(last_error().contains("text is not UTF-8"));
+            assert!(out.is_null());
+            assert_eq!(len, 0);
+        }
+    }
+
+    #[test]
+    fn classify_lines_parallel_matches_serial() {
+        unsafe {
+            let sample = [
+                "! Comment line",
+                "",
+                "||ads.example.com/banner.js$script,third-party,domain=site.example",
+                "example.com##.ad-box",
+                "example.com#?#.card:has(> .ad)",
+                "example.com#%#//scriptlet('set-constant', 'a', '1')",
+                "||café.example^\r",
+                "||",
+            ];
+            let mut text = String::with_capacity(340 * 1024);
+            for i in 0..1600 {
+                for line in sample {
+                    text.push_str(line);
+                    text.push_str(if i % 3 == 0 { "\r\n" } else { "\n" });
+                }
+            }
+            assert!(text.len() >= 256 * 1024);
+            let expected: Vec<u8> = text.lines().map(classify_line_tag).collect();
+
+            let (mut out, mut len) = (ptr::null_mut(), 0);
+            assert!(
+                wbe_classify_lines(text.as_ptr(), text.len(), &mut out, &mut len),
+                "{}",
+                last_error()
+            );
+            assert_eq!(len, expected.len());
+            let actual = std::slice::from_raw_parts(out, len).to_vec();
+            assert_eq!(actual, expected);
+            wbe_bytes_free(out, len);
         }
     }
 }
