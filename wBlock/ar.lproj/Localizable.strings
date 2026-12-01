@@ -1186,7 +1186,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Removes AI sidebars and widgets" = "الأشرطة الجانبية والاقتراحات المولّدة بالذكاء الاصطناعي";
 "Partly on" = "مفعّل جزئيًا";
 "More" = "المزيد";
-"Also on" = "مفعّل أيضًا";
 "%d lists" = "%d قوائم";
 "What this blocks" = "ما الذي يحظره هذا";
 "Active lists" = "القوائم النشطة";

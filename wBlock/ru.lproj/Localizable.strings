@@ -433,7 +433,7 @@
 "Only pasted user lists can be edited." = "Редактировать можно только вставленные пользовательские списки.";
 "Open Login Items" = "Открыть «Объекты входа»";
 "Open Safari Extension Settings" = "Открыть настройки расширений Safari";
-"Other" = "Другой";
+"Other" = "Другое";
 "Overdue catch-up" = "Просроченный догоняющий запуск";
 "Paste" = "Вставить";
 "Paste one or more filter URLs, one per line." = "Вставьте один или несколько URL-адресов фильтров, по одному в строке.";
@@ -1186,7 +1186,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Removes AI sidebars and widgets" = "Боковые панели и подсказки, созданные ИИ";
 "Partly on" = "Частично вкл.";
 "More" = "Ещё";
-"Also on" = "Также включено";
 "%d lists" = "%d списков";
 "What this blocks" = "Что блокируется";
 "Active lists" = "Активные списки";

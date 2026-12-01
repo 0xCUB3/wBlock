@@ -1186,7 +1186,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Removes AI sidebars and widgets" = "AI 生成的侧边栏和推荐";
 "Partly on" = "部分开启";
 "More" = "更多";
-"Also on" = "同时开启";
 "%d lists" = "%d 个列表";
 "What this blocks" = "拦截内容";
 "Active lists" = "已启用列表";

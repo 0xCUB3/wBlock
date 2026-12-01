@@ -71,6 +71,7 @@ struct ExtensionStatusRing: View {
             // Flush perimeter progress ring while applying or checking (zero moat, zero height shift)
             if showsProgressRing {
                 applyingRingLayer
+                    .padding(ringLineWidth / 2)
                     .frame(width: medallionSize, height: medallionSize)
             } else if showsSegmentedRing {
                 // Segmented arc ring only while Safari extensions need attention
@@ -81,6 +82,7 @@ struct ExtensionStatusRing: View {
                     litColor: emerald,
                     dimColor: Color.primary.opacity(0.14)
                 )
+                .padding(ringLineWidth / 2)
                 .frame(width: medallionSize, height: medallionSize)
                 .transition(.opacity)
             }
@@ -225,62 +227,72 @@ struct ProtectionHero: View {
     let onAction: (SafariHealthStatus.Action) -> Void
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 30)) { context in
-            let subtitleText = (status.isProtected ? statusSubtitleOverride : nil)
-                ?? status.subtitle(now: context.date)
-            VStack(spacing: 10) {
-                Button(action: onTapHero) {
-                    VStack(spacing: 8) {
-                        ExtensionStatusRing(
-                            arcStates: arcStates,
-                            isWelded: isWelded,
-                            status: status,
-                            weldCelebrationCount: weldCelebrationCount,
-                            applyProgress: applyProgress,
-                            medallionSize: 56
-                        )
+        VStack(spacing: 10) {
+            Button(action: onTapHero) {
+                VStack(spacing: 8) {
+                    ExtensionStatusRing(
+                        arcStates: arcStates,
+                        isWelded: isWelded,
+                        status: status,
+                        weldCelebrationCount: weldCelebrationCount,
+                        applyProgress: applyProgress,
+                        medallionSize: 56
+                    )
 
-                        VStack(spacing: 2) {
-                            HStack(spacing: 4) {
-                                Text(status.title)
-                                    .font(.title3.weight(.semibold))
-                                    .foregroundStyle(.primary)
-                                Image(systemName: "chevron.right")
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(.tertiary)
-                                    .accessibilityHidden(true)
-                            }
-                            Text(subtitleText)
-                                .font(.footnote)
-                                .foregroundStyle(.secondary)
-                                .multilineTextAlignment(.center)
-                                .fixedSize(horizontal: false, vertical: true)
+                    VStack(spacing: 2) {
+                        HStack(spacing: 4) {
+                            Text(status.title)
+                                .font(.title3.weight(.semibold))
+                                .foregroundStyle(.primary)
+                            Image(systemName: "chevron.right")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.tertiary)
+                                .accessibilityHidden(true)
                         }
+                        subtitleView
                     }
-                    .frame(maxWidth: .infinity)
-                    .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
-                .noFocusRingCompat()
-                .accessibilityElement(children: .combine)
-                .accessibilityLabel(Text("\(status.title). \(subtitleText)"))
-                .accessibilityHint(Text("Shows Safari extension status"))
-
-                if let action = status.action, let ctaTitle = status.ctaTitle {
-                    Button(ctaTitle) {
-                        onAction(action)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .tint(status.tone == .gray ? Color.accentColor : status.tone.color)
-                    .controlSize(.small)
-                    .padding(.top, 2)
-                }
+                .frame(maxWidth: .infinity)
+                .contentShape(Rectangle())
             }
-            .padding(.top, 8)
-            .padding(.bottom, 10)
-            .padding(.horizontal, 16)
-            .frame(maxWidth: .infinity)
+            .buttonStyle(.plain)
+            .noFocusRingCompat()
+            .accessibilityElement(children: .combine)
+            .accessibilityHint(Text("Shows Safari extension status"))
+
+            if let action = status.action, let ctaTitle = status.ctaTitle {
+                Button(ctaTitle) {
+                    onAction(action)
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(status.tone == .gray ? Color.accentColor : status.tone.color)
+                .controlSize(.small)
+                .padding(.top, 2)
+            }
         }
+        .padding(.top, 8)
+        .padding(.bottom, 10)
+        .padding(.horizontal, 16)
+        .frame(maxWidth: .infinity)
+    }
+
+    @ViewBuilder
+    private var subtitleView: some View {
+        if case .protected(.some) = status, statusSubtitleOverride == nil {
+            TimelineView(.periodic(from: .now, by: 30)) { context in
+                subtitleText(status.subtitle(now: context.date))
+            }
+        } else {
+            subtitleText((status.isProtected ? statusSubtitleOverride : nil) ?? status.subtitle())
+        }
+    }
+
+    private func subtitleText(_ text: String) -> some View {
+        Text(text)
+            .font(.footnote)
+            .foregroundStyle(.secondary)
+            .multilineTextAlignment(.center)
+            .fixedSize(horizontal: false, vertical: true)
     }
 }
 

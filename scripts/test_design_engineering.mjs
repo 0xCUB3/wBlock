@@ -255,6 +255,49 @@ function check(name, cond, detail = '') {
   );
 }
 
+// 6. Basic Hero clipping prevention & "Other" wording across all locales
+{
+  const hero = read('wBlock/ProtectionHero.swift');
+  check(
+    'ExtensionStatusRing insets perimeter strokes inside medallionSize',
+    hero.includes('applyingRingLayer\n                    .padding(ringLineWidth / 2)')
+      && hero.includes('.padding(ringLineWidth / 2)\n                .frame(width: medallionSize, height: medallionSize)'),
+    'Inset applyingRingLayer and SegmentedExtensionRingShapeLayer by ringLineWidth / 2 so strokes never bleed outside medallionSize',
+  );
+  check(
+    'ProtectionHero scopes TimelineView to relative-time subtitle only',
+    !hero.includes('var body: some View {\n        TimelineView(')
+      && hero.includes('private var subtitleView: some View'),
+    'Keep TimelineView scoped to subtitleView so ProtectionHero layout updates cleanly inside iOS List cells',
+  );
+
+  const basicFilters = read('wBlock/BasicFiltersView.swift');
+  const basicExtras = read('wBlock/BasicExtrasView.swift');
+  check(
+    'BasicFiltersView syncs offscreen List row height for hero transitions',
+    basicFilters.includes('ListRowHeightSync(invalidationKey: heroRowLayoutKey, isVisible: isHeroVisible)'),
+    'Attach ListRowHeightSync to the iOS Hero List row so scrolling back up after an offscreen status change never clips the medallion',
+  );
+  check(
+    'Basic Filters and Extras use "Other" instead of "Also on"',
+    !basicFilters.includes('Text("Also on")')
+      && !basicFilters.includes('String(localized: "Also on")')
+      && !basicExtras.includes('groupSection(title: "Also on"')
+      && basicFilters.includes('Text("Other")')
+      && basicExtras.includes('groupSection(title: "Other"'),
+    'Rename "Also on" to "Other" in BasicFiltersView and BasicExtrasView',
+  );
+
+  for (const dir of readdirSync(resolve(root, 'wBlock')).filter((d) => d.endsWith('.lproj'))) {
+    const loc = read(`wBlock/${dir}/Localizable.strings`);
+    check(
+      `${dir} localizes "Other" and removes obsolete "Also on"`,
+      loc.includes('"Other" =') && !loc.includes('"Also on" ='),
+      `Ensure wBlock/${dir}/Localizable.strings defines "Other" and omits "Also on"`,
+    );
+  }
+}
+
 if (failures.length > 0) {
   console.error(`Design-engineering verifier failed (${failures.length} checks):`);
   for (const f of failures) console.error(`  - ${f}`);

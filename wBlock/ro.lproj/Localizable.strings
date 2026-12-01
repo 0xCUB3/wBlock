@@ -433,7 +433,7 @@
 "Only pasted user lists can be edited." = "Numai listele de utilizator lipite pot fi editate.";
 "Open Login Items" = "Deschide Elementele de conectare";
 "Open Safari Extension Settings" = "Deschide setările extensiilor Safari";
-"Other" = "Altă limbă";
+"Other" = "Altele";
 "Overdue catch-up" = "Recuperare întârziată";
 "Paste" = "Lipește";
 "Paste one or more filter URLs, one per line." = "Lipește unul sau mai multe URL-uri de filtru, câte unul pe linie.";
@@ -1186,7 +1186,6 @@ Pentru a le reactiva, dezactivează alte filtre mari și aplică din nou modific
 "Removes AI sidebars and widgets" = "Bare laterale și sugestii generate de AI";
 "Partly on" = "Parțial activ";
 "More" = "Mai multe";
-"Also on" = "De asemenea activ";
 "%d lists" = "%d liste";
 "What this blocks" = "Ce blochează";
 "Active lists" = "Liste active";

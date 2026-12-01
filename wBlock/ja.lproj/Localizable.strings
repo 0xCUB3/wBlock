@@ -1195,7 +1195,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Removes AI sidebars and widgets" = "AI生成のサイドバーと提案";
 "Partly on" = "一部オン";
 "More" = "その他";
-"Also on" = "その他有効";
 "%d lists" = "%d 件のリスト";
 "What this blocks" = "ブロック対象";
 "Active lists" = "有効なリスト";

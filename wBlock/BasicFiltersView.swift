@@ -37,6 +37,7 @@ struct BasicFiltersView: View {
     @State private var storedLanguageCodes: Set<String> = BasicFiltersView.readStoredLanguageCodes()
     @State private var hasPendingLanguageApply = false
     @State private var showingHeroPopover = false
+    @State private var isHeroVisible = true
     private static let stricterBlockingExpandedKey = "wBlock.basicStricterBlockingExpanded"
     private static let rememberedAlsoOnFilterIDsKey = "wBlock.basicRememberedAlsoOnFilterIDs"
     @State private var showStricterBlocking: Bool
@@ -208,7 +209,7 @@ struct BasicFiltersView: View {
             .coordinateSpace(name: "basicFiltersScroll")
             .onPreferenceChange(BasicScrollOffsetKey.self) { offset in
                 if #unavailable(iOS 18.0, macOS 15.0) {
-                    onHeroVisibilityChange(offset < 110)
+                    updateHeroVisibility(offset < 110)
                 }
             }
             .infoPresentation(item: $peekBundle) { bundle in
@@ -227,7 +228,7 @@ struct BasicFiltersView: View {
             }
         .infoPresentation(item: $unownedSheetItem) { _ in
             ScopedBundleListsSheet(
-                title: String(localized: "Also on"),
+                title: String(localized: "Other"),
                 filters: FilterListPresentation.ordered(unownedFilters, order: filterDisplayOrder),
                 filterManager: filterManager,
                 onMutation: {
@@ -336,6 +337,7 @@ struct BasicFiltersView: View {
                 heroSection
                     .background(ScrollOffsetTracker())
                     .frame(maxWidth: .infinity)
+                    .background(ListRowHeightSync(invalidationKey: heroRowLayoutKey, isVisible: isHeroVisible))
                     .unifiedTabCardSectionRow()
             }
 
@@ -351,6 +353,7 @@ struct BasicFiltersView: View {
 
                     coreTrioSection
                 }
+                .background(ListRowHeightSync(invalidationKey: heroRowLayoutKey, isVisible: isHeroVisible))
                 .unifiedTabCardSectionRow()
             }
         }
@@ -393,7 +396,28 @@ struct BasicFiltersView: View {
             )
         }
         #endif
-        .modifier(HeroScrollVisibilityCompat(onVisibilityChange: onHeroVisibilityChange))
+        .modifier(HeroScrollVisibilityCompat(onVisibilityChange: updateHeroVisibility))
+    }
+
+    private struct HeroRowLayoutKey: Equatable {
+        let status: SafariHealthStatus
+        let showingUpToDate: Bool
+        let dynamicTypeSize: DynamicTypeSize
+    }
+
+    private var heroRowLayoutKey: HeroRowLayoutKey {
+        HeroRowLayoutKey(
+            status: healthStatus,
+            showingUpToDate: filterManager.showingBasicUpToDateStatus,
+            dynamicTypeSize: dynamicTypeSize
+        )
+    }
+
+    private func updateHeroVisibility(_ visible: Bool) {
+        if isHeroVisible != visible {
+            isHeroVisible = visible
+        }
+        onHeroVisibilityChange(visible)
     }
 
     // MARK: - Core Protection Trio
@@ -815,7 +839,7 @@ struct BasicFiltersView: View {
                 )
 
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Also on")
+                    Text("Other")
                         .font(.body.weight(.medium))
                         .foregroundStyle(.primary)
                         .infoPopoverAnchor("alsoOn", capturesClicks: false)
@@ -1368,6 +1392,142 @@ private struct AlsoOnSheetDetentsCompat: ViewModifier {
                 .presentationDragIndicator(.visible)
         } else {
             content
+        }
+    }
+}
+
+/// Keeps a SwiftUI `List` cell's `UICollectionView` self-sizing height in sync
+/// when its content height changes while scrolled offscreen (for example, when
+/// `ProtectionHero` grows from a 1-line "Protected" subtitle to a 2-line
+/// "Applying Filters…" subtitle after toggling a switch while scrolled down).
+private struct ListRowHeightSync<Key: Equatable>: UIViewRepresentable {
+    let invalidationKey: Key
+    let isVisible: Bool
+
+    func makeUIView(context: Context) -> ProbeView {
+        ProbeView()
+    }
+
+    func updateUIView(_ uiView: ProbeView, context: Context) {
+        uiView.update(isVisible: isVisible, keyChanged: context.coordinator.record(invalidationKey))
+    }
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator()
+    }
+
+    final class Coordinator {
+        private var lastKey: Key?
+
+        func record(_ key: Key) -> Bool {
+            defer { lastKey = key }
+            guard let lastKey else { return false }
+            return lastKey != key
+        }
+    }
+
+    final class ProbeView: UIView {
+        private var isVisible = true
+        private var needsRelayoutWhenVisible = false
+        private var isRelayoutScheduled = false
+        private var lastAttemptedContentHeight: CGFloat = -1
+        private var lastAttemptedCellHeight: CGFloat = -1
+
+        override init(frame: CGRect) {
+            super.init(frame: frame)
+            isUserInteractionEnabled = false
+            backgroundColor = .clear
+        }
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) {
+            fatalError("init(coder:) has not been implemented")
+        }
+
+        func update(isVisible: Bool, keyChanged: Bool) {
+            self.isVisible = isVisible
+            if keyChanged {
+                lastAttemptedContentHeight = -1
+                lastAttemptedCellHeight = -1
+                if !isVisible || window == nil {
+                    needsRelayoutWhenVisible = true
+                }
+            }
+            if isVisible && window != nil {
+                relayoutCellIfNeeded()
+            }
+        }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            if window != nil {
+                relayoutCellIfNeeded()
+            }
+        }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            if window != nil {
+                relayoutCellIfNeeded()
+            }
+        }
+
+        private func relayoutCellIfNeeded() {
+            guard window != nil,
+                  let cell = ancestor(of: UICollectionViewCell.self),
+                  let collectionView = ancestor(of: UICollectionView.self) else {
+                return
+            }
+            let contentHeight = bounds.height
+            let cellHeight = cell.bounds.height
+            let hasSizeMismatch = contentHeight > 0 && cellHeight > 0
+                && abs(contentHeight - cellHeight) > 0.5
+            guard needsRelayoutWhenVisible || hasSizeMismatch else { return }
+            guard isVisible || collectionView.visibleCells.contains(cell) else { return }
+
+            if !needsRelayoutWhenVisible,
+               abs(contentHeight - lastAttemptedContentHeight) < 0.5,
+               abs(cellHeight - lastAttemptedCellHeight) < 0.5 {
+                return
+            }
+
+            needsRelayoutWhenVisible = false
+            lastAttemptedContentHeight = contentHeight
+            lastAttemptedCellHeight = cellHeight
+
+            guard !isRelayoutScheduled else { return }
+            isRelayoutScheduled = true
+
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.isRelayoutScheduled = false
+                guard self.window != nil,
+                      let cell = self.ancestor(of: UICollectionViewCell.self),
+                      let collectionView = self.ancestor(of: UICollectionView.self),
+                      self.isVisible || collectionView.visibleCells.contains(cell) else {
+                    return
+                }
+                UIView.performWithoutAnimation {
+                    cell.contentView.invalidateIntrinsicContentSize()
+                    cell.invalidateIntrinsicContentSize()
+                    if let indexPath = collectionView.indexPath(for: cell),
+                       let contextType = type(of: collectionView.collectionViewLayout).invalidationContextClass as? UICollectionViewLayoutInvalidationContext.Type {
+                        let context = contextType.init()
+                        context.invalidateItems(at: [indexPath])
+                        collectionView.collectionViewLayout.invalidateLayout(with: context)
+                    }
+                    collectionView.performBatchUpdates(nil)
+                }
+            }
+        }
+
+        private func ancestor<T: UIView>(of type: T.Type) -> T? {
+            var current: UIView? = superview
+            while let view = current {
+                if let match = view as? T { return match }
+                current = view.superview
+            }
+            return nil
         }
     }
 }

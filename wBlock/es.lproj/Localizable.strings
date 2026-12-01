@@ -433,7 +433,7 @@
 "Only pasted user lists can be edited." = "Solo se pueden editar las listas de usuario pegadas.";
 "Open Login Items" = "Abrir Elementos de inicio de sesión";
 "Open Safari Extension Settings" = "Abrir ajustes de extensiones de Safari";
-"Other" = "Otro";
+"Other" = "Otros";
 "Overdue catch-up" = "Puesta al día atrasada";
 "Paste" = "Pegar";
 "Paste one or more filter URLs, one per line." = "Pega una o más URL de filtro, una por línea.";
@@ -1186,7 +1186,6 @@ Para volver a activarlos, desactiva otros filtros grandes y aplica los cambios d
 "Removes AI sidebars and widgets" = "Barras laterales y sugerencias generadas por IA";
 "Partly on" = "Parcialmente activo";
 "More" = "Más";
-"Also on" = "También activo";
 "%d lists" = "%d listas";
 "What this blocks" = "Qué bloquea";
 "Active lists" = "Listas activas";

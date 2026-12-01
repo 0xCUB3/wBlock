@@ -1186,7 +1186,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Removes AI sidebars and widgets" = "AI 생성 사이드바 및 추천";
 "Partly on" = "일부 켜짐";
 "More" = "더 보기";
-"Also on" = "함께 켜짐";
 "%d lists" = "%d개 목록";
 "What this blocks" = "차단 항목";
 "Active lists" = "활성 목록";

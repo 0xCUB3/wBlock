@@ -433,7 +433,7 @@
 "Only pasted user lists can be edited." = "Seules les listes utilisateur collées peuvent être modifiées.";
 "Open Login Items" = "Ouvrir les éléments de connexion";
 "Open Safari Extension Settings" = "Ouvrir les réglages des extensions Safari";
-"Other" = "Autre";
+"Other" = "Autres";
 "Overdue catch-up" = "Rattrapage en retard";
 "Paste" = "Coller";
 "Paste one or more filter URLs, one per line." = "Collez une ou plusieurs URL de filtre, une par ligne.";
@@ -1186,7 +1186,6 @@ Pour les réactiver, désactivez d’autres gros filtres puis appliquez à nouve
 "Removes AI sidebars and widgets" = "Barres latérales et suggestions générées par IA";
 "Partly on" = "Partiellement activé";
 "More" = "Plus";
-"Also on" = "Aussi activé";
 "%d lists" = "%d listes";
 "What this blocks" = "Ce que cela bloque";
 "Active lists" = "Listes actives";

@@ -243,7 +243,7 @@ struct BasicExtrasView: View {
         }
 
         if !alsoOnScripts.isEmpty {
-            groupSection(title: "Also on", scripts: alsoOnScripts, allowsRemove: true)
+            groupSection(title: "Other", scripts: alsoOnScripts, allowsRemove: true)
         }
     }
 
