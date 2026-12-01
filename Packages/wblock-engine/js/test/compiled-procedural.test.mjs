@@ -88,8 +88,8 @@ test('genericblock exempts generic network requests while preserving specific bl
     assert.equal(decide('ads.test', 'other.com', 'script').blocked, true);
     assert.equal(decide('specific.test', 'example.com', 'script').blocked, true);
     assert.equal(decide('important.test', 'example.com', 'script').blocked, true);
-    // Site hides are the runtime's; $genericblock leaves them in place.
-    assert.deepEqual(built.page('https://example.com/').hide, ['.ad']);
+    assert.deepEqual(decide('example.com', 'example.com', 'document').hides, ['.ad']);
+    assert.deepEqual(built.page('https://example.com/').hide, []);
   } finally { built.close(); }
 });
 

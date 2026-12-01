@@ -2626,8 +2626,8 @@ www.youtube.com#%#//scriptlet('trusted-youtube-backoff-recovery')
     }
 
     /// Inserts cosmetic-only `ignore-previous-rules` right after the leading
-    /// `css-display-none` prefix (`Tier::GenericHide`) so network rules that
-    /// follow stay active on those sites.
+    /// `css-display-none` section (`Tier::GenericHide` through `Tier::SpecificHide`)
+    /// so network rules that follow stay active on those sites.
     private static func injectCosmeticIgnoreRules(into json: Data, cosmeticDisabledSites: [String]) -> Data {
         guard !cosmeticDisabledSites.isEmpty,
               let prefixEnd = ContentBlockerRuleArray.leadingCssDisplayNoneEnd(json)

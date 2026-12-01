@@ -20,32 +20,34 @@ use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum Tier {
-    /// Hides that name no site. Hides scoped to sites are the runtime's.
     GenericHide = 0,
-    /// `$generichide` and `$elemhide`: cancel the native hides.
-    HideException = 1,
+    /// `$generichide`: cancels generic hides only.
+    GenericHideException = 1,
+    SpecificHide = 2,
+    /// `$elemhide` (and `$specifichide`, widened): cancels all hides.
+    ElemHideException = 3,
     /// `$denyallow`: the block, then its exclusions.
-    DenyallowBlock = 2,
+    DenyallowBlock = 4,
     /// The exclusions of a `$denyallow` block. Each cancels only the blocks
     /// before it, so they sit ahead of every other block.
-    DenyallowException = 3,
+    DenyallowException = 5,
     /// Blocks with no page domains, which `$genericblock` lifts.
-    GenericBlock = 4,
+    GenericBlock = 6,
     /// `$genericblock`: cancels the generic blocks before it on the page's
     /// subresources, leaving its hides and the blocks after it in place.
-    GenericBlockException = 5,
-    Block = 6,
-    Exception = 7,
+    GenericBlockException = 7,
+    Block = 8,
+    Exception = 9,
     /// `$important` with `$denyallow`: the block, then its exclusions.
-    ImportantDenyallowBlock = 8,
+    ImportantDenyallowBlock = 10,
     /// The exclusions of an important `$denyallow` block, ahead of every
     /// other important block for the same reason.
-    ImportantDenyallowException = 9,
-    ImportantBlock = 10,
+    ImportantDenyallowException = 11,
+    ImportantBlock = 12,
     /// AdGuard `$important` exceptions override important blocks.
-    ImportantException = 11,
+    ImportantException = 13,
     /// `@@...$document`: cancels everything on the page.
-    DocumentException = 12,
+    DocumentException = 14,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -160,9 +162,11 @@ pub(super) fn write_top_url_array(domains: &[String], out: &mut Vec<u8>) {
 pub(crate) use network::{split_host, surviving, Context as NetworkContext};
 
 /// Tiers in output order.
-const TIERS: [Tier; 13] = [
+const TIERS: [Tier; 15] = [
     Tier::GenericHide,
-    Tier::HideException,
+    Tier::GenericHideException,
+    Tier::SpecificHide,
+    Tier::ElemHideException,
     Tier::DenyallowBlock,
     Tier::DenyallowException,
     Tier::GenericBlock,
@@ -280,11 +284,14 @@ impl Emitted {
                 if let Some(span) = entry.domain.as_deref().filter(|s| s.top) {
                     entry.shape.set_page(prune::Page::If(span.domains.iter().map(|d| prune::domain_host(d)).collect()));
                 }
-                if tier == Tier::GenericHide {
+                if matches!(tier, Tier::GenericHide | Tier::SpecificHide) {
                     seen.add_hide(&entry.shape);
                 } else if !entry.shape.ignore {
                     seen.add(&entry.shape);
-                } else if !seen.overlaps(&entry.shape, matches!(tier, Tier::HideException | Tier::DocumentException)) {
+                } else if !seen.overlaps(
+                    &entry.shape,
+                    matches!(tier, Tier::GenericHideException | Tier::ElemHideException | Tier::DocumentException),
+                ) {
                     continue;
                 }
                 order.push(i);

@@ -2330,7 +2330,7 @@ mod tests {
         let plan = plan(
             json!([
                 {"id":"excluded", "text":"||tracker.net^\n/banner.", "scope":{"exclude":["shop.example"]}},
-                {"id":"own", "text":"/ads.js\n##.ad\n@@||site.example^$generichide\n@@||site.example^$genericblock\n@@||page.example^$elemhide"},
+                {"id":"own", "text":"/ads.js\n##.ad\nsite.example##.specific\n@@||site.example^$generichide\n@@||site.example^$genericblock\n@@||page.example^$elemhide"},
                 {"id":"other", "text":"@@||cdn.example/ads.js"}
             ]),
             json!([{"slot":1,"lists":[{"list":0},{"list":1}]},{"slot":2,"lists":[{"list":2}]}]),
@@ -2346,11 +2346,11 @@ mod tests {
                 && r["trigger"]["resource-type"].is_null()
                 && r["trigger"]["if-domain"].is_null()
         };
-        let last = rules.iter().rposition(|r| hide_exception(r)).expect("typeless hide exceptions");
-        let pages: String = rules.iter().filter(|r| hide_exception(r)).map(|r| r["trigger"]["if-top-url"].to_string()).collect();
-        assert!(pages.contains("site") && pages.contains("page"), "{rules:?}");
+        let generic_exc = rules.iter().position(|r| hide_exception(r) && r["trigger"]["if-top-url"].to_string().contains("site")).expect("generichide");
+        let specific_hide = rules.iter().position(|r| r["action"]["selector"] == ".specific").expect("specific hide");
+        let elem_exc = rules.iter().position(|r| hide_exception(r) && r["trigger"]["if-top-url"].to_string().contains("page")).expect("elemhide");
         let first_block = rules.iter().position(|r| r["action"]["type"] == "block").unwrap();
-        assert!(last < first_block, "{rules:?}");
+        assert!(generic_exc < specific_hide && specific_hide < elem_exc && elem_exc < first_block, "{rules:?}");
         assert!(rules[..first_block].iter().all(|r| hide_exception(r) || r["action"]["type"] == "css-display-none"));
         for text in ["tracker", "banner", "extra", "cdn\\\\.example", "ads\\\\.js"] {
             assert!(output.as_str().contains(text), "{text}: {rules:?}");
@@ -2384,10 +2384,11 @@ mod tests {
         let output = selected.compile_target(0, &[]);
         let json = crate::webkit::to_json(&output.output.webkit);
         assert!(json.contains("sub\\\\.example\\\\.com"));
+        assert!(json.contains("\"*sub.example.com\""));
+        assert!(json.contains(".specific"));
         assert!(!json.contains("other.org"));
         assert!(!json.contains(".generic"));
-        // Site hides are the runtime's, narrowed to the list's sites.
-        assert_eq!(output.output.runtime, ["sub.example.com##.specific"]);
+        assert!(output.output.runtime.is_empty());
 
         // #899 reaches runtime rules too.
         let scoped = plan(

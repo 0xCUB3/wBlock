@@ -22,11 +22,14 @@ enum ContentBlockerRuleArray {
     }
 
     /// Byte offset immediately after the last leading `css-display-none` rule
-    /// (`Tier::GenericHide`), or nil when the array does not begin with one.
+    /// (`Tier::GenericHide` through `Tier::SpecificHide`, skipping any
+    /// interleaved hide-exception `ignore-previous-rules`), or nil when the
+    /// leading cosmetic section has no `css-display-none` rules.
     /// Used to inject per-site cosmetic `ignore-previous-rules` entries without
     /// cancelling any network rules that follow.
     static func leadingCssDisplayNoneEnd(_ json: Data) -> Int? {
-        let needle = Array("\"css-display-none\"".utf8)
+        let cosmeticNeedle = Array("\"css-display-none\"".utf8)
+        let ignoreNeedle = Array("\"ignore-previous-rules\"".utf8)
         return json.withUnsafeBytes { raw -> Int? in
             guard let bytes = raw.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return nil }
             let end = raw.count
@@ -59,14 +62,19 @@ enum ContentBlockerRuleArray {
                         return byte == 0x5D ? prefixEnd : nil
                     } else if depth == 1, let start = elementStart {
                         let length = index - start
-                        let isCosmetic = needle.withUnsafeBufferPointer { pattern in
+                        let isCosmetic = cosmeticNeedle.withUnsafeBufferPointer { pattern in
                             memmem(bytes + start, length, pattern.baseAddress, pattern.count) != nil
                         }
                         elementStart = nil
                         if isCosmetic {
                             prefixEnd = index
                         } else {
-                            return prefixEnd
+                            let isIgnore = ignoreNeedle.withUnsafeBufferPointer { pattern in
+                                memmem(bytes + start, length, pattern.baseAddress, pattern.count) != nil
+                            }
+                            if !isIgnore {
+                                return prefixEnd
+                            }
                         }
                     }
                 default:

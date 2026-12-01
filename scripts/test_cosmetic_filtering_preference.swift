@@ -107,6 +107,24 @@ struct CosmeticFilteringPreferenceTests {
                 && (cosmeticTrigger?["if-domain"] as? [String]) == ["*cosmetic-off.com"],
                 "cosmetic ignore must scope to document loads on cosmetic-off.com")
 
+        // When GenericHideException sits between GenericHide and SpecificHide,
+        // per-site cosmetic ignore rules must still land after SpecificHide and before blocks.
+        let tieredBase = Data("""
+        [{"trigger":{"url-filter":".*"},"action":{"type":"css-display-none","selector":".g"}},{"trigger":{"url-filter":".*","if-domain":["*ghide.com"]},"action":{"type":"ignore-previous-rules"}},{"trigger":{"url-filter":".*","resource-type":["document"],"if-domain":["*site.com"]},"action":{"type":"css-display-none","selector":".s"}},{"trigger":{"url-filter":".*","if-domain":["*ehide.com"]},"action":{"type":"ignore-previous-rules"}},{"trigger":{"url-filter":"ads\\\\.js"},"action":{"type":"block"}}]
+        """.utf8)
+        let tieredFinal = ContentBlockerService.finalizeContentBlockerJSON(
+            baseJSON: tieredBase,
+            disabledSites: [],
+            cosmeticDisabledSites: ["site.com"]
+        )
+        let parsedTiered = (try? JSONSerialization.jsonObject(with: tieredFinal.json) as? [[String: Any]]) ?? []
+        let tieredActions = parsedTiered.compactMap { ($0["action"] as? [String: Any])?["type"] as? String }
+        require(tieredActions == ["css-display-none", "ignore-previous-rules", "css-display-none", "ignore-previous-rules", "ignore-previous-rules", "block"],
+                "cosmetic ignore must land after SpecificHide and before network block; got \(tieredActions)")
+        let tieredCosmeticTrigger = parsedTiered[3]["trigger"] as? [String: Any]
+        require((tieredCosmeticTrigger?["if-domain"] as? [String]) == ["*site.com"],
+                "cosmetic ignore for site.com must immediately follow SpecificHide")
+
         let networkOnlyBase = Data("""
         [{"trigger":{"url-filter":"ads\\\\.js"},"action":{"type":"block"}}]
         """.utf8)
