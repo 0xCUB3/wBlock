@@ -32,7 +32,8 @@ const flush = () => new Promise(resolve => setTimeout(resolve, 25));
   const allUrlScripts = (manifest.content_scripts || []).filter(entry =>
     Array.isArray(entry.matches) && entry.matches.includes("<all_urls>")
   );
-  check("manifest has both <all_urls> content_scripts entries", allUrlScripts.length === 2);
+  check("manifest has only content.js on <all_urls> (userscripts/zapper/procedural are dynamic)",
+    allUrlScripts.length === 1 && JSON.stringify(allUrlScripts[0]?.js) === '["content.js"]');
   for (const entry of allUrlScripts) {
     const ok = EXPECTED_EXCLUDES.every(pattern => Array.isArray(entry.exclude_matches) && entry.exclude_matches.includes(pattern));
     check(`manifest exclude_matches covers Cloudflare challenges for [${entry.js.join(", ")}]`, ok);
@@ -248,6 +249,7 @@ const flush = () => new Promise(resolve => setTimeout(resolve, 25));
   for (const [label, relPath] of [
     ["userscript-injector.js", "userscript-injector.js"],
     ["zapper-content.js", "zapper-content.js"],
+    ["zapper-picker.js", "zapper-picker.js"],
     ["content.js (minified)", "content.js"],
   ]) {
     const file = path.join(resDir, relPath);
@@ -271,6 +273,8 @@ for (const [label, filePath] of [
   let registeredScripts = [
     { id: "wblock-gpc", js: ["gpc.js"], matches: ["<all_urls>"], allFrames: true, runAt: "document_start", world: "MAIN" },
     { id: "wblock-no-autoplay", js: ["no-autoplay-gate.js", "no-autoplay.js"], matches: ["<all_urls>"], allFrames: true, runAt: "document_start" },
+    { id: "wblock-userscripts", js: ["userscript-injector.js"], matches: ["<all_urls>"], allFrames: true, runAt: "document_start" },
+    { id: "wblock-zapper", js: ["zapper-content.js"], matches: ["*://*.example.com/*"], allFrames: true, runAt: "document_start" },
   ];
   const executeScriptCalls = [];
   const tabsCreated = [];
@@ -283,11 +287,24 @@ for (const [label, filePath] of [
       sendNativeMessage: async (_appId, msg) => {
         if (msg.action === "getGlobalPrivacyControlState") return { enabled: true };
         if (msg.action === "getNoAutoplayState") return { active: true };
+        if (msg.action === "getDynamicScriptsState") {
+          return {
+            ok: true,
+            userScriptsActive: true,
+            zapperActive: true,
+            zapperHosts: ["example.com"],
+            zapperPaused: false,
+            hasAnyZapperHostState: true,
+          };
+        }
         if (msg.action === "getRemoveParamDNRRules") return { ok: true, version: "v0", count: 0, rules: [], ruleIdBase: 1500000, ruleIdLimit: 1650000 };
         if (msg.action === "getBlockedCountDNRRules") return { ok: true, enabled: false, version: "", count: 0, rules: [] };
         if (msg.action === "reportRedirectDNRStatus") return { ok: true };
         if (msg.action === "getBlockingState") return { disabled: false, paused: false };
         if (msg.action === "getBlockingPausedState") return { paused: false };
+        if (msg.payload?.url === "https://normal.example/") {
+          return { payload: { css: [], procedural: ['{"selector":[{"type":"css","arg":"div"}]}'], scriptlets: [], engineTimestamp: 1, disabled: false, paused: false } };
+        }
         return { payload: { css: [], procedural: [], scriptlets: [], engineTimestamp: 1, disabled: false, paused: false } };
       },
       onMessage: { addListener: fn => { onMessage = runtimeMessageListener(fn); } },
@@ -366,6 +383,29 @@ for (const [label, filePath] of [
   const autoplayScript = registeredScripts.find(s => s.id === "wblock-no-autoplay");
   check(`[${label}] No Autoplay script upgrades with Cloudflare excludeMatches`,
     EXPECTED_EXCLUDES.every(p => autoplayScript?.excludeMatches?.includes(p)));
+
+  const userscriptsScript = registeredScripts.find(s => s.id === "wblock-userscripts");
+  check(`[${label}] Userscripts script upgrades with Cloudflare excludeMatches`,
+    EXPECTED_EXCLUDES.every(p => userscriptsScript?.excludeMatches?.includes(p)));
+
+  const zapperScript = registeredScripts.find(s => s.id === "wblock-zapper");
+  check(`[${label}] Zapper script upgrades with Cloudflare excludeMatches`,
+    EXPECTED_EXCLUDES.every(p => zapperScript?.excludeMatches?.includes(p)));
+
+  await onMessage(
+    { type: "InitContentScript" },
+    { tab: { id: 8, url: "https://normal.example/" }, frameId: 0, url: "https://normal.example/" }
+  );
+  await onMessage(
+    { type: "InitContentScript" },
+    { tab: { id: 7, url: "https://debug.challenges.cloudflare.com/" }, frameId: 0, url: "https://debug.challenges.cloudflare.com/" }
+  );
+  await flush();
+  const normalProcedural = registeredScripts.find(s => s.id === "wblock-procedural-https-normal.example");
+  check(`[${label}] procedural script registers for normal origin with Cloudflare excludeMatches`,
+    !!normalProcedural && EXPECTED_EXCLUDES.every(p => normalProcedural?.excludeMatches?.includes(p)));
+  check(`[${label}] procedural script never registers for Cloudflare challenge origin`,
+    !registeredScripts.some(s => String(s.id).includes("challenges.cloudflare.com")));
 
   executeScriptCalls.length = 0;
   for (const listener of onUpdatedListeners) {

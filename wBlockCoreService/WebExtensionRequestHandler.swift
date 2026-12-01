@@ -328,6 +328,9 @@ public enum WebExtensionRequestHandler {
             case "getGlobalPrivacyControlState":
                 handleGetGlobalPrivacyControlState(context: context)
                 return
+            case "getDynamicScriptsState":
+                handleGetDynamicScriptsState(context: context)
+                return
 
             case "setNoAutoplayEnabled":
                 handleSetNoAutoplayEnabled(message: message!, context: context)
@@ -1950,6 +1953,46 @@ public enum WebExtensionRequestHandler {
             reply(context, [
                 "enabled": ProtobufDataManager.shared.isGlobalPrivacyControlEnabled
                     && !ProtobufDataManager.safariHasGlobalPrivacyControl,
+            ])
+        }
+    }
+
+    private static func handleGetDynamicScriptsState(context: NSExtensionContext) {
+        Task { @MainActor in
+            let manager = await freshDataManager()
+            let hasEnabledUserScripts: Bool
+            if BlockingPauseStore.isPaused(.userScripts) {
+                hasEnabledUserScripts = false
+            } else {
+                #if DEBUG
+                if let override = userScriptManagerOverrideForTesting {
+                    hasEnabledUserScripts = override.userScripts.contains(where: \.isEnabled)
+                } else {
+                    hasEnabledUserScripts = manager.getUserScripts(includePersistedContent: false).contains(where: \.isEnabled)
+                }
+                #else
+                hasEnabledUserScripts = manager.getUserScripts(includePersistedContent: false).contains(where: \.isEnabled)
+                #endif
+            }
+            let zapperPaused = BlockingPauseStore.isPaused(.elementZapper)
+            let activeZapperHosts: [String]
+            if zapperPaused {
+                activeZapperHosts = []
+            } else {
+                activeZapperHosts = Array(Set(
+                    manager.getActiveZapperRulesByHost().keys
+                        .map { ZapperContentBlockerRuleGenerator.scope(forHost: $0) }
+                        .filter { !$0.isEmpty }
+                )).sorted()
+            }
+            let hasAnyZapperHostState = !manager.getZapperDomains().isEmpty
+            reply(context, [
+                "ok": true,
+                "userScriptsActive": hasEnabledUserScripts,
+                "zapperActive": !activeZapperHosts.isEmpty,
+                "zapperHosts": activeZapperHosts,
+                "zapperPaused": zapperPaused,
+                "hasAnyZapperHostState": hasAnyZapperHostState,
             ])
         }
     }

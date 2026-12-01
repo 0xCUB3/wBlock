@@ -204,35 +204,41 @@ function check(name, cond, detail = '') {
     'Drive disclosure hide timeout from getComputedStyle(panel).transitionDuration',
   );
 
-  const zapperSrc = read('extension-src/zapper-content.js');
-  const zapperShipped = read('wBlock Scripts (iOS)/Resources/zapper-content.js');
+  const zapperPickerSrc = read('extension-src/zapper-picker.js');
+  const zapperPickerShipped = read('wBlock Scripts (iOS)/Resources/zapper-picker.js');
+  const zapperContentShipped = read('wBlock Scripts (iOS)/Resources/zapper-content.js');
   check(
-    'zapper-content.js concentric radii (22 - 1 - 8 = 13px panel buttons; 14 - 1 - 4 = 9px overflow)',
-    zapperSrc.includes('border-radius: 13px;') && zapperSrc.includes('.wblock-rule-form { display: none; flex-direction: column; gap: 6px; padding: 0; }'),
+    'zapper-picker.js concentric radii (22 - 1 - 8 = 13px panel buttons; 14 - 1 - 4 = 9px overflow)',
+    zapperPickerSrc.includes('border-radius: 13px;') && zapperPickerSrc.includes('.wblock-rule-form { display: none; flex-direction: column; gap: 6px; padding: 0; }'),
     'Panel buttons must use 13px radius and rule-form padding 0 for exact concentricity',
   );
   check(
-    'zapper-content.js unified motion tokens and reduced-motion guard',
-    zapperSrc.includes('--ease:')
-      && zapperSrc.includes('--dur-move:')
-      && zapperSrc.includes('prefers-reduced-motion: reduce')
-      && zapperSrc.includes('var(--dur-move) var(--ease)'),
+    'zapper-picker.js unified motion tokens and reduced-motion guard',
+    zapperPickerSrc.includes('--ease:')
+      && zapperPickerSrc.includes('--dur-move:')
+      && zapperPickerSrc.includes('prefers-reduced-motion: reduce')
+      && zapperPickerSrc.includes('var(--dur-move) var(--ease)'),
     'Zapper must use shared CSS motion tokens and respect prefers-reduced-motion',
   );
   check(
-    'zapper-content.js keyboard accessibility (inert overflow menu + focus-visible ring)',
-    zapperSrc.includes('overflowMenu.inert') && zapperSrc.includes(':focus-visible'),
+    'zapper-picker.js keyboard accessibility (inert overflow menu + focus-visible ring)',
+    zapperPickerSrc.includes('overflowMenu.inert') && zapperPickerSrc.includes(':focus-visible'),
     'Zapper must toggle overflowMenu.inert and restore :focus-visible outline under all: initial',
   );
   check(
-    'zapper-content.js light-mode danger contrast >= 4.5:1',
-    zapperSrc.includes('rgb(215,0,21)') || zapperSrc.includes('rgb(215, 0, 21)'),
+    'zapper-picker.js light-mode danger contrast >= 4.5:1',
+    zapperPickerSrc.includes('rgb(215,0,21)') || zapperPickerSrc.includes('rgb(215, 0, 21)'),
     'Light-mode danger color must meet WCAG AA contrast (>= 4.5:1)',
   );
   check(
-    'shipped Resources/zapper-content.js is in sync with extension-src/zapper-content.js',
-    zapperShipped.includes('border-radius:13px') || zapperShipped.includes('border-radius: 13px'),
-    'Re-run scripts/minify-extension-js.sh after editing extension-src/zapper-content.js',
+    'shipped Resources/zapper-picker.js is in sync with extension-src/zapper-picker.js',
+    zapperPickerShipped.includes('border-radius:13px') || zapperPickerShipped.includes('border-radius: 13px'),
+    'Re-run scripts/minify-extension-js.sh after editing extension-src/zapper-picker.js',
+  );
+  check(
+    'shipped Resources/zapper-content.js excludes picker UI overlay',
+    !zapperContentShipped.includes('wblock-zapper-root'),
+    'zapper-content.js must remain lightweight without picker UI',
   );
 }
 

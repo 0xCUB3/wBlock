@@ -676,14 +676,14 @@ async function injectZapperContentScript(tabId) {
     try {
         await browser.scripting.executeScript({
             target: { tabId, frameIds: [TOP_FRAME_ID] },
-            files: ['zapper-content.js'],
+            files: ['zapper-content.js', 'zapper-picker.js'],
         });
         return true;
     } catch (frameError) {
         try {
             await browser.scripting.executeScript({
                 target: { tabId },
-                files: ['zapper-content.js'],
+                files: ['zapper-content.js', 'zapper-picker.js'],
             });
             return true;
         } catch {
@@ -695,6 +695,7 @@ async function injectZapperContentScript(tabId) {
 
 async function activateZapperInTab(tabId) {
     const message = { type: 'wblock:zapper:activate' };
+    const injectedUpfront = await injectZapperContentScript(tabId);
     try {
         return await sendTabMessageWithRetry(tabId, message, {
             validateResponse: isZapperCommandResponse,
@@ -703,17 +704,19 @@ async function activateZapperInTab(tabId) {
         // When permission is granted on demand (e.g. a second Safari profile
         // or a tab opened before enabling wBlock), zapper-content.js may not
         // have been injected at page load.
-        const injected = await injectZapperContentScript(tabId);
-        if (injected) {
-            try {
-                return await sendTabMessageWithRetry(tabId, message, {
-                    validateResponse: isZapperCommandResponse,
-                });
-            } catch {
-                return await sendTabMessageWithRetry(tabId, message, {
-                    validateResponse: isZapperCommandResponse,
-                    frameId: null,
-                });
+        if (!injectedUpfront) {
+            const injected = await injectZapperContentScript(tabId);
+            if (injected) {
+                try {
+                    return await sendTabMessageWithRetry(tabId, message, {
+                        validateResponse: isZapperCommandResponse,
+                    });
+                } catch {
+                    return await sendTabMessageWithRetry(tabId, message, {
+                        validateResponse: isZapperCommandResponse,
+                        frameId: null,
+                    });
+                }
             }
         }
         try {
