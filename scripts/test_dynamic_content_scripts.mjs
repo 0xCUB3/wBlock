@@ -24,12 +24,14 @@ function loadBackgroundHarness({
   canRegister = true,
   dynamicState = { userScriptsActive: false, zapperActive: false, zapperHosts: [], zapperPaused: false, hasAnyZapperHostState: false },
   tabs = [],
+  initialRegisteredScripts = [],
   rejectHostMatches = false,
   rejectMatchOriginAsFallback = false,
   nativeHandler = null,
 } = {}) {
   let currentDynamicState = { ...dynamicState };
-  let registeredScripts = [];
+  let registeredScripts = initialRegisteredScripts.slice();
+  let registerCalls = 0;
   const storage = {};
   const executed = [];
   const sentTabMessages = [];
@@ -110,6 +112,7 @@ function loadBackgroundHarness({
       insertCSS: async () => {},
       ...(canRegister ? {
         registerContentScripts: async scripts => {
+          registerCalls += 1;
           for (const s of scripts) {
             if (rejectMatchOriginAsFallback && Object.hasOwn(s, "matchOriginAsFallback")) {
               throw new Error("matchOriginAsFallback unsupported");
@@ -144,6 +147,7 @@ function loadBackgroundHarness({
     sentTabMessages,
     nativeMessages,
     getRegistered: () => registeredScripts.slice(),
+    getRegisterCalls: () => registerCalls,
     setDynamicState: next => { currentDynamicState = { ...currentDynamicState, ...next }; },
     pushNativePort: msg => portOnMessage?.(msg),
     onMessage: (...args) => onMessage(...args),
@@ -179,15 +183,16 @@ for (const [label, bgPath] of [
       && Array.isArray(initReply?.userScripts) && initReply.userScripts.length === 0
       && initReply?.zapper?.ok === true && Array.isArray(initReply?.zapper?.rules));
 
-    // wblock:zapper:getRules short-circuits when hasAnyZapperHostState is false
+    // wblock:zapper:getRules must always reach native (popup, picker activation,
+    // and iOS/Share Sheet/pause edits cannot rely on a cached 30s empty state).
     const beforeGetZapper = h.nativeMessages.filter(m => m.action === "getZapperRules").length;
     const zapperReply = await h.onMessage(
       { action: "wblock:zapper:getRules", hostname: "example.com" },
       { tab: { id: 1, url: "https://example.com/" }, frameId: 0, url: "https://example.com/" }
     );
     const afterGetZapper = h.nativeMessages.filter(m => m.action === "getZapperRules").length;
-    check(`[${label}] wblock:zapper:getRules short-circuits when no zapper host state exists`,
-      zapperReply?.ok === true && afterGetZapper === beforeGetZapper);
+    check(`[${label}] wblock:zapper:getRules queries native authoritatively even when zero state is cached`,
+      zapperReply?.ok === true && afterGetZapper === beforeGetZapper + 1);
 
     // 2. Enabling userscripts and adding zapper rules dynamically registers both
     h.setDynamicState({
@@ -225,7 +230,7 @@ for (const [label, bgPath] of [
       !h.getRegistered().some(s => s.id === "wblock-userscripts" || s.id === "wblock-zapper"));
   }
 
-  // 3. Host pattern rejection falls back to <all_urls> for wblock-zapper
+  // 3. Host pattern rejection falls back to <all_urls> without thrashing on forced resync
   {
     const h = loadBackgroundHarness({
       source: bgSource,
@@ -236,16 +241,70 @@ for (const [label, bgPath] of [
     const zapScript = h.getRegistered().find(s => s.id === "wblock-zapper");
     check(`[${label}] host match rejection falls back to <all_urls>`,
       !!zapScript && JSON.stringify(zapScript.matches) === '["<all_urls>"]');
+    const callsBefore = h.getRegisterCalls();
+    // Second forced sync with the same host set should keep <all_urls> without unregister/re-register thrash
+    await h.onMessage(
+      { action: "wblock:zapper:syncRules", hostname: "example.com", rules: [".ad"] },
+      { tab: { id: 2, url: "https://example.com/" }, frameId: 0, url: "https://example.com/" }
+    );
+    const zapScriptAfter = h.getRegistered().find(s => s.id === "wblock-zapper");
+    check(`[${label}] host match <all_urls> fallback stays stable after syncRules without re-registering`,
+      !!zapScriptAfter && JSON.stringify(zapScriptAfter.matches) === '["<all_urls>"]'
+      && h.getRegisterCalls() === callsBefore
+      && h.storage["wblock.zapperHasRules.v1"] === true);
   }
 
-  // 4. Per-origin procedural registration with matchOriginAsFallback fallback + clearWarmProcedural
+  // 3b. Resume completion (getResumeRequestStatus -> paused: false) re-registers scripts,
+  //     and transient startup failure clears the 30s throttle.
   {
+    let failFirstDynamic = true;
+    const h = loadBackgroundHarness({
+      source: bgSource,
+      dynamicState: { userScriptsActive: false, zapperActive: false, zapperHosts: [], zapperPaused: true, hasAnyZapperHostState: true },
+      nativeHandler: msg => {
+        if (msg.action === "getDynamicScriptsState" && failFirstDynamic) {
+          failFirstDynamic = false;
+          return null;
+        }
+        if (msg.action === "resumeBlocking") {
+          return { ok: true, paused: true, status: "applying" };
+        }
+        if (msg.action === "getResumeRequestStatus") {
+          return { ok: true, paused: false, status: "succeeded" };
+        }
+        return undefined;
+      },
+    });
+    await flush();
+    // Next message retries immediately instead of waiting 30s after transient null response
+    await h.onMessage({ action: "wblock:popup:nativeMessage", message: { action: "resumeBlocking" } }, { origin: "null" });
+    await flush();
+    check(`[${label}] transient startup failure does not lock out dynamic sync for 30s`,
+      h.nativeMessages.filter(m => m.action === "getDynamicScriptsState").length >= 2);
+    h.setDynamicState({ userScriptsActive: true, zapperActive: true, zapperHosts: ["example.com"], zapperPaused: false });
+    await h.onMessage({ action: "wblock:popup:nativeMessage", message: { action: "getResumeRequestStatus" } }, { origin: "null" });
+    await flush();
+    check(`[${label}] completing resumeBlocking via getResumeRequestStatus re-registers userscripts and zapper`,
+      h.getRegistered().some(s => s.id === "wblock-userscripts")
+      && h.getRegistered().some(s => s.id === "wblock-zapper"));
+  }
+
+  // 4. Per-origin procedural registration preserves matchAboutBlank, hydrates across restarts, and clears
+  {
+    let procFilters = ['{"selector":[{"type":"css","arg":"div"}]}'];
     const h = loadBackgroundHarness({
       source: bgSource,
       rejectMatchOriginAsFallback: true,
+      initialRegisteredScripts: [{
+        id: "wblock-procedural-https-stale.example",
+        matches: ["https://stale.example/*"],
+        js: ["procedural.js"],
+        runAt: "document_start",
+        allFrames: true,
+      }],
       nativeHandler: msg => {
         if (msg.payload?.url === "https://proc.example/") {
-          return { payload: { css: [], procedural: ['{"selector":[{"type":"css","arg":"div"}]}'], scriptlets: [], engineTimestamp: 2, disabled: false, paused: false } };
+          return { payload: { css: [], procedural: procFilters, scriptlets: [], engineTimestamp: 2, disabled: false, paused: false } };
         }
         return undefined;
       },
@@ -253,11 +312,19 @@ for (const [label, bgPath] of [
     await flush();
     await h.onMessage(
       { type: "InitContentScript" },
+      { tab: { id: 4, url: "https://stale.example/" }, frameId: 0, url: "https://stale.example/" }
+    );
+    await flush();
+    check(`[${label}] stale warm procedural registration from prior background session is hydrated and unregistered`,
+      !h.getRegistered().some(s => s.id === "wblock-procedural-https-stale.example"));
+    await h.onMessage(
+      { type: "InitContentScript" },
       { tab: { id: 5, url: "https://proc.example/" }, frameId: 0, url: "https://proc.example/" }
     );
     await flush();
-    check(`[${label}] registers per-origin procedural.js even if matchOriginAsFallback throws`,
-      h.getRegistered().some(s => s.id === "wblock-procedural-https-proc.example" && s.js[0] === "procedural.js"));
+    const procReg = h.getRegistered().find(s => s.id === "wblock-procedural-https-proc.example");
+    check(`[${label}] registers per-origin procedural.js with matchAboutBlank even if matchOriginAsFallback throws`,
+      !!procReg && procReg.js[0] === "procedural.js" && procReg.matchAboutBlank === true);
     await h.onMessage({ action: "wblock:clearCache" }, { tab: { id: 5 }, frameId: 0 });
     await flush();
     check(`[${label}] clearCache unregisters warm procedural scripts`,
@@ -277,6 +344,8 @@ for (const [label, bgPath] of [
       ],
     });
     await flush();
+    check(`[${label}] Safari <16.4 initial wake does not fan out zapper-content to open tabs`,
+      !h.executed.some(e => e.files?.[0] === "zapper-content.js"));
     await h.onMessage(
       { type: "InitContentScript" },
       { tab: { id: 10, url: "https://zapped.example/" }, frameId: 0, url: "https://zapped.example/" }
@@ -304,6 +373,15 @@ for (const [label, bgPath] of [
     check(`[${label}] Zap Element context menu injects zapper-content + zapper-picker and activates`,
       h.executed.some(e => e.target?.tabId === 11 && JSON.stringify(e.files) === '["zapper-content.js","zapper-picker.js"]')
       && h.sentTabMessages.some(m => m.tabId === 11 && m.msg?.type === "wblock:zapper:activate" && m.msg?.fromContextMenu === true));
+
+    h.executed.length = 0;
+    h.sentTabMessages.length = 0;
+    await h.clickContextMenu(
+      { menuItemId: "wblock-zap-element", frameId: 2, frameUrl: "https://inner.example/" },
+      { id: 12, url: "https://site.example/cdn-cgi/challenge-platform/h/b" }
+    );
+    check(`[${label}] Zap Element context menu skips iframes inside Cloudflare challenge tabs`,
+      h.executed.length === 0 && h.sentTabMessages.length === 0);
   }
 }
 

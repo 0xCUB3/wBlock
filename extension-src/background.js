@@ -124,16 +124,34 @@
   const WARM_PROCEDURAL_PREFIX = 'wblock-procedural-';
   const WARM_PROCEDURAL_LIMIT = 32;
   const warmProceduralOrigins = new Set();
+  let warmProceduralHydrated = false;
   let warmProceduralSync = Promise.resolve();
+  const hydrateWarmProceduralOrigins = async () => {
+    if (warmProceduralHydrated) return;
+    if (typeof browser.scripting?.getRegisteredContentScripts === 'function') {
+      const scripts = await browser.scripting.getRegisteredContentScripts().catch(() => []);
+      for (const script of scripts || []) {
+        if (script && typeof script.id === 'string' && script.id.startsWith(WARM_PROCEDURAL_PREFIX)) {
+          warmProceduralOrigins.add(script.id);
+        }
+      }
+    }
+    warmProceduralHydrated = true;
+  };
   const syncWarmProcedural = (url, isolatedFilters) => {
     if (!(browser.scripting && typeof browser.scripting.registerContentScripts === 'function')) return;
     const origin = warmOriginFromUrl(url);
     if (!origin) return;
     const id = `${WARM_PROCEDURAL_PREFIX}${origin.id.slice(WARM_SCRIPTLET_PREFIX.length)}`;
     const hasFilters = Array.isArray(isolatedFilters) && isolatedFilters.length > 0;
-    if (hasFilters && warmProceduralOrigins.has(id)) return;
-    if (!hasFilters && !warmProceduralOrigins.has(id)) return;
+    if (warmProceduralHydrated) {
+      if (hasFilters && warmProceduralOrigins.has(id)) return;
+      if (!hasFilters && !warmProceduralOrigins.has(id)) return;
+    }
     warmProceduralSync = warmProceduralSync.then(async () => {
+      await hydrateWarmProceduralOrigins();
+      if (hasFilters && warmProceduralOrigins.has(id)) return;
+      if (!hasFilters && !warmProceduralOrigins.has(id)) return;
       if (!hasFilters) {
         warmProceduralOrigins.delete(id);
         await browser.scripting.unregisterContentScripts({ ids: [id] }).catch(() => {});
@@ -153,9 +171,13 @@
         persistAcrossSessions: false
       };
       try {
-        await browser.scripting.registerContentScripts([{ ...spec, matchOriginAsFallback: true }]);
+        await browser.scripting.registerContentScripts([{ ...spec, matchAboutBlank: true, matchOriginAsFallback: true }]);
       } catch (_) {
-        await browser.scripting.registerContentScripts([spec]);
+        try {
+          await browser.scripting.registerContentScripts([{ ...spec, matchAboutBlank: true }]);
+        } catch (_) {
+          await browser.scripting.registerContentScripts([spec]);
+        }
       }
       warmProceduralOrigins.delete(id);
       warmProceduralOrigins.add(id);
@@ -168,6 +190,7 @@
   };
   const clearWarmProcedural = () => {
     warmProceduralOrigins.clear();
+    warmProceduralHydrated = true;
     if (!(browser.scripting && typeof browser.scripting.getRegisteredContentScripts === 'function'
       && typeof browser.scripting.unregisterContentScripts === 'function')) return Promise.resolve();
     warmProceduralSync = warmProceduralSync.then(async () => {
@@ -1356,17 +1379,24 @@
   const injectZapperContent = target => browser.scripting.executeScript({
     target, files: ["zapper-content.js"], injectImmediately: true
   }).catch(() => {});
+  const DYNAMIC_SCRIPTS_RETRY_INTERVAL_MS = 2000;
   let dynamicScriptsSync = Promise.resolve();
   let lastDynamicScriptsSync = 0;
   let dynamicScriptsSyncEpoch = 0;
   let lastSyncedDynamicScriptsSignature = null;
+  let zapperAllUrlsFallbackKey = null;
   let userScriptsActiveState = null;
+  let zapperActiveState = false;
   let zapperActiveHostsState = null;
   let zapperHasAnyHostState = null;
   let zapperPausedState = false;
+  let sawPausedBlocking = false;
   let dynamicStateEpoch = -1;
   let lastPersistedZapperHasRules = null;
   const pendingZapperHosts = new Set();
+  const scheduleDynamicScriptsRetry = () => {
+    lastDynamicScriptsSync = Math.max(0, Date.now() - FEATURE_SYNC_REVALIDATE_INTERVAL_MS + DYNAMIC_SCRIPTS_RETRY_INTERVAL_MS);
+  };
   const syncDynamicContentScripts = (force = false) => {
     if (!force && Date.now() - lastDynamicScriptsSync < FEATURE_SYNC_REVALIDATE_INTERVAL_MS) return dynamicScriptsSync;
     lastDynamicScriptsSync = Date.now();
@@ -1376,7 +1406,10 @@
       const response = await (force
         ? sendPriorityNativeMessage({ action: "getDynamicScriptsState" })
         : readNativeRecently({ action: "getDynamicScriptsState" })).catch(() => null);
-      if (!response || typeof response.userScriptsActive !== "boolean" || typeof response.zapperActive !== "boolean") return;
+      if (!response || typeof response.userScriptsActive !== "boolean" || typeof response.zapperActive !== "boolean") {
+        scheduleDynamicScriptsRetry();
+        return;
+      }
       if (epoch !== dynamicScriptsSyncEpoch) return;
       const userScriptsActive = response.userScriptsActive;
       const nativeHosts = Array.isArray(response.zapperHosts)
@@ -1387,14 +1420,20 @@
       const zapperMatches = zapperActive
         ? (combinedHosts.length > 0 ? zapperMatchesForHosts(combinedHosts) : ["<all_urls>"])
         : [];
+      const requestedZapperMatchesKey = JSON.stringify(zapperMatches);
+      let effectiveZapperMatches = zapperActive && zapperAllUrlsFallbackKey === requestedZapperMatchesKey
+        ? ["<all_urls>"]
+        : zapperMatches;
       const hasAnyHostState = typeof response.hasAnyZapperHostState === "boolean"
         ? response.hasAnyZapperHostState
         : zapperActive;
       const zapperPaused = response.zapperPaused === true;
       userScriptsActiveState = userScriptsActive;
+      zapperActiveState = zapperActive;
       zapperActiveHostsState = combinedHosts;
       zapperHasAnyHostState = hasAnyHostState;
       zapperPausedState = zapperPaused;
+      if (zapperPaused) sawPausedBlocking = true;
       if (mutationEpoch === dynamicMutationEpoch) {
         dynamicStateEpoch = mutationEpoch;
       }
@@ -1404,8 +1443,8 @@
           lastPersistedZapperHasRules = null;
         });
       }
-      const signature = JSON.stringify({ userScriptsActive, zapperActive, zapperMatches });
-      if (!force && lastSyncedDynamicScriptsSignature === signature) return;
+      const initialSignature = JSON.stringify({ userScriptsActive, zapperActive, zapperMatches: effectiveZapperMatches });
+      if (!force && lastSyncedDynamicScriptsSignature === initialSignature) return;
       if (canRegisterNoAutoplay) {
         const ids = [USERSCRIPTS_SCRIPT.id, ZAPPER_SCRIPT_ID];
         const installedScripts = await browser.scripting.getRegisteredContentScripts({ ids }).catch(() => []);
@@ -1425,7 +1464,7 @@
         const zapperCurrent = zapperActive
           ? (!!existingZapper
             && sameStringList(existingZapper.js, ["zapper-content.js"])
-            && sameStringList(existingZapper.matches, zapperMatches)
+            && sameStringList(existingZapper.matches, effectiveZapperMatches)
             && sameStringList(existingZapper.excludeMatches, CLOUDFLARE_CHALLENGE_EXCLUDES))
           : !existingZapper;
         if (!zapperCurrent) {
@@ -1434,30 +1473,36 @@
             const spec = {
               id: ZAPPER_SCRIPT_ID,
               js: ["zapper-content.js"],
-              matches: zapperMatches,
+              matches: effectiveZapperMatches,
               excludeMatches: CLOUDFLARE_CHALLENGE_EXCLUDES,
               allFrames: true,
               runAt: "document_start"
             };
             try {
               await browser.scripting.registerContentScripts([spec]);
+              if (effectiveZapperMatches === zapperMatches) zapperAllUrlsFallbackKey = null;
             } catch (_) {
               await browser.scripting.registerContentScripts([{ ...spec, matches: ["<all_urls>"] }]);
+              effectiveZapperMatches = ["<all_urls>"];
+              zapperAllUrlsFallbackKey = requestedZapperMatchesKey;
             }
+          } else {
+            zapperAllUrlsFallbackKey = null;
           }
         }
         const prevSignature = lastSyncedDynamicScriptsSignature;
+        const finalSignature = JSON.stringify({ userScriptsActive, zapperActive, zapperMatches: effectiveZapperMatches });
         if (epoch === dynamicScriptsSyncEpoch) {
-          lastSyncedDynamicScriptsSignature = signature;
+          lastSyncedDynamicScriptsSignature = finalSignature;
         }
         const needUSBackfill = userScriptsActive && !existingUS;
         const existingZapperMatches = existingZapper && Array.isArray(existingZapper.matches) ? existingZapper.matches : [];
         const addedZapperMatches = zapperActive
-          ? zapperMatches.filter(m => !existingZapperMatches.includes(m))
+          ? effectiveZapperMatches.filter(m => !existingZapperMatches.includes(m))
           : [];
         const needZapperBackfill = zapperActive && (!existingZapper || addedZapperMatches.length > 0);
         if ((needUSBackfill || needZapperBackfill) && browser.tabs?.query && browser.scripting?.executeScript) {
-          const allZapperTabs = zapperMatches.includes("<all_urls>");
+          const allZapperTabs = effectiveZapperMatches.includes("<all_urls>");
           const prevMatches = prevSignature ? (JSON.parse(prevSignature).zapperMatches || []) : [];
           const newlyAllZapper = allZapperTabs && !prevMatches.includes("<all_urls>");
           const addedHostScopes = combinedHosts.filter(h => addedZapperMatches.includes(zapperMatchPatternForHost(h)));
@@ -1473,24 +1518,29 @@
       }
       const prev = lastSyncedDynamicScriptsSignature ? JSON.parse(lastSyncedDynamicScriptsSignature) : null;
       if (epoch === dynamicScriptsSyncEpoch) {
-        lastSyncedDynamicScriptsSignature = signature;
+        lastSyncedDynamicScriptsSignature = initialSignature;
       }
-      const needUSBackfill = userScriptsActive && (force || (prev && !prev.userScriptsActive));
+      const needUSBackfill = userScriptsActive && (force || (prev !== null && !prev.userScriptsActive));
       const prevMatches = prev && Array.isArray(prev.zapperMatches) ? prev.zapperMatches : [];
-      const addedZapperMatches = zapperActive ? zapperMatches.filter(m => !prevMatches.includes(m)) : [];
-      const needZapperBackfill = zapperActive && (force || addedZapperMatches.length > 0);
+      const addedZapperMatches = zapperActive ? effectiveZapperMatches.filter(m => !prevMatches.includes(m)) : [];
+      const needZapperBackfill = zapperActive && (force || (prev !== null && addedZapperMatches.length > 0));
       if ((needUSBackfill || needZapperBackfill) && browser.tabs?.query && browser.scripting?.executeScript) {
-        const allZapperTabs = zapperMatches.includes("<all_urls>");
-        const addedHostScopes = combinedHosts.filter(h => addedZapperMatches.includes(zapperMatchPatternForHost(h)));
+        const allZapperTabs = effectiveZapperMatches.includes("<all_urls>");
+        const backfillScopes = force
+          ? combinedHosts
+          : combinedHosts.filter(h => addedZapperMatches.includes(zapperMatchPatternForHost(h)));
         browser.tabs.query({}).then(tabs => tabs.forEach(tab => {
           if (typeof tab.id !== "number" || !/^https?:/i.test(tab.url || "") || isCloudflareChallengeURL(tab.url)) return;
           if (needUSBackfill) void injectUserScripts({ tabId: tab.id, allFrames: true });
-          if (needZapperBackfill && (allZapperTabs || zapperHostMatchesUrl(tab.url, addedHostScopes))) {
+          if (needZapperBackfill && (allZapperTabs || zapperHostMatchesUrl(tab.url, backfillScopes))) {
             void injectZapperContent({ tabId: tab.id, allFrames: true });
           }
         }), () => {});
       }
-    }).catch(error => console.warn("[wBlock] Dynamic content scripts setup failed:", error));
+    }).catch(error => {
+      scheduleDynamicScriptsRetry();
+      console.warn("[wBlock] Dynamic content scripts setup failed:", error);
+    });
     return dynamicScriptsSync;
   };
   // Global Privacy Control is sent only while its app setting is on: a
@@ -1625,9 +1675,25 @@
           await clearPersistedConfigCache();
           await clearWarmProcedural();
         }
-        if (["syncZapperRules", "setSiteZapperDisabled", "resumeBlocking",
-          "setAllSiteComponentsDisabled", "setUserScriptsSiteDisabled",
-          "setUserScriptSiteDisabledState"].includes(nativeRequest.action)) {
+        if (nativeRequest.action === "syncZapperRules" && response && response.ok !== false && nativeRequest.hostname) {
+          const scope = normalizeZapperScope(nativeRequest.hostname);
+          if (scope) pendingZapperHosts.delete(scope);
+        }
+        if (nativeRequest.action === "pauseBlocking"
+          || nativeRequest.action === "resumeBlocking"
+          || response?.paused === true
+          || response?.userScriptsPaused === true
+          || response?.elementZapperPaused === true) {
+          sawPausedBlocking = true;
+        }
+        const resumeCompleted = sawPausedBlocking
+          && (nativeRequest.action === "getResumeRequestStatus" || nativeRequest.action === "getBlockingPausedState")
+          && response && response.paused === false;
+        if (resumeCompleted) {
+          sawPausedBlocking = false;
+        }
+        if (resumeCompleted || ["syncZapperRules", "setSiteZapperDisabled", "pauseBlocking",
+          "resumeBlocking", "setAllSiteComponentsDisabled"].includes(nativeRequest.action)) {
           await syncDynamicContentScripts(true);
         }
         return { ok: true, response };
@@ -1705,7 +1771,7 @@
         clearWarmScriptlets(),
         clearWarmProcedural()
       ]);
-      void syncDynamicContentScripts(true);
+      await syncDynamicContentScripts(true);
       await scheduleInstallRemoveParamDNRRules(true);
       await refreshActionStateForActiveTabs();
       return {
@@ -1788,13 +1854,13 @@
         } else if (scope && (rules.length > 0 || (added && added.length > 0))) {
           pendingZapperHosts.add(scope);
         }
-        void syncDynamicContentScripts(true);
+        await syncDynamicContentScripts(true);
         return response || { ok: false, rules: [] };
       } catch (error) {
         if (scope && (rules.length > 0 || (added && added.length > 0))) {
           pendingZapperHosts.add(scope);
         }
-        void syncDynamicContentScripts(true);
+        await syncDynamicContentScripts(true);
         const errorMessage = String(error && error.message ? error.message : error);
         console.error(`[wBlock] Failed to sync zapper rules via background bridge: ${errorMessage}`, error);
         return { ok: false, error: errorMessage, rules: [] };
@@ -1804,9 +1870,6 @@
       const hostname = typeof message.hostname === "string" ? message.hostname : "";
       if (!hostname) {
         return { ok: false, error: "Missing hostname", rules: [] };
-      }
-      if (zapperHasAnyHostState === false && pendingZapperHosts.size === 0 && dynamicStateEpoch === dynamicMutationEpoch) {
-        return { ok: true, rules: [], inheritedRules: [], disabled: false, paused: zapperPausedState };
       }
       try {
         const response = await readNativeRecently({
@@ -1829,7 +1892,7 @@
           hostname,
           disabled: message.disabled === true
         });
-        void syncDynamicContentScripts(true);
+        await syncDynamicContentScripts(true);
         return response || { ok: false, error: "Empty response from native host" };
       } catch (error) {
         return { ok: false, error: String(error && error.message ? error.message : error) };
@@ -3241,7 +3304,12 @@
     lastGPCSync = 0;
     lastDynamicScriptsSync = 0;
     lastSyncedDynamicScriptsSignature = null;
+    zapperAllUrlsFallbackKey = null;
     lastPersistedZapperHasRules = null;
+    sawPausedBlocking = false;
+    pendingZapperHosts.clear();
+    warmProceduralOrigins.clear();
+    warmProceduralHydrated = false;
     verifiedDNRInstall = null;
     scheduleInstallRemoveParamDNRRules(true);
     syncGlobalPrivacyControl();
@@ -3267,7 +3335,7 @@
     })).catch((error) => console.warn("[wBlock] Zap Element menu setup failed:", error));
     zapContextMenus.onClicked.addListener(async (info, tab) => {
       if (info.menuItemId !== ZAP_MENU_ID || !tab || typeof tab.id !== "number") return;
-      if (isCloudflareChallengeURL(info.frameUrl || tab.url)) return;
+      if (isCloudflareChallengeURL(info.frameUrl) || isCloudflareChallengeURL(tab.url)) return;
       const frameId = typeof info.frameId === "number" ? info.frameId : 0;
       if (browser.scripting && typeof browser.scripting.executeScript === "function") {
         await browser.scripting.executeScript({
@@ -3322,8 +3390,13 @@
       dynamicScriptsSync.then(() => {
         const target = { tabId: sender.tab.id, frameIds: [sender.frameId] };
         if (userScriptsActiveState === true) void injectUserScripts(target);
-        if (Array.isArray(zapperActiveHostsState) && zapperActiveHostsState.length > 0
-          && (zapperActiveHostsState.length > ZAPPER_MAX_EXPLICIT_HOSTS || zapperHostMatchesUrl(sender.url, zapperActiveHostsState))) {
+        if (zapperActiveState && (
+          !Array.isArray(zapperActiveHostsState)
+          || zapperActiveHostsState.length === 0
+          || zapperActiveHostsState.length > ZAPPER_MAX_EXPLICIT_HOSTS
+          || zapperMatchesForHosts(zapperActiveHostsState).includes("<all_urls>")
+          || zapperHostMatchesUrl(sender.url, zapperActiveHostsState)
+        )) {
           void injectZapperContent(target);
         }
       }, () => {});

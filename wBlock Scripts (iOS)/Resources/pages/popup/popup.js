@@ -695,9 +695,7 @@ async function injectZapperContentScript(tabId) {
 
 async function activateZapperInTab(tabId) {
     const message = { type: 'wblock:zapper:activate' };
-    if (tabId && browser.scripting && typeof browser.scripting.executeScript === 'function') {
-        await injectZapperContentScript(tabId);
-    }
+    const injectedUpfront = await injectZapperContentScript(tabId);
     try {
         return await sendTabMessageWithRetry(tabId, message, {
             validateResponse: isZapperCommandResponse,
@@ -706,17 +704,19 @@ async function activateZapperInTab(tabId) {
         // When permission is granted on demand (e.g. a second Safari profile
         // or a tab opened before enabling wBlock), zapper-content.js may not
         // have been injected at page load.
-        const injected = await injectZapperContentScript(tabId);
-        if (injected) {
-            try {
-                return await sendTabMessageWithRetry(tabId, message, {
-                    validateResponse: isZapperCommandResponse,
-                });
-            } catch {
-                return await sendTabMessageWithRetry(tabId, message, {
-                    validateResponse: isZapperCommandResponse,
-                    frameId: null,
-                });
+        if (!injectedUpfront) {
+            const injected = await injectZapperContentScript(tabId);
+            if (injected) {
+                try {
+                    return await sendTabMessageWithRetry(tabId, message, {
+                        validateResponse: isZapperCommandResponse,
+                    });
+                } catch {
+                    return await sendTabMessageWithRetry(tabId, message, {
+                        validateResponse: isZapperCommandResponse,
+                        frameId: null,
+                    });
+                }
             }
         }
         try {

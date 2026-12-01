@@ -469,11 +469,9 @@
 
   globalThis.__wblockZapperCore = {
     STYLE_ID,
-    TEMP_STYLE_ID,
     MAX_RULES_PER_SITE,
     state,
     t,
-    safeHostname,
     shouldSuppressZapperRules,
     saveRulesForHost,
     applyRulesToPage,

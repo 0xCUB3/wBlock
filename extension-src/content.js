@@ -264,6 +264,7 @@
     };
     browser.runtime.onMessage.addListener(onMessage);
     window.addEventListener('pagehide', () => {
+      globalThis.__wblockLastContextMenuTarget = null;
       if (typeof browser.runtime.onMessage.removeListener === 'function') {
         browser.runtime.onMessage.removeListener(onMessage);
       }
