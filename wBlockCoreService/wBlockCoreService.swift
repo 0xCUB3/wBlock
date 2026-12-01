@@ -2032,15 +2032,19 @@ www.youtube.com#%#//scriptlet('trusted-youtube-backoff-recovery')
 
         let sitesDigest = disabledSitesDigest(sitesToUse, cosmeticDisabledSites: cosmeticSitesToUse)
         let currentBaseIdentity = outputIdentity(baseURL)
-        if let publishedState = loadPublishedOutputState(targetRulesFilename: targetRulesFilename, containerURL: containerURL),
-           publishedState.schema == publishedOutputStateSchema,
-           publishedState.compilerIdentity == SafariVersionDetection.compilerIdentity,
+        let publishedState = loadPublishedOutputState(targetRulesFilename: targetRulesFilename, containerURL: containerURL)
+        let hasVerifiedBaseState = publishedState.map {
+            $0.schema == publishedOutputStateSchema
+                && $0.compilerIdentity == SafariVersionDetection.compilerIdentity
+                && $0.baseRuleCount == baseCount
+                && currentBaseIdentity != nil
+                && $0.baseIdentity == currentBaseIdentity
+        } ?? false
+        if let publishedState,
+           hasVerifiedBaseState,
            publishedState.ruleLimit == safariContentBlockerRuleLimit,
-           publishedState.baseRuleCount == baseCount,
            publishedState.disabledSitesDigest == sitesDigest,
-           let currentBaseIdentity,
            let currentOutputIdentity = outputIdentity(outputURL),
-           publishedState.baseIdentity == currentBaseIdentity,
            publishedState.outputIdentity == currentOutputIdentity {
             let advancedRulesText = try loadCachedAdvancedRulesText(
                 targetRulesFilename: targetRulesFilename,
@@ -2057,11 +2061,16 @@ www.youtube.com#%#//scriptlet('trusted-youtube-backoff-recovery')
         // Preferred path: use cached base JSON (no ignore rules) + cheap string injection.
         guard let mappedBaseIdentity = currentBaseIdentity,
               let baseJSON = try? Data(contentsOf: baseURL, options: .alwaysMapped),
-              outputIdentity(baseURL) == mappedBaseIdentity,
-              let parsedBaseCount = ContentBlockerRuleArray.count(baseJSON),
-              baseCount == parsedBaseCount
+              outputIdentity(baseURL) == mappedBaseIdentity
         else {
             throw CocoaError(.fileReadCorruptFile)
+        }
+        if !hasVerifiedBaseState {
+            guard let parsedBaseCount = ContentBlockerRuleArray.count(baseJSON),
+                  baseCount == parsedBaseCount
+            else {
+                throw CocoaError(.fileReadCorruptFile)
+            }
         }
 
         let finalized = try finalizeAndSaveContentBlockerResult(
@@ -2142,10 +2151,26 @@ www.youtube.com#%#//scriptlet('trusted-youtube-backoff-recovery')
                 .map { (filter, filter.engineInputURL(at: $0)) }
         }
         let indexes = Dictionary(uniqueKeysWithValues: available.enumerated().map { ($0.element.0.id, $0.offset) })
-        let lists: [[String: Any]] = available.map { filter, url in
-            ["id": filter.id.uuidString, "path": url.path, "trusted": filter.isTrustedSource,
-             "scope": ["exclude": FilterListSiteExclusion.normalizedDomains(from: filter.appliedExcludedSites),
-                       "only": filter.appliedSelectedSites.map { FilterListSiteExclusion.normalizedDomains(from: $0) } as Any? ?? NSNull()]]
+        var lists: [[String: Any]] = []
+        var fingerprintEntries: [String] = []
+        lists.reserveCapacity(available.count)
+        fingerprintEntries.reserveCapacity(available.count)
+        for (filter, url) in available {
+            let fileKey = WBEngine.Plan.fileKey(url.path)
+            var entry: [String: Any] = [
+                "id": filter.id.uuidString,
+                "path": url.path,
+                "trusted": filter.isTrustedSource,
+                "scope": [
+                    "exclude": FilterListSiteExclusion.normalizedDomains(from: filter.appliedExcludedSites),
+                    "only": filter.appliedSelectedSites.map { FilterListSiteExclusion.normalizedDomains(from: $0) } as Any? ?? NSNull()
+                ]
+            ]
+            if let fileKey {
+                entry["cache_key"] = fileKey
+            }
+            lists.append(entry)
+            fingerprintEntries.append(fileKey ?? "missing")
         }
         let targets: [[String: Any]] = allTargets.map { target in
             let custom = target == targetInfo && !followsPlan
@@ -2195,10 +2220,7 @@ www.youtube.com#%#//scriptlet('trusted-youtube-backoff-recovery')
                           "generic": cosmeticSites.includesGeneric]]
         let requestData = try JSONSerialization.data(withJSONObject: request, options: [.sortedKeys])
         let requestJSON = String(decoding: requestData, as: UTF8.self)
-        let fingerprints = available.map { _, url -> String in
-            let attributes = try? FileManager.default.attributesOfItem(atPath: url.path)
-            return "\(attributes?[.size] ?? 0)|\((attributes?[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0)"
-        }.joined(separator: "\n")
+        let fingerprints = fingerprintEntries.joined(separator: "\n")
         let planKey = "wbe-plan|\(SafariVersionDetection.compilerIdentity)|\(containerURL.path)|\(requestJSON)|\(fingerprints)"
         let makePlan = {
             // The output each blocker was last saved with, so the engine can tell
@@ -2219,11 +2241,20 @@ www.youtube.com#%#//scriptlet('trusted-youtube-backoff-recovery')
                 // The engine compares these as 16 lowercase hex digits, its `{:016x}` form.
                 return ["fingerprint": String(format: "%016llx", saved.packFingerprint), "rules": saved.rules, "bytes": saved.bytes] as [String: Any]
             }
-            var planRequest = request
-            planRequest["known_targets"] = knownTargets
-            let planRequestData = try JSONSerialization.data(withJSONObject: planRequest)
+            let knownTargetsData = try JSONSerialization.data(withJSONObject: knownTargets)
+            let knownTargetsJSON = String(decoding: knownTargetsData, as: UTF8.self)
+            let planRequestJSON: String
+            if requestJSON.hasSuffix("}") {
+                planRequestJSON = String(requestJSON.dropLast()) + ",\"known_targets\":\(knownTargetsJSON)}"
+            } else {
+                var planRequest = request
+                planRequest["known_targets"] = knownTargets
+                let planRequestData = try JSONSerialization.data(withJSONObject: planRequest)
+                planRequestJSON = String(decoding: planRequestData, as: UTF8.self)
+            }
             return try WBEngine.Plan(
-                requestJSON: String(decoding: planRequestData, as: UTF8.self),
+                requestJSON: planRequestJSON,
+                hasFileKeys: true,
                 cancellation: CompilationScope.current?.cancellation
             )
         }

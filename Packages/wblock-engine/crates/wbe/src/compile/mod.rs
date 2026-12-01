@@ -122,24 +122,39 @@ pub(super) struct DomainSpan {
     domains: Vec<String>,
     /// Written as `if-top-url` regexes (`regex::host_top_url`).
     top: bool,
+    /// True once `dedupe_and_merge` appends domains past what `arena[head..tail]` holds.
+    dirty: bool,
+    /// Serialized key and array for a dirty span, filled once before rendering.
+    cached_json: Vec<u8>,
 }
 
 impl DomainSpan {
-    /// The condition's key and value, as written.
-    fn json(&self) -> (&'static [u8], Vec<u8>) {
-        let value = if self.top {
-            let urls: Vec<String> = self
-                .domains
-                .iter()
-                .map(|d| regex::host_top_url(d).expect("ASCII domain"))
-                .collect();
-            serde_json::to_vec(&urls)
+    /// Writes the condition's key and value directly into `out`.
+    pub(super) fn write_json_parts(top: bool, domains: &[String], out: &mut Vec<u8>) {
+        if top {
+            out.extend_from_slice(b",\"if-top-url\":");
+            write_top_url_array(domains, out);
         } else {
-            serde_json::to_vec(&self.domains)
-        };
-        let key: &[u8] = if self.top { b",\"if-top-url\":" } else { b",\"if-domain\":" };
-        (key, value.expect("domains serialize"))
+            out.extend_from_slice(b",\"if-domain\":");
+            serde_json::to_writer(&mut *out, domains).expect("domains serialize");
+        }
     }
+
+    fn write_json(&self, out: &mut Vec<u8>) {
+        Self::write_json_parts(self.top, &self.domains, out);
+    }
+}
+
+pub(super) fn write_top_url_array(domains: &[String], out: &mut Vec<u8>) {
+    out.push(b'[');
+    for (i, d) in domains.iter().enumerate() {
+        if i > 0 {
+            out.push(b',');
+        }
+        let url = regex::host_top_url(d).expect("ASCII domain");
+        serde_json::to_writer(&mut *out, &url).expect("top URL serializes");
+    }
+    out.push(b']');
 }
 
 pub(crate) use network::{split_host, surviving, Context as NetworkContext};
@@ -207,25 +222,27 @@ impl Emitted {
     fn render(&self, entry: &Entry, out: &mut Vec<u8>) {
         let arena = &self.arenas[entry.arena as usize];
         match &entry.domain {
-            None => out.extend_from_slice(&arena[entry.start..entry.end]),
-            Some(span) => {
-                let (key, value) = span.json();
+            Some(span) if span.dirty => {
                 out.extend_from_slice(&arena[entry.start..span.head]);
-                out.extend_from_slice(key);
-                out.extend_from_slice(&value);
+                if span.cached_json.is_empty() {
+                    span.write_json(out);
+                } else {
+                    out.extend_from_slice(&span.cached_json);
+                }
                 out.extend_from_slice(&arena[span.tail..entry.end]);
             }
+            None | Some(_) => out.extend_from_slice(&arena[entry.start..entry.end]),
         }
     }
 
     /// The bytes `render` writes for `entry`.
     fn rendered_len(&self, entry: &Entry) -> usize {
         match &entry.domain {
-            None => entry.end - entry.start,
-            Some(span) => {
-                let (key, value) = span.json();
-                (span.head - entry.start) + key.len() + value.len() + (entry.end - span.tail)
+            Some(span) if span.dirty => {
+                debug_assert!(!span.cached_json.is_empty());
+                (span.head - entry.start) + span.cached_json.len() + (entry.end - span.tail)
             }
+            None | Some(_) => entry.end - entry.start,
         }
     }
 
@@ -271,6 +288,14 @@ impl Emitted {
                     continue;
                 }
                 order.push(i);
+            }
+        }
+        // Serialize each merged domain span once before `rendered_len` and `render`.
+        for &i in &order {
+            if let Some(span) = self.entries[i].domain.as_deref_mut() {
+                if span.dirty && span.cached_json.is_empty() {
+                    DomainSpan::write_json_parts(span.top, &span.domains, &mut span.cached_json);
+                }
             }
         }
         // Sized up front so the output is never copied to grow.

@@ -64,76 +64,6 @@ enum Opt {
     Websocket,
 }
 
-const OPTION_NAMES: &[(&str, Opt)] = &[
-    ("1p", Opt::P1),
-    ("first-party", Opt::P1),
-    ("strict1p", Opt::Strict1p),
-    ("strict-first-party", Opt::Strict1p),
-    ("3p", Opt::P3),
-    ("third-party", Opt::P3),
-    ("strict3p", Opt::Strict3p),
-    ("strict-third-party", Opt::Strict3p),
-    ("all", Opt::All),
-    ("badfilter", Opt::Badfilter),
-    ("cname", Opt::Cname),
-    ("csp", Opt::Csp),
-    ("css", Opt::Css),
-    ("stylesheet", Opt::Css),
-    ("denyallow", Opt::Denyallow),
-    ("doc", Opt::Doc),
-    ("document", Opt::Doc),
-    ("ehide", Opt::Ehide),
-    ("elemhide", Opt::Ehide),
-    ("empty", Opt::Empty),
-    ("font", Opt::Font),
-    ("frame", Opt::Frame),
-    ("subdocument", Opt::Frame),
-    ("from", Opt::From),
-    ("domain", Opt::From),
-    ("genericblock", Opt::Genericblock),
-    ("ghide", Opt::Ghide),
-    ("generichide", Opt::Ghide),
-    ("image", Opt::Image),
-    ("important", Opt::Important),
-    ("inline-font", Opt::InlineFont),
-    ("inline-script", Opt::InlineScript),
-    ("ipaddress", Opt::Ipaddress),
-    ("match-case", Opt::MatchCase),
-    ("media", Opt::Media),
-    ("method", Opt::Method),
-    ("mp4", Opt::Mp4),
-    ("_", Opt::Noop),
-    ("object", Opt::Object),
-    ("object-subrequest", Opt::Object),
-    ("other", Opt::Other),
-    ("permissions", Opt::Permissions),
-    ("ping", Opt::Ping),
-    ("beacon", Opt::Ping),
-    ("popunder", Opt::Popunder),
-    ("popup", Opt::Popup),
-    ("reason", Opt::Reason),
-    ("redirect", Opt::Redirect),
-    ("rewrite", Opt::Redirect),
-    ("redirect-rule", Opt::RedirectRule),
-    ("removeparam", Opt::Removeparam),
-    ("queryprune", Opt::Removeparam),
-    ("replace", Opt::Replace),
-    ("requestheader", Opt::Requestheader),
-    ("responseheader", Opt::Responseheader),
-    ("header", Opt::Responseheader),
-    ("script", Opt::Script),
-    ("shide", Opt::Shide),
-    ("specifichide", Opt::Shide),
-    ("to", Opt::To),
-    ("top", Opt::Top),
-    ("urlskip", Opt::Urlskip),
-    ("uritransform", Opt::Urltransform),
-    ("xhr", Opt::Xhr),
-    ("xmlhttprequest", Opt::Xhr),
-    ("webrtc", Opt::Webrtc),
-    ("websocket", Opt::Websocket),
-];
-
 /// uBO `redirect-resources.js` aliases, alias to canonical resource name.
 const REDIRECT_ALIASES: &[(&str, &str)] = &[
     ("1x1-transparent.gif", "1x1.gif"),
@@ -406,9 +336,36 @@ fn index_of_net_anchor(s: &str) -> Option<usize> {
 /// `^~?(name)\b` over uBO's option-name table.
 fn starts_with_option_name(t: &str) -> bool {
     let t = t.strip_prefix('~').unwrap_or(t);
-    OPTION_NAMES.iter().any(|(name, _)| {
-        t.starts_with(name) && !t.as_bytes().get(name.len()).is_some_and(|&c| is_word(c))
-    })
+    let b = t.as_bytes();
+    let mut end = 0;
+    while end < b.len() && is_word(b[end]) {
+        end += 1;
+    }
+    if end == 0 {
+        return false;
+    }
+    if lookup_option_exact(&t[..end]).is_some() {
+        return true;
+    }
+    // Hyphenated option names in the table have at most two `-` separators
+    // (`strict-first-party`, `strict-third-party`).
+    for _ in 0..2 {
+        if b.get(end) != Some(&b'-') {
+            return false;
+        }
+        end += 1;
+        let seg_start = end;
+        while end < b.len() && is_word(b[end]) {
+            end += 1;
+        }
+        if end == seg_start {
+            return false;
+        }
+        if lookup_option_exact(&t[..end]).is_some() {
+            return true;
+        }
+    }
+    false
 }
 
 /// uBO `parseNetOptions`. `s` is the text after the `$`.
@@ -454,11 +411,67 @@ fn parse_options(s: &str) -> Result<Vec<NetOpt>, String> {
     }
 }
 
+fn lookup_option_exact(name: &str) -> Option<Opt> {
+    Some(match name {
+        "1p" | "first-party" => Opt::P1,
+        "strict1p" | "strict-first-party" => Opt::Strict1p,
+        "3p" | "third-party" => Opt::P3,
+        "strict3p" | "strict-third-party" => Opt::Strict3p,
+        "all" => Opt::All,
+        "badfilter" => Opt::Badfilter,
+        "cname" => Opt::Cname,
+        "csp" => Opt::Csp,
+        "css" | "stylesheet" => Opt::Css,
+        "denyallow" => Opt::Denyallow,
+        "doc" | "document" => Opt::Doc,
+        "ehide" | "elemhide" => Opt::Ehide,
+        "empty" => Opt::Empty,
+        "font" => Opt::Font,
+        "frame" | "subdocument" => Opt::Frame,
+        "from" | "domain" => Opt::From,
+        "genericblock" => Opt::Genericblock,
+        "ghide" | "generichide" => Opt::Ghide,
+        "image" => Opt::Image,
+        "important" => Opt::Important,
+        "inline-font" => Opt::InlineFont,
+        "inline-script" => Opt::InlineScript,
+        "ipaddress" => Opt::Ipaddress,
+        "match-case" => Opt::MatchCase,
+        "media" => Opt::Media,
+        "method" => Opt::Method,
+        "mp4" => Opt::Mp4,
+        "_" => Opt::Noop,
+        "object" | "object-subrequest" => Opt::Object,
+        "other" => Opt::Other,
+        "permissions" => Opt::Permissions,
+        "ping" | "beacon" => Opt::Ping,
+        "popunder" => Opt::Popunder,
+        "popup" => Opt::Popup,
+        "reason" => Opt::Reason,
+        "redirect" | "rewrite" => Opt::Redirect,
+        "redirect-rule" => Opt::RedirectRule,
+        "removeparam" | "queryprune" => Opt::Removeparam,
+        "replace" => Opt::Replace,
+        "requestheader" => Opt::Requestheader,
+        "responseheader" | "header" => Opt::Responseheader,
+        "script" => Opt::Script,
+        "shide" | "specifichide" => Opt::Shide,
+        "to" => Opt::To,
+        "top" => Opt::Top,
+        "urlskip" => Opt::Urlskip,
+        "uritransform" => Opt::Urltransform,
+        "xhr" | "xmlhttprequest" => Opt::Xhr,
+        "webrtc" => Opt::Webrtc,
+        "websocket" => Opt::Websocket,
+        _ => return None,
+    })
+}
+
 fn lookup_option(name: &str) -> Option<Opt> {
-    if let Some((_, opt)) = OPTION_NAMES.iter().find(|(n, _)| *n == name) {
-        return Some(*opt);
+    if let Some(opt) = lookup_option_exact(name) {
+        return Some(opt);
     }
-    name.bytes().all(|c| c == b'_').then_some(Opt::Noop)
+    (!name.is_empty() && name.bytes().all(|c| c == b'_')).then_some(Opt::Noop)
 }
 
 /// uBO `parseNetOption` value handling with `ArglistParser` semantics. A
@@ -2093,5 +2106,37 @@ mod tests {
             "EasyList parse took {:.1} ms",
             parse_ms[0]
         );
+    }
+
+    #[test]
+    fn option_name_dispatch_matches_word_boundaries() {
+        for (input, want) in [
+            ("script", true),
+            ("~script", true),
+            ("script,image", true),
+            ("script-foo", true),
+            ("scriptfoo", false),
+            ("first-party", true),
+            ("~first-party=1", true),
+            ("first-party-foo", true),
+            ("first-partyx", false),
+            ("first-", false),
+            ("strict-first-party", true),
+            ("strict-third-party,3p", true),
+            ("_", true),
+            ("_,script", true),
+            ("__", false),
+            ("scripté", true),
+            ("", false),
+            ("~", false),
+            ("-script", false),
+        ] {
+            assert_eq!(starts_with_option_name(input), want, "{input}");
+        }
+        assert_eq!(lookup_option("1p"), Some(Opt::P1));
+        assert_eq!(lookup_option("strict-third-party"), Some(Opt::Strict3p));
+        assert_eq!(lookup_option("_"), Some(Opt::Noop));
+        assert_eq!(lookup_option("____"), Some(Opt::Noop));
+        assert_eq!(lookup_option("unknown"), None);
     }
 }

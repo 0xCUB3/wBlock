@@ -146,7 +146,10 @@ pub fn url_filter(p: &Pattern) -> Option<Vec<String>> {
             .map(|alts| if alts.iter().any(String::is_empty) { vec![".*".into()] } else { alts })
             .and_then(accepted);
     }
-    let mut out = String::new();
+    let mut out = String::with_capacity(match p.kind {
+        PatternKind::Hostname => HOST_START.len() + p.body.len() + HOST_END.len() + 4,
+        _ => p.body.len() + 8,
+    });
     let mut body = p.body.as_str();
     match p.kind {
         PatternKind::Hostname => {
@@ -346,10 +349,12 @@ pub fn domain_top_url(m: &DomainMatcher) -> Option<Vec<String>> {
 /// fires on a page whose query holds `http://host/`, and costs more to
 /// compile. Returns `None` for non-ASCII input.
 pub fn host_top_url(entry: &str) -> Option<String> {
-    let (mut out, host) = match entry.strip_prefix('*') {
-        Some(host) => (HOST_START.to_string(), host),
-        None => (EXACT_START.to_string(), entry),
+    let (prefix, host) = match entry.strip_prefix('*') {
+        Some(host) => (HOST_START, host),
+        None => (EXACT_START, entry),
     };
+    let mut out = String::with_capacity(prefix.len() + host.len() + HOST_END.len() + 4);
+    out.push_str(prefix);
     literal(host, &mut out)?;
     out.push_str(HOST_END);
     Some(out)
@@ -394,20 +399,35 @@ fn top_url(m: &DomainMatcher) -> Option<Vec<String>> {
     }
 }
 
+/// ASCII bytes that must be backslash-escaped in WebKit regexes: `.+?()[]{}|$\`.
+const ESCAPE_ASCII: [bool; 128] = {
+    let mut table = [false; 128];
+    let chars = b".+?()[]{}|$\\";
+    let mut i = 0;
+    while i < chars.len() {
+        table[chars[i] as usize] = true;
+        i += 1;
+    }
+    table
+};
+
 /// Literal pattern text with `*` and `^` translated. Escapes regex
 /// metacharacters. Returns `None` for non-ASCII input.
 fn literal(body: &str, out: &mut String) -> Option<()> {
-    for c in body.chars() {
-        match c {
-            '*' => out.push_str(".*"),
-            '^' => out.push_str(SEPARATOR),
-            c if c.is_ascii() => {
-                if ".+?()[]{}|$\\".contains(c) {
+    if !body.is_ascii() {
+        return None;
+    }
+    out.reserve(body.len());
+    for &b in body.as_bytes() {
+        match b {
+            b'*' => out.push_str(".*"),
+            b'^' => out.push_str(SEPARATOR),
+            _ => {
+                if ESCAPE_ASCII[b as usize] {
                     out.push('\\');
                 }
-                out.push(c);
+                out.push(b as char);
             }
-            _ => return None,
         }
     }
     Some(())

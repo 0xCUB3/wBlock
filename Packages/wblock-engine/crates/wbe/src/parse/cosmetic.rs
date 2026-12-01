@@ -10,12 +10,6 @@ use crate::ast::{
     SourceRef,
 };
 
-/// uBO's `reExtAnchor` markers. `$$` and `$@$` (AdGuard HTML filtering) are
-/// checked separately in `find_marker`.
-const MARKERS: [&str; 10] = [
-    "#@$?#", "#$?#", "#@$#", "#$#", "#@%#", "#%#", "#@?#", "#?#", "#@#", "##",
-];
-
 /// uBO's `ExtSelectorCompiler` operator tables.
 const PROCEDURAL_OPS: [&str; 17] = [
     "has-text",
@@ -38,155 +32,136 @@ const PROCEDURAL_OPS: [&str; 17] = [
 ];
 const ACTION_OPS: [&str; 4] = ["remove", "remove-attr", "remove-class", "style"];
 
-/// uBO's scriptlet registry (src/js/resources/*.js): canonical name without
-/// `.js`, and its aliases without `.js`.
-pub(crate) const SCRIPTLETS: &[(&str, &[&str])] = &[
-    (
-        "abort-current-script",
-        &["abort-current-inline-script", "acis", "acs"],
-    ),
-    ("abort-on-property-read", &["aopr"]),
-    ("abort-on-property-write", &["aopw"]),
-    ("abort-on-stack-trace", &["aost"]),
-    (
-        "adjust-setInterval",
-        &["nano-setInterval-booster", "nano-sib"],
-    ),
-    (
-        "adjust-setTimeout",
-        &["nano-setTimeout-booster", "nano-stb"],
-    ),
-    ("alert-buster", &[]),
-    ("break-on-call", &[]),
-    ("call-nothrow", &[]),
-    ("close-window", &["window-close-if"]),
-    ("disable-newtab-links", &[]),
-    ("edit-element-object", &[]),
-    ("edit-inbound-object", &[]),
-    ("edit-object-on-getter", &[]),
-    ("edit-object-on-setter", &[]),
-    ("edit-outbound-object", &[]),
-    ("edit-this-object", &[]),
-    ("evaldata-prune", &[]),
-    ("freeze-element-property", &[]),
-    ("href-sanitizer", &["urlskip"]),
-    ("json-edit-fetch-request", &[]),
-    ("json-edit-fetch-response", &[]),
-    ("json-edit-xhr-request", &[]),
-    ("json-edit-xhr-response", &[]),
-    ("json-edit", &[]),
-    ("json-prune-fetch-response", &[]),
-    ("json-prune-xhr-response", &[]),
-    ("json-prune", &[]),
-    ("jsonl-edit-fetch-response", &[]),
-    ("jsonl-edit-xhr-response", &[]),
-    ("m3u-prune", &[]),
-    ("mpegdash-prune", &[]),
-    ("multiup", &[]),
-    ("noeval-if", &["prevent-eval-if"]),
-    ("nowebrtc", &[]),
-    ("overlay-buster", &[]),
-    (
-        "prevent-addEventListener",
-        &["addEventListener-defuser", "aeld"],
-    ),
-    ("prevent-bab", &["bab-defuser", "nobab"]),
-    ("prevent-canvas", &[]),
-    ("prevent-clipboard-write", &[]),
-    ("prevent-dialog", &[]),
-    ("prevent-fetch", &["no-fetch-if"]),
-    ("prevent-innerHTML", &[]),
-    ("prevent-navigation", &[]),
-    ("prevent-refresh", &["refresh-defuser"]),
-    (
-        "prevent-requestAnimationFrame",
-        &["no-requestAnimationFrame-if", "norafif"],
-    ),
-    (
-        "prevent-setInterval",
-        &["no-setInterval-if", "nosiif", "setInterval-defuser"],
-    ),
-    (
-        "prevent-setTimeout",
-        &["no-setTimeout-if", "nostif", "setTimeout-defuser"],
-    ),
-    (
-        "prevent-window-open",
-        &["nowoif", "no-window-open-if", "window.open-defuser"],
-    ),
-    ("prevent-xhr", &["no-xhr-if"]),
-    ("proxy-apply-config", &[]),
-    ("remove-attr", &["ra"]),
-    ("remove-class", &["rc"]),
-    ("remove-cookie", &["cookie-remover"]),
-    ("remove-node-text", &["rmnt"]),
-    ("set-attr", &[]),
-    ("set-constant", &["set"]),
-    ("set-cookie-reload", &[]),
-    ("set-cookie", &[]),
-    ("set-local-storage-item", &[]),
-    ("set-session-storage-item", &[]),
-    ("spoof-css", &[]),
-    ("trusted-click-element", &[]),
-    ("trusted-create-html", &[]),
-    ("trusted-edit-element-object", &[]),
-    ("trusted-edit-inbound-element", &[]),
-    ("trusted-edit-inbound-object", &[]),
-    ("trusted-edit-object-on-getter", &[]),
-    ("trusted-edit-object-on-setter", &[]),
-    ("trusted-edit-outbound-object", &[]),
-    ("trusted-edit-this-object", &[]),
-    ("trusted-json-edit-fetch-request", &[]),
-    ("trusted-json-edit-fetch-response", &[]),
-    ("trusted-json-edit-xhr-request", &[]),
-    ("trusted-json-edit-xhr-response", &[]),
-    ("trusted-json-edit", &[]),
-    ("trusted-jsonl-edit-fetch-response", &[]),
-    ("trusted-jsonl-edit-xhr-response", &[]),
-    ("trusted-override-element-method", &[]),
-    ("trusted-prevent-dom-bypass", &[]),
-    ("trusted-prevent-fetch", &[]),
-    ("trusted-prevent-xhr", &[]),
-    ("trusted-prune-inbound-object", &[]),
-    ("trusted-prune-outbound-object", &[]),
-    ("trusted-replace-argument", &[]),
-    ("trusted-replace-fetch-response", &["trusted-rpfr"]),
-    (
-        "trusted-replace-node-text",
-        &["trusted-rpnt", "replace-node-text", "rpnt"],
-    ),
-    ("trusted-replace-outbound-text", &[]),
-    ("trusted-replace-xhr-response", &[]),
-    ("trusted-set-attr", &[]),
-    ("trusted-set-constant", &["trusted-set"]),
-    ("trusted-set-cookie-reload", &[]),
-    ("trusted-set-cookie", &[]),
-    ("trusted-set-local-storage-item", &[]),
-    ("trusted-set-session-storage-item", &[]),
-    ("trusted-suppress-native-method", &[]),
-    ("trusted-youtube-player-request", &[]),
-    ("trusted-youtube-backoff-recovery", &[]),
-    ("trusted-spotify-ad-media", &[]),
-    ("webrtc-if", &[]),
-    ("window.name-defuser", &[]),
-    ("xml-prune", &[]),
-    // Legacy uBO names implemented by the bundled AdGuard library.
-    ("adg:ubo-noeval.js", &["noeval"]),
-    ("adg:ubo-nofab.js", &["nofab"]),
-    ("adg:ubo-popads.net.js", &["popads.net"]),
-    ("adg:ubo-popads-dummy.js", &["popads-dummy"]),
-    ("adg:ubo-google-ima.js", &["google-ima"]),
-    ("adg:ubo-fingerprint2.js", &["fingerprint2"]),
-    ("adg:ubo-std.js", &["std"]),
-];
-
 /// Scriptlet name as uBO resolves it: the token without `.js`, matched exactly
 /// against canonical names and aliases (`reng.aliases` in redirect-engine.js).
 pub(crate) fn scriptlet_name(token: &str) -> Option<&'static str> {
-    SCRIPTLETS
-        .iter()
-        .find(|(name, aliases)| *name == token || aliases.contains(&token))
-        .map(|(name, _)| *name)
+    Some(match token {
+        "abort-current-script" | "abort-current-inline-script" | "acis" | "acs" => {
+            "abort-current-script"
+        }
+        "abort-on-property-read" | "aopr" => "abort-on-property-read",
+        "abort-on-property-write" | "aopw" => "abort-on-property-write",
+        "abort-on-stack-trace" | "aost" => "abort-on-stack-trace",
+        "adjust-setInterval" | "nano-setInterval-booster" | "nano-sib" => "adjust-setInterval",
+        "adjust-setTimeout" | "nano-setTimeout-booster" | "nano-stb" => "adjust-setTimeout",
+        "alert-buster" => "alert-buster",
+        "break-on-call" => "break-on-call",
+        "call-nothrow" => "call-nothrow",
+        "close-window" | "window-close-if" => "close-window",
+        "disable-newtab-links" => "disable-newtab-links",
+        "edit-element-object" => "edit-element-object",
+        "edit-inbound-object" => "edit-inbound-object",
+        "edit-object-on-getter" => "edit-object-on-getter",
+        "edit-object-on-setter" => "edit-object-on-setter",
+        "edit-outbound-object" => "edit-outbound-object",
+        "edit-this-object" => "edit-this-object",
+        "evaldata-prune" => "evaldata-prune",
+        "freeze-element-property" => "freeze-element-property",
+        "href-sanitizer" | "urlskip" => "href-sanitizer",
+        "json-edit-fetch-request" => "json-edit-fetch-request",
+        "json-edit-fetch-response" => "json-edit-fetch-response",
+        "json-edit-xhr-request" => "json-edit-xhr-request",
+        "json-edit-xhr-response" => "json-edit-xhr-response",
+        "json-edit" => "json-edit",
+        "json-prune-fetch-response" => "json-prune-fetch-response",
+        "json-prune-xhr-response" => "json-prune-xhr-response",
+        "json-prune" => "json-prune",
+        "jsonl-edit-fetch-response" => "jsonl-edit-fetch-response",
+        "jsonl-edit-xhr-response" => "jsonl-edit-xhr-response",
+        "m3u-prune" => "m3u-prune",
+        "mpegdash-prune" => "mpegdash-prune",
+        "multiup" => "multiup",
+        "noeval-if" | "prevent-eval-if" => "noeval-if",
+        "nowebrtc" => "nowebrtc",
+        "overlay-buster" => "overlay-buster",
+        "prevent-addEventListener" | "addEventListener-defuser" | "aeld" => {
+            "prevent-addEventListener"
+        }
+        "prevent-bab" | "bab-defuser" | "nobab" => "prevent-bab",
+        "prevent-canvas" => "prevent-canvas",
+        "prevent-clipboard-write" => "prevent-clipboard-write",
+        "prevent-dialog" => "prevent-dialog",
+        "prevent-fetch" | "no-fetch-if" => "prevent-fetch",
+        "prevent-innerHTML" => "prevent-innerHTML",
+        "prevent-navigation" => "prevent-navigation",
+        "prevent-refresh" | "refresh-defuser" => "prevent-refresh",
+        "prevent-requestAnimationFrame" | "no-requestAnimationFrame-if" | "norafif" => {
+            "prevent-requestAnimationFrame"
+        }
+        "prevent-setInterval" | "no-setInterval-if" | "nosiif" | "setInterval-defuser" => {
+            "prevent-setInterval"
+        }
+        "prevent-setTimeout" | "no-setTimeout-if" | "nostif" | "setTimeout-defuser" => {
+            "prevent-setTimeout"
+        }
+        "prevent-window-open" | "nowoif" | "no-window-open-if" | "window.open-defuser" => {
+            "prevent-window-open"
+        }
+        "prevent-xhr" | "no-xhr-if" => "prevent-xhr",
+        "proxy-apply-config" => "proxy-apply-config",
+        "remove-attr" | "ra" => "remove-attr",
+        "remove-class" | "rc" => "remove-class",
+        "remove-cookie" | "cookie-remover" => "remove-cookie",
+        "remove-node-text" | "rmnt" => "remove-node-text",
+        "set-attr" => "set-attr",
+        "set-constant" | "set" => "set-constant",
+        "set-cookie-reload" => "set-cookie-reload",
+        "set-cookie" => "set-cookie",
+        "set-local-storage-item" => "set-local-storage-item",
+        "set-session-storage-item" => "set-session-storage-item",
+        "spoof-css" => "spoof-css",
+        "trusted-click-element" => "trusted-click-element",
+        "trusted-create-html" => "trusted-create-html",
+        "trusted-edit-element-object" => "trusted-edit-element-object",
+        "trusted-edit-inbound-element" => "trusted-edit-inbound-element",
+        "trusted-edit-inbound-object" => "trusted-edit-inbound-object",
+        "trusted-edit-object-on-getter" => "trusted-edit-object-on-getter",
+        "trusted-edit-object-on-setter" => "trusted-edit-object-on-setter",
+        "trusted-edit-outbound-object" => "trusted-edit-outbound-object",
+        "trusted-edit-this-object" => "trusted-edit-this-object",
+        "trusted-json-edit-fetch-request" => "trusted-json-edit-fetch-request",
+        "trusted-json-edit-fetch-response" => "trusted-json-edit-fetch-response",
+        "trusted-json-edit-xhr-request" => "trusted-json-edit-xhr-request",
+        "trusted-json-edit-xhr-response" => "trusted-json-edit-xhr-response",
+        "trusted-json-edit" => "trusted-json-edit",
+        "trusted-jsonl-edit-fetch-response" => "trusted-jsonl-edit-fetch-response",
+        "trusted-jsonl-edit-xhr-response" => "trusted-jsonl-edit-xhr-response",
+        "trusted-override-element-method" => "trusted-override-element-method",
+        "trusted-prevent-dom-bypass" => "trusted-prevent-dom-bypass",
+        "trusted-prevent-fetch" => "trusted-prevent-fetch",
+        "trusted-prevent-xhr" => "trusted-prevent-xhr",
+        "trusted-prune-inbound-object" => "trusted-prune-inbound-object",
+        "trusted-prune-outbound-object" => "trusted-prune-outbound-object",
+        "trusted-replace-argument" => "trusted-replace-argument",
+        "trusted-replace-fetch-response" | "trusted-rpfr" => "trusted-replace-fetch-response",
+        "trusted-replace-node-text" | "trusted-rpnt" | "replace-node-text" | "rpnt" => {
+            "trusted-replace-node-text"
+        }
+        "trusted-replace-outbound-text" => "trusted-replace-outbound-text",
+        "trusted-replace-xhr-response" => "trusted-replace-xhr-response",
+        "trusted-set-attr" => "trusted-set-attr",
+        "trusted-set-constant" | "trusted-set" => "trusted-set-constant",
+        "trusted-set-cookie-reload" => "trusted-set-cookie-reload",
+        "trusted-set-cookie" => "trusted-set-cookie",
+        "trusted-set-local-storage-item" => "trusted-set-local-storage-item",
+        "trusted-set-session-storage-item" => "trusted-set-session-storage-item",
+        "trusted-suppress-native-method" => "trusted-suppress-native-method",
+        "trusted-youtube-player-request" => "trusted-youtube-player-request",
+        "trusted-youtube-backoff-recovery" => "trusted-youtube-backoff-recovery",
+        "trusted-spotify-ad-media" => "trusted-spotify-ad-media",
+        "webrtc-if" => "webrtc-if",
+        "window.name-defuser" => "window.name-defuser",
+        "xml-prune" => "xml-prune",
+        // Legacy uBO names implemented by the bundled AdGuard library.
+        "adg:ubo-noeval.js" | "noeval" => "adg:ubo-noeval.js",
+        "adg:ubo-nofab.js" | "nofab" => "adg:ubo-nofab.js",
+        "adg:ubo-popads.net.js" | "popads.net" => "adg:ubo-popads.net.js",
+        "adg:ubo-popads-dummy.js" | "popads-dummy" => "adg:ubo-popads-dummy.js",
+        "adg:ubo-google-ima.js" | "google-ima" => "adg:ubo-google-ima.js",
+        "adg:ubo-fingerprint2.js" | "fingerprint2" => "adg:ubo-fingerprint2.js",
+        "adg:ubo-std.js" | "std" => "adg:ubo-std.js",
+        _ => return None,
+    })
 }
 
 /// uBO's comment test (`reCommentLine`): `# ` or `####`, and lines starting
@@ -216,31 +191,54 @@ pub(crate) fn domain_texts(domains: &DomainList) -> Vec<String> {
     parts
 }
 
+/// Matches a uBO/AdGuard `#`-prefixed cosmetic/scriptlet marker (`reExtAnchor`)
+/// requiring at least one byte after the marker.
+fn match_hash_marker(rest: &[u8]) -> Option<&'static str> {
+    match rest {
+        [b'#', b'#', _, ..] => Some("##"),
+        [b'#', b'@', b'#', _, ..] => Some("#@#"),
+        [b'#', b'?', b'#', _, ..] => Some("#?#"),
+        [b'#', b'@', b'?', b'#', _, ..] => Some("#@?#"),
+        [b'#', b'%', b'#', _, ..] => Some("#%#"),
+        [b'#', b'@', b'%', b'#', _, ..] => Some("#@%#"),
+        [b'#', b'$', b'#', _, ..] => Some("#$#"),
+        [b'#', b'@', b'$', b'#', _, ..] => Some("#@$#"),
+        [b'#', b'$', b'?', b'#', _, ..] => Some("#$?#"),
+        [b'#', b'@', b'$', b'?', b'#', _, ..] => Some("#@$?#"),
+        _ => None,
+    }
+}
+
 /// Leftmost cosmetic marker and its byte offset. The marker needs at least one
 /// character after it (uBO's `.{1,2}` in `reExtAnchor`). An HTML marker only
 /// counts when the text before it looks like a domain list.
 pub(crate) fn find_marker(line: &str) -> Option<(usize, &'static str)> {
-    for (i, c) in line.bytes().enumerate() {
-        // Markers start with an ASCII byte, so `i` is a char boundary.
-        let rest = match c {
-            b'#' | b'$' => &line[i..],
-            _ => continue,
-        };
-        if c == b'#' {
-            if let Some(m) = MARKERS
-                .iter()
-                .find(|m| rest.starts_with(**m) && rest.len() > m.len())
-            {
+    find_marker_from(line, 0)
+}
+
+/// Same as `find_marker`, starting the search at byte offset `pos`.
+pub(crate) fn find_marker_from(line: &str, mut pos: usize) -> Option<(usize, &'static str)> {
+    let bytes = line.as_bytes();
+    while let Some(offset) = memchr::memchr2(b'#', b'$', &bytes[pos..]) {
+        let i = pos + offset;
+        let rest = &bytes[i..];
+        if bytes[i] == b'#' {
+            if let Some(m) = match_hash_marker(rest) {
                 return Some((i, m));
             }
-        } else if !line[..i].contains(['/', '|', '^', ' ', '\t']) {
-            if let Some(m) = ["$$", "$@$"]
-                .into_iter()
-                .find(|m| rest.starts_with(*m) && rest.len() > m.len())
-            {
-                return Some((i, m));
+        } else {
+            let html = match rest {
+                [b'$', b'$', _, ..] => Some("$$"),
+                [b'$', b'@', b'$', _, ..] => Some("$@$"),
+                _ => None,
+            };
+            if let Some(m) = html {
+                if !bytes[..i].iter().any(|&b| matches!(b, b'/' | b'|' | b'^' | b' ' | b'\t')) {
+                    return Some((i, m));
+                }
             }
         }
+        pos = i + 1;
     }
     None
 }
@@ -1818,5 +1816,35 @@ mod tests {
             std::fs::write(path, body).unwrap();
         }
         assert!(!counts.is_empty());
+    }
+
+    #[test]
+    fn find_marker_and_scriptlet_name_dispatch() {
+        for (line, want) in [
+            ("example.com##.ad", Some((11, "##"))),
+            ("example.com#@#.ad", Some((11, "#@#"))),
+            ("example.com#?#.ad", Some((11, "#?#"))),
+            ("example.com#@?#.ad", Some((11, "#@?#"))),
+            ("example.com#%#js", Some((11, "#%#"))),
+            ("example.com#@%#js", Some((11, "#@%#"))),
+            ("example.com#$#css", Some((11, "#$#"))),
+            ("example.com#@$#css", Some((11, "#@$#"))),
+            ("example.com#$?#css", Some((11, "#$?#"))),
+            ("example.com#@$?#css", Some((11, "#@$?#"))),
+            ("example.com$$script", Some((11, "$$"))),
+            ("example.com$@$script", Some((11, "$@$"))),
+            ("example.com##", None),
+            ("example.com$$", None),
+            ("||example.com/$$script", None),
+            ("example.com##a#$#b", Some((11, "##"))),
+            ("example.com#$a##.ad", Some((14, "##"))),
+        ] {
+            assert_eq!(find_marker(line), want, "{line}");
+        }
+        assert_eq!(scriptlet_name("abort-current-script"), Some("abort-current-script"));
+        assert_eq!(scriptlet_name("acis"), Some("abort-current-script"));
+        assert_eq!(scriptlet_name("rpnt"), Some("trusted-replace-node-text"));
+        assert_eq!(scriptlet_name("std"), Some("adg:ubo-std.js"));
+        assert_eq!(scriptlet_name("unknown-scriptlet"), None);
     }
 }

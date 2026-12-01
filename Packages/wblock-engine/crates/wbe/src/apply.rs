@@ -29,7 +29,7 @@ use std::collections::hash_map::DefaultHasher;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::collections::BTreeMap;
 use std::ops::{Deref, Range};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::hash::{Hash, Hasher};
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -423,6 +423,10 @@ pub struct Plan {
     /// Per target, the blocker `pack` compiled last, with its fingerprint, for
     /// `compile_unless` to take. Empty unless `pack_output_budget` is set.
     pack_outputs: Mutex<Vec<Option<(u64, TargetOutput)>>>,
+    /// Per-target `#836` replicated rules, computed at most once per plan.
+    /// Depends only on immutable inputs and `p.shared` records (never on `wide`,
+    /// `duplicates`, or `extras`).
+    replicated_cache: Vec<OnceLock<Vec<Rule>>>,
 }
 
 /// A packing that exceeds the limits: the budgets, and each slot's measured
@@ -639,6 +643,7 @@ impl Plan {
             list.text = String::new();
         }
         let (texts, parsed) = loaded.into_iter().map(|(_, text, parsed)| (text, parsed)).unzip();
+        let target_count = request.targets.len();
         let mut plan = Plan {
             opts,
             lists: request.lists,
@@ -655,6 +660,7 @@ impl Plan {
             known_targets: request.known_targets,
             pack_output_budget: request.cache_pack_outputs_max_bytes,
             pack_outputs: Mutex::new(Vec::new()),
+            replicated_cache: (0..target_count).map(|_| OnceLock::new()).collect(),
         };
         plan.decide(&keys);
         Ok(plan)
@@ -1144,9 +1150,9 @@ impl Plan {
 
     /// The fingerprint of `target`'s output, and the rules that other blockers'
     /// exceptions copy into it, which the output is compiled from.
-    fn fingerprinted(&self, target: usize, extras: &[Extra]) -> (u64, Vec<Rule>) {
+    fn fingerprinted(&self, target: usize, extras: &[Extra]) -> (u64, &[Rule]) {
         let replicated = self.replicated(target);
-        (self.fingerprint_of(target, extras, &replicated), replicated)
+        (self.fingerprint_of(target, extras, replicated), replicated)
     }
 
     fn fingerprint_of(&self, target: usize, extras: &[Extra], replicated: &[Rule]) -> u64 {
@@ -1224,7 +1230,7 @@ impl Plan {
 
     /// `target`'s blocker compiled from its lists and `extras`, given the
     /// `fingerprint` and replicated rules `fingerprinted` returned for them.
-    fn compile_with(&self, target: usize, extras: &[Extra], fingerprint: u64, replicated: Vec<Rule>) -> TargetOutput {
+    fn compile_with(&self, target: usize, extras: &[Extra], fingerprint: u64, replicated: &[Rule]) -> TargetOutput {
         crate::cancel::check();
         let segment_list = self.segment_list(target);
         let scans = self.scans(target);
@@ -1263,11 +1269,11 @@ impl Plan {
         for rule in replicated {
             match rule {
                 Rule::Network(r) => {
-                    ctx.add(&r);
-                    tail.push(*r);
+                    ctx.add(r);
+                    tail.push((**r).clone());
                 }
-                Rule::Cosmetic(r) => others.cosmetic.push(r),
-                Rule::Scriptlet(r) => others.scriptlets.push(r),
+                Rule::Cosmetic(r) => others.cosmetic.push(r.clone()),
+                Rule::Scriptlet(r) => others.scriptlets.push(r.clone()),
             }
         }
         for (i, extra) in extras.iter().enumerate() {
@@ -1385,7 +1391,13 @@ impl Plan {
     /// every one of them, held or copied, as a host exception can lift a block
     /// naming no host (`/ads.`, `||ads`); `prune` drops those no earlier rule
     /// can match. Affinity still decides where a rule is held.
-    fn replicated(&self, target: usize) -> Vec<Rule> {
+    fn replicated(&self, target: usize) -> &[Rule] {
+        self.replicated_cache[target]
+            .get_or_init(|| self.compute_replicated(target))
+            .as_slice()
+    }
+
+    fn compute_replicated(&self, target: usize) -> Vec<Rule> {
         let units = self.record_units();
         // Records are read per range, in parallel; the `seen` check that makes
         // each rule count once runs after, in order.
@@ -3807,6 +3819,75 @@ mod tests {
             }
             std::fs::write(dir.join(format!("{name}-fingerprints.txt")), fingerprints).unwrap();
         }
+    }
+
+    #[test]
+    fn replicated_cache_populates_once_per_target_and_matches_unmodified() {
+        let uncached_limits = Plan::new(PlanRequest {
+            safari: (18, 0),
+            lists: vec![
+                ListSpec {
+                    id: "left".into(),
+                    text: "||ads.example^\n@@||shared.example^$script\nexample.com#@#.ad\n".into(),
+                    path: None,
+                    cache_key: None,
+                    trusted: false,
+                    scope: SiteScope::default(),
+                },
+                ListSpec {
+                    id: "right".into(),
+                    text: "||tracker.example^\n@@||other.example^$image\n".into(),
+                    path: None,
+                    cache_key: None,
+                    trusted: false,
+                    scope: SiteScope::default(),
+                },
+            ],
+            targets: vec![
+                TargetSpec { slot: 1, lists: vec![TargetList { list: 0, shard: None }] },
+                TargetSpec { slot: 2, lists: vec![TargetList { list: 1, shard: None }] },
+            ],
+            cosmetics: CosmeticScope::default(),
+            limits: Limits { rules: 0, bytes: 0 },
+            extras: Vec::new(),
+            known_targets: Vec::new(),
+            cache_pack_outputs_max_bytes: 0,
+        });
+        assert!(uncached_limits.replicated_cache.iter().all(|slot| slot.get().is_none()));
+        let fp0 = uncached_limits.fingerprint(0, &[]);
+        assert!(uncached_limits.replicated_cache[0].get().is_some());
+        assert!(uncached_limits.replicated_cache[1].get().is_none());
+        let ptr0 = uncached_limits.replicated(0).as_ptr();
+        assert_eq!(uncached_limits.compile_target(0, &[]).fingerprint, fp0);
+        assert_eq!(uncached_limits.replicated(0).as_ptr(), ptr0);
+
+        let plan = two_lists(
+            "||ads.example^\n@@||shared.example^$script\nexample.com#@#.ad\n",
+            "||tracker.example^\n@@||other.example^$image\n",
+        );
+        let fp0_before = plan.fingerprint(0, &[]);
+        assert!(plan.replicated_cache[0].get().is_some());
+
+        let ptr0 = plan.replicated(0).as_ptr();
+        let compiled0 = plan.compile_target(0, &[]);
+        assert_eq!(compiled0.fingerprint, fp0_before);
+        assert_eq!(plan.replicated(0).as_ptr(), ptr0);
+
+        assert!(plan.compile_unless(0, &[], Some(fp0_before)).is_none());
+        assert_eq!(plan.replicated(0).as_ptr(), ptr0);
+
+        // Concurrent multi-target compiles share the same cached slices cleanly.
+        std::thread::scope(|scope| {
+            let plan_ref = &plan;
+            let h0 = scope.spawn(move || plan_ref.compile_target(0, &[]));
+            let h1 = scope.spawn(move || plan_ref.compile_target(1, &[]));
+            let o0 = h0.join().unwrap();
+            let o1 = h1.join().unwrap();
+            assert_eq!(o0.fingerprint, fp0_before);
+            assert_eq!(o1.fingerprint, plan.fingerprint(1, &[]));
+        });
+        assert!(plan.replicated_cache.iter().all(|slot| slot.get().is_some()));
+        assert_eq!(plan.replicated(0).as_ptr(), ptr0);
     }
 }
 
