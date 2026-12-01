@@ -444,15 +444,20 @@ import SwiftUI
                 .preferredColorScheme(nil)
             }
         }
+        // Sample in logical-point coordinates so 1x headless CI displays and 2x Retina displays
+        // measure the same glyph density instead of under-sampling 1x strokes.
         func sampleContrast(_ view: NSView) -> (dark: Int, light: Int) {
             let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds)!
             view.cacheDisplay(in: view.bounds, to: rep)
+            let scale = max(1, Int(round(Double(rep.pixelsWide) / max(1, Double(view.bounds.width)))))
+            let topMargin = 30 * scale
+            let margin = 10 * scale
             var dark = 0, light = 0
-            for y in stride(from: 60, to: Int(rep.pixelsHigh) - 20, by: 4) {
-                for x in stride(from: 20, to: Int(rep.pixelsWide) - 20, by: 4) {
+            for y in stride(from: topMargin, to: Int(rep.pixelsHigh) - margin, by: scale) {
+                for x in stride(from: margin, to: Int(rep.pixelsWide) - margin, by: scale) {
                     guard let c = rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { continue }
                     let lum = 0.2126 * c.redComponent + 0.7152 * c.greenComponent + 0.0722 * c.blueComponent
-                    if lum < 0.25 { dark += 1 } else if lum > 0.75 { light += 1 }
+                    if lum < 0.35 { dark += 1 } else if lum > 0.75 { light += 1 }
                 }
             }
             return (dark, light)
@@ -466,15 +471,18 @@ import SwiftUI
         tabWin.contentView = tabHost
         tabWin.orderFrontRegardless()
         try await settle(tabHost)
-        precondition(sampleContrast(tabHost).dark > 30, "light mode must render dark text pixels")
+        let lightSample = sampleContrast(tabHost)
+        precondition(lightSample.dark > 100, "light mode must render dark text pixels (got \(lightSample))")
         NSApp.appearance = NSAppearance(named: .darkAqua)
         try await settle(tabHost)
         try await Task.sleep(nanoseconds: 150_000_000)
-        precondition(sampleContrast(tabHost).light > 30, "switching to dark mode in place must render light text pixels")
+        let darkSample = sampleContrast(tabHost)
+        precondition(darkSample.light > 100, "switching to dark mode in place must render light text pixels (got \(darkSample))")
         NSApp.appearance = NSAppearance(named: .aqua)
         try await settle(tabHost)
         try await Task.sleep(nanoseconds: 150_000_000)
-        precondition(sampleContrast(tabHost).dark > 30, "switching back to light mode in place must render dark text pixels")
+        let lightAgainSample = sampleContrast(tabHost)
+        precondition(lightAgainSample.dark > 100, "switching back to light mode in place must render dark text pixels (got \(lightAgainSample))")
         tabWin.orderOut(nil)
 
         print("PASS \(cases) insertion cases, filtered persistence, native source restrictions, hover/cancel/commit, stale deletion, header disclosure, selection, card boundaries, wrapping, scrolling, row reuse, shrink clamping, press highlight, live appearance switching and rapid result replacement")
