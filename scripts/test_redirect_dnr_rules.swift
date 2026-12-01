@@ -448,6 +448,98 @@ struct RedirectDNRRuleTests {
         expect(emittedRaw != nil, "raw regex redirect mixes \\2 and $1 cleanly")
         expectEqual(emittedRaw?.condition.resourceTypes, nil, "all-requests redirect leaves resourceTypes nil")
 
+        // Issue #1187: RegexRedirectPreference excludePattern, lookaround validation,
+        // legacy JSON decoding, and built-in Google Web Search (udm=14) preset.
+        let lookaheadErr = RegexRedirectPreference.validationError(
+            pattern: #"^https://www\.google\.com/search\?(?!.*udm=)(.*)$"#,
+            replacement: "https://www.google.com/search?$1&udm=14"
+        )
+        expect(lookaheadErr != nil, "lookahead in match pattern rejected")
+        expect(
+            RegexRedirectPreference.validationError(
+                pattern: #"^https://example\.com/(.*)$"#,
+                replacement: "https://other.example/$1",
+                excludePattern: #"(?<=foo)bar"#
+            ) != nil,
+            "lookbehind in exclude pattern rejected"
+        )
+        expect(
+            RegexRedirectPreference.validationError(
+                pattern: #"^https://example\.com/[(?!]+/(.*)$"#,
+                replacement: "https://other.example/$1"
+            ) == nil,
+            "literal (?! inside character class is allowed"
+        )
+        expect(
+            RegexRedirectPreference.validationError(
+                pattern: #"^https://example\.com/[]a](?!foo)/(.*)$"#,
+                replacement: "https://other.example/$1"
+            ) != nil,
+            "lookahead after character class starting with ] is still rejected"
+        )
+
+        let badExcludeRule = RegexRedirectPreference.Rule(
+            pattern: #"^(https://loop\.example/.*)$"#,
+            replacement: "$1&ok=1",
+            excludePattern: "[invalid"
+        )
+        let badExcludeGenerated = RemoveParamDNRRuleGenerator.generateRules(from: "", regexRedirects: [badExcludeRule])
+        expectEqual(badExcludeGenerated.rules.count, 0, "invalid excludePattern drops redirect rather than widening it")
+
+        let legacyJSON = Data(#"[{"id":"00000000-0000-0000-0000-000000000001","pattern":"^https://a\\.example/(.*)$","replacement":"https://b.example/$1","isEnabled":true,"isDocumentOnly":true}]"#.utf8)
+        let decodedLegacy = try! JSONDecoder().decode([RegexRedirectPreference.Rule].self, from: legacyJSON)
+        expectEqual(decodedLegacy.count, 1, "legacy rule JSON without excludePattern decodes")
+        expectEqual(decodedLegacy[0].excludePattern, nil, "legacy rule defaults excludePattern to nil")
+
+        guard let udm14Preset = RegexRedirectPreference.presets.first(where: { $0.id == "google-web-udm14" }) else {
+            fatalError("FAIL: missing google-web-udm14 preset")
+        }
+        expect(
+            RegexRedirectPreference.validationError(
+                pattern: udm14Preset.rule.pattern,
+                replacement: udm14Preset.rule.replacement,
+                excludePattern: udm14Preset.rule.excludePattern
+            ) == nil,
+            "Google Web Search udm=14 preset validates cleanly"
+        )
+        var presetCopy = udm14Preset.rule
+        presetCopy.id = UUID()
+        presetCopy.isEnabled = false
+        expect(presetCopy.matchesDefinition(of: udm14Preset.rule), "matchesDefinition ignores id and enabled state")
+
+        let presetGenerated = RemoveParamDNRRuleGenerator.generateRules(from: "", regexRedirects: [udm14Preset.rule])
+        expectEqual(presetGenerated.rules.count, 2, "preset emits both redirect and allow rules")
+        expectEqual(presetGenerated.summary.resourceRedirectRules, 1, "preset counts 1 redirect rule")
+        expectEqual(presetGenerated.summary.exceptionRules, 1, "preset counts 1 allow exception rule")
+        let presetRedirect = presetGenerated.rules.first { $0.action.type == "redirect" }!
+        let presetAllow = presetGenerated.rules.first { $0.action.type == "allow" }!
+        expectEqual(presetRedirect.priority, 11_000, "preset redirect uses uriTransformPriority")
+        expectEqual(presetAllow.priority, 12_000, "preset allow outranks redirect")
+        expectEqual(presetRedirect.action.redirect?.regexSubstitution, #"\1&udm=14"#, "preset substitution appends &udm=14")
+        expectEqual(presetRedirect.condition.resourceTypes, ["main_frame"], "preset redirect is main_frame only")
+        expectEqual(presetAllow.condition.resourceTypes, ["main_frame"], "preset allow matches main_frame scope")
+
+        let redirectRegex = try! NSRegularExpression(pattern: presetRedirect.condition.regexFilter!, options: [.caseInsensitive])
+        let allowRegex = try! NSRegularExpression(pattern: presetAllow.condition.regexFilter!, options: [.caseInsensitive])
+        func matches(_ regex: NSRegularExpression, _ url: String) -> Bool {
+            regex.firstMatch(in: url, range: NSRange(url.startIndex..., in: url)) != nil
+        }
+        let safariSearch = "https://www.google.com/search?client=safari&rls=en&q=hello+world&ie=UTF-8"
+        expect(matches(redirectRegex, safariSearch) && !matches(allowRegex, safariSearch), "Safari Google search redirects")
+        let redirectedSearch = redirectRegex.stringByReplacingMatches(
+            in: safariSearch,
+            range: NSRange(safariSearch.startIndex..., in: safariSearch),
+            withTemplate: "$1&udm=14"
+        )
+        expectEqual(redirectedSearch, safariSearch + "&udm=14", "redirect appends &udm=14")
+        expect(matches(allowRegex, redirectedSearch), "redirected URL with udm=14 matches allow to stop loops")
+        expect(matches(redirectRegex, "https://www.google.co.uk/search?q=cats") && !matches(allowRegex, "https://www.google.co.uk/search?q=cats"), "regional Google TLD redirects")
+        expect(matches(allowRegex, "https://www.google.com/search?q=cats&udm=2"), "Google Images (udm=2) is excluded")
+        expect(matches(allowRegex, "https://www.google.com/search?q=cats&tbm=isch"), "legacy Google Images (tbm=isch) is excluded")
+        expect(matches(redirectRegex, "https://www.google.com/search?q=udm=14") && !matches(allowRegex, "https://www.google.com/search?q=udm=14"), "query containing literal udm=14 still redirects")
+        expect(!matches(redirectRegex, "https://google.evil.com/search?q=cats"), "non-Google lookalike domain does not match")
+        expect(!matches(redirectRegex, "https://www.google.com/search?oq=cats"), "search URL without q= does not match")
+
         // Regression test: host-less `$redirect` directives with `.com` domains must NOT
         // collide on the bare `"com"` TLD with thousands of unrelated `.com` plain exceptions.
         let directiveDomains = (["imdb.com"] + (1...30).map { "stream-\($0).com" }).joined(separator: "|")

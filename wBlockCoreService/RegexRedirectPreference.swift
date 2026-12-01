@@ -8,6 +8,8 @@ public enum RegexRedirectPreference {
         public var id: UUID
         public var pattern: String
         public var replacement: String
+        /// Optional regex for URLs that should not be redirected (compiled to a higher-priority DNR `allow` rule).
+        public var excludePattern: String?
         public var isEnabled: Bool
         /// True limits matching to top-level navigations (`main_frame`); false matches all request types.
         public var isDocumentOnly: Bool
@@ -16,20 +18,109 @@ public enum RegexRedirectPreference {
             id: UUID = UUID(),
             pattern: String,
             replacement: String,
+            excludePattern: String? = nil,
             isEnabled: Bool = true,
             isDocumentOnly: Bool = true
         ) {
             self.id = id
             self.pattern = pattern
             self.replacement = replacement
+            let trimmedExclude = excludePattern?.trimmingCharacters(in: .whitespacesAndNewlines)
+            self.excludePattern = trimmedExclude?.isEmpty == false ? trimmedExclude : nil
             self.isEnabled = isEnabled
             self.isDocumentOnly = isDocumentOnly
         }
+
+        public var normalizedExcludePattern: String? {
+            let trimmed = excludePattern?.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed?.isEmpty == false ? trimmed : nil
+        }
+
+        public func matchesDefinition(of other: Rule) -> Bool {
+            pattern.trimmingCharacters(in: .whitespacesAndNewlines)
+                == other.pattern.trimmingCharacters(in: .whitespacesAndNewlines)
+                && replacement.trimmingCharacters(in: .whitespacesAndNewlines)
+                    == other.replacement.trimmingCharacters(in: .whitespacesAndNewlines)
+                && normalizedExcludePattern == other.normalizedExcludePattern
+                && isDocumentOnly == other.isDocumentOnly
+        }
     }
 
+    public struct Preset: Equatable, Identifiable, Sendable {
+        public let id: String
+        public let title: String
+        public let subtitle: String
+        public let rule: Rule
+
+        public init(id: String, title: String, subtitle: String, rule: Rule) {
+            self.id = id
+            self.title = title
+            self.subtitle = subtitle
+            self.rule = rule
+        }
+    }
+
+    public static let presets: [Preset] = [
+        Preset(
+            id: "google-web-udm14",
+            title: "Google Web Search (udm=14)",
+            subtitle: "Appends &udm=14 to Google Search URLs to open the Web tab without AI Overviews.",
+            rule: Rule(
+                pattern: #"^(https?://(?:www\.)?google\.(?:com?\.)?[a-z]{2,3}/search\?(?:.*&)?q=[^&]+.*)$"#,
+                replacement: "$1&udm=14",
+                excludePattern: #"^https?://(?:www\.)?google\.(?:com?\.)?[a-z]{2,3}/search\?(?:.*&)?(?:udm|tbm)="#,
+                isEnabled: true,
+                isDocumentOnly: true
+            )
+        )
+    ]
+
     /// Parses a raw regex or slash-delimited `/pattern/flags` literal into a DNR `regexFilter`
-    /// and case-sensitivity flag (`nil` when empty or invalid).
+    /// and case-sensitivity flag (`nil` when empty, invalid, or using RE2-unsupported lookarounds).
     public static func parsedRegexFilter(from rawPattern: String) -> (filter: String, isCaseSensitive: Bool)? {
+        guard let unwrapped = unwrapRegexLiteral(from: rawPattern) else { return nil }
+        guard !containsUnsupportedLookaround(unwrapped.body),
+              (try? NSRegularExpression(pattern: unwrapped.body)) != nil
+        else { return nil }
+        return (unwrapped.body, unwrapped.isCaseSensitive)
+    }
+
+    /// Rewrites `$1`..`$N` capture references into DNR `regexSubstitution` `\1`..`\N` syntax.
+    public static func normalizedSubstitution(from rawReplacement: String) -> String? {
+        let trimmed = rawReplacement.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        return rewriteDollarCaptureGroups(trimmed)
+    }
+
+    /// Returns a user-facing validation error message, or nil when valid.
+    public static func validationError(
+        pattern: String,
+        replacement: String,
+        excludePattern: String? = nil
+    ) -> String? {
+        let trimmedPattern = pattern.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedReplacement = replacement.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedPattern.isEmpty else { return "Enter a regular expression pattern." }
+        if let unwrapped = unwrapRegexLiteral(from: trimmedPattern),
+           containsUnsupportedLookaround(unwrapped.body) {
+            return "Safari redirects do not support lookaheads or lookbehinds. Use the exclude pattern field instead."
+        }
+        guard parsedRegexFilter(from: trimmedPattern) != nil else { return "Invalid regular expression." }
+        guard !trimmedReplacement.isEmpty else { return "Enter a destination URL." }
+        let trimmedExclude = excludePattern?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !trimmedExclude.isEmpty {
+            if let unwrappedExclude = unwrapRegexLiteral(from: trimmedExclude),
+               containsUnsupportedLookaround(unwrappedExclude.body) {
+                return "Safari redirects do not support lookaheads or lookbehinds."
+            }
+            guard parsedRegexFilter(from: trimmedExclude) != nil else {
+                return "Invalid exclude regular expression."
+            }
+        }
+        return nil
+    }
+
+    private static func unwrapRegexLiteral(from rawPattern: String) -> (body: String, isCaseSensitive: Bool)? {
         let trimmed = rawPattern.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
 
@@ -44,25 +135,58 @@ public enum RegexRedirectPreference {
                 isCaseSensitive = !flags.contains("i")
             }
         }
-        guard !body.isEmpty, (try? NSRegularExpression(pattern: body)) != nil else { return nil }
+        guard !body.isEmpty else { return nil }
         return (body, isCaseSensitive)
     }
 
-    /// Rewrites `$1`..`$N` capture references into DNR `regexSubstitution` `\1`..`\N` syntax.
-    public static func normalizedSubstitution(from rawReplacement: String) -> String? {
-        let trimmed = rawReplacement.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return nil }
-        return rewriteDollarCaptureGroups(trimmed)
-    }
-
-    /// Returns a user-facing validation error message, or nil when valid.
-    public static func validationError(pattern: String, replacement: String) -> String? {
-        let trimmedPattern = pattern.trimmingCharacters(in: .whitespacesAndNewlines)
-        let trimmedReplacement = replacement.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedPattern.isEmpty else { return "Enter a regular expression pattern." }
-        guard parsedRegexFilter(from: trimmedPattern) != nil else { return "Invalid regular expression." }
-        guard !trimmedReplacement.isEmpty else { return "Enter a destination URL." }
-        return nil
+    /// Safari DNR uses a linear-time regex engine (RE2) that rejects lookahead and lookbehind assertions.
+    static func containsUnsupportedLookaround(_ pattern: String) -> Bool {
+        let chars = Array(pattern)
+        var index = 0
+        var inCharClass = false
+        var charClassContentStart = 0
+        var escaped = false
+        while index < chars.count {
+            let char = chars[index]
+            if escaped {
+                escaped = false
+                index += 1
+                continue
+            }
+            if char == "\\" {
+                escaped = true
+                index += 1
+                continue
+            }
+            if inCharClass {
+                if char == "]" && index > charClassContentStart {
+                    inCharClass = false
+                }
+                index += 1
+                continue
+            }
+            if char == "[" {
+                inCharClass = true
+                charClassContentStart = index + 1
+                if index + 1 < chars.count && chars[index + 1] == "^" {
+                    charClassContentStart = index + 2
+                }
+                index += 1
+                continue
+            }
+            if char == "(", index + 2 < chars.count, chars[index + 1] == "?" {
+                let next = chars[index + 2]
+                if next == "=" || next == "!" {
+                    return true
+                }
+                if next == "<", index + 3 < chars.count,
+                   chars[index + 3] == "=" || chars[index + 3] == "!" {
+                    return true
+                }
+            }
+            index += 1
+        }
+        return false
     }
 
     public static func rules(groupIdentifier: String = GroupIdentifier.shared.value) -> [Rule] {

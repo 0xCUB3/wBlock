@@ -229,9 +229,10 @@ public enum RemoveParamDNRRuleGenerator {
                 if let key = try? encoder.encode(existing) { seen.insert(key) }
             }
             for entry in regexRedirects {
-                guard let rule = regexRedirectDeclarativeRule(for: entry) else { continue }
-                if let key = try? encoder.encode(rule), seen.insert(key).inserted {
-                    rules.append(rule)
+                for rule in regexRedirectDeclarativeRules(for: entry) {
+                    if let key = try? encoder.encode(rule), seen.insert(key).inserted {
+                        rules.append(rule)
+                    }
                 }
             }
             return rules
@@ -252,6 +253,7 @@ public enum RemoveParamDNRRuleGenerator {
 
         var removeParamRules = 0
         var exceptionRules = resolvedRedirects.exceptions
+            + customRegexRedirectRules.filter { $0.action.type == "allow" }.count
         var skippedRules = resolvedRedirects.skipped
 
         // Resource replacements and URL transforms stand in ahead of query
@@ -524,7 +526,7 @@ public enum RemoveParamDNRRuleGenerator {
     }
 
     /// Bump when the generator's output changes for the same inputs.
-    private static let generationSchema = 11
+    private static let generationSchema = 12
     private static let generationStateFilename = "dnr-generation-state.json"
 
     private final class BuildMarker {}
