@@ -2221,7 +2221,7 @@ public enum WebExtensionRequestHandler {
         Task { @MainActor in
             _ = await freshDataManager()
             let persisted = reset
-                ? await ProtobufDataManager.shared.clearAutoplayOverride(onHost: host)
+                ? await ProtobufDataManager.shared.clearAutoplayOverride(onHost: host, includingParents: true)
                 : await ProtobufDataManager.shared.setAutoplayAllowed(allowed, onHost: host)
             let siteAllowed = ProtobufDataManager.shared.isAutoplayAllowed(onHost: host)
             var payload: [String: Any?] = [

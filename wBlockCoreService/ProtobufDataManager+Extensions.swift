@@ -318,18 +318,22 @@ extension ProtobufDataManager {
         }
     }
 
-    /// Removes any autoplay override (allowed or blocked) for `host` so it follows
-    /// the global default again.
+    /// Removes an autoplay override (allowed or blocked) for `host`.
+    /// By default only removes exact matches for `host` so inherited parent-domain
+    /// overrides are preserved; pass `includingParents: true` to clear parent entries too.
     @discardableResult
-    public func clearAutoplayOverride(onHost host: String) async -> Bool {
+    public func clearAutoplayOverride(onHost host: String, includingParents: Bool = false) async -> Bool {
         guard let normalizedHost = DisabledSitesNormalizer.normalizedDomain(host) else {
             return false
         }
         return await updateDataImmediately { data in
+            let matchesTarget: (String) -> Bool = { entry in
+                entry == normalizedHost || (includingParents && normalizedHost.hasSuffix("." + entry))
+            }
             let allowed = DisabledSitesNormalizer.normalizedDomains(from: data.whitelist.noAutoplayAllowedSites)
-                .filter { $0 != normalizedHost && !normalizedHost.hasSuffix("." + $0) }
+                .filter { !matchesTarget($0) }
             let blocked = DisabledSitesNormalizer.normalizedDomains(from: data.whitelist.noAutoplayBlockedSites)
-                .filter { $0 != normalizedHost && !normalizedHost.hasSuffix("." + $0) }
+                .filter { !matchesTarget($0) }
             data.whitelist.noAutoplayAllowedSites = allowed
             data.whitelist.noAutoplayBlockedSites = blocked
             data.whitelist.lastUpdated = Int64(Date().timeIntervalSince1970)

@@ -94,6 +94,7 @@ struct SiteOverridesView: View {
         let areUserScriptsDisabled: Bool
         let disabledScriptIDs: Set<String>
         let selectedScriptIDs: Set<String>
+        let scriptOnlySelectedIDs: Set<String>
         let isZapperDisabled: Bool
         let zapperRules: [String]
         let autoplayOverride: Bool?
@@ -577,6 +578,7 @@ struct SiteOverridesView: View {
             areUserScriptsDisabled: DisabledSitesNormalizer.normalizedDomains(from: dataManager.userScriptsDisabledSites).contains(domain),
             disabledScriptIDs: Set(disabledHosts.compactMap { $0.value.contains(domain) ? $0.key : nil }),
             selectedScriptIDs: Set(allowedHosts.compactMap { $0.value.contains(domain) ? $0.key : nil }),
+            scriptOnlySelectedIDs: Set(allowedHosts.keys.filter { dataManager.userScriptSiteAccess(forScriptID: $0).onlySelectedSites }),
             isZapperDisabled: DisabledSitesNormalizer.normalizedDomains(from: dataManager.getDisabledZapperDomains()).contains(domain),
             zapperRules: ruleManager.rules(for: domain),
             autoplayOverride: DisabledSitesNormalizer.normalizedDomains(from: dataManager.noAutoplayBlockedSites).contains(domain)
@@ -654,6 +656,7 @@ struct SiteOverridesView: View {
                     areUserScriptsDisabled: false,
                     disabledScriptIDs: [],
                     selectedScriptIDs: [],
+                    scriptOnlySelectedIDs: [],
                     isZapperDisabled: false,
                     zapperRules: [],
                     autoplayOverride: nil
@@ -760,7 +763,11 @@ struct SiteOverridesView: View {
         // Individual userscripts
         let disabledHosts = dataManager.getUserScriptDisabledHosts()
         let allowedHosts = dataManager.getUserScriptAllowedHosts()
-        let allScriptIDs = Set(disabledHosts.keys).union(allowedHosts.keys).union(target.disabledScriptIDs).union(target.selectedScriptIDs)
+        let allScriptIDs = Set(disabledHosts.keys)
+            .union(allowedHosts.keys)
+            .union(target.disabledScriptIDs)
+            .union(target.selectedScriptIDs)
+            .union(target.scriptOnlySelectedIDs)
         for idString in allScriptIDs {
             guard let uuid = UUID(uuidString: idString) else { continue }
             let wasDisabled = disabledHosts[idString]?.contains(domain) == true
@@ -769,11 +776,16 @@ struct SiteOverridesView: View {
             }
             let access = dataManager.userScriptSiteAccess(forScriptID: idString)
             let wasSelected = access.hosts.contains(domain)
-            if wasSelected != target.selectedScriptIDs.contains(idString) {
+            let shouldSelect = target.selectedScriptIDs.contains(idString)
+            let shouldRestrict = target.scriptOnlySelectedIDs.contains(idString)
+            if wasSelected != shouldSelect || (shouldSelect && access.onlySelectedSites != shouldRestrict) {
                 let others = access.hosts.filter { $0 != domain }
-                let nextHosts = target.selectedScriptIDs.contains(idString) ? others + [domain] : others
+                let nextHosts = shouldSelect ? others + [domain] : others
+                let nextOnlySelected = shouldSelect
+                    ? shouldRestrict
+                    : (access.onlySelectedSites && !nextHosts.isEmpty)
                 await userScriptManager.setUserScriptSiteAccess(
-                    UserScriptSiteAccess(onlySelectedSites: access.onlySelectedSites && !nextHosts.isEmpty, hosts: nextHosts),
+                    UserScriptSiteAccess(onlySelectedSites: nextOnlySelected, hosts: nextHosts),
                     for: uuid
                 )
             }

@@ -143,9 +143,10 @@ public enum CosmeticFilteringPreference {
                 selected.removeAll { matchesHost(normalizedHost, entries: [$0]) }
             }
             updated.selectedSites = FilterListSiteExclusion.normalizedDomains(from: selected)
-            if sites.onlySelectedSites {
-                updated.onlySelectedSites = true
-            }
+            // Preserve the original mode explicitly so populating `selectedSites` from
+            // `Sites.all` (where `selectedSitesOnly == nil`) never flips `onlySelectedSites`
+            // to true when global cosmetic filtering is turned back on.
+            updated.onlySelectedSites = sites.onlySelectedSites
         } else {
             var excluded = sites.excludedSites
             if enabled {

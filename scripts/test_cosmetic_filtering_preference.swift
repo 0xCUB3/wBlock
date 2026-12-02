@@ -70,6 +70,22 @@ struct CosmeticFilteringPreferenceTests {
         require((cleared.selectedSites ?? []).isEmpty && cleared.excludedSites == ["b.com"],
                 "clearingOverride must remove only the target host")
 
+        // Adding a per-site include from Sites.all while globally off must keep all-sites mode
+        // when global cosmetic filtering is turned back on.
+        let includedFromAll = CosmeticFilteringPreference.updating(
+            sites: .all,
+            enabled: true,
+            onHost: "youtube.com",
+            globalEnabled: false
+        )
+        require(!includedFromAll.onlySelectedSites,
+                "adding an include from Sites.all while globally off must preserve all-sites mode")
+        require(CosmeticFilteringPreference.isEnabled(onHost: "youtube.com", isEnabled: false, sites: includedFromAll)
+                && !CosmeticFilteringPreference.isEnabled(onHost: "other.com", isEnabled: false, sites: includedFromAll),
+                "included site must run alone while globally off")
+        require(CosmeticFilteringPreference.isEnabled(onHost: "other.com", isEnabled: true, sites: includedFromAll),
+                "turning global cosmetic filtering back on must re-enable other sites")
+
         // Per-site matching (exact, subdomain, TLD wildcard) and toggle helpers.
         require(CosmeticFilteringPreference.matchesHost("sub.example.com", entries: ["example.com"]),
                 "parent domain must match subdomain")
