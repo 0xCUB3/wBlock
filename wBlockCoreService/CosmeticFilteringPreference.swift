@@ -56,21 +56,70 @@ public enum CosmeticFilteringPreference {
 
     /// Matches a hostname against exact domains, parent domains, and `name.*` wildcards.
     public static func matchesHost(_ host: String, entries: [String]) -> Bool {
-        guard let normalizedHost = DisabledSitesNormalizer.normalizedDomain(host) else { return false }
+        guard !entries.isEmpty else { return false }
+        let normalizedHost: String
+        if DisabledSitesNormalizer.isNormalizedASCIIHostname(host[...].utf8) {
+            normalizedHost = host
+        } else {
+            guard let normalized = DisabledSitesNormalizer.normalizedDomain(host) else { return false }
+            normalizedHost = normalized
+        }
         for rawEntry in entries {
-            guard let entry = FilterListSiteExclusion.normalizedDomain(rawEntry) else { continue }
-            if entry.hasSuffix(".*") {
-                let prefix = String(entry.dropLast(2))
-                if normalizedHost.hasPrefix(prefix + ".") && normalizedHost.count > prefix.count + 1 {
-                    return true
-                }
-                if let range = normalizedHost.range(of: "." + prefix + "."),
-                   range.upperBound < normalizedHost.endIndex {
-                    return true
-                }
-            } else if HostMatcher.isHostDisabled(host: normalizedHost, disabledSites: [entry]) {
+            if matchesNormalizedHost(normalizedHost, rawEntry: rawEntry) {
                 return true
             }
+        }
+        return false
+    }
+
+    private static func matchesNormalizedHost(_ normalizedHost: String, rawEntry: String) -> Bool {
+        if rawEntry.hasSuffix(".*") {
+            let rawPrefix = rawEntry.dropLast(2)
+            if DisabledSitesNormalizer.isNormalizedASCIIHostname(rawPrefix.utf8) {
+                return matchesWildcardPrefix(normalizedHost, prefix: rawPrefix)
+            }
+        } else if DisabledSitesNormalizer.isNormalizedASCIIHostname(rawEntry[...].utf8) {
+            return HostMatcher.matchesNormalizedASCII(host: normalizedHost, domain: rawEntry)
+        }
+
+        guard let entry = FilterListSiteExclusion.normalizedDomain(rawEntry) else { return false }
+        if entry.hasSuffix(".*") {
+            return matchesWildcardPrefix(normalizedHost, prefix: entry.dropLast(2))
+        }
+        return HostMatcher.matchesNormalizedASCII(host: normalizedHost, domain: entry)
+    }
+
+    private static func matchesWildcardPrefix(_ normalizedHost: String, prefix: Substring) -> Bool {
+        let hostUTF8 = normalizedHost.utf8
+        let prefixUTF8 = prefix.utf8
+        let prefixCount = prefixUTF8.count
+        let hostCount = hostUTF8.count
+        guard prefixCount > 0, hostCount > prefixCount + 1 else { return false }
+
+        var labelStart = hostUTF8.startIndex
+        var remaining = hostCount
+        while remaining > prefixCount + 1 {
+            var hostIndex = labelStart
+            var prefixIndex = prefixUTF8.startIndex
+            var matched = true
+            while prefixIndex < prefixUTF8.endIndex {
+                if hostUTF8[hostIndex] != prefixUTF8[prefixIndex] {
+                    matched = false
+                    break
+                }
+                hostUTF8.formIndex(after: &hostIndex)
+                prefixUTF8.formIndex(after: &prefixIndex)
+            }
+            if matched, hostUTF8[hostIndex] == UInt8(ascii: ".") {
+                return true
+            }
+
+            guard let dotIndex = hostUTF8[labelStart...].firstIndex(of: UInt8(ascii: ".")) else {
+                break
+            }
+            let nextStart = hostUTF8.index(after: dotIndex)
+            remaining -= hostUTF8.distance(from: labelStart, to: nextStart)
+            labelStart = nextStart
         }
         return false
     }
@@ -136,11 +185,11 @@ public enum CosmeticFilteringPreference {
                 }
                 if !globalEnabled {
                     var excluded = sites.excludedSites
-                    excluded.removeAll { matchesHost(normalizedHost, entries: [$0]) }
+                    excluded.removeAll { matchesNormalizedHost(normalizedHost, rawEntry: $0) }
                     updated.excludedSites = FilterListSiteExclusion.normalizedDomains(from: excluded)
                 }
             } else {
-                selected.removeAll { matchesHost(normalizedHost, entries: [$0]) }
+                selected.removeAll { matchesNormalizedHost(normalizedHost, rawEntry: $0) }
             }
             updated.selectedSites = FilterListSiteExclusion.normalizedDomains(from: selected)
             // Preserve the original mode explicitly so populating `selectedSites` from
@@ -150,7 +199,7 @@ public enum CosmeticFilteringPreference {
         } else {
             var excluded = sites.excludedSites
             if enabled {
-                excluded.removeAll { matchesHost(normalizedHost, entries: [$0]) }
+                excluded.removeAll { matchesNormalizedHost(normalizedHost, rawEntry: $0) }
             } else {
                 if !matchesHost(normalizedHost, entries: excluded) {
                     excluded.append(normalizedHost)
@@ -166,11 +215,11 @@ public enum CosmeticFilteringPreference {
         guard let normalizedHost = DisabledSitesNormalizer.normalizedDomain(host) else { return sites }
         var updated = sites
         updated.excludedSites = FilterListSiteExclusion.normalizedDomains(
-            from: sites.excludedSites.filter { !matchesHost(normalizedHost, entries: [$0]) }
+            from: sites.excludedSites.filter { !matchesNormalizedHost(normalizedHost, rawEntry: $0) }
         )
         if let selected = sites.selectedSites {
             let remaining = FilterListSiteExclusion.normalizedDomains(
-                from: selected.filter { !matchesHost(normalizedHost, entries: [$0]) }
+                from: selected.filter { !matchesNormalizedHost(normalizedHost, rawEntry: $0) }
             )
             updated.selectedSites = remaining.isEmpty && !sites.onlySelectedSites ? nil : remaining
         }

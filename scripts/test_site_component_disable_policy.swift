@@ -16,6 +16,11 @@ struct SiteComponentDisablePolicyTest {
         check(effective.contains("filter-only.test"), "filter-only domain should be effective for filtering")
         check(!HostMatcher.isHostDisabled(host: "filter-only.test", disabledSites: master), "filter-only domain must not be globally disabled")
         check(HostMatcher.isHostDisabled(host: "sub.filter-only.test", disabledSites: effective), "filter-only subdomain should bypass filtering")
+        check(HostMatcher.isHostDisabled(host: "  WWW.Example.COM \n", disabledSites: ["", " example.com "]), "host matcher normalizes whitespace and case")
+        check(!HostMatcher.isHostDisabled(host: "notexample.com", disabledSites: master), "dot boundary is required for subdomain matching")
+        check(!HostMatcher.isHostDisabled(host: "   ", disabledSites: master), "empty host is never disabled")
+        check(HostMatcher.isHostDisabled(host: "sub.bücher.example", disabledSites: ["BÜCHER.example"]), "unicode host matching preserves casefolding and dot boundary")
+        check(!HostMatcher.isHostDisabled(host: "notbücher.example", disabledSites: ["bücher.example"]), "unicode host requires dot boundary")
 
         // #870: an autoplay exception covers subdomains; the closest entry wins.
         let override = { (host: String) in

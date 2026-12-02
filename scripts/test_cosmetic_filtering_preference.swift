@@ -89,10 +89,34 @@ struct CosmeticFilteringPreferenceTests {
         // Per-site matching (exact, subdomain, TLD wildcard) and toggle helpers.
         require(CosmeticFilteringPreference.matchesHost("sub.example.com", entries: ["example.com"]),
                 "parent domain must match subdomain")
+        require(!CosmeticFilteringPreference.matchesHost("notexample.com", entries: ["example.com"]),
+                "dot boundary is required for exact domain match")
+        require(CosmeticFilteringPreference.matchesHost("amazon.com", entries: ["amazon.*"]),
+                "name.* wildcard must match root domain")
         require(CosmeticFilteringPreference.matchesHost("www.amazon.co.uk", entries: ["amazon.*"]),
                 "name.* wildcard must match country TLDs")
+        require(CosmeticFilteringPreference.matchesHost("a.b.amazon.de", entries: ["amazon.*"]),
+                "name.* wildcard must match nested subdomains")
+        require(CosmeticFilteringPreference.matchesHost("www.foo.amazon.co.uk", entries: ["foo.amazon.*"]),
+                "multi-label name.* wildcard must match subdomains and country TLDs")
         require(!CosmeticFilteringPreference.matchesHost("notamazon.com", entries: ["amazon.*"]),
                 "name.* wildcard must not match unrelated prefix")
+        require(!CosmeticFilteringPreference.matchesHost("amazon", entries: ["amazon.*"]),
+                "name.* wildcard must require a TLD label")
+        require(!CosmeticFilteringPreference.matchesHost("sub.amazon", entries: ["amazon.*"]),
+                "name.* wildcard must not match a trailing label without TLD")
+        require(CosmeticFilteringPreference.matchesHost("https://WWW.Amazon.CO.JP/dp/1", entries: [" AMAZON.* "]),
+                "name.* wildcard must handle un-normalized host and entry inputs")
+        require(CosmeticFilteringPreference.matchesHost("192.168.1.10", entries: ["192.168.1.10"]),
+                "IPv4 entries must still match via fallback normalization")
+        require(!CosmeticFilteringPreference.matchesHost("example.com", entries: ["bad host", ".*"]),
+                "invalid entries must be ignored")
+        require(HostMatcher.matches(host: "sub.example.com", domain: "example.com"),
+                "HostMatcher.matches must match subdomains")
+        require(HostMatcher.matches(host: "  WWW.Example.COM ", domain: " example.com "),
+                "HostMatcher.matches must trim and match ASCII case-insensitively")
+        require(!HostMatcher.matches(host: "notexample.com", domain: "example.com"),
+                "HostMatcher.matches must enforce dot boundary")
 
         var allMode = CosmeticFilteringPreference.Sites(selectedSites: ["keep.com"], excludedSites: ["example.com"], includesGeneric: false)
         allMode.onlySelectedSites = false
