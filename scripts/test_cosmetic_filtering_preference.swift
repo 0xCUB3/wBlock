@@ -37,8 +37,16 @@ struct CosmeticFilteringPreferenceTests {
         require(CosmeticFilteringPreference.sites(groupIdentifier: group).excludedSites == ["b.com"],
                 "switching modes must retain excluded sites")
         CosmeticFilteringPreference.setEnabled(false, groupIdentifier: group)
-        require(CosmeticFilteringPreference.effectiveSites(groupIdentifier: group) == .init(selectedSites: []),
-                "off must disable cosmetic filtering even with selected sites")
+        require(CosmeticFilteringPreference.effectiveSites(groupIdentifier: group) == .init(selectedSites: ["a.com"]),
+                "off must keep explicitly included selected sites active")
+        require(CosmeticFilteringPreference.isEnabled(onHost: "a.com", groupIdentifier: group),
+                "included site must stay active when global cosmetic filtering is off")
+        require(!CosmeticFilteringPreference.isEnabled(onHost: "other.com", groupIdentifier: group),
+                "non-included site must stay off when global cosmetic filtering is off")
+        require(CosmeticFilteringPreference.overrideState(onHost: "a.com", groupIdentifier: group) == .included,
+                "included site must report .included when global is off")
+        require(CosmeticFilteringPreference.overrideState(onHost: "b.com", groupIdentifier: group) == .dormant,
+                "excluded site must report .dormant when global is off")
         CosmeticFilteringPreference.setEnabled(true, groupIdentifier: group)
         require(CosmeticFilteringPreference.effectiveSites(groupIdentifier: group) == .init(selectedSites: ["a.com"]),
                 "re-enabling must restore the selected scope")
@@ -55,6 +63,12 @@ struct CosmeticFilteringPreferenceTests {
         CosmeticFilteringPreference.setSites(.all, groupIdentifier: group)
         require(CosmeticFilteringPreference.effectiveSites(groupIdentifier: group) == .init(selectedSites: []),
                 "off with no selected sites must apply nowhere")
+        let cleared = CosmeticFilteringPreference.clearingOverride(
+            sites: .init(selectedSites: ["a.com"], excludedSites: ["b.com"]),
+            onHost: "a.com"
+        )
+        require((cleared.selectedSites ?? []).isEmpty && cleared.excludedSites == ["b.com"],
+                "clearingOverride must remove only the target host")
 
         // Per-site matching (exact, subdomain, TLD wildcard) and toggle helpers.
         require(CosmeticFilteringPreference.matchesHost("sub.example.com", entries: ["example.com"]),

@@ -232,16 +232,6 @@ struct FilterSettingsView: View {
                     description: "When off, wBlock leaves this list at its current version."
                 ) { filterManager.setFilterList(liveFilter.id, updatesAutomatically: $0) }
             }
-            SiteScopeEditor(
-                title: "Apply on", onlySelectedSites: liveFilter.onlySelectedSites, selectedSites: liveFilter.selectedSites,
-                excludedSites: liveFilter.onlySelectedSites ? nil : liveFilter.excludedSites,
-                emptySelectionMessage: "No sites selected, so this list is off.",
-                excludedMessage: "This list skips these sites.",
-                footer: "Sites include their subdomains. Use * for any top-level domain, as in amazon.*.",
-                updateMode: { filterManager.setOnlySelectedSites($0, for: liveFilter.id) },
-                updateSelected: { filterManager.setSelectedSites($0, for: liveFilter.id) },
-                updateExcluded: { filterManager.setExcludedSites($0, for: liveFilter.id) }
-            )
         }
     }
 }

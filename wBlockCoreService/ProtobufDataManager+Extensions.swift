@@ -318,6 +318,38 @@ extension ProtobufDataManager {
         }
     }
 
+    /// Removes any autoplay override (allowed or blocked) for `host` so it follows
+    /// the global default again.
+    @discardableResult
+    public func clearAutoplayOverride(onHost host: String) async -> Bool {
+        guard let normalizedHost = DisabledSitesNormalizer.normalizedDomain(host) else {
+            return false
+        }
+        return await updateDataImmediately { data in
+            let allowed = DisabledSitesNormalizer.normalizedDomains(from: data.whitelist.noAutoplayAllowedSites)
+                .filter { $0 != normalizedHost && !normalizedHost.hasSuffix("." + $0) }
+            let blocked = DisabledSitesNormalizer.normalizedDomains(from: data.whitelist.noAutoplayBlockedSites)
+                .filter { $0 != normalizedHost && !normalizedHost.hasSuffix("." + $0) }
+            data.whitelist.noAutoplayAllowedSites = allowed
+            data.whitelist.noAutoplayBlockedSites = blocked
+            data.whitelist.lastUpdated = Int64(Date().timeIntervalSince1970)
+        }
+    }
+
+    /// Override classification for `host` against the global Autoplay default.
+    public func autoplayOverrideState(onHost host: String) -> String {
+        guard let override = HostMatcher.override(
+            host: host,
+            allowedSites: noAutoplayAllowedSites,
+            blockedSites: noAutoplayBlockedSites
+        ) else {
+            return "none"
+        }
+        let globalAllowed = !isNoAutoplayEnabled
+        if override == globalAllowed { return "dormant" }
+        return override ? "included" : "excluded"
+    }
+
     private nonisolated static func setAutoplayAllowed(_ allowed: Bool, onHost host: String, in data: inout Wblock_Data_AppData) {
         var allowedSites = Set(DisabledSitesNormalizer.normalizedDomains(from: data.whitelist.noAutoplayAllowedSites))
         var blockedSites = Set(DisabledSitesNormalizer.normalizedDomains(from: data.whitelist.noAutoplayBlockedSites))

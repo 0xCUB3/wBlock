@@ -551,6 +551,21 @@ async function openAppFromHeader() {
     await openWBlockApp('open');
 }
 
+async function openSiteOverridesFromFooter(targetHost) {
+    const cleanHost = typeof targetHost === 'string' ? targetHost.trim() : '';
+    if (await isMacPlatform()) {
+        const message = { action: 'openApp', destination: 'site-overrides' };
+        if (cleanHost) message.host = cleanHost;
+        const response = await sendNativeMessage(message).catch(() => null);
+        if (response && response.ok === true) {
+            window.close();
+            return;
+        }
+    }
+    const suffix = cleanHost ? `site-overrides?host=${encodeURIComponent(cleanHost)}` : 'site-overrides';
+    await openWBlockApp(suffix);
+}
+
 function hasTabId(tab) {
     return Boolean(tab && tab.id !== undefined && tab.id !== null);
 }
@@ -817,7 +832,11 @@ async function notifyZapperRulesChanged(tabId) {
 
 let zapperRulesExpanded = false;
 let userscriptsExpanded = false;
-let moreExpanded = false;
+let filterListsExpanded = false;
+let filterListsViewMode = 'categories';
+let currentSiteFilterLists = { categories: [], lists: [] };
+let lastCosmeticState = { enabled: null, globalEnabled: true, overrideState: 'none' };
+let lastNoAutoplayState = { enabled: false, siteAllowed: false, globalEnabled: false, overrideState: 'none' };
 let currentZapperRules = [];
 let currentPageUserScripts = [];
 let host = '';
@@ -939,11 +958,131 @@ function setUserscriptsExpanded(expanded) {
     setDisclosureOpen(document.getElementById('userscripts-panel'), expanded, toggle);
 }
 
-function setMoreExpanded(expanded) {
-    moreExpanded = expanded;
-    const toggle = document.getElementById('more-toggle');
+function setFilterListsExpanded(expanded) {
+    filterListsExpanded = expanded;
+    const toggle = document.getElementById('filter-lists-toggle');
+    const list = document.getElementById('filter-lists-list');
+    const empty = document.getElementById('filter-lists-empty');
+    const hasItems = currentSiteFilterLists.categories.length > 0;
     if (toggle) toggle.setAttribute('aria-expanded', expanded ? 'true' : 'false');
-    setDisclosureOpen(document.getElementById('more-panel'), expanded, toggle);
+    if (list) list.hidden = !hasItems;
+    if (empty) empty.hidden = hasItems;
+    setDisclosureOpen(document.getElementById('filter-lists-panel'), expanded, toggle);
+}
+
+function renderSiteFilterLists(data, locked) {
+    const safe = data && typeof data === 'object' ? data : { categories: [], lists: [] };
+    currentSiteFilterLists = {
+        categories: Array.isArray(safe.categories) ? safe.categories : [],
+        lists: Array.isArray(safe.lists) ? safe.lists : [],
+    };
+    const countEl = document.getElementById('filter-lists-count');
+    const modeLabel = document.getElementById('filter-lists-mode-label');
+    const modeBtn = document.getElementById('filter-lists-mode');
+    const listEl = document.getElementById('filter-lists-list');
+    const emptyEl = document.getElementById('filter-lists-empty');
+
+    const totalCats = currentSiteFilterLists.categories.length;
+    const enabledCats = currentSiteFilterLists.categories.filter((c) => c.enabled).length;
+    if (countEl) {
+        countEl.textContent = totalCats > 0 ? `${enabledCats}/${totalCats}` : '';
+    }
+    if (modeLabel) {
+        modeLabel.textContent = filterListsViewMode === 'lists'
+            ? t('popup_filter_lists_heading', undefined, 'Filter Lists')
+            : t('popup_filter_categories_heading', undefined, 'Categories');
+    }
+    if (modeBtn) {
+        modeBtn.textContent = filterListsViewMode === 'lists'
+            ? t('popup_show_categories', undefined, 'Show Categories')
+            : t('popup_show_lists', undefined, 'Show Lists');
+    }
+    if (!listEl) return;
+    listEl.innerHTML = '';
+
+    if (totalCats === 0) {
+        listEl.hidden = true;
+        if (emptyEl) emptyEl.hidden = false;
+        return;
+    }
+
+    const buildSwitchRow = ({ title, subtitle, checked, dataAttr, dataVal, disabled }) => {
+        const row = document.createElement('div');
+        row.className = 'userscript-row';
+
+        const textWrap = document.createElement('div');
+        textWrap.className = 'userscript-text';
+        const nameEl = document.createElement('div');
+        nameEl.className = 'userscript-name';
+        nameEl.textContent = title;
+        textWrap.appendChild(nameEl);
+        if (subtitle) {
+            const subEl = document.createElement('div');
+            subEl.className = 'override-caption';
+            subEl.textContent = subtitle;
+            textWrap.appendChild(subEl);
+        }
+
+        const sw = document.createElement('label');
+        sw.className = 'switch';
+        const input = document.createElement('input');
+        input.type = 'checkbox';
+        input.className = 'filter-scope-toggle';
+        input.checked = Boolean(checked);
+        input.disabled = Boolean(disabled);
+        input.setAttribute(dataAttr, dataVal);
+        input.setAttribute('aria-label', title);
+        const slider = document.createElement('span');
+        slider.className = 'slider';
+        slider.setAttribute('aria-hidden', 'true');
+        sw.appendChild(input);
+        sw.appendChild(slider);
+
+        row.appendChild(textWrap);
+        row.appendChild(sw);
+        return row;
+    };
+
+    if (filterListsViewMode === 'categories') {
+        for (const cat of currentSiteFilterLists.categories) {
+            const sub = cat.overridden
+                ? `${cat.enabledCount}/${cat.totalCount} active`
+                : `${cat.totalCount} ${cat.totalCount === 1 ? 'list' : 'lists'}`;
+            listEl.appendChild(buildSwitchRow({
+                title: cat.name,
+                subtitle: sub,
+                checked: cat.enabled,
+                dataAttr: 'data-category-id',
+                dataVal: cat.id,
+                disabled: locked,
+            }));
+        }
+    } else {
+        let lastCat = '';
+        for (const item of currentSiteFilterLists.lists) {
+            if (item.categoryName !== lastCat) {
+                lastCat = item.categoryName;
+                const head = document.createElement('div');
+                head.className = 'filter-cat-heading';
+                head.textContent = item.categoryName;
+                listEl.appendChild(head);
+            }
+            const sub = item.overridden
+                ? (item.enabled ? t('popup_override_on_site', undefined, 'On for this site only') : t('popup_override_off_site', undefined, 'Off on this site'))
+                : '';
+            listEl.appendChild(buildSwitchRow({
+                title: item.name,
+                subtitle: sub,
+                checked: item.enabled,
+                dataAttr: 'data-filter-id',
+                dataVal: item.id,
+                disabled: locked,
+            }));
+        }
+    }
+
+    listEl.hidden = false;
+    if (emptyEl) emptyEl.hidden = true;
 }
 
 function renderZapperRules(rules) {
@@ -1136,33 +1275,80 @@ async function setSiteZapperDisabled(host, disabled) {
     return response;
 }
 
+async function getSiteFilterLists(targetHost) {
+    if (!targetHost) return { categories: [], lists: [] };
+    try {
+        const response = await sendNativeMessage({
+            action: 'getSiteFilterLists',
+            host: targetHost,
+        });
+        if (!response || response.ok !== true) return { categories: [], lists: [] };
+        return {
+            categories: Array.isArray(response.categories) ? response.categories : [],
+            lists: Array.isArray(response.lists) ? response.lists : [],
+        };
+    } catch (error) {
+        console.warn('[wBlock] Failed to get site filter lists:', error);
+        return { categories: [], lists: [] };
+    }
+}
+
+async function setSiteFilterCategoryState(targetHost, category, enabled) {
+    const response = await sendNativeMessage({
+        action: 'setSiteFilterCategoryState',
+        host: targetHost,
+        category,
+        enabled: Boolean(enabled),
+    }, 10000);
+    if (!response || response.ok !== true) {
+        throw new Error((response && response.error) || 'Failed to update filter category');
+    }
+    return response;
+}
+
+async function setSiteFilterListState(targetHost, filterId, enabled) {
+    const response = await sendNativeMessage({
+        action: 'setSiteFilterListState',
+        host: targetHost,
+        filterId,
+        enabled: Boolean(enabled),
+    }, 10000);
+    if (!response || response.ok !== true) {
+        throw new Error((response && response.error) || 'Failed to update filter list');
+    }
+    return response;
+}
+
 async function getSiteCosmeticFilteringState(host) {
-    if (!host) return { enabled: false, globalEnabled: true };
+    if (!host) return { enabled: false, globalEnabled: true, overrideState: 'none' };
     try {
         const response = await sendNativeMessage({
             action: 'getSiteCosmeticFilteringState',
             host,
         });
         if (!response || typeof response.enabled !== 'boolean') {
-            return { enabled: null, globalEnabled: true };
+            return { enabled: null, globalEnabled: true, overrideState: 'none' };
         }
         return {
             enabled: response.enabled,
             globalEnabled: response.globalEnabled !== false,
+            overrideState: typeof response.overrideState === 'string' ? response.overrideState : 'none',
         };
     } catch (error) {
         console.error('[wBlock] Failed to get cosmetic filtering state:', error);
-        return { enabled: null, globalEnabled: true };
+        return { enabled: null, globalEnabled: true, overrideState: 'none' };
     }
 }
 
-async function setSiteCosmeticFilteringState(host, enabled) {
+async function setSiteCosmeticFilteringState(host, enabled, options = {}) {
     if (!host) return;
-    const response = await sendNativeMessage({
+    const message = {
         action: 'setSiteCosmeticFilteringState',
         host,
         enabled: Boolean(enabled),
-    }, 10000);
+    };
+    if (options.reset === true) message.reset = true;
+    const response = await sendNativeMessage(message, 10000);
     if (!response || response.ok !== true || typeof response.enabled !== 'boolean') {
         throw new Error((response && response.error) || 'Invalid cosmetic filtering state response');
     }
@@ -1465,6 +1651,7 @@ async function fetchNativeNoAutoplayState(siteHost) {
             enabled: response.enabled,
             siteAllowed: response.siteAllowed,
             globalEnabled: response.globalEnabled,
+            overrideState: typeof response.overrideState === 'string' ? response.overrideState : 'none',
         };
     } catch (error) {
         console.warn('[wBlock] Failed to read native No Autoplay state:', error);
@@ -1595,51 +1782,122 @@ async function setNoAutoplayEnabled(enabled) {
     await mirrorNoAutoplayLocalCache(response.enabled, null, false);
 }
 
-async function setNoAutoplaySiteAllowed(siteHost, allowed) {
+async function setNoAutoplaySiteAllowed(siteHost, allowed, options = {}) {
     if (!siteHost) return;
     const nextAllowed = allowed === true;
-    const response = await sendNativeMessage({
+    const message = {
         action: 'setNoAutoplaySiteAllowed',
         host: siteHost,
         allowed: nextAllowed,
-    });
+    };
+    if (options.reset === true) message.reset = true;
+    const response = await sendNativeMessage(message);
     if (response?.ok !== true || !isNativeNoAutoplayState(response)) {
         throw new Error('Native No Autoplay site allow write did not persist');
     }
     await mirrorNoAutoplayLocalCache(response.globalEnabled, siteHost, response.siteAllowed);
+    return response;
+}
+
+function renderOverrideMeta(metaEl, textEl, resetEl, overrideState, globalOn, locked) {
+    if (!metaEl || !textEl) return;
+    textEl.classList.remove('is-included');
+    if (overrideState === 'included') {
+        textEl.textContent = t('popup_override_on_site', undefined, 'On for this site only');
+        textEl.classList.add('is-included');
+        metaEl.hidden = false;
+        if (resetEl) { resetEl.hidden = false; resetEl.disabled = Boolean(locked); }
+    } else if (overrideState === 'excluded') {
+        textEl.textContent = t('popup_override_off_site', undefined, 'Off on this site');
+        metaEl.hidden = false;
+        if (resetEl) { resetEl.hidden = false; resetEl.disabled = Boolean(locked); }
+    } else if (overrideState === 'dormant') {
+        textEl.textContent = t('popup_override_saved', undefined, 'Site choice saved');
+        metaEl.hidden = false;
+        if (resetEl) { resetEl.hidden = false; resetEl.disabled = Boolean(locked); }
+    } else if (!globalOn) {
+        textEl.textContent = t('popup_override_off_globally', undefined, 'Off in Settings');
+        metaEl.hidden = false;
+        if (resetEl) resetEl.hidden = true;
+    } else {
+        metaEl.hidden = true;
+        if (resetEl) resetEl.hidden = true;
+    }
 }
 
 // The global switch reads as Autoplay (on by default); `state.enabled` is
 // still the native No Autoplay flag. The site switch is the effective
 // per-site answer and is available whatever the global setting (#835).
 function updateNoAutoplayControls(state, options = {}) {
+    lastNoAutoplayState = state || { enabled: false, siteAllowed: false, globalEnabled: false, overrideState: 'none' };
     const siteRow = document.getElementById('no-autoplay-site-row');
     const siteToggle = document.getElementById('no-autoplay-site-toggle');
     const locked = options.locked === true;
     if (siteRow) siteRow.hidden = !options.host;
     if (siteToggle) {
-        siteToggle.checked = state.siteAllowed;
+        siteToggle.checked = Boolean(lastNoAutoplayState.siteAllowed);
         siteToggle.disabled = locked || options.siteDisabled === true;
     }
+    const globalAutoplayAllowed = lastNoAutoplayState.globalEnabled !== true;
+    renderOverrideMeta(
+        document.getElementById('autoplay-override-meta'),
+        document.getElementById('autoplay-override-text'),
+        document.getElementById('autoplay-override-reset'),
+        options.host ? (lastNoAutoplayState.overrideState || 'none') : 'none',
+        globalAutoplayAllowed,
+        locked || options.siteDisabled === true
+    );
 }
 
 function updateCosmeticControls(state, options = {}) {
-    const section = document.getElementById('more-section');
+    lastCosmeticState = state || { enabled: null, globalEnabled: true, overrideState: 'none' };
+    const row = document.getElementById('cosmetic-site-row');
     const toggle = document.getElementById('cosmetic-site-toggle');
-    const hint = document.getElementById('cosmetic-site-hint');
     const hasHost = Boolean(options.host);
-    if (section) section.hidden = !hasHost;
-    if (!hasHost) setMoreExpanded(false);
-    const globalEnabled = state ? state.globalEnabled !== false : true;
-    const enabled = state && typeof state.enabled === 'boolean' ? state.enabled : null;
+    if (row) row.hidden = !hasHost;
+    const globalEnabled = lastCosmeticState.globalEnabled !== false;
+    const enabled = typeof lastCosmeticState.enabled === 'boolean' ? lastCosmeticState.enabled : null;
+    const disabled = options.locked === true || options.siteDisabled === true || enabled === null;
     if (toggle) {
-        toggle.checked = enabled === true && globalEnabled;
-        toggle.disabled = options.locked === true
-            || options.siteDisabled === true
-            || !globalEnabled
-            || enabled === null;
+        toggle.checked = enabled === true;
+        toggle.disabled = disabled;
     }
-    if (hint) hint.hidden = globalEnabled;
+    renderOverrideMeta(
+        document.getElementById('cosmetic-override-meta'),
+        document.getElementById('cosmetic-override-text'),
+        document.getElementById('cosmetic-override-reset'),
+        hasHost ? (lastCosmeticState.overrideState || 'none') : 'none',
+        globalEnabled,
+        disabled
+    );
+}
+
+function updateSiteOverridesFooter(targetHost, siteState, zapperState) {
+    const footer = document.getElementById('site-overrides-footer');
+    const summary = document.getElementById('site-overrides-summary');
+    if (!footer || !summary) return;
+    if (!targetHost) {
+        footer.hidden = true;
+        return;
+    }
+    let count = 0;
+    if (siteState && (siteState.whitelisted || siteState.disabled)) count += 1;
+    count += currentSiteFilterLists.lists.filter((l) => l.overridden).length;
+    if (lastCosmeticState && lastCosmeticState.overrideState && lastCosmeticState.overrideState !== 'none') count += 1;
+    if (userScriptsSiteDisabled) count += 1;
+    count += currentPageUserScripts.filter((s) => s.disabledForSite).length;
+    if (zapperState && zapperState.disabled) count += 1;
+    count += Array.isArray(currentZapperRules) ? currentZapperRules.length : 0;
+    if (lastNoAutoplayState && lastNoAutoplayState.overrideState && lastNoAutoplayState.overrideState !== 'none') count += 1;
+
+    if (count === 0) {
+        summary.textContent = t('popup_follows_settings', undefined, 'Follows Settings defaults');
+    } else if (count === 1) {
+        summary.textContent = t('popup_override_count_one', undefined, '1 override on this site');
+    } else {
+        summary.textContent = t('popup_override_count_other', [String(count)], `${count} overrides on this site`);
+    }
+    footer.hidden = false;
 }
 
 // The per-site switches act on `host`, so they stay locked until the
@@ -1699,10 +1957,101 @@ function setupListeners() {
         });
     }
 
-    const moreToggle = document.getElementById('more-toggle');
-    if (moreToggle) {
-        moreToggle.addEventListener('click', () => {
-            setMoreExpanded(!moreExpanded);
+    const filterListsToggle = document.getElementById('filter-lists-toggle');
+    if (filterListsToggle) {
+        filterListsToggle.addEventListener('click', () => {
+            setFilterListsExpanded(!filterListsExpanded);
+        });
+    }
+
+    const filterListsModeBtn = document.getElementById('filter-lists-mode');
+    if (filterListsModeBtn) {
+        filterListsModeBtn.addEventListener('click', () => {
+            filterListsViewMode = filterListsViewMode === 'categories' ? 'lists' : 'categories';
+            const locked = Boolean(disableToggle && (disableToggle.disabled || !disableToggle.checked));
+            renderSiteFilterLists(currentSiteFilterLists, locked);
+        });
+    }
+
+    const filterListsContainer = document.getElementById('filter-lists-list');
+    if (filterListsContainer) {
+        filterListsContainer.addEventListener('change', async (event) => {
+            const input = getClosestTarget(event, 'input.filter-scope-toggle');
+            if (!input || !host) return;
+            const categoryId = input.getAttribute('data-category-id');
+            const filterId = input.getAttribute('data-filter-id');
+            const nextEnabled = input.checked;
+            try {
+                setError('');
+                input.disabled = true;
+                const response = categoryId
+                    ? await setSiteFilterCategoryState(host, categoryId, nextEnabled)
+                    : await setSiteFilterListState(host, filterId, nextEnabled);
+                renderSiteFilterLists(response, false);
+                if (response && response.requiresFullApply) {
+                    setError(t(
+                        'popup_warning_open_app_to_apply',
+                        undefined,
+                        'Open wBlock to finish applying filters.'
+                    ));
+                }
+            } catch (error) {
+                console.error('[wBlock] Failed to update per-site filter scope:', error);
+                setError(t('popup_error_update_site_setting', undefined, 'Failed to update site setting.'));
+                input.checked = !nextEnabled;
+            } finally {
+                await refreshUi({ preserveError: true });
+            }
+        });
+    }
+
+    const cosmeticOverrideReset = document.getElementById('cosmetic-override-reset');
+    if (cosmeticOverrideReset) {
+        cosmeticOverrideReset.addEventListener('click', async () => {
+            if (!host) return;
+            try {
+                setError('');
+                cosmeticOverrideReset.disabled = true;
+                const result = await setSiteCosmeticFilteringState(host, true, { reset: true });
+                try {
+                    await browser.runtime.sendMessage({ action: 'wblock:clearCache' });
+                } catch {}
+                if (result && result.requiresFullApply) {
+                    setError(t('popup_warning_open_app_to_apply', undefined, 'Open wBlock to finish applying filters.'));
+                }
+                await reloadActiveTab(tab && tab.id);
+            } catch (error) {
+                console.error('[wBlock] Failed to reset cosmetic override:', error);
+                setError(t('popup_error_update_site_setting', undefined, 'Failed to update site setting.'));
+            } finally {
+                await refreshUi({ preserveError: true });
+            }
+        });
+    }
+
+    const autoplayOverrideReset = document.getElementById('autoplay-override-reset');
+    if (autoplayOverrideReset) {
+        autoplayOverrideReset.addEventListener('click', async () => {
+            if (!host) return;
+            try {
+                setError('');
+                autoplayOverrideReset.disabled = true;
+                await setNoAutoplaySiteAllowed(host, false, { reset: true });
+            } catch (error) {
+                console.error('[wBlock] Failed to reset autoplay override:', error);
+                setError(t('popup_error_update_site_setting', undefined, 'Failed to update site setting.'));
+            } finally {
+                await refreshUi({ preserveError: true });
+            }
+        });
+    }
+
+    const openSiteOverridesBtn = document.getElementById('open-site-overrides');
+    if (openSiteOverridesBtn) {
+        openSiteOverridesBtn.addEventListener('click', () => {
+            openSiteOverridesFromFooter(host).catch((error) => {
+                console.error('[wBlock] Could not open Site Overrides:', error);
+            });
         });
     }
 
@@ -2164,10 +2513,13 @@ async function refreshUi(options = {}) {
         if (stale()) return;
         renderZapperCount('', 0);
         setRulesExpanded(false);
+        setFilterListsExpanded(false);
+        renderSiteFilterLists({ categories: [], lists: [] }, true);
         const noAutoplayState = await getNoAutoplayState('');
         if (stale()) return;
         updateNoAutoplayControls(noAutoplayState, { host: '', locked: true });
-        updateCosmeticControls({ enabled: false, globalEnabled: true }, { host: '', locked: true });
+        updateCosmeticControls({ enabled: false, globalEnabled: true, overrideState: 'none' }, { host: '', locked: true });
+        updateSiteOverridesFooter('', null, null);
         return;
     }
 
@@ -2179,6 +2531,7 @@ async function refreshUi(options = {}) {
         renderPageUserScripts(page.scripts, false);
     });
     const disabledPromise = getSiteDisabledState(host);
+    const siteFilterListsPromise = getSiteFilterLists(host);
     const contentScriptReachablePromise = supportProbe
         ? Promise.resolve(supportProbe)
         : probeTabSupport(tab.id);
@@ -2188,9 +2541,10 @@ async function refreshUi(options = {}) {
 
     setStatus(t('popup_status_checking', undefined, 'Checking…'), 'neutral');
 
-    const [pauseState, siteState, zapperState, contentScriptReachable, noAutoplayState, cosmeticState] = await Promise.all([
+    const [pauseState, siteState, siteFilterLists, zapperState, contentScriptReachable, noAutoplayState, cosmeticState] = await Promise.all([
         blockingPausedPromise,
         disabledPromise,
+        siteFilterListsPromise,
         zapperStatePromise,
         contentScriptReachablePromise,
         noAutoplayStatePromise,
@@ -2321,10 +2675,12 @@ async function refreshUi(options = {}) {
     renderZapperCount(host, currentZapperRules.length);
     const zapperClear = document.getElementById('zapper-clear');
     if (zapperClear) zapperClear.disabled = zapperPaused || currentZapperRules.length === 0;
+    renderSiteFilterLists(siteFilterLists, filtersPaused || siteWhitelisted || siteDisabled || siteToggleInFlight);
     renderUserscriptCommands(commands);
     if (zapperRulesExpanded) {
         renderZapperRules(currentZapperRules);
     }
+    updateSiteOverridesFooter(host, siteState, zapperState);
 }
 
 function loadPopup() {

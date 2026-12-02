@@ -35,15 +35,15 @@ const booleans = (...names) => Object.fromEntries(names.map(k => [k, bool]));
 
 decision('menus', booleans('remote', 'inline', 'custom', 'downloaded', 'builtIn', 'local'),
   ({remote, inline, custom, downloaded, builtIn, local}) => ({
-    filterDownload: remote.and(downloaded.not()), filterSettings: downloaded.or(inline),
+    filterDownload: remote.and(downloaded.not()), filterSettings: remote.and(downloaded),
     filterEdit: inline, filterView: downloaded.and(inline.not()), filterMetadata: custom,
-    scriptDownload: local.not().and(downloaded.not()), scriptSettings: downloaded,
+    scriptDownload: local.not().and(downloaded.not()), scriptSettings: local.not().and(downloaded),
     scriptEdit: downloaded.and(builtIn.not(), local), scriptView: downloaded.and(builtIn.or(local.not())), scriptMetadata: builtIn.not(),
   }), m => [
     m.law('built-in scripts cannot be edited', ({builtIn}) => builtIn, o => o.scriptEdit.not().and(o.scriptMetadata.not())),
     m.law('remote filters are read-only', ({remote, inline}) => remote.and(inline.not()), o => o.filterEdit.not()),
     m.law('undownloaded scripts have no content actions', ({downloaded}) => downloaded.not(), o => o.scriptSettings.not().and(o.scriptEdit.not(), o.scriptView.not())),
-    m.law('local scripts are never downloaded', ({local}) => local, o => o.scriptDownload.not()),
+    m.law('local scripts are never downloaded', ({local}) => local, o => o.scriptDownload.not().and(o.scriptSettings.not())),
     m.law('view and edit actions are exclusive', () => [], o => o.filterEdit.and(o.filterView).not().and(o.scriptEdit.and(o.scriptView).not())),
     m.law('remote script content stays read-only', ({local}) => local.not(), o => o.scriptEdit.not()),
   ], e => ({scriptEdit: e.builtIn.or(e.builtIn.not())}));
@@ -296,27 +296,28 @@ decision('partialSchedule', {...booleans('hadErrors', 'hasSkipped', 'forced'), e
     e => ({next: when(e.hadErrors, e.now.plus(min(e.interval, e.retry)), when(e.forced.not().and(e.existing.gt(e.now)), min(e.existing, e.now.plus(e.interval)), e.now.plus(e.interval)))}),
   ]);
 
-// CosmeticFilteringPreference per-site toggle: global off locks site off; in all-sites mode excluded lists turn
-// a host off; in selected-only mode selected lists turn a host on; toggling sets the requested per-site state
-// and only enabling a host stripped at compile time requires a full apply.
+// CosmeticFilteringPreference per-site toggle: when globally on, all-sites mode excludes hosts in excludedSites;
+// when globally off (or in legacy selected-only mode), cosmetic filtering runs only on hosts in selectedSites.
+// Toggling sets the requested per-site state in both modes and preserves inactive lists across global flips.
 decision('cosmeticSite', booleans('globalOn','onlySelected','inExcluded','inSelected','targetOn','hasCompiled','compiledAllows'),
   ({globalOn,onlySelected,inExcluded,inSelected,targetOn,hasCompiled,compiledAllows}) => {
-    const before = globalOn.and(onlySelected.and(inSelected).or(onlySelected.not().and(inExcluded.not())));
-    const afterExcluded = onlySelected.and(inExcluded).or(onlySelected.not().and(targetOn.not()));
-    const afterSelected = onlySelected.not().and(inSelected).or(onlySelected.and(targetOn));
-    const after = globalOn.and(onlySelected.and(afterSelected).or(onlySelected.not().and(afterExcluded.not())));
+    const usesSelected = globalOn.not().or(onlySelected);
+    const before = usesSelected.and(inSelected).or(usesSelected.not().and(inExcluded.not()));
+    const afterSelected = usesSelected.and(targetOn).or(usesSelected.not().and(inSelected));
+    const afterExcluded = usesSelected.and(inExcluded.and(globalOn.or(targetOn.not()))).or(usesSelected.not().and(targetOn.not()));
+    const after = usesSelected.and(afterSelected).or(usesSelected.not().and(afterExcluded.not()));
     const fullApply = targetOn.and(hasCompiled.not().or(compiledAllows.not()));
     return {before, after, afterExcluded, afterSelected, fullApply};
   }, m => [
-    m.law('global cosmetic off disables every site before and after', ({globalOn}) => globalOn.not(), o => o.before.not().and(o.after.not())),
-    m.law('toggling sets the site to the requested state when global is on', ({globalOn}) => globalOn, (o,e) => iff(o.after, e.targetOn)),
-    m.law('all-sites mode preserves selectedSites untouched', ({onlySelected}) => onlySelected.not(), (o,e) => iff(o.afterSelected, e.inSelected)),
-    m.law('selected-only mode preserves excludedSites untouched', ({onlySelected}) => onlySelected, (o,e) => iff(o.afterExcluded, e.inExcluded)),
+    m.law('global off applies cosmetic filtering only on selected sites', ({globalOn}) => globalOn.not(), (o,e) => iff(o.before, e.inSelected)),
+    m.law('toggling always sets the site to the requested state', () => [], (o,e) => iff(o.after, e.targetOn)),
+    m.law('global on in all-sites mode preserves selectedSites untouched', ({globalOn,onlySelected}) => globalOn.and(onlySelected.not()), (o,e) => iff(o.afterSelected, e.inSelected)),
+    m.law('global on in selected-only mode preserves excludedSites untouched', ({globalOn,onlySelected}) => globalOn.and(onlySelected), (o,e) => iff(o.afterExcluded, e.inExcluded)),
     m.law('disabling a site never requires a full apply', ({targetOn}) => targetOn.not(), o => o.fullApply.not()),
     m.law('re-enabling a site compiled as allowed never requires a full apply', ({targetOn,hasCompiled,compiledAllows}) => targetOn.and(hasCompiled, compiledAllows), o => o.fullApply.not()),
   ], [
-    e => ({after: e.targetOn}),
-    e => ({after: e.globalOn.and(e.targetOn.not())}),
+    e => ({before: no}),
+    e => ({after: e.globalOn.and(e.targetOn)}),
     e => ({afterSelected: e.targetOn}),
     e => ({afterExcluded: e.targetOn.not()}),
     e => ({fullApply: e.hasCompiled.not().or(e.compiledAllows.not())}),

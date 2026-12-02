@@ -251,7 +251,7 @@ final class ResumeCount: @unchecked Sendable { var count = 0 }
           let globalOn = e.b("globalOn")
           let targetOn = e.b("targetOn")
           let before = CosmeticFilteringPreference.isEnabled(onHost: host, isEnabled: globalOn, sites: sites)
-          let updated = CosmeticFilteringPreference.updating(sites: sites, enabled: targetOn, onHost: host)
+          let updated = CosmeticFilteringPreference.updating(sites: sites, enabled: targetOn, onHost: host, globalEnabled: globalOn)
           let after = CosmeticFilteringPreference.isEnabled(onHost: host, isEnabled: globalOn, sites: updated)
           let compiled: CosmeticFilteringPreference.Sites? = e.b("hasCompiled")
             ? (e.b("compiledAllows") ? .all : CosmeticFilteringPreference.Sites(excludedSites: [host]))

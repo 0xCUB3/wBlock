@@ -57,13 +57,15 @@ for (const e of flags(["remote", "inline", "custom", "downloaded", "builtIn", "l
     filter: [
       "info",
       ...(o.filterDownload ? ["download"] : []),
-      ...(o.filterSettings ? ["settings", o.filterEdit ? "editRules" : "viewRules"] : []),
+      ...(o.filterSettings ? ["settings"] : []),
+      ...(o.filterEdit ? ["editRules"] : o.filterView ? ["viewRules"] : []),
       ...(o.filterMetadata ? ["editInfo", "deleteList"] : []),
     ],
     script: [
       "info",
       ...(o.scriptDownload ? ["download"] : []),
-      ...(o.scriptSettings ? ["settings", o.scriptEdit ? "editContent" : "viewContent"] : []),
+      ...(o.scriptSettings ? ["settings"] : []),
+      ...(o.scriptEdit ? ["editContent"] : o.scriptView ? ["viewContent"] : []),
       ...(o.scriptMetadata ? ["editInfo", "deleteScript"] : []),
     ],
   }));

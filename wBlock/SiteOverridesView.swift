@@ -1,0 +1,823 @@
+import SwiftUI
+import wBlockCoreService
+
+/// Unified undo-only ledger of every per-site override and Element Zapper rule.
+/// New per-site overrides are configured from the Safari extension popover;
+/// this page lets users audit, filter, and undo them in one place.
+struct SiteOverridesView: View {
+    @ObservedObject var filterManager: AppFilterManager
+    var initialHost: String? = nil
+
+    @ObservedObject private var dataManager = ProtobufDataManager.shared
+    @ObservedObject private var userScriptManager = UserScriptManager.shared
+    @ObservedObject private var ruleManager = ZapperRuleManager.shared
+
+    @State private var searchText = ""
+    @State private var selectedFilter: OverrideFeatureFilter = .all
+    @State private var expandedDomains: Set<String> = []
+    @State private var cosmeticSites = CosmeticFilteringPreference.sites()
+    @State private var cosmeticGlobalEnabled = CosmeticFilteringPreference.isEnabled()
+    @State private var pendingConfirmation: PendingConfirmation?
+    @State private var undoStack: [UndoRecord] = []
+    @State private var redoStack: [UndoRecord] = []
+    @State private var isMutationInFlight = false
+    @State private var mutationGeneration = 0
+
+    enum OverrideFeatureFilter: String, CaseIterable, Identifiable {
+        case all
+        case filtering
+        case cosmetic
+        case userscripts
+        case zapper
+        case autoplay
+
+        var id: String { rawValue }
+
+        var title: LocalizedStringKey {
+            switch self {
+            case .all: return "All"
+            case .filtering: return "Content Filtering"
+            case .cosmetic: return "Cosmetic Filtering"
+            case .userscripts: return "Userscripts"
+            case .zapper: return "Element Zapper"
+            case .autoplay: return "Autoplay"
+            }
+        }
+    }
+
+    private enum PendingConfirmation: Identifiable {
+        case reset(domain: String)
+
+        var id: String {
+            switch self {
+            case .reset(let domain): return "reset:\(domain)"
+            }
+        }
+    }
+
+    private enum RemovalAction {
+        case whitelist
+        case filterDisabled
+        case filterList(UUID)
+        case cosmetic
+        case userScriptsDisabled
+        case userScript(UUID)
+        case zapperDisabled
+        case zapperRule(String)
+        case autoplay
+    }
+
+    private struct OverrideLine: Identifiable {
+        let id: String
+        let feature: OverrideFeatureFilter
+        let title: String
+        let subtitle: String
+        let systemImage: String
+        let isMonospace: Bool
+        let action: RemovalAction
+    }
+
+    private struct SiteEntry: Identifiable {
+        let domain: String
+        let lines: [OverrideLine]
+
+        var id: String { domain }
+    }
+
+    private struct SiteOverrideSnapshot: Equatable {
+        let isWhitelisted: Bool
+        let isFilterDisabled: Bool
+        let excludedFilterIDs: Set<UUID>
+        let selectedFilterIDs: Set<UUID>
+        let cosmeticExcluded: Bool
+        let cosmeticSelected: Bool
+        let areUserScriptsDisabled: Bool
+        let disabledScriptIDs: Set<String>
+        let selectedScriptIDs: Set<String>
+        let isZapperDisabled: Bool
+        let zapperRules: [String]
+        let autoplayOverride: Bool?
+    }
+
+    private struct UndoRecord {
+        let domain: String
+        let before: SiteOverrideSnapshot
+        let after: SiteOverrideSnapshot
+    }
+
+    static func overrideSiteCount(
+        filterManager: AppFilterManager,
+        dataManager: ProtobufDataManager = .shared,
+        ruleManager: ZapperRuleManager = .shared
+    ) -> Int {
+        allCustomizedDomains(
+            filterManager: filterManager,
+            dataManager: dataManager,
+            ruleManager: ruleManager,
+            cosmeticSites: CosmeticFilteringPreference.sites()
+        ).count
+    }
+
+    private static func allCustomizedDomains(
+        filterManager: AppFilterManager,
+        dataManager: ProtobufDataManager,
+        ruleManager: ZapperRuleManager,
+        cosmeticSites: CosmeticFilteringPreference.Sites
+    ) -> [String] {
+        var domains = Set<String>()
+        domains.formUnion(DisabledSitesNormalizer.normalizedDomains(from: dataManager.disabledSites))
+        domains.formUnion(DisabledSitesNormalizer.normalizedDomains(from: dataManager.filterDisabledSites))
+        domains.formUnion(DisabledSitesNormalizer.normalizedDomains(from: dataManager.noAutoplayAllowedSites))
+        domains.formUnion(DisabledSitesNormalizer.normalizedDomains(from: dataManager.noAutoplayBlockedSites))
+        domains.formUnion(DisabledSitesNormalizer.normalizedDomains(from: dataManager.userScriptsDisabledSites))
+        domains.formUnion(dataManager.getUserScriptDisabledHosts().values.flatMap { $0 })
+        domains.formUnion(dataManager.getUserScriptAllowedHosts().values.flatMap { $0 })
+        domains.formUnion(DisabledSitesNormalizer.normalizedDomains(from: dataManager.getDisabledZapperDomains()))
+        domains.formUnion(ruleManager.domains)
+        domains.formUnion(cosmeticSites.excludedSites)
+        domains.formUnion(cosmeticSites.selectedSites ?? [])
+        for list in filterManager.filterLists {
+            domains.formUnion(list.excludedSites)
+            domains.formUnion(list.selectedSites)
+        }
+        return domains.sorted()
+    }
+
+    var body: some View {
+        page
+            .pageTitle("Site Overrides")
+            .modifier(SitePageToolbar(
+                canUndo: !undoStack.isEmpty && !isMutationInFlight,
+                canRedo: !redoStack.isEmpty && !isMutationInFlight,
+                undo: undoMutation,
+                redo: redoMutation,
+                searchText: $searchText
+            ))
+            .task {
+                await ruleManager.refreshNow()
+                refreshCosmeticState()
+                applyInitialHostIfNeeded()
+            }
+            .onChangeCompat(of: initialHost) { _, _ in
+                applyInitialHostIfNeeded()
+            }
+            .alert(item: $pendingConfirmation) { confirmation in
+                switch confirmation {
+                case .reset(let domain):
+                    return Alert(
+                        title: Text("Reset Site Settings"),
+                        message: Text(
+                            String.localizedStringWithFormat(
+                                NSLocalizedString(
+                                    "This removes all overrides and Element Zapper rules for %@.",
+                                    comment: "Reset site overrides confirmation message"
+                                ),
+                                domain
+                            )
+                        ),
+                        primaryButton: .destructive(Text("Reset")) {
+                            resetSite(domain)
+                        },
+                        secondaryButton: .cancel(Text("Cancel"))
+                    )
+                }
+            }
+    }
+
+    @ViewBuilder
+    private var page: some View {
+        SettingsPage {
+            let entries = filteredEntries
+            if !allEntries.isEmpty {
+                SettingsGroup {
+                    Picker("Show", selection: $selectedFilter) {
+                        ForEach(OverrideFeatureFilter.allCases) { option in
+                            Text(option.title).tag(option)
+                        }
+                    }
+                    .pickerStyle(.menu)
+                }
+                .disabled(isMutationInFlight)
+            }
+
+            if !entries.isEmpty {
+                SettingsGroup(footer: ["Removing an item returns that setting to your global default. Configure new per-site overrides from the wBlock button in Safari."]) {
+                    ForEach(entries) { entry in
+                        siteHeaderRow(entry)
+                        if expandedDomains.contains(entry.domain) {
+                            Group {
+                                siteLines(entry)
+                            }
+                            .padding(.leading, 16)
+                        }
+                    }
+                }
+                .disabled(isMutationInFlight)
+            } else {
+                Section {
+                    emptyStateView
+                }
+            }
+        }
+    }
+
+    // MARK: - Data aggregation
+
+    private var allEntries: [SiteEntry] {
+        let whitelisted = Set(DisabledSitesNormalizer.normalizedDomains(from: dataManager.disabledSites))
+        let filterDisabled = Set(DisabledSitesNormalizer.normalizedDomains(from: dataManager.filterDisabledSites))
+        let autoplayAllowed = Set(DisabledSitesNormalizer.normalizedDomains(from: dataManager.noAutoplayAllowedSites))
+        let autoplayBlocked = Set(DisabledSitesNormalizer.normalizedDomains(from: dataManager.noAutoplayBlockedSites))
+        let scriptsDisabled = Set(DisabledSitesNormalizer.normalizedDomains(from: dataManager.userScriptsDisabledSites))
+        let scriptDisabledByID = dataManager.getUserScriptDisabledHosts()
+        let scriptAllowedByID = dataManager.getUserScriptAllowedHosts()
+        let zapperDisabled = Set(DisabledSitesNormalizer.normalizedDomains(from: dataManager.getDisabledZapperDomains()))
+        let cosmeticExcluded = Set(cosmeticSites.excludedSites)
+        let cosmeticSelected = Set(cosmeticSites.selectedSites ?? [])
+        let scriptsByID = Dictionary(userScriptManager.userScripts.map { ($0.id.uuidString, $0) }, uniquingKeysWith: { first, _ in first })
+        let globalAutoplayAllowed = !dataManager.isNoAutoplayEnabled
+
+        let domains = Self.allCustomizedDomains(
+            filterManager: filterManager,
+            dataManager: dataManager,
+            ruleManager: ruleManager,
+            cosmeticSites: cosmeticSites
+        )
+
+        return domains.compactMap { domain in
+            var lines: [OverrideLine] = []
+
+            if whitelisted.contains(domain) {
+                lines.append(OverrideLine(
+                    id: "\(domain):whitelist",
+                    feature: .filtering,
+                    title: String(localized: "wBlock"),
+                    subtitle: String(localized: "Off on this site"),
+                    systemImage: "shield.slash",
+                    isMonospace: false,
+                    action: .whitelist
+                ))
+            }
+
+            if filterDisabled.contains(domain) {
+                lines.append(OverrideLine(
+                    id: "\(domain):filter-disabled",
+                    feature: .filtering,
+                    title: String(localized: "Content Filtering"),
+                    subtitle: String(localized: "Off on this site"),
+                    systemImage: "shield",
+                    isMonospace: false,
+                    action: .filterDisabled
+                ))
+            }
+
+            for list in filterManager.filterLists {
+                if list.excludedSites.contains(domain) {
+                    lines.append(OverrideLine(
+                        id: "\(domain):list-ex:\(list.id.uuidString)",
+                        feature: .filtering,
+                        title: list.localizedDisplayName,
+                        subtitle: String(localized: "Filter list off on this site"),
+                        systemImage: "list.bullet",
+                        isMonospace: false,
+                        action: .filterList(list.id)
+                    ))
+                } else if list.selectedSites.contains(domain) {
+                    lines.append(OverrideLine(
+                        id: "\(domain):list-in:\(list.id.uuidString)",
+                        feature: .filtering,
+                        title: list.localizedDisplayName,
+                        subtitle: String(localized: "Filter list on for this site only"),
+                        systemImage: "list.bullet",
+                        isMonospace: false,
+                        action: .filterList(list.id)
+                    ))
+                }
+            }
+
+            let isCosmeticExcluded = cosmeticExcluded.contains(domain)
+            let isCosmeticSelected = cosmeticSelected.contains(domain)
+            if isCosmeticExcluded || isCosmeticSelected {
+                let subtitle: String
+                if isCosmeticExcluded && cosmeticGlobalEnabled {
+                    subtitle = String(localized: "Off on this site")
+                } else if isCosmeticSelected && !cosmeticGlobalEnabled {
+                    subtitle = String(localized: "On for this site only")
+                } else if isCosmeticSelected {
+                    subtitle = String(localized: "On here (matches default)")
+                } else {
+                    subtitle = String(localized: "Off here (matches default)")
+                }
+                lines.append(OverrideLine(
+                    id: "\(domain):cosmetic",
+                    feature: .cosmetic,
+                    title: String(localized: "Cosmetic Filtering"),
+                    subtitle: subtitle,
+                    systemImage: "paintbrush",
+                    isMonospace: false,
+                    action: .cosmetic
+                ))
+            }
+
+            if scriptsDisabled.contains(domain) {
+                lines.append(OverrideLine(
+                    id: "\(domain):scripts-disabled",
+                    feature: .userscripts,
+                    title: String(localized: "Userscripts"),
+                    subtitle: String(localized: "Off on this site"),
+                    systemImage: "curlybraces",
+                    isMonospace: false,
+                    action: .userScriptsDisabled
+                ))
+            }
+
+            for (scriptIDString, hosts) in scriptDisabledByID where hosts.contains(domain) {
+                guard let scriptUUID = UUID(uuidString: scriptIDString) else { continue }
+                let name = scriptsByID[scriptIDString]?.localizedDisplayName ?? scriptIDString
+                lines.append(OverrideLine(
+                    id: "\(domain):script-ex:\(scriptIDString)",
+                    feature: .userscripts,
+                    title: name,
+                    subtitle: String(localized: "Userscript off on this site"),
+                    systemImage: "curlybraces",
+                    isMonospace: false,
+                    action: .userScript(scriptUUID)
+                ))
+            }
+
+            for (scriptIDString, hosts) in scriptAllowedByID where hosts.contains(domain) {
+                guard let scriptUUID = UUID(uuidString: scriptIDString) else { continue }
+                let name = scriptsByID[scriptIDString]?.localizedDisplayName ?? scriptIDString
+                lines.append(OverrideLine(
+                    id: "\(domain):script-in:\(scriptIDString)",
+                    feature: .userscripts,
+                    title: name,
+                    subtitle: String(localized: "Userscript on for this site only"),
+                    systemImage: "curlybraces",
+                    isMonospace: false,
+                    action: .userScript(scriptUUID)
+                ))
+            }
+
+            if zapperDisabled.contains(domain) {
+                lines.append(OverrideLine(
+                    id: "\(domain):zapper-disabled",
+                    feature: .zapper,
+                    title: String(localized: "Element Zapper"),
+                    subtitle: String(localized: "Off on this site"),
+                    systemImage: "wand.and.stars",
+                    isMonospace: false,
+                    action: .zapperDisabled
+                ))
+            }
+
+            for rule in ruleManager.rules(for: domain) {
+                lines.append(OverrideLine(
+                    id: "\(domain):zapper-rule:\(rule)",
+                    feature: .zapper,
+                    title: rule,
+                    subtitle: String(localized: "Element Zapper rule"),
+                    systemImage: "wand.and.stars",
+                    isMonospace: true,
+                    action: .zapperRule(rule)
+                ))
+            }
+
+            if autoplayAllowed.contains(domain) || autoplayBlocked.contains(domain) {
+                let allowed = autoplayAllowed.contains(domain)
+                let subtitle: String
+                if allowed && !globalAutoplayAllowed {
+                    subtitle = String(localized: "Allowed on this site only")
+                } else if !allowed && globalAutoplayAllowed {
+                    subtitle = String(localized: "Blocked on this site")
+                } else {
+                    subtitle = allowed
+                        ? String(localized: "Allowed (matches default)")
+                        : String(localized: "Blocked (matches default)")
+                }
+                lines.append(OverrideLine(
+                    id: "\(domain):autoplay",
+                    feature: .autoplay,
+                    title: String(localized: "Autoplay"),
+                    subtitle: subtitle,
+                    systemImage: allowed ? "play.circle" : "pause.circle",
+                    isMonospace: false,
+                    action: .autoplay
+                ))
+            }
+
+            guard !lines.isEmpty else { return nil }
+            return SiteEntry(domain: domain, lines: lines)
+        }
+    }
+
+    private var filteredEntries: [SiteEntry] {
+        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return allEntries.compactMap { entry in
+            if !query.isEmpty {
+                let domainMatch = entry.domain.lowercased().contains(query)
+                let lineMatch = entry.lines.contains {
+                    $0.title.lowercased().contains(query) || $0.subtitle.lowercased().contains(query)
+                }
+                guard domainMatch || lineMatch else { return nil }
+            }
+            let matchingLines = selectedFilter == .all
+                ? entry.lines
+                : entry.lines.filter { $0.feature == selectedFilter }
+            guard !matchingLines.isEmpty else { return nil }
+            return SiteEntry(domain: entry.domain, lines: matchingLines)
+        }
+    }
+
+    // MARK: - Rows
+
+    private func siteHeaderRow(_ entry: SiteEntry) -> some View {
+        let isExpanded = expandedDomains.contains(entry.domain)
+        return Button {
+            withSiteRowAnimation {
+                if isExpanded {
+                    expandedDomains.remove(entry.domain)
+                } else {
+                    expandedDomains.insert(entry.domain)
+                }
+            }
+        } label: {
+            HStack {
+                Text(entry.domain)
+                    .font(.body)
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Spacer()
+                Text(overrideCountLabel(entry.lines.count))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .padding(.trailing, 4)
+                Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .noFocusRingCompat()
+        .contextMenu {
+            Button(role: .destructive) {
+                pendingConfirmation = .reset(domain: entry.domain)
+            } label: {
+                Label("Reset Site Settings", systemImage: "trash")
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func siteLines(_ entry: SiteEntry) -> some View {
+        ForEach(entry.lines) { line in
+            HStack(spacing: 10) {
+                Image(systemName: line.systemImage)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .frame(width: 18)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(line.title)
+                        .font(line.isMonospace ? .system(.caption, design: .monospaced) : .body)
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    Text(line.subtitle)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 8)
+                Button {
+                    Haptics.play(.tap)
+                    removeLine(line, on: entry.domain)
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .foregroundStyle(.secondary)
+                        .scaledSystemFont(size: 18)
+                        .frame(minWidth: 28, minHeight: 28)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .noFocusRingCompat()
+                .accessibilityLabel("Remove")
+                .accessibilityValue(line.title)
+            }
+        }
+
+        Button(role: .destructive) {
+            pendingConfirmation = .reset(domain: entry.domain)
+        } label: {
+            Text("Reset Site Settings")
+                .foregroundStyle(.red)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var emptyStateView: some View {
+        VStack(spacing: 12) {
+            Image(systemName: "globe")
+                .scaledSystemFont(size: 44, relativeTo: .largeTitle)
+                .foregroundStyle(.secondary.opacity(0.6))
+            Text(allEntries.isEmpty ? "No Site Overrides" : "No Matching Overrides")
+                .font(.headline)
+                .foregroundStyle(.secondary)
+            Text(allEntries.isEmpty
+                 ? "Per-site choices and Element Zapper rules you set from the wBlock button in Safari appear here."
+                 : "Try a different filter or search term.")
+                .font(.body)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 44)
+    }
+
+    // MARK: - Mutations & Undo/Redo
+
+    private func refreshCosmeticState() {
+        cosmeticGlobalEnabled = CosmeticFilteringPreference.isEnabled()
+        cosmeticSites = CosmeticFilteringPreference.sites()
+    }
+
+    private func applyInitialHostIfNeeded() {
+        guard let rawHost = initialHost,
+              let normalized = DisabledSitesNormalizer.normalizedDomain(rawHost),
+              !normalized.isEmpty else { return }
+        expandedDomains.insert(normalized)
+        if allEntries.count > 1 {
+            searchText = normalized
+        }
+    }
+
+    private func overrideCountLabel(_ count: Int) -> String {
+        if count == 1 {
+            return String(localized: "1 item")
+        }
+        return String.localizedStringWithFormat(
+            NSLocalizedString("%d items", comment: "Count of overrides for one site"),
+            count
+        )
+    }
+
+    private func snapshot(for domain: String) -> SiteOverrideSnapshot {
+        let disabledHosts = dataManager.getUserScriptDisabledHosts()
+        let allowedHosts = dataManager.getUserScriptAllowedHosts()
+        let cosmetic = CosmeticFilteringPreference.sites()
+        return SiteOverrideSnapshot(
+            isWhitelisted: DisabledSitesNormalizer.normalizedDomains(from: dataManager.disabledSites).contains(domain),
+            isFilterDisabled: DisabledSitesNormalizer.normalizedDomains(from: dataManager.filterDisabledSites).contains(domain),
+            excludedFilterIDs: Set(filterManager.filterLists.filter { $0.excludedSites.contains(domain) }.map(\.id)),
+            selectedFilterIDs: Set(filterManager.filterLists.filter { $0.selectedSites.contains(domain) }.map(\.id)),
+            cosmeticExcluded: cosmetic.excludedSites.contains(domain),
+            cosmeticSelected: (cosmetic.selectedSites ?? []).contains(domain),
+            areUserScriptsDisabled: DisabledSitesNormalizer.normalizedDomains(from: dataManager.userScriptsDisabledSites).contains(domain),
+            disabledScriptIDs: Set(disabledHosts.compactMap { $0.value.contains(domain) ? $0.key : nil }),
+            selectedScriptIDs: Set(allowedHosts.compactMap { $0.value.contains(domain) ? $0.key : nil }),
+            isZapperDisabled: DisabledSitesNormalizer.normalizedDomains(from: dataManager.getDisabledZapperDomains()).contains(domain),
+            zapperRules: ruleManager.rules(for: domain),
+            autoplayOverride: DisabledSitesNormalizer.normalizedDomains(from: dataManager.noAutoplayBlockedSites).contains(domain)
+                ? false
+                : (DisabledSitesNormalizer.normalizedDomains(from: dataManager.noAutoplayAllowedSites).contains(domain) ? true : nil)
+        )
+    }
+
+    private func removeLine(_ line: OverrideLine, on domain: String) {
+        mutate(domain: domain) {
+            switch line.action {
+            case .whitelist:
+                let remaining = dataManager.disabledSites.filter { $0 != domain }
+                await dataManager.setWhitelistedDomains(remaining)
+            case .filterDisabled:
+                let remaining = dataManager.filterDisabledSites.filter { $0 != domain }
+                await dataManager.setFilterDisabledDomains(remaining)
+            case .filterList(let listID):
+                if let list = filterManager.filterLists.first(where: { $0.id == listID }) {
+                    if list.excludedSites.contains(domain) {
+                        filterManager.setExcludedSites(list.excludedSites.filter { $0 != domain }, for: listID)
+                    }
+                    if list.selectedSites.contains(domain) {
+                        filterManager.setSelectedSites(list.selectedSites.filter { $0 != domain }, for: listID)
+                    }
+                }
+            case .cosmetic:
+                let cleared = CosmeticFilteringPreference.clearingOverride(sites: CosmeticFilteringPreference.sites(), onHost: domain)
+                CosmeticFilteringPreference.setSites(cleared)
+                refreshCosmeticState()
+                filterManager.markNonSelectionChangesPending()
+            case .userScriptsDisabled:
+                await dataManager.setUserScriptsDisabled(false, onHost: domain)
+                UserScriptManager.invalidateDocumentStartExecutionCache()
+            case .userScript(let scriptID):
+                await userScriptManager.setUserScript(withId: scriptID, disabledOnHost: domain, disabled: false)
+                let access = dataManager.userScriptSiteAccess(forScriptID: scriptID.uuidString)
+                if access.hosts.contains(domain) {
+                    let remaining = access.hosts.filter { $0 != domain }
+                    await userScriptManager.setUserScriptSiteAccess(
+                        UserScriptSiteAccess(onlySelectedSites: access.onlySelectedSites && !remaining.isEmpty, hosts: remaining),
+                        for: scriptID
+                    )
+                }
+            case .zapperDisabled:
+                await ruleManager.performMutation {
+                    await dataManager.setZapperRulesDisabled(false, forHost: domain)
+                    await ruleManager.refreshNow()
+                }
+                ZapperRuleManager.notifySafariRulesChanged()
+                filterManager.markNonSelectionChangesPending()
+            case .zapperRule(let rule):
+                await ruleManager.performMutation {
+                    await dataManager.deleteZapperRule(rule, forHost: domain)
+                    await ruleManager.refreshNow()
+                }
+                ZapperRuleManager.notifySafariRulesChanged()
+                filterManager.markNonSelectionChangesPending()
+            case .autoplay:
+                await dataManager.clearAutoplayOverride(onHost: domain)
+            }
+        }
+    }
+
+    private func resetSite(_ domain: String) {
+        mutate(domain: domain) {
+            await apply(
+                SiteOverrideSnapshot(
+                    isWhitelisted: false,
+                    isFilterDisabled: false,
+                    excludedFilterIDs: [],
+                    selectedFilterIDs: [],
+                    cosmeticExcluded: false,
+                    cosmeticSelected: false,
+                    areUserScriptsDisabled: false,
+                    disabledScriptIDs: [],
+                    selectedScriptIDs: [],
+                    isZapperDisabled: false,
+                    zapperRules: [],
+                    autoplayOverride: nil
+                ),
+                to: domain
+            )
+            expandedDomains.remove(domain)
+        }
+    }
+
+    private func undoMutation() {
+        guard let record = undoStack.last, let gen = beginMutation() else { return }
+        Task { @MainActor in
+            defer { finishMutation(gen) }
+            await apply(record.before, to: record.domain)
+            guard gen == mutationGeneration else { return }
+            undoStack.removeLast()
+            redoStack.append(record)
+        }
+    }
+
+    private func redoMutation() {
+        guard let record = redoStack.last, let gen = beginMutation() else { return }
+        Task { @MainActor in
+            defer { finishMutation(gen) }
+            await apply(record.after, to: record.domain)
+            guard gen == mutationGeneration else { return }
+            redoStack.removeLast()
+            undoStack.append(record)
+        }
+    }
+
+    private func mutate(domain: String, operation: @escaping @MainActor () async -> Void) {
+        guard let gen = beginMutation() else { return }
+        Task { @MainActor in
+            defer { finishMutation(gen) }
+            let before = snapshot(for: domain)
+            await operation()
+            guard gen == mutationGeneration else { return }
+            let after = snapshot(for: domain)
+            guard before != after else { return }
+            undoStack.append(UndoRecord(domain: domain, before: before, after: after))
+            redoStack = []
+        }
+    }
+
+    private func apply(_ target: SiteOverrideSnapshot, to domain: String) async {
+        // Whitelist
+        let currentWhitelist = DisabledSitesNormalizer.normalizedDomains(from: dataManager.disabledSites)
+        let hasWhitelist = currentWhitelist.contains(domain)
+        if hasWhitelist != target.isWhitelisted {
+            let next = target.isWhitelisted ? (currentWhitelist + [domain]) : currentWhitelist.filter { $0 != domain }
+            await dataManager.setWhitelistedDomains(next)
+        }
+
+        // Content filtering site disable
+        let currentFilterDisabled = DisabledSitesNormalizer.normalizedDomains(from: dataManager.filterDisabledSites)
+        if currentFilterDisabled.contains(domain) != target.isFilterDisabled {
+            let next = target.isFilterDisabled ? (currentFilterDisabled + [domain]) : currentFilterDisabled.filter { $0 != domain }
+            await dataManager.setFilterDisabledDomains(next)
+        }
+
+        // Per-list exclusions & selections
+        for list in filterManager.filterLists {
+            let hasEx = list.excludedSites.contains(domain)
+            if hasEx != target.excludedFilterIDs.contains(list.id) {
+                let others = list.excludedSites.filter { $0 != domain }
+                filterManager.setExcludedSites(target.excludedFilterIDs.contains(list.id) ? others + [domain] : others, for: list.id)
+            }
+            let hasSel = list.selectedSites.contains(domain)
+            if hasSel != target.selectedFilterIDs.contains(list.id) {
+                let others = list.selectedSites.filter { $0 != domain }
+                filterManager.setSelectedSites(target.selectedFilterIDs.contains(list.id) ? others + [domain] : others, for: list.id)
+            }
+        }
+
+        // Cosmetic filtering overrides
+        var cosmetic = CosmeticFilteringPreference.sites()
+        var cosmeticChanged = false
+        let exWithout = cosmetic.excludedSites.filter { $0 != domain }
+        if cosmetic.excludedSites.contains(domain) != target.cosmeticExcluded {
+            cosmetic.excludedSites = FilterListSiteExclusion.normalizedDomains(from: target.cosmeticExcluded ? exWithout + [domain] : exWithout)
+            cosmeticChanged = true
+        }
+        let selCurrent = cosmetic.selectedSites ?? []
+        let selWithout = selCurrent.filter { $0 != domain }
+        if selCurrent.contains(domain) != target.cosmeticSelected {
+            let updatedSel = FilterListSiteExclusion.normalizedDomains(from: target.cosmeticSelected ? selWithout + [domain] : selWithout)
+            cosmetic.selectedSites = updatedSel.isEmpty && !cosmetic.onlySelectedSites ? nil : updatedSel
+            cosmeticChanged = true
+        }
+        if cosmeticChanged {
+            CosmeticFilteringPreference.setSites(cosmetic)
+            refreshCosmeticState()
+            filterManager.markNonSelectionChangesPending()
+        }
+
+        // Userscripts whole-site disable
+        if DisabledSitesNormalizer.normalizedDomains(from: dataManager.userScriptsDisabledSites).contains(domain) != target.areUserScriptsDisabled {
+            await dataManager.setUserScriptsDisabled(target.areUserScriptsDisabled, onHost: domain)
+            UserScriptManager.invalidateDocumentStartExecutionCache()
+        }
+
+        // Individual userscripts
+        let disabledHosts = dataManager.getUserScriptDisabledHosts()
+        let allowedHosts = dataManager.getUserScriptAllowedHosts()
+        let allScriptIDs = Set(disabledHosts.keys).union(allowedHosts.keys).union(target.disabledScriptIDs).union(target.selectedScriptIDs)
+        for idString in allScriptIDs {
+            guard let uuid = UUID(uuidString: idString) else { continue }
+            let wasDisabled = disabledHosts[idString]?.contains(domain) == true
+            if wasDisabled != target.disabledScriptIDs.contains(idString) {
+                await userScriptManager.setUserScript(withId: uuid, disabledOnHost: domain, disabled: target.disabledScriptIDs.contains(idString))
+            }
+            let access = dataManager.userScriptSiteAccess(forScriptID: idString)
+            let wasSelected = access.hosts.contains(domain)
+            if wasSelected != target.selectedScriptIDs.contains(idString) {
+                let others = access.hosts.filter { $0 != domain }
+                let nextHosts = target.selectedScriptIDs.contains(idString) ? others + [domain] : others
+                await userScriptManager.setUserScriptSiteAccess(
+                    UserScriptSiteAccess(onlySelectedSites: access.onlySelectedSites && !nextHosts.isEmpty, hosts: nextHosts),
+                    for: uuid
+                )
+            }
+        }
+
+        // Zapper disable & rules
+        let currentZapperDisabled = DisabledSitesNormalizer.normalizedDomains(from: dataManager.getDisabledZapperDomains()).contains(domain)
+        let currentRules = ruleManager.rules(for: domain)
+        if currentZapperDisabled != target.isZapperDisabled || currentRules != target.zapperRules {
+            await ruleManager.performMutation {
+                if currentZapperDisabled != target.isZapperDisabled {
+                    await dataManager.setZapperRulesDisabled(target.isZapperDisabled, forHost: domain)
+                }
+                if currentRules != target.zapperRules {
+                    await dataManager.setZapperRules(forHost: domain, rules: target.zapperRules)
+                }
+                await ruleManager.refreshNow()
+            }
+            ZapperRuleManager.notifySafariRulesChanged()
+            filterManager.markNonSelectionChangesPending()
+        }
+
+        // Autoplay
+        let currentAutoplay: Bool? = DisabledSitesNormalizer.normalizedDomains(from: dataManager.noAutoplayBlockedSites).contains(domain)
+            ? false
+            : (DisabledSitesNormalizer.normalizedDomains(from: dataManager.noAutoplayAllowedSites).contains(domain) ? true : nil)
+        if currentAutoplay != target.autoplayOverride {
+            if let override = target.autoplayOverride {
+                await dataManager.setAutoplayAllowed(override, onHost: domain)
+            } else {
+                await dataManager.clearAutoplayOverride(onHost: domain)
+            }
+        }
+    }
+
+    private func beginMutation() -> Int? {
+        guard !isMutationInFlight else { return nil }
+        mutationGeneration += 1
+        isMutationInFlight = true
+        return mutationGeneration
+    }
+
+    private func finishMutation(_ gen: Int) {
+        guard gen == mutationGeneration else { return }
+        isMutationInFlight = false
+    }
+}

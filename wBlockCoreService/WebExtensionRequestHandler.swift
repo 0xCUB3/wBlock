@@ -258,7 +258,16 @@ public enum WebExtensionRequestHandler {
                 handleResumeBlocking(context: context)
                 return
             case "openApp":
-                handleOpenApp(context: context)
+                handleOpenApp(message: message!, context: context)
+                return
+            case "getSiteFilterLists":
+                handleGetSiteFilterLists(message: message!, context: context)
+                return
+            case "setSiteFilterCategoryState":
+                handleSetSiteFilterCategoryState(message: message!, context: context)
+                return
+            case "setSiteFilterListState":
+                handleSetSiteFilterListState(message: message!, context: context)
                 return
             case "getResumeRequestStatus":
                 handleGetResumeRequestStatus(context: context)
@@ -662,33 +671,48 @@ public enum WebExtensionRequestHandler {
     private static func handleGetSiteCosmeticFilteringState(message: [String: Any?], context: NSExtensionContext) {
         let host = (message["host"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let globalEnabled = CosmeticFilteringPreference.isEnabled()
-        let enabled = host.isEmpty ? globalEnabled : CosmeticFilteringPreference.isEnabled(onHost: host)
-        reply(context, ["ok": true, "enabled": enabled, "globalEnabled": globalEnabled])
+        let sites = CosmeticFilteringPreference.sites()
+        let enabled = host.isEmpty ? globalEnabled : CosmeticFilteringPreference.isEnabled(onHost: host, isEnabled: globalEnabled, sites: sites)
+        let overrideState = host.isEmpty ? CosmeticFilteringPreference.OverrideState.none : CosmeticFilteringPreference.overrideState(onHost: host, isEnabled: globalEnabled, sites: sites)
+        reply(context, [
+            "ok": true,
+            "enabled": enabled,
+            "globalEnabled": globalEnabled,
+            "overrideState": overrideState.rawValue,
+        ])
     }
 
     private static func handleSetSiteCosmeticFilteringState(message: [String: Any?], context: NSExtensionContext) {
         let host = (message["host"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let enabled = message["enabled"] as? Bool ?? true
+        let reset = message["reset"] as? Bool ?? false
+        let requestedEnabled = message["enabled"] as? Bool ?? true
         guard let normalizedHost = DisabledSitesNormalizer.normalizedDomain(host) else {
             reply(context, ["ok": false, "error": "Invalid host"])
             return
         }
-        guard CosmeticFilteringPreference.isEnabled() else {
-            reply(context, ["ok": false, "enabled": false, "globalEnabled": false, "error": "Cosmetic filtering is disabled globally"])
-            return
-        }
 
         Task { @MainActor in
+            let globalEnabled = CosmeticFilteringPreference.isEnabled()
             let previousSites = CosmeticFilteringPreference.sites()
-            let nextSites = CosmeticFilteringPreference.updating(sites: previousSites, enabled: enabled, onHost: normalizedHost)
+            let nextSites = reset
+                ? CosmeticFilteringPreference.clearingOverride(sites: previousSites, onHost: normalizedHost)
+                : CosmeticFilteringPreference.updating(
+                    sites: previousSites,
+                    enabled: requestedEnabled,
+                    onHost: normalizedHost,
+                    globalEnabled: globalEnabled
+                )
+            let nextEnabled = CosmeticFilteringPreference.isEnabled(onHost: normalizedHost, isEnabled: globalEnabled, sites: nextSites)
+            let nextOverrideState = CosmeticFilteringPreference.overrideState(onHost: normalizedHost, isEnabled: globalEnabled, sites: nextSites)
             let compiledSites = CosmeticFilteringPreference.compiledSites()
-            let needsFullApplyForEnable = enabled
+            let needsFullApplyForEnable = nextEnabled
                 && CosmeticFilteringPreference.requiresFullApply(enablingHost: normalizedHost, compiledSites: compiledSites)
 
             guard nextSites != previousSites else {
                 reply(context, [
-                    "ok": true, "enabled": CosmeticFilteringPreference.isEnabled(onHost: normalizedHost),
-                    "globalEnabled": true, "changed": false, "reloadedTargets": 0, "skippedTargets": 0,
+                    "ok": true, "enabled": nextEnabled, "globalEnabled": globalEnabled,
+                    "overrideState": nextOverrideState.rawValue,
+                    "changed": false, "reloadedTargets": 0, "skippedTargets": 0,
                     "failedTargets": 0, "requiresFullApply": needsFullApplyForEnable
                 ])
                 return
@@ -697,7 +721,7 @@ public enum WebExtensionRequestHandler {
             CosmeticFilteringPreference.setSites(nextSites)
             let effectiveDisabledSites = await currentFilterDisabledSites()
             let cosmeticDisabledSites = CosmeticFilteringPreference.fastPathDisabledSites(
-                isEnabled: true, sites: nextSites, compiledSites: compiledSites
+                isEnabled: globalEnabled, sites: nextSites, compiledSites: compiledSites
             )
             let platform = currentPlatform
             let summary = await Task.detached(priority: .userInitiated) {
@@ -708,8 +732,9 @@ public enum WebExtensionRequestHandler {
                 )
             }.value
             reply(context, [
-                "ok": true, "enabled": CosmeticFilteringPreference.isEnabled(onHost: normalizedHost),
-                "globalEnabled": true, "changed": true, "reloadedTargets": summary.reloadedTargets,
+                "ok": true, "enabled": nextEnabled, "globalEnabled": globalEnabled,
+                "overrideState": nextOverrideState.rawValue,
+                "changed": true, "reloadedTargets": summary.reloadedTargets,
                 "skippedTargets": summary.skippedTargets, "failedTargets": summary.failedTargets,
                 "requiresFullApply": summary.requiresFullApply || needsFullApplyForEnable
             ])
@@ -806,13 +831,177 @@ public enum WebExtensionRequestHandler {
         ])
     }
 
-    private static func handleOpenApp(context: NSExtensionContext) {
+    private static func handleOpenApp(message: [String: Any?], context: NSExtensionContext) {
         #if os(macOS)
-        let opened = NSWorkspace.shared.open(URL(string: "wblockapp://open")!)
+        var components = URLComponents()
+        components.scheme = "wblockapp"
+        let destination = (message["destination"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if destination == "site-overrides" {
+            components.host = "site-overrides"
+            if let host = (message["host"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !host.isEmpty {
+                components.queryItems = [URLQueryItem(name: "host", value: host)]
+            }
+        } else {
+            components.host = "open"
+        }
+        let targetURL = components.url ?? URL(string: "wblockapp://open")!
+        let opened = NSWorkspace.shared.open(targetURL)
         reply(context, ["ok": opened, "error": opened ? nil : "Could not open wBlock."])
         #else
         reply(context, ["ok": false, "error": "Opening wBlock from the popup is unavailable on this platform."])
         #endif
+    }
+
+    private static func siteFilterListsPayload(for normalizedHost: String, from allLists: [FilterList]) -> [String: Any?] {
+        let selected = allLists.filter(\.isSelected)
+        let categoryOrder: [FilterListCategory] = [.ads, .privacy, .security, .multipurpose, .annoyances, .foreign, .experimental, .custom]
+        var categoriesPayload: [[String: Any]] = []
+        var listsPayload: [[String: Any]] = []
+
+        for category in categoryOrder {
+            let group = selected.filter { $0.category == category }
+            guard !group.isEmpty else { continue }
+            let categoryDisplayName = category == .foreign ? "Regional" : category.rawValue
+            var enabledCount = 0
+            var anyOverridden = false
+            for list in group {
+                let inExcluded = CosmeticFilteringPreference.matchesHost(normalizedHost, entries: list.excludedSites)
+                let inSelected = CosmeticFilteringPreference.matchesHost(normalizedHost, entries: list.selectedSites)
+                let enabled = list.onlySelectedSites ? inSelected : !inExcluded
+                let overridden = list.onlySelectedSites ? inSelected : inExcluded
+                if enabled { enabledCount += 1 }
+                if overridden { anyOverridden = true }
+                listsPayload.append([
+                    "id": list.id.uuidString,
+                    "name": list.name,
+                    "category": category.rawValue,
+                    "categoryName": categoryDisplayName,
+                    "enabled": enabled,
+                    "overridden": overridden,
+                    "onlySelectedSites": list.onlySelectedSites,
+                ])
+            }
+            categoriesPayload.append([
+                "id": category.rawValue,
+                "name": categoryDisplayName,
+                "enabledCount": enabledCount,
+                "totalCount": group.count,
+                "enabled": enabledCount > 0,
+                "overridden": anyOverridden,
+            ])
+        }
+
+        return [
+            "ok": true,
+            "categories": categoriesPayload,
+            "lists": listsPayload,
+        ]
+    }
+
+    private static func updatingFilterList(_ list: FilterList, enabled: Bool, onHost normalizedHost: String) -> FilterList {
+        var updated = list
+        if list.onlySelectedSites {
+            var selected = list.selectedSites
+            if enabled {
+                if !CosmeticFilteringPreference.matchesHost(normalizedHost, entries: selected) {
+                    selected.append(normalizedHost)
+                }
+            } else {
+                selected.removeAll { CosmeticFilteringPreference.matchesHost(normalizedHost, entries: [$0]) }
+            }
+            updated.selectedSites = FilterListSiteExclusion.normalizedDomains(from: selected)
+        } else {
+            var excluded = list.excludedSites
+            if enabled {
+                excluded.removeAll { CosmeticFilteringPreference.matchesHost(normalizedHost, entries: [$0]) }
+            } else {
+                if !CosmeticFilteringPreference.matchesHost(normalizedHost, entries: excluded) {
+                    excluded.append(normalizedHost)
+                }
+            }
+            updated.excludedSites = FilterListSiteExclusion.normalizedDomains(from: excluded)
+        }
+        return updated
+    }
+
+    private static func handleGetSiteFilterLists(message: [String: Any?], context: NSExtensionContext) {
+        let host = (message["host"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard let normalizedHost = DisabledSitesNormalizer.normalizedDomain(host) else {
+            reply(context, ["ok": true, "categories": [], "lists": []])
+            return
+        }
+        Task { @MainActor in
+            _ = await freshDataManager()
+            let lists = ProtobufDataManager.shared.getFilterLists()
+            reply(context, siteFilterListsPayload(for: normalizedHost, from: lists))
+        }
+    }
+
+    private static func handleSetSiteFilterListState(message: [String: Any?], context: NSExtensionContext) {
+        let host = (message["host"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let filterIDString = (message["filterId"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let enabled = message["enabled"] as? Bool ?? true
+        guard let normalizedHost = DisabledSitesNormalizer.normalizedDomain(host),
+              let filterID = UUID(uuidString: filterIDString) else {
+            reply(context, ["ok": false, "error": "Invalid filter list request"])
+            return
+        }
+        Task { @MainActor in
+            _ = await freshDataManager()
+            var lists = ProtobufDataManager.shared.getFilterLists()
+            guard let index = lists.firstIndex(where: { $0.id == filterID }) else {
+                reply(context, ["ok": false, "error": "Filter list not found"])
+                return
+            }
+            let updated = updatingFilterList(lists[index], enabled: enabled, onHost: normalizedHost)
+            let changed = updated.excludedSites != lists[index].excludedSites || updated.selectedSites != lists[index].selectedSites
+            if changed {
+                lists[index] = updated
+                let saved = await ProtobufDataManager.shared.updateFilterLists(lists)
+                guard saved else {
+                    reply(context, ["ok": false, "error": "Failed to save filter list settings"])
+                    return
+                }
+            }
+            var payload = siteFilterListsPayload(for: normalizedHost, from: lists)
+            payload["changed"] = changed
+            payload["requiresFullApply"] = changed
+            reply(context, payload)
+        }
+    }
+
+    private static func handleSetSiteFilterCategoryState(message: [String: Any?], context: NSExtensionContext) {
+        let host = (message["host"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let categoryRaw = (message["category"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let enabled = message["enabled"] as? Bool ?? true
+        guard let normalizedHost = DisabledSitesNormalizer.normalizedDomain(host),
+              let category = FilterListCategory(rawValue: categoryRaw) else {
+            reply(context, ["ok": false, "error": "Invalid category request"])
+            return
+        }
+        Task { @MainActor in
+            _ = await freshDataManager()
+            var lists = ProtobufDataManager.shared.getFilterLists()
+            var changed = false
+            for index in lists.indices where lists[index].isSelected && lists[index].category == category {
+                let updated = updatingFilterList(lists[index], enabled: enabled, onHost: normalizedHost)
+                if updated.excludedSites != lists[index].excludedSites || updated.selectedSites != lists[index].selectedSites {
+                    lists[index] = updated
+                    changed = true
+                }
+            }
+            if changed {
+                let saved = await ProtobufDataManager.shared.updateFilterLists(lists)
+                guard saved else {
+                    reply(context, ["ok": false, "error": "Failed to save filter list settings"])
+                    return
+                }
+            }
+            var payload = siteFilterListsPayload(for: normalizedHost, from: lists)
+            payload["changed"] = changed
+            payload["requiresFullApply"] = changed
+            reply(context, payload)
+        }
     }
 
     private static func handleGetResumeRequestStatus(context: NSExtensionContext) {
@@ -1936,10 +2125,12 @@ public enum WebExtensionRequestHandler {
             let effectiveBlocked = host.isEmpty
                 ? manager.isNoAutoplayEnabled
                 : !manager.isAutoplayAllowed(onHost: host)
+            let overrideState = host.isEmpty ? "none" : manager.autoplayOverrideState(onHost: host)
             reply(context, [
                 "enabled": effectiveBlocked,
                 "siteAllowed": !host.isEmpty && !effectiveBlocked,
                 "globalEnabled": manager.isNoAutoplayEnabled,
+                "overrideState": overrideState,
                 // Whether any site blocks autoplay; the extension loads its
                 // No Autoplay scripts only then.
                 "active": manager.isNoAutoplayEnabled || !manager.noAutoplayBlockedSites.isEmpty,
@@ -2025,16 +2216,20 @@ public enum WebExtensionRequestHandler {
             return
         }
 
+        let reset = message["reset"] as? Bool ?? false
         let allowed = message["allowed"] as? Bool ?? false
         Task { @MainActor in
             _ = await freshDataManager()
-            let persisted = await ProtobufDataManager.shared.setAutoplayAllowed(allowed, onHost: host)
+            let persisted = reset
+                ? await ProtobufDataManager.shared.clearAutoplayOverride(onHost: host)
+                : await ProtobufDataManager.shared.setAutoplayAllowed(allowed, onHost: host)
             let siteAllowed = ProtobufDataManager.shared.isAutoplayAllowed(onHost: host)
             var payload: [String: Any?] = [
                 "ok": persisted,
                 "enabled": !siteAllowed,
                 "siteAllowed": siteAllowed,
                 "globalEnabled": ProtobufDataManager.shared.isNoAutoplayEnabled,
+                "overrideState": ProtobufDataManager.shared.autoplayOverrideState(onHost: host),
             ]
             if !persisted {
                 payload["error"] = "Failed to save"

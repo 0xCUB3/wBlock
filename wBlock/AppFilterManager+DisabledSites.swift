@@ -72,6 +72,24 @@ extension AppFilterManager {
         // Only reload protobuf data when the shared file actually changed
         _ = await dataManager.refreshFromDiskIfModified()
 
+        // Sync per-list site exclusions changed from the Safari extension popover.
+        let diskByID = Dictionary(dataManager.getFilterLists().map { ($0.id, $0) }, uniquingKeysWith: { _, newer in newer })
+        var syncedListSiteScopes = false
+        for index in filterLists.indices {
+            guard let diskList = diskByID[filterLists[index].id] else { continue }
+            if filterLists[index].excludedSites != diskList.excludedSites
+                || filterLists[index].selectedSites != diskList.selectedSites
+                || filterLists[index].onlySelectedSites != diskList.onlySelectedSites {
+                filterLists[index].excludedSites = diskList.excludedSites
+                filterLists[index].selectedSites = diskList.selectedSites
+                filterLists[index].onlySelectedSites = diskList.onlySelectedSites
+                syncedListSiteScopes = true
+            }
+        }
+        if syncedListSiteScopes {
+            markNonSelectionChangesPending()
+        }
+
         let currentDisabledSites = effectiveFilterDisabledSites()
 
         if currentDisabledSites != lastKnownDisabledSites {

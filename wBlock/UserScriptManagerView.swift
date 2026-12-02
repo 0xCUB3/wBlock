@@ -1033,7 +1033,6 @@ struct UserScriptSettingsView: View {
                         Task { await userScriptManager.setUserScript(script, updatesAutomatically: enabled) }
                     }
                 }
-                UserScriptWebsiteExceptionsView(scriptID: scriptID, userScriptManager: userScriptManager)
             }
         } else {
             Text("Unable to load script")

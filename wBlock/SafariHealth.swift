@@ -136,24 +136,10 @@ enum PauseBlockingCopy {
     }
 
     static func componentPickerHint(appMode: AppMode, isMacOS: Bool = defaultIsMacOS) -> String {
-        if isMacOS {
-            return NSLocalizedString(
-                "Use View > Pause Blocking to pause specific components.",
-                comment: "macOS hint for pausing individual blocking components"
-            )
-        }
-        switch appMode {
-        case .basic:
-            return NSLocalizedString(
-                "Turn on Show All Lists in Settings, then hold the Pause button to pause specific components.",
-                comment: "iOS Standard mode hint for pausing individual blocking components"
-            )
-        case .advanced:
-            return NSLocalizedString(
-                "Hold the Pause button to pause specific components.",
-                comment: "iOS Customizable mode hint for pausing individual blocking components"
-            )
-        }
+        NSLocalizedString(
+            "Adjust individual components in Settings.",
+            comment: "Hint pointing users to Settings > Protection for individual component toggles"
+        )
     }
 
     static func message(

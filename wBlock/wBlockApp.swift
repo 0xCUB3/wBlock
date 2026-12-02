@@ -104,16 +104,28 @@ struct wBlockApp: App {
                 }
                 #if os(iOS)
                 .onOpenURL { url in
-                    guard url.scheme == "wblockapp", url.host == "update-filters" else { return }
-                    pendingFilterUpdateRequest = true
-                    runPendingFilterUpdate()
+                    guard url.scheme == "wblockapp" else { return }
+                    if url.host == "update-filters" {
+                        pendingFilterUpdateRequest = true
+                        runPendingFilterUpdate()
+                    } else if url.host == "site-overrides" {
+                        let host = URLComponents(url: url, resolvingAgainstBaseURL: false)?
+                            .queryItems?.first(where: { $0.name == "host" })?.value
+                        NotificationCenter.default.post(name: .wBlockOpenSiteOverridesRequest, object: host)
+                    }
                 }
                 .onChangeCompat(of: hasCompletedLaunchSetup) { _, _ in runPendingFilterUpdate() }
                 .onChangeCompat(of: filterManager.isLoading) { _, _ in runPendingFilterUpdate() }
                 .onChangeCompat(of: filterManager.showingApplyProgressSheet) { _, _ in runPendingFilterUpdate() }
                 #endif
                 #if os(macOS)
-                .handlesExternalEvents(preferring: Set(["open"]), allowing: Set(["*"]))
+                .onOpenURL { url in
+                    guard url.scheme == "wblockapp", url.host == "site-overrides" else { return }
+                    let host = URLComponents(url: url, resolvingAgainstBaseURL: false)?
+                        .queryItems?.first(where: { $0.name == "host" })?.value
+                    NotificationCenter.default.post(name: .wBlockOpenSiteOverridesRequest, object: host)
+                }
+                .handlesExternalEvents(preferring: Set(["open", "site-overrides"]), allowing: Set(["*"]))
                 .alert("Restart Onboarding?", isPresented: $showingRestartConfirmation) {
                     Button("Cancel", role: .cancel) {}
                     Button("Restart", role: .destructive) {
@@ -127,7 +139,7 @@ struct wBlockApp: App {
                 #endif
         }
         #if os(macOS)
-        .handlesExternalEvents(matching: Set(["open"]))
+        .handlesExternalEvents(matching: Set(["open", "site-overrides"]))
         #endif
         // The macOS and iPadOS menu bars, and hardware-keyboard shortcuts.
         .commands {
@@ -187,9 +199,10 @@ struct wBlockApp: App {
                 Button("Logs") { post(.wBlockShowLogsRequest) }
                     .keyboardShortcut("l", modifiers: [.command, .option])
                 #if os(macOS)
-                // AppKit keeps a toolbar item's right-click for the toolbar's
-                // own menu, so the Mac picks components here (#1110).
-                Menu("Pause Blocking") { PauseBlockingControls(filterManager: filterManager) }
+                Button(filterManager.isBlockingPaused ? "Resume Blocking" : "Pause Blocking") {
+                    Task { await filterManager.setBlockingPaused(!filterManager.isBlockingPaused) }
+                }
+                .disabled(filterManager.isReloadBusy)
                 #endif
                 Divider()
             }
@@ -214,7 +227,10 @@ struct wBlockApp: App {
                 Divider()
                 Button("Apply Without Checking for Updates") { filterManager.forceApplyChanges() }
                 Divider()
-                Menu("Pause Blocking") { PauseBlockingControls(filterManager: filterManager) }
+                Button(filterManager.isBlockingPaused ? "Resume Blocking" : "Pause Blocking") {
+                    Task { await filterManager.setBlockingPaused(!filterManager.isBlockingPaused) }
+                }
+                .disabled(filterManager.isReloadBusy)
             }
         }
     }

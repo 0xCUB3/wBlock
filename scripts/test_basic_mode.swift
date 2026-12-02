@@ -466,10 +466,10 @@ struct BasicModeTests {
         precondition(fullSummary.contains("Filters") && fullSummary.contains("Userscripts & Userstyles") && fullSummary.contains("Element Zapper"))
         let partialSummary = PauseBlockingCopy.pausedSummary(for: [.filters, .elementZapper])
         precondition(partialSummary.contains("Filters") && partialSummary.contains("Element Zapper") && !partialSummary.contains("Userscripts"))
-        precondition(PauseBlockingCopy.componentPickerHint(appMode: .basic, isMacOS: false).contains("Show All Lists"))
-        precondition(PauseBlockingCopy.componentPickerHint(appMode: .advanced, isMacOS: false).contains("Hold the Pause button"))
-        precondition(PauseBlockingCopy.componentPickerHint(appMode: .basic, isMacOS: true).contains("View > Pause Blocking"))
-        precondition(PauseBlockingCopy.componentPickerHint(appMode: .advanced, isMacOS: true).contains("View > Pause Blocking"))
+        precondition(PauseBlockingCopy.componentPickerHint(appMode: .basic, isMacOS: false).contains("Settings"))
+        precondition(PauseBlockingCopy.componentPickerHint(appMode: .advanced, isMacOS: false).contains("Settings"))
+        precondition(PauseBlockingCopy.componentPickerHint(appMode: .basic, isMacOS: true).contains("Settings"))
+        precondition(PauseBlockingCopy.componentPickerHint(appMode: .advanced, isMacOS: true).contains("Settings"))
 
         // 5. Rule limit hit beats applying & failed
         let s5 = SafariHealthResolver.resolve(SafariHealthInput(

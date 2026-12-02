@@ -138,12 +138,25 @@ const requiredIds = [
   "no-autoplay-enabled-toggle",
   "no-autoplay-site-row",
   "no-autoplay-site-toggle",
-  "more-section",
-  "more-toggle",
-  "more-panel",
+  "autoplay-override-meta",
+  "autoplay-override-text",
+  "autoplay-override-reset",
+  "filter-lists-section",
+  "filter-lists-toggle",
+  "filter-lists-panel",
+  "filter-lists-count",
+  "filter-lists-mode-label",
+  "filter-lists-mode",
+  "filter-lists-list",
+  "filter-lists-empty",
   "cosmetic-site-row",
   "cosmetic-site-toggle",
-  "cosmetic-site-hint",
+  "cosmetic-override-meta",
+  "cosmetic-override-text",
+  "cosmetic-override-reset",
+  "site-overrides-footer",
+  "site-overrides-summary",
+  "open-site-overrides",
   "paused-prompt",
   "paused-prompt-message",
   "paused-prompt-title",
@@ -170,14 +183,18 @@ for (const id of ["enable-toggle", "no-autoplay-enabled-toggle", "no-autoplay-si
   elements.get(id).localName = "input";
   elements.get(id).tagName = "INPUT";
 }
-for (const id of ["resume-blocking", "update-filters", "zapper-activate", "zapper-clear", "zapper-rules-toggle", "more-toggle"]) {
+for (const id of ["resume-blocking", "update-filters", "zapper-activate", "zapper-clear", "zapper-rules-toggle", "filter-lists-toggle", "filter-lists-mode", "cosmetic-override-reset", "autoplay-override-reset", "open-site-overrides"]) {
   elements.get(id).localName = "button";
   elements.get(id).tagName = "BUTTON";
 }
 elements.get("userscripts-panel").hidden = true;
 elements.get("zapper-rules-panel").hidden = true;
-elements.get("more-panel").hidden = true;
-elements.get("cosmetic-site-hint").hidden = true;
+elements.get("filter-lists-panel").hidden = true;
+elements.get("cosmetic-override-meta").hidden = true;
+elements.get("cosmetic-override-reset").hidden = true;
+elements.get("autoplay-override-meta").hidden = true;
+elements.get("autoplay-override-reset").hidden = true;
+elements.get("site-overrides-footer").hidden = true;
 
 const storage = new Map();
 const nativeMessages = [];
@@ -263,15 +280,38 @@ const sandbox = {
         }
         if (message?.action === "setUserScriptSiteDisabledState") return { ok: true };
         if (message?.action === "setSiteZapperDisabled") return zapperMutationResponse;
-        if (message?.action === "getSiteCosmeticFilteringState") {
-          return { ok: true, enabled: cosmeticGlobalEnabled && cosmeticSiteEnabled, globalEnabled: cosmeticGlobalEnabled };
-        }
-        if (message?.action === "setSiteCosmeticFilteringState") {
-          cosmeticSiteEnabled = message.enabled === true;
+        if (message?.action === "getSiteFilterLists") {
           return {
             ok: true,
-            enabled: cosmeticGlobalEnabled && cosmeticSiteEnabled,
+            categories: [
+              { id: "Ads", name: "Ads", enabledCount: 1, totalCount: 1, enabled: true, overridden: false },
+              { id: "Annoyances", name: "Annoyances", enabledCount: 0, totalCount: 1, enabled: false, overridden: true },
+            ],
+            lists: [
+              { id: "list-ads", name: "AdGuard Base", category: "Ads", categoryName: "Ads", enabled: true, overridden: false },
+              { id: "list-annoy", name: "Cookie Notices", category: "Annoyances", categoryName: "Annoyances", enabled: false, overridden: true },
+            ],
+          };
+        }
+        if (message?.action === "setSiteFilterCategoryState" || message?.action === "setSiteFilterListState") {
+          return { ok: true, categories: [], lists: [], changed: true, requiresFullApply: true };
+        }
+        if (message?.action === "getSiteCosmeticFilteringState") {
+          const overrideState = cosmeticGlobalEnabled
+            ? (cosmeticSiteEnabled ? "none" : "excluded")
+            : (cosmeticSiteEnabled ? "included" : "none");
+          return { ok: true, enabled: cosmeticSiteEnabled, globalEnabled: cosmeticGlobalEnabled, overrideState };
+        }
+        if (message?.action === "setSiteCosmeticFilteringState") {
+          cosmeticSiteEnabled = message.reset ? cosmeticGlobalEnabled : (message.enabled === true);
+          const overrideState = message.reset
+            ? "none"
+            : (cosmeticGlobalEnabled ? (cosmeticSiteEnabled ? "none" : "excluded") : (cosmeticSiteEnabled ? "included" : "none"));
+          return {
+            ok: true,
+            enabled: cosmeticSiteEnabled,
             globalEnabled: cosmeticGlobalEnabled,
+            overrideState,
             changed: true,
             failedTargets: 0,
             requiresFullApply: cosmeticRequiresFullApply,
@@ -537,23 +577,28 @@ for (const listener of documentListeners.get("visibilitychange") || []) listener
 await settle();
 check("a hidden popup catches up once shown", elements.get("site-host").textContent === "background.test");
 
-// More disclosure + per-site Cosmetic Filtering toggle (#1163).
+// Content Filtering disclosure + promoted per-site Cosmetic Filtering + Site Overrides footer.
 filterDisabled = false;
 whitelisted = false;
 componentsDisabled = false;
 paused = false;
 cosmeticGlobalEnabled = true;
 cosmeticSiteEnabled = true;
+elements.get("filter-lists-panel").hidden = true;
 await sandbox.__refreshPopupForTest();
 await settle();
-check("More panel starts collapsed", elements.get("more-panel").hidden === true);
-elements.get("more-toggle").dispatchEvent({ type: "click" });
+check("Content Filtering disclosure starts collapsed and reports category ratio",
+  elements.get("filter-lists-panel").hidden === true
+  && elements.get("filter-lists-count").textContent === "1/2");
+elements.get("filter-lists-toggle").dispatchEvent({ type: "click" });
 await settle();
-check("clicking More expands the panel", elements.get("more-panel").hidden === false && elements.get("more-toggle").getAttribute("aria-expanded") === "true");
+check("clicking Content Filtering expands the categories panel",
+  elements.get("filter-lists-panel").hidden === false
+  && elements.get("filter-lists-toggle").getAttribute("aria-expanded") === "true");
 check("Cosmetic Filtering switch is on and enabled when active",
   elements.get("cosmetic-site-toggle").checked === true
   && elements.get("cosmetic-site-toggle").disabled === false
-  && elements.get("cosmetic-site-hint").hidden === true);
+  && elements.get("cosmetic-override-meta").hidden === true);
 
 const reloadsBeforeCosmetic = reloads.length;
 const clearsBeforeCosmetic = runtimeMessages.filter((m) => m.action === "wblock:clearCache").length;
@@ -567,19 +612,37 @@ check("toggling Cosmetic Filtering off sends native mutation, clears cache, and 
   && elements.get("cosmetic-site-toggle").checked === false);
 
 cosmeticGlobalEnabled = false;
+cosmeticSiteEnabled = false;
 await sandbox.__refreshPopupForTest();
 await settle();
-check("global Cosmetic Filtering off locks switch and shows Settings hint",
+check("global Cosmetic Filtering off stays toggleable for per-site include and shows Settings caption",
   elements.get("cosmetic-site-toggle").checked === false
-  && elements.get("cosmetic-site-toggle").disabled === true
-  && elements.get("cosmetic-site-hint").hidden === false);
+  && elements.get("cosmetic-site-toggle").disabled === false
+  && elements.get("cosmetic-override-meta").hidden === false
+  && elements.get("cosmetic-override-text").textContent === "Off in Settings");
+
+elements.get("cosmetic-site-toggle").checked = true;
+elements.get("cosmetic-site-toggle").dispatchEvent({ type: "change" });
+await settle();
+check("enabling Cosmetic Filtering while globally off marks site as included with reset pill",
+  elements.get("cosmetic-site-toggle").checked === true
+  && elements.get("cosmetic-override-text").textContent === "On for this site only"
+  && elements.get("cosmetic-override-reset").hidden === false);
+
+elements.get("cosmetic-override-reset").dispatchEvent({ type: "click" });
+await settle();
+check("clicking Reset on Cosmetic Filtering clears the site override",
+  nativeMessages.some((m) => m.action === "setSiteCosmeticFilteringState" && m.reset === true)
+  && elements.get("cosmetic-site-toggle").checked === false);
 
 cosmeticGlobalEnabled = true;
+cosmeticSiteEnabled = true;
 filterDisabled = true;
 await sandbox.__refreshPopupForTest();
 await settle();
 check("Content Filtering off on this site locks the Cosmetic Filtering switch",
-  elements.get("cosmetic-site-toggle").disabled === true
-  && elements.get("cosmetic-site-hint").hidden === true);
+  elements.get("cosmetic-site-toggle").disabled === true);
+check("Site Overrides footer is shown for supported sites",
+  elements.get("site-overrides-footer").hidden === false);
 
 if (failures > 0) process.exitCode = 1;
