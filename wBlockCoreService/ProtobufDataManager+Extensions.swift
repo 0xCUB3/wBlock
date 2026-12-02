@@ -318,6 +318,42 @@ extension ProtobufDataManager {
         }
     }
 
+    /// Removes an autoplay override (allowed or blocked) for `host`.
+    /// By default only removes exact matches for `host` so inherited parent-domain
+    /// overrides are preserved; pass `includingParents: true` to clear parent entries too.
+    @discardableResult
+    public func clearAutoplayOverride(onHost host: String, includingParents: Bool = false) async -> Bool {
+        guard let normalizedHost = DisabledSitesNormalizer.normalizedDomain(host) else {
+            return false
+        }
+        return await updateDataImmediately { data in
+            let matchesTarget: (String) -> Bool = { entry in
+                entry == normalizedHost || (includingParents && normalizedHost.hasSuffix("." + entry))
+            }
+            let allowed = DisabledSitesNormalizer.normalizedDomains(from: data.whitelist.noAutoplayAllowedSites)
+                .filter { !matchesTarget($0) }
+            let blocked = DisabledSitesNormalizer.normalizedDomains(from: data.whitelist.noAutoplayBlockedSites)
+                .filter { !matchesTarget($0) }
+            data.whitelist.noAutoplayAllowedSites = allowed
+            data.whitelist.noAutoplayBlockedSites = blocked
+            data.whitelist.lastUpdated = Int64(Date().timeIntervalSince1970)
+        }
+    }
+
+    /// Override classification for `host` against the global Autoplay default.
+    public func autoplayOverrideState(onHost host: String) -> String {
+        guard let override = HostMatcher.override(
+            host: host,
+            allowedSites: noAutoplayAllowedSites,
+            blockedSites: noAutoplayBlockedSites
+        ) else {
+            return "none"
+        }
+        let globalAllowed = !isNoAutoplayEnabled
+        if override == globalAllowed { return "dormant" }
+        return override ? "included" : "excluded"
+    }
+
     private nonisolated static func setAutoplayAllowed(_ allowed: Bool, onHost host: String, in data: inout Wblock_Data_AppData) {
         var allowedSites = Set(DisabledSitesNormalizer.normalizedDomains(from: data.whitelist.noAutoplayAllowedSites))
         var blockedSites = Set(DisabledSitesNormalizer.normalizedDomains(from: data.whitelist.noAutoplayBlockedSites))

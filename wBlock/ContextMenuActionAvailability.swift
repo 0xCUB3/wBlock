@@ -27,9 +27,12 @@ enum ContextMenuActionAvailability {
     static func filterActions(for filter: FilterList, isDownloaded: Bool) -> [FilterContextMenuAction] {
         var actions: [FilterContextMenuAction] = [.info]
         if filter.isRemoteURL && !isDownloaded { actions.append(.download) }
-        // Settings only once there is something to configure (#1028).
+        // Remote lists expose Automatic Updates in Settings once downloaded; inline lists edit rules directly.
+        if filter.isRemoteURL && isDownloaded {
+            actions.append(.settings)
+        }
         if isDownloaded || filter.isInlineUserList {
-            actions += [.settings, filter.isInlineUserList ? .editRules : .viewRules]
+            actions.append(filter.isInlineUserList ? .editRules : .viewRules)
         }
         if filter.isCustom {
             actions.append(.editInfo)
@@ -46,8 +49,11 @@ enum ContextMenuActionAvailability {
         var actions: [UserScriptContextMenuAction] = [.info]
         if !isLocal && !isDownloaded { actions.append(.download) }
         if isDownloaded {
+            if !isLocal {
+                actions.append(.settings)
+            }
             // URL-sourced content remains read-only because updates replace it.
-            actions += [.settings, !isBuiltIn && isLocal ? .editContent : .viewContent]
+            actions.append(!isBuiltIn && isLocal ? .editContent : .viewContent)
         }
         if !isBuiltIn { actions += [.editInfo, .deleteScript] }
         return actions

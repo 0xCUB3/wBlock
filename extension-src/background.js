@@ -1639,6 +1639,7 @@
         "getBlockingPausedState", "getResumeRequestStatus", "resumeBlocking", "openApp",
         "getSiteDisabledState", "setSiteDisabledState", "setSiteZapperDisabled",
         "getSiteFilterDisabledState", "setSiteFilterDisabledState", "setUserScriptsSiteDisabled", "setAllSiteComponentsDisabled",
+        "getSiteFilterLists", "setSiteFilterCategoryState", "setSiteFilterListState",
         "getSiteCosmeticFilteringState", "setSiteCosmeticFilteringState",
         "getPageUserScripts", "setUserScriptSiteDisabledState", "getNoAutoplayState",
         "setNoAutoplaySiteAllowed", "setNoAutoplayEnabled"

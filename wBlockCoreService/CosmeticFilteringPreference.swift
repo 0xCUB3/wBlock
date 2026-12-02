@@ -75,6 +75,13 @@ public enum CosmeticFilteringPreference {
         return false
     }
 
+    public enum OverrideState: String, Sendable, Equatable {
+        case none
+        case included
+        case excluded
+        case dormant
+    }
+
     public static func isEnabled(groupIdentifier: String = GroupIdentifier.shared.value) -> Bool {
         guard let defaults = UserDefaults(suiteName: groupIdentifier),
               defaults.object(forKey: storageKey) != nil
@@ -82,31 +89,64 @@ public enum CosmeticFilteringPreference {
         return defaults.bool(forKey: storageKey)
     }
 
+    /// Evaluates cosmetic filtering for `host`. When globally off, sites
+    /// explicitly added to `selectedSites` remain included so per-site
+    /// include/exclude choices survive toggling the global switch.
     public static func isEnabled(onHost host: String, isEnabled: Bool, sites: Sites) -> Bool {
-        guard isEnabled else { return false }
-        return sites.allows(host: host)
+        if isEnabled {
+            return sites.allows(host: host)
+        }
+        return matchesHost(host, entries: sites.selectedSites ?? [])
     }
 
     public static func isEnabled(onHost host: String, groupIdentifier: String = GroupIdentifier.shared.value) -> Bool {
         isEnabled(onHost: host, isEnabled: isEnabled(groupIdentifier: groupIdentifier), sites: sites(groupIdentifier: groupIdentifier))
     }
 
+    public static func overrideState(onHost host: String, isEnabled: Bool, sites: Sites) -> OverrideState {
+        let inSelected = matchesHost(host, entries: sites.selectedSites ?? [])
+        let inExcluded = matchesHost(host, entries: sites.excludedSites)
+        if isEnabled {
+            if sites.onlySelectedSites {
+                return inSelected ? .included : .none
+            }
+            if inExcluded { return .excluded }
+            if inSelected { return .dormant }
+            return .none
+        }
+        if inSelected { return .included }
+        if inExcluded { return .dormant }
+        return .none
+    }
+
+    public static func overrideState(onHost host: String, groupIdentifier: String = GroupIdentifier.shared.value) -> OverrideState {
+        overrideState(onHost: host, isEnabled: isEnabled(groupIdentifier: groupIdentifier), sites: sites(groupIdentifier: groupIdentifier))
+    }
+
     /// Returns an updated site scope with cosmetic filtering turned on or off for `host`,
-    /// preserving the active mode, generic-rules setting, and inactive list.
-    public static func updating(sites: Sites, enabled: Bool, onHost host: String) -> Sites {
+    /// preserving the active mode, generic-rules setting, and inactive override list.
+    public static func updating(sites: Sites, enabled: Bool, onHost host: String, globalEnabled: Bool = true) -> Sites {
         guard let normalizedHost = DisabledSitesNormalizer.normalizedDomain(host) else { return sites }
         var updated = sites
-        if sites.onlySelectedSites {
+        if !globalEnabled || sites.onlySelectedSites {
             var selected = sites.selectedSites ?? []
             if enabled {
                 if !matchesHost(normalizedHost, entries: selected) {
                     selected.append(normalizedHost)
                 }
+                if !globalEnabled {
+                    var excluded = sites.excludedSites
+                    excluded.removeAll { matchesHost(normalizedHost, entries: [$0]) }
+                    updated.excludedSites = FilterListSiteExclusion.normalizedDomains(from: excluded)
+                }
             } else {
                 selected.removeAll { matchesHost(normalizedHost, entries: [$0]) }
             }
             updated.selectedSites = FilterListSiteExclusion.normalizedDomains(from: selected)
-            updated.onlySelectedSites = true
+            // Preserve the original mode explicitly so populating `selectedSites` from
+            // `Sites.all` (where `selectedSitesOnly == nil`) never flips `onlySelectedSites`
+            // to true when global cosmetic filtering is turned back on.
+            updated.onlySelectedSites = sites.onlySelectedSites
         } else {
             var excluded = sites.excludedSites
             if enabled {
@@ -117,6 +157,22 @@ public enum CosmeticFilteringPreference {
                 }
             }
             updated.excludedSites = FilterListSiteExclusion.normalizedDomains(from: excluded)
+        }
+        return updated
+    }
+
+    /// Removes any per-site cosmetic override (both included and excluded) for `host`.
+    public static func clearingOverride(sites: Sites, onHost host: String) -> Sites {
+        guard let normalizedHost = DisabledSitesNormalizer.normalizedDomain(host) else { return sites }
+        var updated = sites
+        updated.excludedSites = FilterListSiteExclusion.normalizedDomains(
+            from: sites.excludedSites.filter { !matchesHost(normalizedHost, entries: [$0]) }
+        )
+        if let selected = sites.selectedSites {
+            let remaining = FilterListSiteExclusion.normalizedDomains(
+                from: selected.filter { !matchesHost(normalizedHost, entries: [$0]) }
+            )
+            updated.selectedSites = remaining.isEmpty && !sites.onlySelectedSites ? nil : remaining
         }
         return updated
     }
@@ -155,7 +211,12 @@ public enum CosmeticFilteringPreference {
         sites: Sites,
         compiledSites: Sites? = nil
     ) -> [String] {
-        guard isEnabled else { return [] }
+        if !isEnabled {
+            guard let compiled = compiledSites, compiled.onlySelectedSites else { return [] }
+            return FilterListSiteExclusion.normalizedDomains(
+                from: (compiled.selectedSites ?? []).filter { !matchesHost($0, entries: sites.selectedSites ?? []) }
+            )
+        }
         if sites.onlySelectedSites {
             guard let compiled = compiledSites, compiled.onlySelectedSites else { return [] }
             return FilterListSiteExclusion.normalizedDomains(
@@ -185,11 +246,13 @@ public enum CosmeticFilteringPreference {
         return !compiledSites.allows(host: host)
     }
 
-    /// The master switch disables cosmetic rules; the site mode independently
-    /// picks which saved list applies without discarding the inactive list.
+    /// The global switch picks the default; saved per-site includes survive
+    /// global off so users can run cosmetic filtering only on selected sites.
     public static func effectiveSites(groupIdentifier: String = GroupIdentifier.shared.value) -> Sites {
         let saved = sites(groupIdentifier: groupIdentifier)
-        guard isEnabled(groupIdentifier: groupIdentifier) else { return Sites(selectedSites: []) }
+        guard isEnabled(groupIdentifier: groupIdentifier) else {
+            return Sites(selectedSites: saved.selectedSites ?? [], includesGeneric: saved.includesGeneric)
+        }
         return saved.onlySelectedSites
             ? Sites(selectedSites: saved.selectedSites ?? [], includesGeneric: saved.includesGeneric)
             : Sites(excludedSites: saved.excludedSites, includesGeneric: saved.includesGeneric)

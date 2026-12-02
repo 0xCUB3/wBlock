@@ -36,6 +36,8 @@ extension Notification.Name {
     static let wBlockToggleEnabledOnlyRequest = Notification.Name("wBlockToggleEnabledOnlyRequest")
     static let wBlockShowLogsRequest = Notification.Name("wBlockShowLogsRequest")
     static let wBlockSetAppModeRequest = Notification.Name("wBlockSetAppModeRequest")
+    /// Deep-link from the Safari popover to Site Overrides (optional host string in `object`).
+    static let wBlockOpenSiteOverridesRequest = Notification.Name("wBlockOpenSiteOverridesRequest")
 }
 #if os(iOS)
 @MainActor

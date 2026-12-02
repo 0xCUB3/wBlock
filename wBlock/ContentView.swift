@@ -383,6 +383,9 @@ struct ContentView: View {
             .onReceive(NotificationCenter.default.publisher(for: .wBlockShowLogsRequest)) { _ in
                 showingLogs = true
             }
+            .onReceive(NotificationCenter.default.publisher(for: .wBlockOpenSiteOverridesRequest)) { _ in
+                selectedTab = 2
+            }
             .onReceive(dataManager.isForeignFiltersExpandedChanges) { newValue in
                 guard isForeignFiltersExpanded != newValue else { return }
                 isForeignFiltersExpanded = newValue
@@ -709,7 +712,7 @@ struct ContentView: View {
         BasicActionsToolbar {
             basicUpdateToolbarButton
         } leading: {
-            PauseBlockingButton(filterManager: filterManager, allowsComponentMenu: false)
+            PauseBlockingButton(filterManager: filterManager)
         }
     }
 

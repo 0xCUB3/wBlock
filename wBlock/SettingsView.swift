@@ -7,12 +7,17 @@ import UniformTypeIdentifiers
 import wBlockCoreService
 
 struct SettingsView: View {
-    let filterManager: AppFilterManager
+    @ObservedObject var filterManager: AppFilterManager
     var onSwitchAppMode: ((AppMode) -> Void)? = nil
     @ObservedObject private var dataManager = ProtobufDataManager.shared
     @ObservedObject private var syncManager = CloudSyncManager.shared
+    @ObservedObject private var zapperRuleManager = ZapperRuleManager.shared
     @AppStorage(AppMode.storageKey) private var appMode: AppMode = .basic
     @State private var showAllListsSwitch = UserDefaults.standard.string(forKey: AppMode.storageKey) == AppMode.advanced.rawValue
+    @State private var cosmeticFilteringEnabled = CosmeticFilteringPreference.isEnabled()
+    @State private var cosmeticIncludesGeneric = CosmeticFilteringPreference.sites().includesGeneric
+    @State private var showingDeepLinkedSiteOverrides = false
+    @State private var deepLinkedSiteOverridesHost: String? = nil
     #if os(iOS)
     @State private var showsStatusPills = UserDefaults.standard.string(forKey: AppMode.storageKey) == AppMode.advanced.rawValue
     @State private var deferStatusPillsSyncOnModeChange = false
@@ -331,6 +336,57 @@ struct SettingsView: View {
         }
     }
 
+    private var masterProtectionBinding: Binding<Bool> {
+        Binding(
+            get: { filterManager.pausedComponents != .all },
+            set: { enabled in
+                if !enabled { Haptics.play(.paused) }
+                Task { await filterManager.setBlockingPaused(!enabled) }
+            }
+        )
+    }
+
+    private func componentEnabledBinding(_ component: BlockingPauseComponents) -> Binding<Bool> {
+        Binding(
+            get: { !filterManager.pausedComponents.contains(component) },
+            set: { enabled in
+                if !enabled { Haptics.play(.paused) }
+                var next = filterManager.pausedComponents
+                if enabled { next.remove(component) } else { next.insert(component) }
+                Task { await filterManager.setPausedComponents(next) }
+            }
+        )
+    }
+
+    private var cosmeticFilteringBinding: Binding<Bool> {
+        Binding(
+            get: { cosmeticFilteringEnabled },
+            set: { enabled in
+                cosmeticFilteringEnabled = enabled
+                CosmeticFilteringPreference.setEnabled(enabled)
+                filterManager.markNonSelectionChangesPending()
+            }
+        )
+    }
+
+    private var cosmeticGenericRulesBinding: Binding<Bool> {
+        Binding(
+            get: { cosmeticIncludesGeneric },
+            set: { includesGeneric in
+                cosmeticIncludesGeneric = includesGeneric
+                let current = CosmeticFilteringPreference.sites()
+                var updated = CosmeticFilteringPreference.Sites(
+                    selectedSites: current.selectedSites,
+                    excludedSites: current.excludedSites,
+                    includesGeneric: includesGeneric
+                )
+                updated.onlySelectedSites = current.onlySelectedSites
+                CosmeticFilteringPreference.setSites(updated)
+                filterManager.markNonSelectionChangesPending()
+            }
+        )
+    }
+
     private var autoplayBinding: Binding<Bool> {
         Binding(
             get: { !dataManager.isNoAutoplayEnabled },
@@ -367,21 +423,90 @@ struct SettingsView: View {
         )
     }
 
+    private var siteOverrideCount: Int {
+        SiteOverridesView.overrideSiteCount(
+            filterManager: filterManager,
+            dataManager: dataManager,
+            ruleManager: zapperRuleManager
+        )
+    }
+
     @ViewBuilder
-    private var websitesSection: some View {
+    private var protectionSection: some View {
+        let allPaused = filterManager.pausedComponents == .all
         Section {
-            NavigationLink {
-                SiteSettingsView(filterManager: filterManager)
-                    .swipeBackNavigationCompat()
-            } label: {
-                SettingsRowLabel("Website Settings", systemImage: "globe", accessory: .push)
+            Toggle(isOn: masterProtectionBinding) {
+                rowLabel(
+                    "wBlock",
+                    detail: Text("Turns every protection component on or off. The Pause button in the toolbar does the same thing.")
+                )
             }
+            .disabled(filterManager.isReloadBusy)
+
+            Toggle(isOn: componentEnabledBinding(.filters)) {
+                rowLabel(
+                    "Content Filtering",
+                    detail: Text("Blocks ads, trackers, and annoyances with your enabled filter lists.")
+                )
+            }
+            .disabled(allPaused || filterManager.isReloadBusy)
+
+            Toggle(isOn: cosmeticFilteringBinding) {
+                rowLabel(
+                    "Cosmetic Filtering",
+                    detail: Text("Hides ad placeholders and other page elements with CSS.")
+                )
+            }
+            .disabled(allPaused)
+
+            if cosmeticFilteringEnabled {
+                Toggle(isOn: cosmeticGenericRulesBinding) {
+                    rowLabel(
+                        "Generic Rules",
+                        detail: Text("Hides elements on every site with rules that don't name one. Turning this off keeps site-specific hiding and makes pages lighter.")
+                    )
+                }
+                .padding(.leading, 16)
+                .disabled(allPaused)
+            }
+
+            Toggle(isOn: componentEnabledBinding(.userScripts)) {
+                rowLabel(
+                    "Userscripts",
+                    detail: Text("Runs your enabled userscripts and userstyles.")
+                )
+            }
+            .disabled(allPaused || filterManager.isReloadBusy)
+
+            Toggle(isOn: componentEnabledBinding(.elementZapper)) {
+                rowLabel(
+                    "Element Zapper",
+                    detail: Text("Applies the rules you made by zapping page elements.")
+                )
+            }
+            .disabled(allPaused || filterManager.isReloadBusy)
 
             Toggle(isOn: autoplayBinding) {
                 rowLabel(
                     "Autoplay",
                     detail: Text("Turn this on to allow video and audio playback without user action.")
                 )
+            }
+        } header: {
+            sectionHeader(.protection)
+        } footer: {
+            Text("These defaults apply to every website. To make an exception for one site, open it in Safari and use the wBlock button.")
+        }
+    }
+
+    @ViewBuilder
+    private var websitesSection: some View {
+        Section {
+            NavigationLink {
+                SiteOverridesView(filterManager: filterManager)
+                    .swipeBackNavigationCompat()
+            } label: {
+                siteOverridesRowLabel
             }
 
             if !ProtobufDataManager.safariHasGlobalPrivacyControl {
@@ -394,16 +519,6 @@ struct SettingsView: View {
                 }
             }
 
-            cosmeticFilteringControls
-                .leadingAlignedListRowSeparatorCompat()
-
-            NavigationLink {
-                ElementZapperSettingsView(filterManager: filterManager)
-                    .swipeBackNavigationCompat()
-            } label: {
-                SettingsRowLabel("Element Zapper", systemImage: "wand.and.stars", accessory: .push)
-            }
-
             NavigationLink {
                 RegexRedirectsView(filterManager: filterManager)
                     .swipeBackNavigationCompat()
@@ -412,6 +527,22 @@ struct SettingsView: View {
             }
         } header: {
             sectionHeader(.websites)
+        } footer: {
+            Text("Review or undo per-site overrides and Element Zapper rules in Site Overrides.")
+        }
+    }
+
+    @ViewBuilder
+    private var siteOverridesRowLabel: some View {
+        let count = siteOverrideCount
+        HStack {
+            SettingsRowLabel("Site Overrides", systemImage: "globe", accessory: .push)
+            if count > 0 {
+                Text("\(count)")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
+            }
         }
     }
 
@@ -434,16 +565,6 @@ struct SettingsView: View {
             }
         } header: {
             sectionHeader(.advanced)
-        }
-    }
-
-    @ViewBuilder
-    private var cosmeticFilteringControls: some View {
-        NavigationLink {
-            CosmeticFilteringSitesView(filterManager: filterManager)
-                .swipeBackNavigationCompat()
-        } label: {
-            SettingsRowLabel("Cosmetic Filtering", systemImage: "paintbrush", accessory: .push)
         }
     }
 
@@ -938,10 +1059,7 @@ struct SettingsView: View {
             settingsList
                 .swipeBackRootCompat()
                 .toolbar {
-                    PauseBlockingToolbarItem(
-                        filterManager: filterManager,
-                        allowsComponentMenu: appMode == .advanced
-                    )
+                    PauseBlockingToolbarItem(filterManager: filterManager)
                 }
                 .topBarCompat(isVisible: filterManager.isBlockingPaused) {
                     PauseBlockingBanner(filterManager: filterManager)
@@ -954,11 +1072,22 @@ struct SettingsView: View {
                 .onAppear {
                     let isAdvanced = (appMode == .advanced)
                     showAllListsSwitch = isAdvanced
+                    cosmeticFilteringEnabled = CosmeticFilteringPreference.isEnabled()
+                    cosmeticIncludesGeneric = CosmeticFilteringPreference.sites().includesGeneric
                     #if os(iOS)
                     showsStatusPills = isAdvanced
                     deferStatusPillsSyncOnModeChange = false
                     #endif
                 }
+                .onReceive(NotificationCenter.default.publisher(for: .wBlockOpenSiteOverridesRequest)) { note in
+                    deepLinkedSiteOverridesHost = note.object as? String
+                    showingDeepLinkedSiteOverrides = true
+                }
+                .modifier(SiteOverridesDeepLinkModifier(
+                    isPresented: $showingDeepLinkedSiteOverrides,
+                    host: deepLinkedSiteOverridesHost,
+                    filterManager: filterManager
+                ))
                 .onChangeCompat(of: appMode) { _, newMode in
                     let isAdvanced = (newMode == .advanced)
                     if showAllListsSwitch != isAdvanced {
@@ -1036,6 +1165,7 @@ struct SettingsView: View {
     @ViewBuilder
     private var settingsSections: some View {
         generalSection.settingsAnchor(.general)
+        protectionSection.settingsAnchor(.protection)
         websitesSection.settingsAnchor(.websites)
         autoUpdateSection.settingsAnchor(.autoUpdate)
         syncSection.settingsAnchor(.sync)
@@ -1518,46 +1648,6 @@ private final class ScheduleRefreshTimer: ObservableObject {
     }
 }
 
-/// The pause switches shared by the Settings section and the toolbar menus.
-struct PauseBlockingControls: View {
-    @ObservedObject var filterManager: AppFilterManager
-
-    private var pauseAll: Binding<Bool> {
-        Binding(
-            get: { filterManager.pausedComponents == .all },
-            set: { newValue in
-                if newValue { Haptics.play(.paused) }
-                Task { await filterManager.setBlockingPaused(newValue) }
-            }
-        )
-    }
-
-    private func pause(_ component: BlockingPauseComponents) -> Binding<Bool> {
-        Binding(
-            get: { filterManager.pausedComponents.contains(component) },
-            set: { newValue in
-                if newValue { Haptics.play(.paused) }
-                var components = filterManager.pausedComponents
-                if newValue { components.insert(component) } else { components.remove(component) }
-                Task { await filterManager.setPausedComponents(components) }
-            }
-        )
-    }
-
-    var body: some View {
-        Group {
-            Toggle("Pause All Components", isOn: pauseAll)
-            Group {
-                Toggle("Filters", isOn: pause(.filters))
-                Toggle("Enabled Userscripts & Userstyles", isOn: pause(.userScripts))
-                Toggle("Element Zapper", isOn: pause(.elementZapper))
-            }
-            .disabled(filterManager.pausedComponents == .all)
-        }
-        .disabled(filterManager.isReloadBusy)
-    }
-}
-
 /// Shown while blocking is paused, on Filters, Extras/Userscripts, and Settings.
 struct PauseBlockingBanner: View {
     @ObservedObject var filterManager: AppFilterManager
@@ -1610,20 +1700,18 @@ struct PauseBlockingBanner: View {
 }
 
 /// The pause control every tab shows in the same leading spot. A tap pauses or
-/// resumes everything; holding it picks components on iOS, and the Mac picks
-/// them from View > Pause Blocking.
+/// resumes every component; individual defaults live in Settings > Protection.
 struct PauseBlockingToolbarItem: ToolbarContent {
     @ObservedObject var filterManager: AppFilterManager
-    var allowsComponentMenu: Bool = true
 
     var body: some ToolbarContent {
         #if os(macOS)
         ToolbarItem(placement: .navigation) {
-            PauseBlockingButton(filterManager: filterManager, allowsComponentMenu: allowsComponentMenu)
+            PauseBlockingButton(filterManager: filterManager)
         }
         #else
         ToolbarItem(placement: .topBarLeading) {
-            PauseBlockingButton(filterManager: filterManager, allowsComponentMenu: allowsComponentMenu)
+            PauseBlockingButton(filterManager: filterManager)
         }
         #endif
     }
@@ -1631,7 +1719,6 @@ struct PauseBlockingToolbarItem: ToolbarContent {
 
 struct PauseBlockingButton: View {
     @ObservedObject var filterManager: AppFilterManager
-    var allowsComponentMenu: Bool = true
 
     private func setPaused(_ pause: Bool) {
         if pause {
@@ -1650,51 +1737,45 @@ struct PauseBlockingButton: View {
                 setPaused(newValue)
             }
         )
-        #if os(macOS)
         return Toggle(isOn: pauseBinding) {
             Label(title, systemImage: "pause.fill")
         }
         .toggleStyle(.button)
         .help(title)
         .disabled(filterManager.isReloadBusy)
-        #else
-        if allowsComponentMenu {
-            let menu = Menu {
-                Section("Pause Blocking") { PauseBlockingControls(filterManager: filterManager) }
-            } label: {
-                Label(title, systemImage: "pause.fill")
-            } primaryAction: {
-                setPaused(!isPaused)
-            }
-            // A tap pauses or resumes; a long press opens the menu.
-            .menuIndicator(.hidden)
-            .help(title)
-            .disabled(filterManager.isReloadBusy)
+    }
+}
 
-            if isPaused {
-                menu.buttonStyle(.borderedProminent)
-            } else {
-                menu
+/// Pushes SiteOverridesView when deep-linked from the Safari extension popover.
+private struct SiteOverridesDeepLinkModifier: ViewModifier {
+    @Binding var isPresented: Bool
+    let host: String?
+    let filterManager: AppFilterManager
+
+    func body(content: Content) -> some View {
+        if #available(iOS 16.0, macOS 13.0, *) {
+            content.navigationDestination(isPresented: $isPresented) {
+                SiteOverridesView(filterManager: filterManager, initialHost: host)
+                    .swipeBackNavigationCompat()
             }
         } else {
-            Toggle(isOn: pauseBinding) {
-                Label(title, systemImage: "pause.fill")
+            content.sheet(isPresented: $isPresented) {
+                CompatibleNavigationStack {
+                    SiteOverridesView(filterManager: filterManager, initialHost: host)
+                }
             }
-            .toggleStyle(.button)
-            .help(title)
-            .disabled(filterManager.isReloadBusy)
         }
-        #endif
     }
 }
 
 /// Settings' sections in page order, for the pills.
 enum SettingsSection: Hashable {
-    case general, websites, autoUpdate, sync, advanced, about, reset
+    case general, protection, websites, autoUpdate, sync, advanced, about, reset
 
     var title: LocalizedStringKey {
         switch self {
         case .general: return "General"
+        case .protection: return "Protection"
         case .websites: return "Websites"
         case .autoUpdate: return "Auto-Update"
         case .sync: return "Sync & Backup"
