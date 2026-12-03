@@ -120,9 +120,13 @@ function makeElement(tagName = "div", id = "") {
     focus() {},
   };
   Object.defineProperty(element, "innerHTML", {
-    set() { element.children = []; },
+    set() {
+      element.innerHtmlSetCount = (element.innerHtmlSetCount || 0) + 1;
+      element.children = [];
+    },
     get() { return ""; },
   });
+  element.innerHtmlSetCount = 0;
   return element;
 }
 
@@ -222,6 +226,8 @@ let cosmeticGlobalEnabled = true;
 let cosmeticSiteEnabled = true;
 let cosmeticRequiresFullApply = false;
 let siteStateHook = null;
+let supportBatchedPopupState = false;
+let batchedPopupHook = null;
 const tabListeners = { activated: [], updated: [] };
 const sandbox = {
   browser: {
@@ -247,6 +253,39 @@ const sandbox = {
       },
       testNativeHandler: async (message) => {
         nativeMessages.push(message);
+        if (message?.action === "getPopupState") {
+          if (!supportBatchedPopupState) {
+            throw new Error("Invalid popup native request");
+          }
+          if (batchedPopupHook) return batchedPopupHook(message);
+          const siteAllowed = noAutoplaySiteAllowedOverride ?? componentsDisabled;
+          const noAutoplayOverrideState = noAutoplayGlobalEnabled
+            ? (siteAllowed ? "excluded" : "none")
+            : (siteAllowed ? "none" : "included");
+          const cosmeticOverrideState = cosmeticGlobalEnabled
+            ? (cosmeticSiteEnabled ? "none" : "excluded")
+            : (cosmeticSiteEnabled ? "included" : "none");
+          return {
+            ok: true,
+            pauseState: { paused, filtersPaused: paused, userScriptsPaused: paused, elementZapperPaused: paused, resumeAvailable: false },
+            siteState: { disabled: filterDisabled, whitelisted, allDisabled: whitelisted || componentsDisabled },
+            siteFilterLists: {
+              ok: true,
+              categories: [
+                { id: "Ads", name: "Ads", enabledCount: 1, totalCount: 1, enabled: true, overridden: false },
+                { id: "Annoyances", name: "Annoyances", enabledCount: 0, totalCount: 1, enabled: false, overridden: true },
+              ],
+              lists: [
+                { id: "list-ads", name: "AdGuard Base", category: "Ads", categoryName: "Ads", enabled: true, overridden: false },
+                { id: "list-annoy", name: "Cookie Notices", category: "Annoyances", categoryName: "Annoyances", enabled: false, overridden: true },
+              ],
+            },
+            zapperState: { ok: true, rules: zapperRules.slice(), disabled: componentsDisabled },
+            noAutoplayState: { enabled: !siteAllowed, siteAllowed, globalEnabled: noAutoplayGlobalEnabled, overrideState: noAutoplayOverrideState },
+            cosmeticState: { ok: true, enabled: cosmeticSiteEnabled, globalEnabled: cosmeticGlobalEnabled, overrideState: cosmeticOverrideState },
+            pageUserScripts: { siteDisabled: componentsDisabled, userScripts: siteScripts.map((script) => ({ ...script })) },
+          };
+        }
         if (message?.action === "getBlockingPausedState") {
           return { paused, filtersPaused: paused, userScriptsPaused: paused, elementZapperPaused: paused, resumeAvailable: false };
         }
@@ -257,6 +296,10 @@ const sandbox = {
         if (message?.action === "getNoAutoplayState") {
           const siteAllowed = noAutoplaySiteAllowedOverride ?? componentsDisabled;
           return { enabled: !siteAllowed, siteAllowed, globalEnabled: noAutoplayGlobalEnabled };
+        }
+        if (message?.action === "setNoAutoplayEnabled") {
+          noAutoplayGlobalEnabled = message.enabled === true;
+          return { ok: true, enabled: noAutoplayGlobalEnabled };
         }
         if (message?.action === "setNoAutoplaySiteAllowed") {
           noAutoplaySiteAllowedOverride = message.allowed === true;
@@ -644,5 +687,148 @@ check("Content Filtering off on this site locks the Cosmetic Filtering switch",
   elements.get("cosmetic-site-toggle").disabled === true);
 check("Site Overrides footer is shown for supported sites",
   elements.get("site-overrides-footer").hidden === false);
+
+// 1. renderPageUserScripts renders once per refreshUi() (no early unlocked pass + second locked pass).
+showTab("https://render-once.test/", 9);
+elements.get("userscripts-list").innerHtmlSetCount = 0;
+await sandbox.__refreshPopupForTest();
+check("fallback refreshUi renders userscripts list exactly once",
+  elements.get("userscripts-list").innerHtmlSetCount === 1);
+
+// 2. getNoAutoplayState avoids duplicate native fetch unless legacy migration wrote data.
+storage.set("wblock.noAutoplay.nativeMigrated.v1", true);
+const noAutoplayCallsBeforeMigrated = nativeMessages.filter((m) => m.action === "getNoAutoplayState").length;
+await vm.runInContext("getNoAutoplayState('example.com')", sandbox);
+check("getNoAutoplayState does not re-fetch when already migrated",
+  nativeMessages.filter((m) => m.action === "getNoAutoplayState").length === noAutoplayCallsBeforeMigrated + 1);
+
+storage.delete("wblock.noAutoplay.nativeMigrated.v1");
+for (const key of [...storage.keys()]) {
+  if (key.startsWith("wblock.noAutoplayAllow.v1:")) storage.delete(key);
+}
+storage.set("wblock.noAutoplay.enabled.v1", false);
+const noAutoplayCallsBeforeEmptyMigrate = nativeMessages.filter((m) => m.action === "getNoAutoplayState").length;
+await vm.runInContext("getNoAutoplayState('example.com')", sandbox);
+check("getNoAutoplayState does not re-fetch when no legacy keys needed migration",
+  nativeMessages.filter((m) => m.action === "getNoAutoplayState").length === noAutoplayCallsBeforeEmptyMigrate + 1
+  && storage.get("wblock.noAutoplay.nativeMigrated.v1") === true);
+
+storage.delete("wblock.noAutoplay.nativeMigrated.v1");
+storage.set("wblock.noAutoplayAllow.v1:legacy.test", true);
+const noAutoplayCallsBeforeWriteMigrate = nativeMessages.filter((m) => m.action === "getNoAutoplayState").length;
+const siteAllowWritesBeforeMigrate = nativeMessages.filter((m) => m.action === "setNoAutoplaySiteAllowed" && m.host === "legacy.test").length;
+await vm.runInContext("getNoAutoplayState('example.com')", sandbox);
+check("getNoAutoplayState migrates legacy allow host and re-fetches once",
+  nativeMessages.filter((m) => m.action === "setNoAutoplaySiteAllowed" && m.host === "legacy.test").length === siteAllowWritesBeforeMigrate + 1
+  && nativeMessages.filter((m) => m.action === "getNoAutoplayState").length === noAutoplayCallsBeforeWriteMigrate + 2);
+storage.delete("wblock.noAutoplayAllow.v1:legacy.test");
+
+// 3. Batched getPopupState loading path.
+supportBatchedPopupState = true;
+filterDisabled = false;
+whitelisted = false;
+componentsDisabled = false;
+paused = false;
+cosmeticGlobalEnabled = true;
+cosmeticSiteEnabled = false;
+noAutoplayGlobalEnabled = true;
+noAutoplaySiteAllowedOverride = true;
+zapperRules = [".ad-slot"];
+storage.set("wblock.noAutoplay.nativeMigrated.v1", true);
+storage.delete("wblock.zapperRules.v1:batched.test");
+storage.delete("wblock.zapperMeta.v1:batched.test");
+showTab("https://batched.test/article", 12);
+
+const msgStart = nativeMessages.length;
+const runtimeStart = runtimeMessages.length;
+elements.get("userscripts-list").innerHtmlSetCount = 0;
+await sandbox.__refreshPopupForTest();
+
+const batchedNativeSlice = nativeMessages.slice(msgStart);
+const batchedRuntimeSlice = runtimeMessages.slice(runtimeStart);
+const individualActions = new Set([
+  "getBlockingPausedState",
+  "getSiteFilterDisabledState",
+  "getSiteFilterLists",
+  "getZapperRules",
+  "getNoAutoplayState",
+  "getSiteCosmeticFilteringState",
+  "getPageUserScripts",
+]);
+check("batched popup load sends exactly one getPopupState native message",
+  batchedNativeSlice.filter((m) => m.action === "getPopupState" && m.host === "batched.test" && m.url === "https://batched.test/article").length === 1);
+check("batched popup load avoids all individual state native round-trips",
+  batchedNativeSlice.every((m) => !individualActions.has(m.action)));
+check("batched popup load avoids background zapper getRules round-trip",
+  !batchedRuntimeSlice.some((m) => m.action === "wblock:zapper:getRules"));
+check("batched refreshUi renders userscripts list exactly once",
+  elements.get("userscripts-list").innerHtmlSetCount === 1);
+check("batched popup load populates all controls and Site Overrides footer",
+  elements.get("site-host").textContent === "batched.test"
+  && elements.get("blocking-status").textContent === "Active"
+  && elements.get("enable-toggle").checked === true
+  && elements.get("site-enabled-toggle").checked === true
+  && elements.get("filter-lists-count").textContent === "1/2"
+  && elements.get("cosmetic-site-toggle").checked === false
+  && elements.get("cosmetic-override-text").textContent === "Off on this site"
+  && elements.get("no-autoplay-site-toggle").checked === true
+  && elements.get("zapper-count").textContent === "1"
+  && elements.get("userscripts-count").textContent === "1"
+  && elements.get("site-overrides-footer").hidden === false);
+
+// Stale batched load cannot overwrite a newer tab.
+let releaseStaleBatch;
+batchedPopupHook = (message) => message.host === "slow-batch.test"
+  ? new Promise((resolve) => {
+    releaseStaleBatch = () => resolve({
+      ok: true,
+      pauseState: { paused: true, filtersPaused: true, userScriptsPaused: true, elementZapperPaused: true, resumeAvailable: false },
+      siteState: { disabled: true, whitelisted: true, allDisabled: true },
+      siteFilterLists: { ok: true, categories: [], lists: [] },
+      zapperState: { ok: true, rules: [], disabled: true },
+      noAutoplayState: { enabled: false, siteAllowed: true, globalEnabled: false, overrideState: "none" },
+      cosmeticState: { ok: true, enabled: false, globalEnabled: true, overrideState: "excluded" },
+      pageUserScripts: { siteDisabled: true, userScripts: [] },
+    });
+  })
+  : {
+    ok: true,
+    pauseState: { paused: false, filtersPaused: false, userScriptsPaused: false, elementZapperPaused: false, resumeAvailable: false },
+    siteState: { disabled: false, whitelisted: false, allDisabled: false },
+    siteFilterLists: { ok: true, categories: [], lists: [] },
+    zapperState: { ok: true, rules: [], disabled: false },
+    noAutoplayState: { enabled: true, siteAllowed: false, globalEnabled: true, overrideState: "none" },
+    cosmeticState: { ok: true, enabled: true, globalEnabled: true, overrideState: "none" },
+    pageUserScripts: { siteDisabled: false, userScripts: siteScripts.map((s) => ({ ...s })) },
+  };
+showTab("https://slow-batch.test/", 12);
+fireUpdated(12, { url: "https://slow-batch.test/" }, "https://slow-batch.test/");
+await settle();
+showTab("https://fast-batch.test/", 12);
+fireUpdated(12, { url: "https://fast-batch.test/" }, "https://fast-batch.test/");
+await settle();
+releaseStaleBatch();
+await settle();
+check("stale batched load cannot overwrite newer host or controls",
+  elements.get("site-host").textContent === "fast-batch.test"
+  && elements.get("enable-toggle").checked === true
+  && elements.get("blocking-status").textContent === "Active");
+
+// Raw sender failure surfaces directly without falling back to 7 redundant calls.
+const beforeSenderFail = nativeMessages.length;
+batchedPopupHook = () => { throw new Error("Invalid popup sender {\"tab\":false}"); };
+await sandbox.__refreshPopupForTest();
+const senderFailActions = nativeMessages.slice(beforeSenderFail).map((m) => m.action);
+check("Invalid popup sender error surfaces without fallback calls",
+  senderFailActions.length === 1
+  && senderFailActions[0] === "getPopupState"
+  && elements.get("error").textContent.includes("Invalid popup sender"));
+
+batchedPopupHook = null;
+supportBatchedPopupState = false;
+noAutoplaySiteAllowedOverride = null;
+cosmeticGlobalEnabled = true;
+cosmeticSiteEnabled = true;
+zapperRules = [];
 
 if (failures > 0) process.exitCode = 1;

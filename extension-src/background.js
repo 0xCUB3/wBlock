@@ -1636,7 +1636,7 @@
     if (message && message.action === "wblock:popup:nativeMessage") {
       const allowedActions = new Set([
         "logExtensionDiagnostic", "syncZapperRules", "getZapperRules",
-        "getBlockingPausedState", "getResumeRequestStatus", "resumeBlocking", "openApp",
+        "getPopupState", "getBlockingPausedState", "getResumeRequestStatus", "resumeBlocking", "openApp",
         "getSiteDisabledState", "setSiteDisabledState", "setSiteZapperDisabled",
         "getSiteFilterDisabledState", "setSiteFilterDisabledState", "setUserScriptsSiteDisabled", "setAllSiteComponentsDisabled",
         "getSiteFilterLists", "setSiteFilterCategoryState", "setSiteFilterListState",
@@ -1680,16 +1680,19 @@
           const scope = normalizeZapperScope(nativeRequest.hostname);
           if (scope) pendingZapperHosts.delete(scope);
         }
+        const pauseReply = nativeRequest.action === "getPopupState" ? response?.pauseState : response;
         if (nativeRequest.action === "pauseBlocking"
           || nativeRequest.action === "resumeBlocking"
-          || response?.paused === true
-          || response?.userScriptsPaused === true
-          || response?.elementZapperPaused === true) {
+          || pauseReply?.paused === true
+          || pauseReply?.userScriptsPaused === true
+          || pauseReply?.elementZapperPaused === true) {
           sawPausedBlocking = true;
         }
         const resumeCompleted = sawPausedBlocking
-          && (nativeRequest.action === "getResumeRequestStatus" || nativeRequest.action === "getBlockingPausedState")
-          && response && response.paused === false;
+          && (nativeRequest.action === "getResumeRequestStatus"
+            || nativeRequest.action === "getBlockingPausedState"
+            || nativeRequest.action === "getPopupState")
+          && pauseReply && pauseReply.paused === false;
         if (resumeCompleted) {
           sawPausedBlocking = false;
         }

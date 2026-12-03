@@ -280,6 +280,27 @@ async function syncRulesToNative(host, rules, delta = null) {
     }
 }
 
+async function reconcileNativeZapperState(host, response) {
+    const state = normalizeNativeZapperState(response);
+    if (!state) {
+        return null;
+    }
+    const localRules = await loadZapperRules(host);
+    const localSig = rulesSignature(localRules);
+    const nativeSig = rulesSignature(state.rules);
+    const meta = await getSyncMeta(host);
+    if (meta.pendingSync && localSig !== nativeSig) {
+        const reconciled = await syncRulesToNative(host, localRules, pendingDeltaOf(meta));
+        const rules = Array.isArray(reconciled) ? reconciled : localRules;
+        const disabled = state.disabled || await migrateLegacyZapperRulesDisabled(host, rules);
+        await setSyncMeta(host, { disabled });
+        return { rules, disabled };
+    }
+    const disabled = state.disabled || await migrateLegacyZapperRulesDisabled(host, state.rules.length === 0 ? localRules : null);
+    await cacheZapperState(host, state.rules, disabled);
+    return { rules: state.rules, disabled };
+}
+
 async function fetchRulesFromNative(host) {
     if (!host) return null;
     try {
@@ -287,57 +308,25 @@ async function fetchRulesFromNative(host) {
             action: 'wblock:zapper:getRules',
             hostname: host,
         }), NATIVE_MESSAGE_TIMEOUT_MS, 'Zapper fetch timed out.');
-        const state = normalizeNativeZapperState(response);
-        if (!state) {
-            return null;
-        }
-        const localRules = await loadZapperRules(host);
-        const localSig = rulesSignature(localRules);
-        const nativeSig = rulesSignature(state.rules);
-        const meta = await getSyncMeta(host);
-        if (meta.pendingSync && localSig !== nativeSig) {
-            const reconciled = await syncRulesToNative(host, localRules, pendingDeltaOf(meta));
-            const rules = Array.isArray(reconciled) ? reconciled : localRules;
-            const disabled = state.disabled || await migrateLegacyZapperRulesDisabled(host, rules);
-            await setSyncMeta(host, { disabled });
-            return { rules, disabled };
-        }
-        const disabled = state.disabled || await migrateLegacyZapperRulesDisabled(host, state.rules.length === 0 ? localRules : null);
-        await cacheZapperState(host, state.rules, disabled);
-        return { rules: state.rules, disabled };
+        return await reconcileNativeZapperState(host, response);
     } catch {
         try {
             const response = await sendNativeMessage({
                 action: 'getZapperRules',
                 hostname: host,
             });
-            const state = normalizeNativeZapperState(response);
-            if (!state) {
-                return null;
-            }
-            const localRules = await loadZapperRules(host);
-            const localSig = rulesSignature(localRules);
-            const nativeSig = rulesSignature(state.rules);
-            const meta = await getSyncMeta(host);
-            if (meta.pendingSync && localSig !== nativeSig) {
-                const reconciled = await syncRulesToNative(host, localRules, pendingDeltaOf(meta));
-                const rules = Array.isArray(reconciled) ? reconciled : localRules;
-                const disabled = state.disabled || await migrateLegacyZapperRulesDisabled(host, rules);
-                await setSyncMeta(host, { disabled });
-                return { rules, disabled };
-            }
-            const disabled = state.disabled || await migrateLegacyZapperRulesDisabled(host, state.rules.length === 0 ? localRules : null);
-            await cacheZapperState(host, state.rules, disabled);
-            return { rules: state.rules, disabled };
+            return await reconcileNativeZapperState(host, response);
         } catch {
             return null;
         }
     }
 }
 
-async function getAuthoritativeZapperState(host) {
+async function getAuthoritativeZapperState(host, preloadedNative = undefined) {
     if (!host) return { rules: [], disabled: false };
-    const nativeState = await fetchRulesFromNative(host);
+    const nativeState = preloadedNative !== undefined
+        ? await reconcileNativeZapperState(host, preloadedNative)
+        : await fetchRulesFromNative(host);
     if (nativeState && Array.isArray(nativeState.rules)) {
         return nativeState;
     }
@@ -1120,19 +1109,27 @@ function renderZapperRules(rules) {
     }
 }
 
+function normalizeBlockingPausedState(response) {
+    if (!response || typeof response.paused !== 'boolean' ||
+        typeof response.filtersPaused !== 'boolean' ||
+        typeof response.userScriptsPaused !== 'boolean' ||
+        typeof response.elementZapperPaused !== 'boolean' ||
+        typeof response.resumeAvailable !== 'boolean') {
+        return null;
+    }
+    return response;
+}
+
 async function getBlockingPausedState() {
     try {
         const response = await sendNativeMessage({
             action: 'getBlockingPausedState',
         });
-        if (!response || typeof response.paused !== 'boolean' ||
-            typeof response.filtersPaused !== 'boolean' ||
-            typeof response.userScriptsPaused !== 'boolean' ||
-            typeof response.elementZapperPaused !== 'boolean' ||
-            typeof response.resumeAvailable !== 'boolean') {
+        const normalized = normalizeBlockingPausedState(response);
+        if (!normalized) {
             throw new Error('Invalid pause state response');
         }
-        return response;
+        return normalized;
     } catch (error) {
         console.error('[wBlock] Failed to get pause state:', error);
         return { error: String((error && error.message) || error) };
@@ -1199,6 +1196,15 @@ async function resumeBlocking() {
 let siteWhitelisted = false;
 let allSiteComponentsDisabled = null;
 
+function normalizeSiteDisabledState(response) {
+    const whitelisted = Boolean(response && response.whitelisted);
+    return {
+        disabled: Boolean(response && (response.disabled || whitelisted)),
+        whitelisted,
+        allDisabled: typeof response?.allDisabled === 'boolean' ? response.allDisabled : null,
+    };
+}
+
 // `disabled` and `allDisabled` are null when the state could not be read.
 async function getSiteDisabledState(host) {
     if (!host) return { disabled: false, whitelisted: false, allDisabled: null };
@@ -1207,12 +1213,7 @@ async function getSiteDisabledState(host) {
             action: 'getSiteFilterDisabledState',
             host,
         });
-        const whitelisted = Boolean(response && response.whitelisted);
-        return {
-            disabled: Boolean(response && (response.disabled || whitelisted)),
-            whitelisted,
-            allDisabled: typeof response?.allDisabled === 'boolean' ? response.allDisabled : null,
-        };
+        return normalizeSiteDisabledState(response);
     } catch (error) {
         console.error('[wBlock] Failed to get disabled state:', error);
         return { disabled: null, whitelisted: false, allDisabled: null };
@@ -1275,6 +1276,14 @@ async function setSiteZapperDisabled(host, disabled) {
     return response;
 }
 
+function normalizeSiteFilterLists(response) {
+    if (!response || response.ok !== true) return { categories: [], lists: [] };
+    return {
+        categories: Array.isArray(response.categories) ? response.categories : [],
+        lists: Array.isArray(response.lists) ? response.lists : [],
+    };
+}
+
 async function getSiteFilterLists(targetHost) {
     if (!targetHost) return { categories: [], lists: [] };
     try {
@@ -1282,11 +1291,7 @@ async function getSiteFilterLists(targetHost) {
             action: 'getSiteFilterLists',
             host: targetHost,
         });
-        if (!response || response.ok !== true) return { categories: [], lists: [] };
-        return {
-            categories: Array.isArray(response.categories) ? response.categories : [],
-            lists: Array.isArray(response.lists) ? response.lists : [],
-        };
+        return normalizeSiteFilterLists(response);
     } catch (error) {
         console.warn('[wBlock] Failed to get site filter lists:', error);
         return { categories: [], lists: [] };
@@ -1319,6 +1324,17 @@ async function setSiteFilterListState(targetHost, filterId, enabled) {
     return response;
 }
 
+function normalizeSiteCosmeticFilteringState(response) {
+    if (!response || typeof response.enabled !== 'boolean') {
+        return { enabled: null, globalEnabled: true, overrideState: 'none' };
+    }
+    return {
+        enabled: response.enabled,
+        globalEnabled: response.globalEnabled !== false,
+        overrideState: typeof response.overrideState === 'string' ? response.overrideState : 'none',
+    };
+}
+
 async function getSiteCosmeticFilteringState(host) {
     if (!host) return { enabled: false, globalEnabled: true, overrideState: 'none' };
     try {
@@ -1326,14 +1342,7 @@ async function getSiteCosmeticFilteringState(host) {
             action: 'getSiteCosmeticFilteringState',
             host,
         });
-        if (!response || typeof response.enabled !== 'boolean') {
-            return { enabled: null, globalEnabled: true, overrideState: 'none' };
-        }
-        return {
-            enabled: response.enabled,
-            globalEnabled: response.globalEnabled !== false,
-            overrideState: typeof response.overrideState === 'string' ? response.overrideState : 'none',
-        };
+        return normalizeSiteCosmeticFilteringState(response);
     } catch (error) {
         console.error('[wBlock] Failed to get cosmetic filtering state:', error);
         return { enabled: null, globalEnabled: true, overrideState: 'none' };
@@ -1462,6 +1471,21 @@ async function fetchUserscriptCommands(tabId) {
 
 let userScriptsSiteDisabled = false;
 
+function normalizePageUserScripts(response) {
+    if (!response || !Array.isArray(response.userScripts)) {
+        return { scripts: [], siteDisabled: false };
+    }
+    return {
+        siteDisabled: response.siteDisabled === true,
+        scripts: response.userScripts.filter((script) => (
+            script
+            && typeof script.id === 'string'
+            && typeof script.name === 'string'
+            && script.name.trim().length > 0
+        )),
+    };
+}
+
 async function fetchPageUserScripts(url) {
     const none = { scripts: [], siteDisabled: false };
     if (!url) return none;
@@ -1470,18 +1494,7 @@ async function fetchPageUserScripts(url) {
             action: 'getPageUserScripts',
             url,
         });
-        if (!response || !Array.isArray(response.userScripts)) {
-            return none;
-        }
-        return {
-            siteDisabled: response.siteDisabled === true,
-            scripts: response.userScripts.filter((script) => (
-                script
-                && typeof script.id === 'string'
-                && typeof script.name === 'string'
-                && script.name.trim().length > 0
-            )),
-        };
+        return normalizePageUserScripts(response);
     } catch (error) {
         console.warn('[wBlock] Failed to fetch page userscripts:', error);
         return none;
@@ -1641,18 +1654,22 @@ async function mirrorNoAutoplayLocalCache(enabled, siteHost, siteAllowed) {
     }
 }
 
+function normalizeNativeNoAutoplayState(response) {
+    if (!isNativeNoAutoplayState(response)) return null;
+    return {
+        enabled: response.enabled,
+        siteAllowed: response.siteAllowed,
+        globalEnabled: response.globalEnabled,
+        overrideState: typeof response.overrideState === 'string' ? response.overrideState : 'none',
+    };
+}
+
 async function fetchNativeNoAutoplayState(siteHost) {
     try {
         const message = { action: 'getNoAutoplayState' };
         if (siteHost) message.host = siteHost;
         const response = await sendNativeMessage(message);
-        if (!isNativeNoAutoplayState(response)) return null;
-        return {
-            enabled: response.enabled,
-            siteAllowed: response.siteAllowed,
-            globalEnabled: response.globalEnabled,
-            overrideState: typeof response.overrideState === 'string' ? response.overrideState : 'none',
-        };
+        return normalizeNativeNoAutoplayState(response);
     } catch (error) {
         console.warn('[wBlock] Failed to read native No Autoplay state:', error);
         return null;
@@ -1713,8 +1730,9 @@ async function collectLegacyNoAutoplayAllowHosts(siteHost, localSiteAllowed) {
 
 async function migrateLegacyNoAutoplayToNative(local, siteHost) {
     if (await hasMigratedNoAutoplayToNative()) {
-        return true;
+        return { ok: true, wrote: false };
     }
+    let wrote = false;
     try {
         const hosts = await collectLegacyNoAutoplayAllowHosts(siteHost, local.siteAllowed);
         for (const host of hosts) {
@@ -1729,8 +1747,9 @@ async function migrateLegacyNoAutoplayToNative(local, siteHost) {
             if (!siteResponse || siteResponse.ok !== true
                 || typeof siteResponse.enabled !== 'boolean'
                 || typeof siteResponse.siteAllowed !== 'boolean') {
-                return false;
+                return { ok: false, wrote };
             }
+            wrote = true;
         }
         if (local.enabled === true) {
             const enabledResponse = await sendNativeMessage({
@@ -1738,34 +1757,39 @@ async function migrateLegacyNoAutoplayToNative(local, siteHost) {
                 enabled: true,
             });
             if (!enabledResponse || enabledResponse.ok !== true || typeof enabledResponse.enabled !== 'boolean') {
-                return false;
+                return { ok: false, wrote };
             }
+            wrote = true;
         }
         await markNoAutoplayNativeMigrated();
-        return true;
+        return { ok: true, wrote };
     } catch (error) {
         console.warn('[wBlock] Failed to migrate No Autoplay state to native:', error);
-        return false;
+        return { ok: false, wrote };
     }
 }
 
-async function getNoAutoplayState(siteHost) {
+async function getNoAutoplayState(siteHost, preloadedNative = undefined) {
     const local = await readNoAutoplayLocalCache(siteHost);
     const localForMigrate = local ?? { enabled: false, siteAllowed: false };
-    let native = await fetchNativeNoAutoplayState(siteHost);
+    let native = preloadedNative !== undefined
+        ? normalizeNativeNoAutoplayState(preloadedNative)
+        : await fetchNativeNoAutoplayState(siteHost);
     if (!native) {
         return local ?? { enabled: false, siteAllowed: false };
     }
 
-    const migrated = await migrateLegacyNoAutoplayToNative(localForMigrate, siteHost);
-    if (!migrated) {
+    const migration = await migrateLegacyNoAutoplayToNative(localForMigrate, siteHost);
+    if (!migration.ok) {
         if (local !== null) {
             return local;
         }
         return native;
     }
 
-    native = await fetchNativeNoAutoplayState(siteHost) || native;
+    if (migration.wrote) {
+        native = await fetchNativeNoAutoplayState(siteHost) || native;
+    }
     await mirrorNoAutoplayLocalCache(native.globalEnabled, siteHost, native.siteAllowed);
     return native;
 }
@@ -2428,6 +2452,28 @@ function scheduleResumeRecheck(resuming) {
 // previous page cannot overwrite the page the tab shows now.
 let popupLoadGeneration = 0;
 
+async function fetchPopupState(targetHost, targetUrl) {
+    const message = { action: 'getPopupState' };
+    if (targetHost) message.host = targetHost;
+    if (typeof targetUrl === 'string' && targetUrl.length > 0) message.url = targetUrl;
+    try {
+        const response = await sendNativeMessage(message);
+        if (!response || !normalizeBlockingPausedState(response.pauseState)) {
+            return { supported: false };
+        }
+        return { supported: true, data: response };
+    } catch (error) {
+        const reason = String((error && error.message) || error || '');
+        // Preserve raw sender/timeout failures (#896) without issuing 7 redundant calls.
+        if (/Invalid popup sender|timed out/i.test(reason)) {
+            console.error('[wBlock] Failed to load batched popup state:', error);
+            return { supported: true, error: reason };
+        }
+        // Older background relays reject unknown actions with "Invalid popup native request".
+        return { supported: false };
+    }
+}
+
 async function refreshUi(options = {}) {
     const generationAtStart = siteToggleGeneration;
     const load = ++popupLoadGeneration;
@@ -2523,33 +2569,62 @@ async function refreshUi(options = {}) {
         return;
     }
 
-    const blockingPausedPromise = getBlockingPausedState();
-    const pageUserScriptsPromise = fetchPageUserScripts(tab.url);
-    pageUserScriptsPromise.then((page) => {
-        if (stale()) return;
-        userScriptsSiteDisabled = page.siteDisabled;
-        renderPageUserScripts(page.scripts, false);
-    });
-    const disabledPromise = getSiteDisabledState(host);
-    const siteFilterListsPromise = getSiteFilterLists(host);
     const contentScriptReachablePromise = supportProbe
         ? Promise.resolve(supportProbe)
         : probeTabSupport(tab.id);
-    const zapperStatePromise = getAuthoritativeZapperState(host);
-    const noAutoplayStatePromise = getNoAutoplayState(host);
-    const cosmeticStatePromise = getSiteCosmeticFilteringState(host);
+    const popupStatePromise = fetchPopupState(host, tab.url);
 
     setStatus(t('popup_status_checking', undefined, 'Checking…'), 'neutral');
 
-    const [pauseState, siteState, siteFilterLists, zapperState, contentScriptReachable, noAutoplayState, cosmeticState] = await Promise.all([
-        blockingPausedPromise,
-        disabledPromise,
-        siteFilterListsPromise,
-        zapperStatePromise,
-        contentScriptReachablePromise,
-        noAutoplayStatePromise,
-        cosmeticStatePromise,
-    ]);
+    const batched = await popupStatePromise;
+    if (stale()) return;
+
+    let pauseState;
+    let siteState;
+    let siteFilterLists;
+    let zapperState;
+    let noAutoplayState;
+    let cosmeticState;
+    let page;
+
+    if (batched.supported && batched.error !== undefined) {
+        pauseState = { error: batched.error };
+        siteState = { disabled: null, whitelisted: false, allDisabled: null };
+        siteFilterLists = { categories: [], lists: [] };
+        zapperState = { rules: [], disabled: false };
+        noAutoplayState = { enabled: false, siteAllowed: false, globalEnabled: false, overrideState: 'none' };
+        cosmeticState = { enabled: null, globalEnabled: true, overrideState: 'none' };
+        page = { scripts: [], siteDisabled: false };
+    } else if (batched.supported && batched.data) {
+        const data = batched.data;
+        pauseState = normalizeBlockingPausedState(data.pauseState);
+        [siteState, siteFilterLists, zapperState, noAutoplayState, cosmeticState, page] = await Promise.all([
+            data.siteState && typeof data.siteState === 'object'
+                ? Promise.resolve(normalizeSiteDisabledState(data.siteState))
+                : getSiteDisabledState(host),
+            data.siteFilterLists && typeof data.siteFilterLists === 'object'
+                ? Promise.resolve(normalizeSiteFilterLists(data.siteFilterLists))
+                : getSiteFilterLists(host),
+            getAuthoritativeZapperState(host, normalizeNativeZapperState(data.zapperState) ? data.zapperState : undefined),
+            getNoAutoplayState(host, isNativeNoAutoplayState(data.noAutoplayState) ? data.noAutoplayState : undefined),
+            data.cosmeticState && typeof data.cosmeticState === 'object'
+                ? Promise.resolve(normalizeSiteCosmeticFilteringState(data.cosmeticState))
+                : getSiteCosmeticFilteringState(host),
+            data.pageUserScripts && Array.isArray(data.pageUserScripts.userScripts)
+                ? Promise.resolve(normalizePageUserScripts(data.pageUserScripts))
+                : fetchPageUserScripts(tab.url),
+        ]);
+    } else {
+        [pauseState, siteState, siteFilterLists, zapperState, noAutoplayState, cosmeticState, page] = await Promise.all([
+            getBlockingPausedState(),
+            getSiteDisabledState(host),
+            getSiteFilterLists(host),
+            getAuthoritativeZapperState(host),
+            getNoAutoplayState(host),
+            getSiteCosmeticFilteringState(host),
+            fetchPageUserScripts(tab.url),
+        ]);
+    }
     if (stale()) return;
     const disabled = siteState.disabled;
     siteWhitelisted = siteState.whitelisted;
@@ -2664,11 +2739,6 @@ async function refreshUi(options = {}) {
     if (rulesToggle) {
         rulesToggle.disabled = zapperPaused;
     }
-    const [page, commands] = await Promise.all([
-        pageUserScriptsPromise,
-        contentScriptReachable ? fetchUserscriptCommands(tab.id) : [],
-    ]);
-    if (stale()) return;
     userScriptsSiteDisabled = page.siteDisabled;
     renderPageUserScripts(page.scripts, siteWhitelisted || userScriptsPaused || siteToggleInFlight);
     currentZapperRules = zapperState.rules;
@@ -2676,11 +2746,15 @@ async function refreshUi(options = {}) {
     const zapperClear = document.getElementById('zapper-clear');
     if (zapperClear) zapperClear.disabled = zapperPaused || currentZapperRules.length === 0;
     renderSiteFilterLists(siteFilterLists, filtersPaused || siteWhitelisted || siteDisabled || siteToggleInFlight);
-    renderUserscriptCommands(commands);
     if (zapperRulesExpanded) {
         renderZapperRules(currentZapperRules);
     }
     updateSiteOverridesFooter(host, siteState, zapperState);
+    const contentScriptReachable = await contentScriptReachablePromise;
+    if (stale()) return;
+    const commands = contentScriptReachable ? await fetchUserscriptCommands(tab.id) : [];
+    if (stale()) return;
+    renderUserscriptCommands(commands);
 }
 
 function loadPopup() {

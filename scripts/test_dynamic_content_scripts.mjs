@@ -272,6 +272,9 @@ for (const [label, bgPath] of [
         if (msg.action === "getResumeRequestStatus") {
           return { ok: true, paused: false, status: "succeeded" };
         }
+        if (msg.action === "getPopupState") {
+          return { ok: true, pauseState: { paused: false, filtersPaused: false, userScriptsPaused: false, elementZapperPaused: false, resumeAvailable: false } };
+        }
         return undefined;
       },
     });
@@ -287,6 +290,18 @@ for (const [label, bgPath] of [
     check(`[${label}] completing resumeBlocking via getResumeRequestStatus re-registers userscripts and zapper`,
       h.getRegistered().some(s => s.id === "wblock-userscripts")
       && h.getRegistered().some(s => s.id === "wblock-zapper"));
+    const dynamicCallsBeforePopupState = h.nativeMessages.filter(m => m.action === "getDynamicScriptsState").length;
+    await h.onMessage({ action: "wblock:popup:nativeMessage", message: { action: "resumeBlocking" } }, { origin: "null" });
+    await flush();
+    const popupStateReply = await h.onMessage(
+      { action: "wblock:popup:nativeMessage", message: { action: "getPopupState", host: "example.com", url: "https://example.com/" } },
+      { origin: "null" }
+    );
+    await flush();
+    check(`[${label}] getPopupState clears paused state and triggers dynamic script sync`,
+      popupStateReply?.ok === true
+      && popupStateReply?.response?.pauseState?.paused === false
+      && h.nativeMessages.filter(m => m.action === "getDynamicScriptsState").length > dynamicCallsBeforePopupState);
   }
 
   // 4. Per-origin procedural registration preserves matchAboutBlank, hydrates across restarts, and clears
