@@ -26,10 +26,8 @@ enum UserScriptContextMenuAction: String {
 enum ContextMenuActionAvailability {
     static func filterActions(for filter: FilterList, isDownloaded: Bool) -> [FilterContextMenuAction] {
         var actions: [FilterContextMenuAction] = [.info]
-        if filter.isRemoteURL && !isDownloaded { actions.append(.download) }
-        // Remote lists expose Automatic Updates in Settings once downloaded; inline lists edit rules directly.
-        if filter.isRemoteURL && isDownloaded {
-            actions.append(.settings)
+        if filter.isRemoteURL {
+            actions.append(.fallbacks)
         }
         if isDownloaded || filter.isInlineUserList {
             actions.append(filter.isInlineUserList ? .editRules : .viewRules)
@@ -44,14 +42,14 @@ enum ContextMenuActionAvailability {
     static func userScriptActions(
         isBuiltIn: Bool,
         isLocal: Bool,
-        isDownloaded: Bool
+        isDownloaded: Bool,
+        hasMatchPatterns: Bool = false
     ) -> [UserScriptContextMenuAction] {
         var actions: [UserScriptContextMenuAction] = [.info]
-        if !isLocal && !isDownloaded { actions.append(.download) }
+        if hasMatchPatterns {
+            actions.append(.matchPatterns)
+        }
         if isDownloaded {
-            if !isLocal {
-                actions.append(.settings)
-            }
             // URL-sourced content remains read-only because updates replace it.
             actions.append(!isBuiltIn && isLocal ? .editContent : .viewContent)
         }

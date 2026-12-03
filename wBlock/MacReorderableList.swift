@@ -140,9 +140,13 @@ final class MacListClipView: NSClipView {
 final class MacReorderableOutlineView: NSOutlineView {
     var canDragRow: (Int) -> Bool = { _ in true }
     var canTapRow: (Int) -> Bool = { _ in false }
+    var shouldIgnoreTapRow: (Int, Int) -> Bool = { _, _ in false }
     private var clampingScroll = false
     private var liveScrolling = false
     private var pressedRow: Int?
+    private var ignoredTapEventNumber: Int?
+
+    var isIgnoringCurrentTap: Bool { ignoredTapEventNumber != nil }
 
     func setRowPressed(_ rowIndex: Int, _ pressed: Bool) {
         if pressed {
@@ -172,6 +176,12 @@ final class MacReorderableOutlineView: NSOutlineView {
         }
         let point = convert(event.locationInWindow, from: nil)
         let rowIndex = row(at: point)
+        if rowIndex >= 0, shouldIgnoreTapRow(rowIndex, event.eventNumber) {
+            ignoredTapEventNumber = event.eventNumber
+            defer { ignoredTapEventNumber = nil }
+            super.mouseDown(with: event)
+            return
+        }
         if rowIndex >= 0, canTapRow(rowIndex) {
             setRowPressed(rowIndex, true)
         }
@@ -384,6 +394,10 @@ struct MacReorderableList: NSViewRepresentable {
         outline.canTapRow = { [weak coordinator = context.coordinator, weak outline] row in
             guard let coordinator, let outline, let item = outline.item(atRow: row) else { return false }
             return coordinator.hasTapAction(for: item)
+        }
+        outline.shouldIgnoreTapRow = { [weak coordinator = context.coordinator, weak outline] row, eventNumber in
+            guard let coordinator, let outline, let item = outline.item(atRow: row) else { return false }
+            return coordinator.isClosingPopoverClick(for: item, eventNumber: eventNumber)
         }
         let column = NSTableColumn(identifier: .init("content"))
         outline.addTableColumn(column)
@@ -876,6 +890,7 @@ struct MacReorderableList: NSViewRepresentable {
             return model.sections.lazy.flatMap(\.rows).first { $0.id == id }
         }
         @objc func rowClicked(_ sender: NSOutlineView) {
+            if (sender as? MacReorderableOutlineView)?.isIgnoringCurrentTap == true { return }
             let rowIndex = sender.clickedRow
             guard rowIndex >= 0,
                   let node = sender.item(atRow: rowIndex) as? Node,
@@ -883,6 +898,11 @@ struct MacReorderableList: NSViewRepresentable {
             tap()
         }
         func hasTapAction(for item: Any) -> Bool { row(for: item)?.onTap != nil }
+        func isClosingPopoverClick(for item: Any, eventNumber: Int) -> Bool {
+            guard let node = item as? Node, case .row(.item(let id, _)) = node.id else { return false }
+            let key = AnyHashable(id)
+            return environment.infoPopoverEntries.contains { $0.isClosingClick(for: key, eventNumber: eventNumber) }
+        }
         func movableID(for item: Any) -> UUID? { row(for: item)?.movableID }
         func outlineView(_ outlineView: NSOutlineView, pasteboardWriterForItem item: Any) -> NSPasteboardWriting? {
             guard let id = movableID(for: item) else { return nil }

@@ -16,6 +16,7 @@ struct SettingsView: View {
     @State private var showAllListsSwitch = UserDefaults.standard.string(forKey: AppMode.storageKey) == AppMode.advanced.rawValue
     @State private var cosmeticFilteringEnabled = CosmeticFilteringPreference.isEnabled()
     @State private var cosmeticIncludesGeneric = CosmeticFilteringPreference.sites().includesGeneric
+    @State private var isCosmeticFilteringExpanded = false
     @State private var showingDeepLinkedSiteOverrides = false
     @State private var deepLinkedSiteOverridesHost: String? = nil
     #if os(iOS)
@@ -363,6 +364,7 @@ struct SettingsView: View {
             get: { cosmeticFilteringEnabled },
             set: { enabled in
                 cosmeticFilteringEnabled = enabled
+                if !enabled { isCosmeticFilteringExpanded = false }
                 CosmeticFilteringPreference.setEnabled(enabled)
                 filterManager.markNonSelectionChangesPending()
             }
@@ -433,7 +435,6 @@ struct SettingsView: View {
 
     @ViewBuilder
     private var protectionSection: some View {
-        let allPaused = filterManager.pausedComponents == .all
         Section {
             Toggle(isOn: masterProtectionBinding) {
                 rowLabel(
@@ -449,34 +450,26 @@ struct SettingsView: View {
                     detail: Text("Blocks ads, trackers, and annoyances with your enabled filter lists.")
                 )
             }
-            .disabled(allPaused || filterManager.isReloadBusy)
+            .disabled(filterManager.isReloadBusy)
 
-            Toggle(isOn: cosmeticFilteringBinding) {
-                rowLabel(
-                    "Cosmetic Filtering",
-                    detail: Text("Hides ad placeholders and other page elements with CSS.")
-                )
-            }
-            .disabled(allPaused)
+            cosmeticFilteringRow
 
-            if cosmeticFilteringEnabled {
+            if cosmeticFilteringEnabled && isCosmeticFilteringExpanded {
                 Toggle(isOn: cosmeticGenericRulesBinding) {
                     rowLabel(
                         "Generic Rules",
                         detail: Text("Hides elements on every site with rules that don't name one. Turning this off keeps site-specific hiding and makes pages lighter.")
                     )
                 }
-                .padding(.leading, 16)
-                .disabled(allPaused)
             }
 
             Toggle(isOn: componentEnabledBinding(.userScripts)) {
                 rowLabel(
-                    "Userscripts",
+                    "Userscripts & Userstyles",
                     detail: Text("Runs your enabled userscripts and userstyles.")
                 )
             }
-            .disabled(allPaused || filterManager.isReloadBusy)
+            .disabled(filterManager.isReloadBusy)
 
             Toggle(isOn: componentEnabledBinding(.elementZapper)) {
                 rowLabel(
@@ -484,7 +477,7 @@ struct SettingsView: View {
                     detail: Text("Applies the rules you made by zapping page elements.")
                 )
             }
-            .disabled(allPaused || filterManager.isReloadBusy)
+            .disabled(filterManager.isReloadBusy)
 
             Toggle(isOn: autoplayBinding) {
                 rowLabel(
@@ -496,6 +489,41 @@ struct SettingsView: View {
             sectionHeader(.protection)
         } footer: {
             Text("These defaults apply to every website. To make an exception for one site, open it in Safari and use the wBlock button.")
+        }
+    }
+
+    private var cosmeticFilteringRow: some View {
+        HStack(spacing: 12) {
+            Button {
+                guard cosmeticFilteringEnabled else { return }
+                Haptics.play(.toggle)
+                withMotion(.layout, reduceMotion: reduceMotion) {
+                    isCosmeticFilteringExpanded.toggle()
+                }
+            } label: {
+                HStack(spacing: 8) {
+                    rowLabel(
+                        "Cosmetic Filtering",
+                        detail: Text("Hides ad placeholders and other page elements using CSS rules from your filter lists.")
+                    )
+                    Spacer(minLength: 8)
+                    if cosmeticFilteringEnabled {
+                        Image(systemName: "chevron.down")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.tertiary)
+                            .rotationEffect(.degrees(isCosmeticFilteringExpanded ? 180 : 0))
+                            .accessibilityHidden(true)
+                    }
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .noFocusRingCompat()
+
+            Toggle("", isOn: cosmeticFilteringBinding)
+                .labelsHidden()
+                .toggleStyle(.switch)
+                .fixedSize()
         }
     }
 
@@ -1691,10 +1719,6 @@ struct PauseBlockingBanner: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.bar)
-        .overlay(alignment: .bottom) {
-            Divider()
-        }
         .accessibilityElement(children: .contain)
     }
 }
@@ -1776,7 +1800,7 @@ enum SettingsSection: Hashable {
         switch self {
         case .general: return "General"
         case .protection: return "Protection"
-        case .websites: return "Websites"
+        case .websites: return "Advanced"
         case .autoUpdate: return "Auto-Update"
         case .sync: return "Sync & Backup"
         case .advanced: return "Diagnostics"

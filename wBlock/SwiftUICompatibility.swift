@@ -191,13 +191,26 @@ extension View {
             if #available(iOS 26.0, *) {
                 safeAreaBar(edge: .top, content: bar)
             } else {
-                safeAreaInset(edge: .top) { bar().background(.bar) }
+                safeAreaInset(edge: .top, spacing: 0) {
+                    bar()
+                        .background(.bar)
+                        .overlay(alignment: .bottom) { Divider() }
+                }
             }
             #else
-            safeAreaInset(edge: .top) { bar().background(.bar) }
+            safeAreaInset(edge: .top, spacing: 0) {
+                bar()
+                    .background(.bar)
+                    .overlay(alignment: .bottom) { Divider() }
+            }
+            .background(MacTitlebarSeparatorSuppression(isSuppressed: true))
             #endif
         } else {
+            #if os(macOS)
+            self.background(MacTitlebarSeparatorSuppression(isSuppressed: false))
+            #else
             self
+            #endif
         }
     }
 
@@ -666,3 +679,78 @@ extension View {
         modifier(ScaledSystemFont(size: size, weight: weight, relativeTo: style))
     }
 }
+
+#if os(macOS)
+/// Suppresses NSWindow's automatic titlebar bottom separator while a top banner
+/// (such as PauseBlockingBanner) is mounted directly under the toolbar so
+/// scrolling never shows two stacked horizontal rules (#1190).
+private struct MacTitlebarSeparatorSuppression: NSViewRepresentable {
+    let isSuppressed: Bool
+
+    func makeNSView(context: Context) -> SeparatorSuppressorView {
+        let view = SeparatorSuppressorView()
+        view.isSuppressed = isSuppressed
+        return view
+    }
+
+    func updateNSView(_ view: SeparatorSuppressorView, context: Context) {
+        view.isSuppressed = isSuppressed
+    }
+
+    static func dismantleNSView(_ view: SeparatorSuppressorView, coordinator: ()) {
+        view.releaseSuppression()
+    }
+
+    final class SeparatorSuppressorView: NSView {
+        private static var activeTokensByWindow: [ObjectIdentifier: Set<UUID>] = [:]
+        private let token = UUID()
+        private weak var trackedWindow: NSWindow?
+
+        var isSuppressed: Bool = false {
+            didSet { reconcile() }
+        }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            reconcile()
+        }
+
+        func releaseSuppression() {
+            if let trackedWindow {
+                Self.setToken(token, active: false, for: trackedWindow)
+                self.trackedWindow = nil
+            }
+        }
+
+        private func reconcile() {
+            let currentWindow = window
+            if let trackedWindow, trackedWindow !== currentWindow {
+                Self.setToken(token, active: false, for: trackedWindow)
+                self.trackedWindow = nil
+            }
+            guard let currentWindow else { return }
+            trackedWindow = currentWindow
+            Self.setToken(token, active: isSuppressed, for: currentWindow)
+        }
+
+        private static func setToken(_ token: UUID, active: Bool, for window: NSWindow) {
+            let key = ObjectIdentifier(window)
+            var tokens = activeTokensByWindow[key] ?? []
+            if active {
+                tokens.insert(token)
+            } else {
+                tokens.remove(token)
+            }
+            if tokens.isEmpty {
+                activeTokensByWindow.removeValue(forKey: key)
+                window.titlebarSeparatorStyle = .automatic
+            } else {
+                activeTokensByWindow[key] = tokens
+                window.titlebarSeparatorStyle = .none
+            }
+        }
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    }
+}
+#endif

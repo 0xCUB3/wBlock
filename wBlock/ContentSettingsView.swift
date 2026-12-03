@@ -1,52 +1,5 @@
 import SwiftUI
 
-struct ContentSettingsView<Content: View>: View {
-    let name: String
-    @ViewBuilder let content: () -> Content
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        #if os(macOS)
-        InfoContentScrollView { settingsContent.padding(SheetDesign.contentHorizontalPadding) }
-            .frame(width: 460)
-        #else
-        settingsContent.padding(SheetDesign.contentHorizontalPadding).infoSheetChromeCompat { dismiss() }
-        #endif
-    }
-
-    private var settingsContent: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .top) {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("Settings").font(.title2.weight(.semibold))
-                    Text(name).foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                Spacer(minLength: 8)
-                SheetDoneButton { dismiss() }
-            }
-            content()
-        }
-    }
-}
-
-/// The Automatic Updates switch both settings sheets lead with, so filter
-/// lists and userscripts read the same (#932).
-struct AutomaticUpdatesToggle: View {
-    let isOn: Bool
-    let description: LocalizedStringKey
-    let onChange: (Bool) -> Void
-
-    var body: some View {
-        // The switch alone in the box with its explanation under it, like a
-        // Settings footer (#999).
-        SettingsGroup(footer: [description], tint: isOn ? nil : .orange) {
-            Toggle("Automatic Updates", isOn: Binding(get: { isOn }, set: onChange))
-                .settingsSwitch()
-        }
-    }
-}
-
 extension EnvironmentValues {
     /// Set by `SettingsPage`, where a page pushed from Settings is the same
     /// list or form as Settings itself (#1084). Groups and site editors then

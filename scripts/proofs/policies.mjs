@@ -33,19 +33,20 @@ function decision(name, inputs, outputs, laws, broken) {
 }
 const booleans = (...names) => Object.fromEntries(names.map(k => [k, bool]));
 
-decision('menus', booleans('remote', 'inline', 'custom', 'downloaded', 'builtIn', 'local'),
-  ({remote, inline, custom, downloaded, builtIn, local}) => ({
-    filterDownload: remote.and(downloaded.not()), filterSettings: remote.and(downloaded),
+decision('menus', booleans('remote', 'inline', 'custom', 'downloaded', 'builtIn', 'local', 'hasPatterns'),
+  ({remote, inline, custom, downloaded, builtIn, local, hasPatterns}) => ({
+    filterFallbacks: remote,
     filterEdit: inline, filterView: downloaded.and(inline.not()), filterMetadata: custom,
-    scriptDownload: local.not().and(downloaded.not()), scriptSettings: local.not().and(downloaded),
+    scriptPatterns: hasPatterns,
     scriptEdit: downloaded.and(builtIn.not(), local), scriptView: downloaded.and(builtIn.or(local.not())), scriptMetadata: builtIn.not(),
   }), m => [
     m.law('built-in scripts cannot be edited', ({builtIn}) => builtIn, o => o.scriptEdit.not().and(o.scriptMetadata.not())),
     m.law('remote filters are read-only', ({remote, inline}) => remote.and(inline.not()), o => o.filterEdit.not()),
-    m.law('undownloaded scripts have no content actions', ({downloaded}) => downloaded.not(), o => o.scriptSettings.not().and(o.scriptEdit.not(), o.scriptView.not())),
-    m.law('local scripts are never downloaded', ({local}) => local, o => o.scriptDownload.not().and(o.scriptSettings.not())),
+    m.law('undownloaded scripts have no content actions', ({downloaded}) => downloaded.not(), o => o.scriptEdit.not().and(o.scriptView.not())),
+    m.law('local filters have no fallbacks', ({remote}) => remote.not(), o => o.filterFallbacks.not()),
     m.law('view and edit actions are exclusive', () => [], o => o.filterEdit.and(o.filterView).not().and(o.scriptEdit.and(o.scriptView).not())),
     m.law('remote script content stays read-only', ({local}) => local.not(), o => o.scriptEdit.not()),
+    m.law('patternless scripts omit match patterns', ({hasPatterns}) => hasPatterns.not(), o => o.scriptPatterns.not()),
   ], e => ({scriptEdit: e.builtIn.or(e.builtIn.not())}));
 
 const recent = (has, timestamp, {now, interval}) => has.and(interval.gt(0), now.lt(timestamp.plus(interval)));

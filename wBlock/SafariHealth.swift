@@ -103,7 +103,7 @@ enum PauseBlockingCopy {
     static func componentNames(for components: BlockingPauseComponents) -> [String] {
         var names: [String] = []
         if components.contains(.filters) {
-            names.append(NSLocalizedString("Filters", comment: "Paused blocking component"))
+            names.append(NSLocalizedString("Content Filtering", comment: "Paused blocking component"))
         }
         if components.contains(.userScripts) {
             names.append(NSLocalizedString("Userscripts & Userstyles", comment: "Paused blocking component"))
@@ -116,7 +116,8 @@ enum PauseBlockingCopy {
 
     static func pausedSummary(for components: BlockingPauseComponents) -> String {
         let normalized = components.intersection(.all)
-        let joined = ListFormatter.localizedString(byJoining: componentNames(for: normalized))
+        let names = componentNames(for: normalized)
+        let joined = ListFormatter.localizedString(byJoining: names)
         if normalized == .all {
             return String.localizedStringWithFormat(
                 NSLocalizedString(
@@ -126,13 +127,17 @@ enum PauseBlockingCopy {
                 joined
             )
         }
-        return String.localizedStringWithFormat(
-            NSLocalizedString(
-                "Paused: %@.",
-                comment: "Pause blocking status listing specific paused components"
-            ),
-            joined
-        )
+        let isPlural = names.count > 1 || normalized == .userScripts
+        let format = isPlural
+            ? NSLocalizedString(
+                "%@ are paused.",
+                comment: "Pause blocking status listing plural paused components"
+            )
+            : NSLocalizedString(
+                "%@ is paused.",
+                comment: "Pause blocking status listing a singular paused component"
+            )
+        return String.localizedStringWithFormat(format, joined)
     }
 
     static func componentPickerHint(appMode: AppMode, isMacOS: Bool = defaultIsMacOS) -> String {

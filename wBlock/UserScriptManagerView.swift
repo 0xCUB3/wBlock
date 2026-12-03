@@ -61,6 +61,7 @@ private struct UserScriptListItem: Identifiable, Hashable {
     let isLocal: Bool
     let isDownloaded: Bool
     let updatesAutomatically: Bool
+    let hasMatchPatterns: Bool
     let isUserStyle: Bool
     var category: FilterListCategory
     var displayCategory: UserScriptDisplayCategory
@@ -102,6 +103,7 @@ private struct UserScriptListItem: Identifiable, Hashable {
         isLocal = script.isLocal
         self.isDownloaded = isDownloaded
         updatesAutomatically = script.updatesAutomatically
+        hasMatchPatterns = !script.matches.isEmpty
         isUserStyle = script.isUserStyle
         category = script.category
         displayCategory = UserScriptDisplayCategorySupport.category(
@@ -168,8 +170,6 @@ struct UserScriptManagerView: View {
     @State private var addingKind: AddUserScriptView.Kind?
     @State private var selectedScript: SelectedUserScript?
     @State private var selectedScriptInfo: SelectedUserScript?
-    @State private var selectedScriptSettings: SelectedUserScript?
-    @State private var selectedScriptPatterns: SelectedUserScript?
     @State private var showOnlyEnabled = false
     @State private var searchText = ""
     @State private var showSearch = false
@@ -258,16 +258,6 @@ struct UserScriptManagerView: View {
             })
         }
         .infoPresentation(item: $selectedScriptInfo, onDismiss: refreshScripts, content: scriptInfoContent)
-        .infoPresentation(item: $selectedScriptSettings, onDismiss: refreshScripts) { selection in
-            UserScriptSettingsView(scriptID: selection.id, userScriptManager: userScriptManager)
-                .infoSheetPresentationCompat()
-        }
-        // Opens from the row's info button like Fallbacks, not mid-window (#956).
-        .infoPresentation(item: $selectedScriptPatterns) { selection in
-            if let script = userScriptManager.userScript(withId: selection.id) {
-                ScriptMatchPatternsSheet(script: script).infoSheetPresentationCompat()
-            }
-        }
         .sheet(item: $selectedScript, onDismiss: refreshScripts) { selection in
             UserScriptContentView(
                 scriptId: selection.id,
@@ -567,17 +557,11 @@ struct UserScriptManagerView: View {
 
     private func scriptInfoContent(_ selection: SelectedUserScript) -> some View {
         UserScriptInfoView(
-            scriptId: selection.id, userScriptManager: userScriptManager,
-            onDownload: {
-                if let item = scripts.first(where: { $0.id == selection.id }) { requestEnable(item) }
-            },
+            scriptId: selection.id,
+            userScriptManager: userScriptManager,
+            initialTab: selection.action == .matchPatterns ? .patterns : .info,
             onAction: macOSWindowAction { action in
-                let routed = SelectedUserScript(id: selection.id, action: action)
-                switch action {
-                case .settings: selectedScriptSettings = routed
-                case .matchPatterns: selectedScriptPatterns = routed
-                default: selectedScript = routed
-                }
+                selectedScript = SelectedUserScript(id: selection.id, action: action)
             }
         )
     }
@@ -842,16 +826,17 @@ struct UserScriptManagerView: View {
         let actions = ContextMenuActionAvailability.userScriptActions(
             isBuiltIn: script.isBuiltIn,
             isLocal: script.isLocal,
-            isDownloaded: script.isDownloaded
+            isDownloaded: script.isDownloaded,
+            hasMatchPatterns: script.hasMatchPatterns
         )
         if actions.contains(.info) {
             Button { selectedScriptInfo = SelectedUserScript(id: script.id, action: .info) } label: {
                 Label("Info", systemImage: "info.circle")
             }
         }
-        if actions.contains(.settings) {
-            Button { selectedScriptSettings = SelectedUserScript(id: script.id, action: .settings) } label: {
-                Label("Settings", systemImage: "gearshape")
+        if actions.contains(.matchPatterns) {
+            Button { selectedScriptInfo = SelectedUserScript(id: script.id, action: .matchPatterns) } label: {
+                Label(script.isUserStyle ? "Applies To" : "URL Patterns", systemImage: "list.bullet")
             }
         }
         if actions.contains(.viewContent) {
@@ -868,12 +853,6 @@ struct UserScriptManagerView: View {
             Button { selectedScript = SelectedUserScript(id: script.id, action: .editInfo) } label: {
                 Label("Edit Info", systemImage: "square.and.pencil")
             }
-        }
-        if actions.contains(.download) {
-            Button { requestEnable(script) } label: {
-                Label("Download", systemImage: "arrow.down.circle")
-            }
-            .disabled(downloadingScriptIDs.contains(script.id))
         }
         if actions.contains(.deleteScript),
            let managedScript = userScriptManager.userScript(withId: script.id) {
@@ -915,20 +894,7 @@ struct UserScriptManagerView: View {
     }
 }
 
-// MARK: - UserScriptInfoSidebar Subviews
-
-private struct ScriptURLView: View {
-    let script: UserScript
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            if let url = script.url {
-                InfoMetadataRow(title: "Source URL", value: url.absoluteString, url: url)
-                CopyURLButton(url: url)
-            }
-        }
-    }
-}
+// MARK: - UserScriptInfoView Subviews
 
 private struct ScriptMatchPatternRowView: View {
     let index: Int
@@ -978,129 +944,54 @@ private extension UserScript {
         return pattern
     }
 
-    var matchPatternsTitle: String {
-        isUserStyle
-            ? LocalizedStrings.format("Applies To (%d)", comment: "Userstyle condition section title", matches.count)
-            : LocalizedStrings.format("URL Patterns (%d)", comment: "Userscript URL pattern section title", matches.count)
-    }
-}
-
-/// Opens the pattern list in its own sheet, so long lists no longer stretch the info panel.
-struct ScriptMatchPatternsSheet: View {
-    let script: UserScript
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        VStack(spacing: 0) {
-            InfoSheetHeader {
-                Text(script.matchPatternsTitle)
-                    .font(.title2.weight(.semibold))
-                    .fixedSize(horizontal: false, vertical: true)
-            } onDismiss: { dismiss() }
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 4) {
-                    ForEach(script.matches.indices, id: \.self) { index in
-                        ScriptMatchPatternRowView(
-                            index: index,
-                            total: script.matches.count,
-                            pattern: script.displayMatchPattern(script.matches[index])
-                        )
-                    }
-                }
-                .padding(.horizontal, SheetDesign.contentHorizontalPadding)
-                .padding(.bottom, SheetDesign.contentHorizontalPadding)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
-        }
-        #if os(macOS)
-        .frame(width: 460, height: 400)
-        #endif
-    }
-}
-
-struct UserScriptSettingsView: View {
-    let scriptID: UUID
-    @ObservedObject var userScriptManager: UserScriptManager
-
-    var body: some View {
-        if let script = userScriptManager.userScript(withId: scriptID) {
-            ContentSettingsView(name: script.localizedDisplayName) {
-                if !script.isLocal && script.resolvedDownloadURL != nil {
-                    AutomaticUpdatesToggle(
-                        isOn: script.updatesAutomatically,
-                        description: "When off, wBlock leaves this script at its current version."
-                    ) { enabled in
-                        Task { await userScriptManager.setUserScript(script, updatesAutomatically: enabled) }
-                    }
-                }
-            }
-        } else {
-            Text("Unable to load script")
-        }
-    }
-}
-
-
-struct UserScriptInfoSidebar: View {
-    let script: UserScript
-    let contentLength: Int
-    let isDownloaded: Bool
-    var showsAllDetails: Bool = true
-    let formatFileSize: (Int) -> String
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            let sourceMetadata = ContentInfoMetadata.userscript(script.content)
-            let metadata = ContentInfoMetadata(
-                author: script.author ?? sourceMetadata.author,
-                homepage: script.homepage.flatMap(URL.init(string:)) ?? sourceMetadata.homepage
-            )
-            if !script.localizedDisplayDescription.isEmpty {
-                Text(script.localizedDisplayDescription)
-                    .font(.body)
-                    .foregroundStyle(.secondary)
-                    .textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            InfoMetadataList {
-                InfoMetadataRow(title: "Type", value: NSLocalizedString(
-                    script.isUserStyle ? "Userstyle" : "Userscript",
-                    comment: "Content type"
-                ), valueStyle: .typeBadge)
-                if !script.isLocal { InfoMetadataRow.downloadStatus(isDownloaded) }
-                if isDownloaded, !script.version.isEmpty { InfoMetadataRow(title: "Version", value: script.version) }
-                if contentLength > 0 { InfoMetadataRow(title: "Size", value: formatFileSize(contentLength)) }
-                if showsAllDetails {
-                    if let author = metadata.author { InfoMetadataRow(title: "Author", value: author) }
-                    if let homepage = metadata.homepage {
-                        InfoMetadataRow(title: "Homepage", value: homepage.absoluteString, url: homepage)
-                    }
-                    if script.url != nil { ScriptURLView(script: script) }
-                }
-            }
-        }
+    var matchPatternsTabTitle: LocalizedStringKey {
+        isUserStyle ? "Applies To" : "URL Patterns"
     }
 }
 
 struct UserScriptInfoView: View {
+    enum Tab: String, Hashable, Identifiable {
+        case info
+        case patterns
+
+        var id: String { rawValue }
+    }
+
     let scriptId: UUID
-    var userScriptManager: UserScriptManager
-    var onDownload: (() -> Void)? = nil
+    @ObservedObject var userScriptManager: UserScriptManager
+    var initialTab: Tab = .info
     /// Presents an action's sheet from the window instead of this view. A
     /// macOS popover would otherwise anchor the sheet to itself (#923).
     var onAction: ((UserScriptContextMenuAction) -> Void)? = nil
 
     @Environment(\.dismiss) private var dismiss
     @State private var script: UserScript?
-    @State private var showingPatterns = false
+    @State private var selectedTab: Tab
     @State private var isLoading = true
     @State private var showingMetadataEditor = false
-    @State private var showingSettings = false
     @State private var showingSource = false
     @State private var confirmingDelete = false
     #if os(iOS)
-    @State private var isExpanded = false
+    @State private var isExpanded: Bool
     #endif
+
+    init(
+        scriptId: UUID,
+        userScriptManager: UserScriptManager,
+        initialTab: Tab = .info,
+        onAction: ((UserScriptContextMenuAction) -> Void)? = nil
+    ) {
+        self.scriptId = scriptId
+        self.userScriptManager = userScriptManager
+        self.initialTab = initialTab
+        self.onAction = onAction
+        let hasPatterns = !(userScriptManager.userScript(withId: scriptId)?.matches.isEmpty ?? true)
+        let resolvedTab: Tab = (initialTab == .patterns && hasPatterns) ? .patterns : .info
+        _selectedTab = State(initialValue: resolvedTab)
+        #if os(iOS)
+        _isExpanded = State(initialValue: resolvedTab != .info)
+        #endif
+    }
 
     private var showsAllDetails: Bool {
         #if os(iOS)
@@ -1121,44 +1012,34 @@ struct UserScriptInfoView: View {
     var body: some View {
         Group {
             if let script = liveScript {
-                InfoSheetContainer {
-                    InfoSheetHeader {
-                        HStack(spacing: 8) {
+                let hasPatterns = !script.matches.isEmpty
+                InfoSheetContainer(fixedHeight: hasPatterns ? 480 : nil) {
+                    VStack(alignment: .leading, spacing: 0) {
+                        InfoSheetHeader {
                             Text(script.localizedDisplayName)
                                 .font(.title2.weight(.semibold))
                                 .foregroundStyle(.primary)
                                 .textSelection(.enabled)
                                 .fixedSize(horizontal: false, vertical: true)
-                            if userScriptManager.isBeta(for: script) {
-                                Badge(text: "Beta", color: .orange)
+                        } onDismiss: { dismiss() }
+
+                        if hasPatterns {
+                            Picker("Section", selection: $selectedTab) {
+                                Text("Info").tag(Tab.info)
+                                Text(script.matchPatternsTabTitle).tag(Tab.patterns)
                             }
-                        }
-                    } onDismiss: { dismiss() }
-                } content: {
-                    VStack(alignment: .leading, spacing: 16) {
-                        UserScriptInfoSidebar(
-                            script: script,
-                            contentLength: script.content.utf8.count,
-                            isDownloaded: userScriptManager.hasDownloadedContent(for: script),
-                            showsAllDetails: showsAllDetails,
-                            formatFileSize: formatFileSize
-                        )
-                        .zIndex(1)
-                        if showsAllDetails {
-                            actionList(for: script)
-                                .transition(.opacity)
-                        } else {
-                            #if os(iOS)
-                            InfoSheetExpandButton {
-                                withMotion(.layout) {
-                                    isExpanded = true
-                                }
-                            }
-                            .transition(.asymmetric(insertion: .opacity, removal: .identity))
-                            #endif
+                            .pickerStyle(.segmented)
+                            .labelsHidden()
+                            .padding(.horizontal, SheetDesign.contentHorizontalPadding)
+                            .padding(.bottom, 12)
                         }
                     }
-                    .motion(.layout, value: showsAllDetails)
+                } content: {
+                    if selectedTab == .patterns && hasPatterns {
+                        patternsContent(for: script)
+                    } else {
+                        infoContent(for: script)
+                    }
                 }
                 #if os(macOS)
                 .frame(width: 460)
@@ -1182,18 +1063,20 @@ struct UserScriptInfoView: View {
         }
         #if os(iOS)
         .expandableInfoSheetPresentationCompat(isExpanded: $isExpanded)
+        .onChangeCompat(of: selectedTab) { _, tab in
+            if tab != .info, !isExpanded {
+                withMotion(.layout) { isExpanded = true }
+            }
+        }
         #endif
+        .onChangeCompat(of: initialTab) { _, tab in
+            let hasPatterns = !(liveScript?.matches.isEmpty ?? true)
+            selectedTab = (tab == .patterns && hasPatterns) ? .patterns : .info
+        }
         .sheet(isPresented: $showingMetadataEditor, onDismiss: {
             Task { script = await userScriptManager.userScriptEditorSnapshot(withId: scriptId) }
         }) {
             UserScriptContentView(scriptId: scriptId, userScriptManager: userScriptManager, metadataOnly: true)
-        }
-        .sheet(isPresented: $showingPatterns) {
-            if let script = liveScript { ScriptMatchPatternsSheet(script: script) }
-        }
-        .sheet(isPresented: $showingSettings) {
-            UserScriptSettingsView(scriptID: scriptId, userScriptManager: userScriptManager)
-                .infoSheetPresentationCompat()
         }
         .sheet(isPresented: $showingSource, onDismiss: {
             Task { script = await userScriptManager.userScriptEditorSnapshot(withId: scriptId) }
@@ -1219,57 +1102,166 @@ struct UserScriptInfoView: View {
         onAction(action)
     }
 
+    private func infoContent(for script: UserScript) -> some View {
+        let isDownloaded = userScriptManager.hasDownloadedContent(for: script)
+        let contentLength = script.content.utf8.count
+        let sourceMetadata = ContentInfoMetadata.userscript(script.content)
+        let metadata = ContentInfoMetadata(
+            author: script.author ?? sourceMetadata.author,
+            homepage: script.homepage.flatMap(URL.init(string:)) ?? sourceMetadata.homepage
+        )
+        let updatesAutomatically = userScriptManager.userScript(withId: script.id)?.updatesAutomatically ?? script.updatesAutomatically
+        let hasAboutRows = (isDownloaded && !script.version.isEmpty)
+            || contentLength > 0
+            || (showsAllDetails && script.url != nil)
+        let hasCreationRows = showsAllDetails && (metadata.author != nil || metadata.homepage != nil)
+
+        return VStack(alignment: .leading, spacing: 16) {
+            if !script.localizedDisplayDescription.isEmpty {
+                Text(script.localizedDisplayDescription)
+                    .font(.body)
+                    .foregroundStyle(.secondary)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            // Section 1: Info in wBlock (type, status, automatic updates)
+            InfoMetadataList {
+                HStack(alignment: .center, spacing: 8) {
+                    Text("Type")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                    Spacer(minLength: 8)
+                    HStack(spacing: 6) {
+                        InfoTypeBadge(text: NSLocalizedString(
+                            script.isUserStyle ? "Userstyle" : "Userscript",
+                            comment: "Content type"
+                        ))
+                        if userScriptManager.isBeta(for: script) {
+                            InfoTypeBadge(text: NSLocalizedString("Beta", comment: "Beta status badge"), tint: .orange)
+                        }
+                    }
+                }
+                if !script.isLocal { InfoMetadataRow.downloadStatus(isDownloaded) }
+                if !script.isLocal && script.resolvedDownloadURL != nil && isDownloaded {
+                    InfoAutomaticUpdatesRow(
+                        isOn: updatesAutomatically,
+                        disabledDescription: "When off, wBlock leaves this script at its current version."
+                    ) { enabled in
+                        self.script?.updatesAutomatically = enabled
+                        Task { await userScriptManager.setUserScript(script, updatesAutomatically: enabled) }
+                    }
+                }
+            }
+            .zIndex(1)
+
+            // Section 2: Info about itself (version, size, source URL)
+            if hasAboutRows {
+                InfoMetadataList {
+                    if isDownloaded, !script.version.isEmpty {
+                        InfoMetadataRow(title: "Version", value: script.version)
+                    }
+                    if contentLength > 0 {
+                        InfoMetadataRow(title: "Size", value: formatFileSize(contentLength))
+                    }
+                    if showsAllDetails, let url = script.url {
+                        InfoURLMetadataRow(url: url)
+                    }
+                }
+            }
+
+            // Section 3: Info about creation (author, homepage)
+            if hasCreationRows {
+                InfoMetadataList {
+                    if let author = metadata.author {
+                        InfoMetadataRow(title: "Author", value: author)
+                    }
+                    if let homepage = metadata.homepage {
+                        InfoMetadataRow(title: "Homepage", value: homepage.absoluteString, url: homepage)
+                    }
+                }
+            }
+
+            if showsAllDetails {
+                actionList(for: script)
+                    .transition(.opacity)
+            } else {
+                #if os(iOS)
+                InfoSheetExpandButton {
+                    withMotion(.layout) {
+                        isExpanded = true
+                    }
+                }
+                .transition(.asymmetric(insertion: .opacity, removal: .identity))
+                #endif
+            }
+        }
+        .motion(.layout, value: showsAllDetails)
+    }
+
+    private func patternsContent(for script: UserScript) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            LazyVStack(alignment: .leading, spacing: 4) {
+                ForEach(script.matches.indices, id: \.self) { index in
+                    ScriptMatchPatternRowView(
+                        index: index,
+                        total: script.matches.count,
+                        pattern: script.displayMatchPattern(script.matches[index])
+                    )
+                }
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color.groupFill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        }
+    }
+
     @ViewBuilder
     private func actionList(for script: UserScript) -> some View {
         let isBuiltIn = userScriptManager.isDefaultUserScript(script)
         let actions = ContextMenuActionAvailability.userScriptActions(
             isBuiltIn: isBuiltIn, isLocal: script.isLocal,
-            isDownloaded: userScriptManager.hasDownloadedContent(for: script)
+            isDownloaded: userScriptManager.hasDownloadedContent(for: script),
+            hasMatchPatterns: !script.matches.isEmpty
         )
-        InfoActionList {
-            if !script.matches.isEmpty {
-                InfoActionRow(LocalizedStringKey(script.matchPatternsTitle), systemImage: "list.bullet") { perform(.matchPatterns) { showingPatterns = true } }
-            }
-            if actions.contains(.settings) {
-                InfoActionRow("Settings", systemImage: "gearshape") { perform(.settings) { showingSettings = true } }
-            }
-            if actions.contains(.viewContent) {
-                InfoActionRow("View Content", systemImage: "doc.text") { perform(.viewContent) { showingSource = true } }
-            }
-            if actions.contains(.editContent) {
-                InfoActionRow("Edit Content", systemImage: "pencil") { perform(.editContent) { showingSource = true } }
-            }
-            if actions.contains(.editInfo) {
-                InfoActionRow("Edit Info", systemImage: "square.and.pencil") { perform(.editInfo) { showingMetadataEditor = true } }
-            }
-            if actions.contains(.download), let onDownload {
-                InfoActionRow("Download", systemImage: "arrow.down.circle") {
-                    onDownload()
-                    dismiss()
+        let hasBottomActions = actions.contains(.viewContent)
+            || actions.contains(.editContent)
+            || actions.contains(.editInfo)
+            || actions.contains(.deleteScript)
+        if hasBottomActions {
+            InfoActionList {
+                if actions.contains(.viewContent) {
+                    InfoActionRow("View Content", systemImage: "doc.text") { perform(.viewContent) { showingSource = true } }
                 }
-            }
-            if actions.contains(.deleteScript) {
-                InfoActionRow(
-                    script.isUserStyle ? "Delete Style" : "Delete Script",
-                    systemImage: "trash", role: .destructive
-                ) { confirmingDelete = true }
-                // Anchored to the row so the iPad popover arrow points at it.
-                .confirmationDialog(
-                    script.isUserStyle ? "Delete Style" : "Delete Script",
-                    isPresented: $confirmingDelete, titleVisibility: .visible
-                ) {
-                    Button("Delete", role: .destructive) {
-                        Task {
-                            await ConcurrentLogManager.shared.info(.userScript, LocalizedStrings.text("Removing userscript"), metadata: ["script": script.name])
-                            await userScriptManager.removeUserScript(script)
+                if actions.contains(.editContent) {
+                    InfoActionRow("Edit Content", systemImage: "pencil") { perform(.editContent) { showingSource = true } }
+                }
+                if actions.contains(.editInfo) {
+                    InfoActionRow("Edit Info", systemImage: "square.and.pencil") { perform(.editInfo) { showingMetadataEditor = true } }
+                }
+                if actions.contains(.deleteScript) {
+                    InfoActionRow(
+                        script.isUserStyle ? "Delete Style" : "Delete Script",
+                        systemImage: "trash", role: .destructive
+                    ) { confirmingDelete = true }
+                    // Anchored to the row so the iPad popover arrow points at it.
+                    .confirmationDialog(
+                        script.isUserStyle ? "Delete Style" : "Delete Script",
+                        isPresented: $confirmingDelete, titleVisibility: .visible
+                    ) {
+                        Button("Delete", role: .destructive) {
+                            Task {
+                                await ConcurrentLogManager.shared.info(.userScript, LocalizedStrings.text("Removing userscript"), metadata: ["script": script.name])
+                                await userScriptManager.removeUserScript(script)
+                            }
+                            dismiss()
                         }
-                        dismiss()
                     }
                 }
             }
         }
     }
-
 
     private func formatFileSize(_ bytes: Int) -> String {
         let formatter = ByteCountFormatter()

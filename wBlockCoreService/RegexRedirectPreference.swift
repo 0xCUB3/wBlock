@@ -63,8 +63,8 @@ public enum RegexRedirectPreference {
     public static let presets: [Preset] = [
         Preset(
             id: "google-web-udm14",
-            title: "Google Web Search (udm=14)",
-            subtitle: "Appends &udm=14 to Google Search URLs to open the Web tab without AI Overviews.",
+            title: "Google Web Search",
+            subtitle: "Opens Google searches in the Web tab without AI Overviews.",
             rule: Rule(
                 pattern: #"^(https?://(?:www\.)?google\.(?:com?\.)?[a-z]{2,3}/search\?(?:.*&)?q=[^&]+.*)$"#,
                 replacement: "$1&udm=14",
@@ -72,7 +72,43 @@ public enum RegexRedirectPreference {
                 isEnabled: true,
                 isDocumentOnly: true
             )
-        )
+        ),
+        Preset(
+            id: "youtube-shorts-to-watch",
+            title: "YouTube Shorts as Videos",
+            subtitle: "Opens YouTube Shorts in the standard video player.",
+            rule: Rule(
+                pattern: #"^https?://(?:www\.|m\.)?youtube\.com/shorts/([A-Za-z0-9_-]+)(?:[?#](.*))?$"#,
+                replacement: "https://www.youtube.com/watch?v=$1",
+                excludePattern: nil,
+                isEnabled: true,
+                isDocumentOnly: true
+            )
+        ),
+        Preset(
+            id: "old-reddit",
+            title: "Old Reddit",
+            subtitle: "Redirects reddit.com links to old.reddit.com.",
+            rule: Rule(
+                pattern: #"^https?://(?:www\.)?reddit\.com/(.*)$"#,
+                replacement: "https://old.reddit.com/$1",
+                excludePattern: #"^https?://(?:www\.)?reddit\.com/(?:media|poll|gallery|accounts|login|register|verification|api|rpan)\b"#,
+                isEnabled: true,
+                isDocumentOnly: true
+            )
+        ),
+        Preset(
+            id: "desktop-wikipedia",
+            title: "Desktop Wikipedia",
+            subtitle: "Redirects mobile Wikipedia links to the desktop site.",
+            rule: Rule(
+                pattern: #"^https?://([a-z0-9-]+)\.m\.wikipedia\.org/(.*)$"#,
+                replacement: "https://$1.wikipedia.org/$2",
+                excludePattern: nil,
+                isEnabled: true,
+                isDocumentOnly: true
+            )
+        ),
     ]
 
     /// Parses a raw regex or slash-delimited `/pattern/flags` literal into a DNR `regexFilter`

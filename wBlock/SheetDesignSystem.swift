@@ -120,10 +120,16 @@ extension View {
 
 /// An info sheet keeps its title and dismiss control outside the scroll view.
 struct InfoSheetContainer<Header: View, Content: View>: View {
+    var fixedHeight: CGFloat? = nil
     let header: () -> Header
     let content: () -> Content
 
-    init(@ViewBuilder header: @escaping () -> Header, @ViewBuilder content: @escaping () -> Content) {
+    init(
+        fixedHeight: CGFloat? = nil,
+        @ViewBuilder header: @escaping () -> Header,
+        @ViewBuilder content: @escaping () -> Content
+    ) {
+        self.fixedHeight = fixedHeight
         self.header = header
         self.content = content
     }
@@ -144,7 +150,7 @@ struct InfoSheetContainer<Header: View, Content: View>: View {
             .clipped()
         }
         #if os(macOS)
-        .infoPopoverHeightCap()
+        .modifier(InfoPopoverHeightModifier(fixedHeight: fixedHeight))
         #else
         .opaqueSheetBackgroundCompat()
         #endif
@@ -157,6 +163,20 @@ struct InfoSheetContainer<Header: View, Content: View>: View {
             .padding(.bottom, SheetDesign.contentHorizontalPadding)
     }
 }
+
+#if os(macOS)
+private struct InfoPopoverHeightModifier: ViewModifier {
+    let fixedHeight: CGFloat?
+
+    func body(content: Content) -> some View {
+        if let fixedHeight {
+            content.frame(height: fixedHeight)
+        } else {
+            content.infoPopoverHeightCap()
+        }
+    }
+}
+#endif
 
 #if os(iOS)
 extension View {

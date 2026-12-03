@@ -538,6 +538,23 @@ struct RedirectDNRRuleTests {
         expect(matches(allowRegex, "https://www.google.com/search?q=cats&tbm=isch"), "legacy Google Images (tbm=isch) is excluded")
         expect(matches(redirectRegex, "https://www.google.com/search?q=udm=14") && !matches(allowRegex, "https://www.google.com/search?q=udm=14"), "query containing literal udm=14 still redirects")
         expect(!matches(redirectRegex, "https://google.evil.com/search?q=cats"), "non-Google lookalike domain does not match")
+
+        // Issue #1191: every built-in preset validates cleanly and emits DNR rules
+        expect(RegexRedirectPreference.presets.count >= 4, "expected multiple built-in redirect presets")
+        for preset in RegexRedirectPreference.presets {
+            expect(
+                RegexRedirectPreference.validationError(
+                    pattern: preset.rule.pattern,
+                    replacement: preset.rule.replacement,
+                    excludePattern: preset.rule.excludePattern
+                ) == nil,
+                "preset \(preset.id) validates cleanly"
+            )
+            let generated = RemoveParamDNRRuleGenerator.generateRules(from: "", regexRedirects: [preset.rule])
+            expectEqual(generated.summary.resourceRedirectRules, 1, "preset \(preset.id) emits 1 redirect rule")
+            let expectedExceptions = preset.rule.normalizedExcludePattern == nil ? 0 : 1
+            expectEqual(generated.summary.exceptionRules, expectedExceptions, "preset \(preset.id) exception count matches")
+        }
         expect(!matches(redirectRegex, "https://www.google.com/search?oq=cats"), "search URL without q= does not match")
 
         // Regression test: host-less `$redirect` directives with `.com` domains must NOT

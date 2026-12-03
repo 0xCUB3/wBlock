@@ -35,11 +35,15 @@ struct ContentView: View {
     @AppStorage(ListDisplayOrder.filtersKey) private var filterDisplayOrder = Data()
     @State private var filterSearchText = ""
     @State private var showFilterSearch = false
+    private struct SelectedFilterInfo: Identifiable {
+        let filter: FilterList
+        var tab: FilterInfoView.Tab = .info
+        var id: UUID { filter.id }
+    }
+
     @State private var editingCustomFilter: FilterList?
-    @State private var selectedFilterInfo: FilterList?
-    @State private var selectedFilterSettings: FilterList?
+    @State private var selectedFilterInfo: SelectedFilterInfo?
     @State private var selectedFilterRules: FilterList?
-    @State private var selectedFilterFallbacks: FilterList?
     @State private var selectedCategoryInfo: FilterListCategory?
     @State private var isForeignFiltersExpanded = ProtobufDataManager.shared.isForeignFiltersExpanded
     // Keep a disabled row within reach so its switch can be turned back on.
@@ -273,8 +277,6 @@ struct ContentView: View {
 
     private func clearFilterPopoverSelections() {
         selectedFilterInfo = nil
-        selectedFilterSettings = nil
-        selectedFilterFallbacks = nil
         selectedCategoryInfo = nil
         showingCapacityPopover = false
     }
@@ -335,8 +337,6 @@ struct ContentView: View {
         tabRootView
             .onReceive(tabSelection.$value.removeDuplicates().dropFirst()) { _ in
                 selectedFilterInfo = nil
-                selectedFilterSettings = nil
-                selectedFilterFallbacks = nil
                 selectedCategoryInfo = nil
                 filterSearchText = ""
                 showFilterSearch = false
@@ -683,14 +683,6 @@ struct ContentView: View {
                     // Inside the stack, like Userscripts; iOS ignores toolbar items attached outside it.
                     .modifier(filtersToolbar)
                     .infoPresentation(item: $selectedFilterInfo, content: filterInfoContent)
-                    .infoPresentation(item: $selectedFilterSettings) { filter in
-                        FilterSettingsView(filter: filter, filterManager: filterManager)
-                            .infoSheetPresentationCompat()
-                    }
-                    .infoPresentation(item: $selectedFilterFallbacks) { filter in
-                        FilterFallbacksView(filter: filter, urls: FilterListURLMirror.fallbackURLs(for: filter.url))
-                            .infoSheetPresentationCompat()
-                    }
                     .infoPresentation(item: $selectedCategoryInfo, content: filterCategoryInfoContent)
                     #if os(macOS)
                     .infoPresentation(item: capacityPopoverItem, arrowEdge: .bottom) { _ in
@@ -906,6 +898,9 @@ struct ContentView: View {
                         onOpenSettings: { SafariExtensionSetupSupport.openScriptsExtensionSettings() }
                     )
                 }
+                if showsDegradedBanner && showsPausedBanner {
+                    Divider()
+                }
                 if showsPausedBanner {
                     PauseBlockingBanner(filterManager: filterManager)
                 }
@@ -1119,8 +1114,8 @@ struct ContentView: View {
             isDownloaded: isDownloaded,
             isDownloading: downloadingFilterIDs.contains(filter.id),
             onDownload: { confirmingExperimental(filter) { downloadFilter(filter) } },
-            onInfo: { selectedFilterInfo = filter },
-            onSettings: { selectedFilterSettings = filter },
+            onInfo: { selectedFilterInfo = SelectedFilterInfo(filter: filter, tab: .info) },
+            onFallbacks: { selectedFilterInfo = SelectedFilterInfo(filter: filter, tab: .fallbacks) },
             onViewRules: { selectedFilterRules = filter },
             onEdit: { selectedFilterRules = filter },
             onEditInfo: { editingCustomFilter = filter },
@@ -1140,16 +1135,15 @@ struct ContentView: View {
         .disabled(filterManager.showingApplyProgressSheet)
     }
 
-    private func filterInfoContent(_ filter: FilterList) -> some View {
-        FilterInfoView(
-            filter: filter, filterManager: filterManager,
-            isDownloading: downloadingFilterIDs.contains(filter.id),
-            onDownload: { confirmingExperimental(filter) { downloadFilter(filter) } },
+    private func filterInfoContent(_ selection: SelectedFilterInfo) -> some View {
+        let filter = selection.filter
+        return FilterInfoView(
+            filter: filter,
+            filterManager: filterManager,
+            initialTab: selection.tab,
             onAction: macOSWindowAction { action in
                 switch action {
-                case .settings: selectedFilterSettings = filter
                 case .editInfo: editingCustomFilter = filter
-                case .fallbacks: selectedFilterFallbacks = filter
                 default: selectedFilterRules = filter
                 }
             }
@@ -1191,7 +1185,7 @@ struct ContentView: View {
                 id: FilterListCategory.annoyances.rawValue + (isOther ? "" : "#" + group.topic.rawValue),
                 header: header,
                 rows: group.filters.map { filter in
-                    MacListRow(filter.id, leavesSection: filter.isCustom, onTap: { selectedFilterInfo = filter }) {
+                    MacListRow(filter.id, leavesSection: filter.isCustom, onTap: { selectedFilterInfo = SelectedFilterInfo(filter: filter) }) {
                         filterRowView(for: filter)
                     }
                 },
@@ -1204,7 +1198,7 @@ struct ContentView: View {
         if category == .foreign {
             guard !filters.isEmpty else { return nil }
             let rows = visibleForeignFilters(filters).map { filter in
-                MacListRow(filter.id, onTap: { selectedFilterInfo = filter }) { filterRowView(for: filter) }
+                MacListRow(filter.id, onTap: { selectedFilterInfo = SelectedFilterInfo(filter: filter) }) { filterRowView(for: filter) }
             }
             return MacListSection(id: category.id, header: AnyView(categoryHeader(category)),
                                   rows: rows, allowsCrossSectionMoves: false)
@@ -1213,7 +1207,7 @@ struct ContentView: View {
         guard acceptsMoves || !filters.isEmpty else { return nil }
         return MacListSection(id: category.id, header: AnyView(categoryHeader(category)),
                               rows: filters.map { filter in
-                                  MacListRow(filter.id, leavesSection: filter.isCustom, onTap: { selectedFilterInfo = filter }) {
+                                  MacListRow(filter.id, leavesSection: filter.isCustom, onTap: { selectedFilterInfo = SelectedFilterInfo(filter: filter) }) {
                                       filterRowView(for: filter)
                                   }
                               },
@@ -1267,7 +1261,7 @@ struct FilterRowView: View, Equatable {
     let isDownloading: Bool
     var onDownload: () -> Void
     var onInfo: () -> Void
-    var onSettings: () -> Void
+    var onFallbacks: () -> Void
     var onViewRules: () -> Void
     var onEdit: () -> Void
     var onEditInfo: () -> Void
@@ -1284,14 +1278,12 @@ struct FilterRowView: View, Equatable {
                 Label("Info", systemImage: "info.circle")
             }
         }
-        if actions.contains(.download) {
-            Button { onDownload() } label: {
-                Label("Download", systemImage: "arrow.down.circle")
+        if actions.contains(.fallbacks) {
+            Button {
+                onFallbacks()
+            } label: {
+                Label("Fallbacks", systemImage: "point.topleft.down.curvedto.point.bottomright.up")
             }
-            .disabled(isDownloading)
-        }
-        if actions.contains(.settings) {
-            Button(action: onSettings) { Label("Settings", systemImage: "gearshape") }
         }
         if actions.contains(.viewRules) {
             Button {

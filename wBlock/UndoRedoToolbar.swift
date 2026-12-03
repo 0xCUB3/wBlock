@@ -47,30 +47,72 @@ func UndoRedoButtons(
 }
 
 /// Undo, Redo and Search for the site pages opened from Settings (Site
-/// Settings, Element Zapper and Cosmetic Filtering), placed the same way on
-/// each page (#1096).
-struct SitePageToolbar: ViewModifier {
+/// Overrides, Regex Redirects), placed the same way on each page (#1096).
+struct SitePageToolbar<Trailing: View>: ViewModifier {
     let canUndo: Bool
     let canRedo: Bool
     let undo: () -> Void
     let redo: () -> Void
     @Binding var searchText: String
+    @ViewBuilder let trailing: () -> Trailing
     #if os(macOS)
     @State private var showSearch = false
     #endif
 
+    init(
+        canUndo: Bool,
+        canRedo: Bool,
+        undo: @escaping () -> Void,
+        redo: @escaping () -> Void,
+        searchText: Binding<String>,
+        @ViewBuilder trailing: @escaping () -> Trailing
+    ) {
+        self.canUndo = canUndo
+        self.canRedo = canRedo
+        self.undo = undo
+        self.redo = redo
+        self._searchText = searchText
+        self.trailing = trailing
+    }
+
     func body(content: Content) -> some View {
         #if os(iOS)
         content
-            .toolbar { UndoRedoToolbar(canUndo: canUndo, canRedo: canRedo, undo: undo, redo: redo) }
+            .toolbar {
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    UndoRedoButtons(canUndo: canUndo, canRedo: canRedo, undo: undo, redo: redo)
+                    trailing()
+                }
+            }
             .searchable(text: $searchText, prompt: "Search")
             .searchKeepsBarCompat()
         #else
         content
             .modifier(MacPushedActionsToolbar {
                 UndoRedoButtons(canUndo: canUndo, canRedo: canRedo, undo: undo, redo: redo)
+                trailing()
             })
             .toolbarSearch(text: $searchText, focusRequest: $showSearch, prompt: "Search")
         #endif
+    }
+}
+
+extension SitePageToolbar where Trailing == EmptyView {
+    init(
+        canUndo: Bool,
+        canRedo: Bool,
+        undo: @escaping () -> Void,
+        redo: @escaping () -> Void,
+        searchText: Binding<String>
+    ) {
+        self.init(
+            canUndo: canUndo,
+            canRedo: canRedo,
+            undo: undo,
+            redo: redo,
+            searchText: searchText
+        ) {
+            EmptyView()
+        }
     }
 }

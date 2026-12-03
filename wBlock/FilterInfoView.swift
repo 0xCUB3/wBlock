@@ -2,26 +2,48 @@ import SwiftUI
 import wBlockCoreService
 
 struct FilterInfoView: View {
+    enum Tab: String, Hashable, Identifiable {
+        case info
+        case fallbacks
+
+        var id: String { rawValue }
+    }
+
     let filter: FilterList
     @ObservedObject var filterManager: AppFilterManager
-    var isDownloading = false
-    /// Returns false when the download waits on a confirmation shown from this sheet.
-    var onDownload: (() -> Bool)? = nil
+    var initialTab: Tab = .info
     /// Presents an action's sheet from the window instead of this view. A
     /// macOS popover would otherwise anchor the sheet to itself (#923).
     var onAction: ((FilterContextMenuAction) -> Void)? = nil
 
     @Environment(\.dismiss) private var dismiss
+    @State private var selectedTab: Tab
     @State private var showingMetadataEditor = false
-    @State private var showingSettings = false
     @State private var showingRules = false
-    @State private var showingFallbacks = false
     @State private var confirmingDelete = false
     @State private var cachedMetadata = ContentInfoMetadata()
     @State private var cachedByteCount: Int?
     #if os(iOS)
-    @State private var isExpanded = false
+    @State private var isExpanded: Bool
     #endif
+
+    init(
+        filter: FilterList,
+        filterManager: AppFilterManager,
+        initialTab: Tab = .info,
+        onAction: ((FilterContextMenuAction) -> Void)? = nil
+    ) {
+        self.filter = filter
+        self.filterManager = filterManager
+        self.initialTab = initialTab
+        self.onAction = onAction
+        let isRemote = ["http", "https"].contains(filter.url.scheme?.lowercased())
+        let resolvedTab: Tab = (initialTab == .fallbacks && isRemote) ? .fallbacks : .info
+        _selectedTab = State(initialValue: resolvedTab)
+        #if os(iOS)
+        _isExpanded = State(initialValue: resolvedTab != .info)
+        #endif
+    }
 
     private var showsAllDetails: Bool {
         #if os(iOS)
@@ -41,17 +63,50 @@ struct FilterInfoView: View {
         filterManager.filterLists.first(where: { $0.id == filter.id }) ?? filter
     }
 
+    private var sourceRuleDetail: String? {
+        if liveFilter.isSelected, let submitted = liveFilter.uniqueRuleCount {
+            if let total = liveFilter.sourceRuleCount, total > submitted {
+                return "\(submitted.formatted()) / \(total.formatted())"
+            }
+            return submitted.formatted()
+        }
+        if let total = liveFilter.sourceRuleCount, total > 0 {
+            return total.formatted()
+        }
+        return nil
+    }
+
     var body: some View {
         Group {
-            InfoSheetContainer {
-                InfoSheetHeader {
-                    Text(liveFilter.localizedDisplayName)
-                        .font(.title2.weight(.semibold))
-                        .textSelection(.enabled)
-                        .fixedSize(horizontal: false, vertical: true)
-                } onDismiss: { dismiss() }
+            InfoSheetContainer(fixedHeight: isRemote ? 480 : nil) {
+                VStack(alignment: .leading, spacing: 0) {
+                    InfoSheetHeader {
+                        Text(liveFilter.localizedDisplayName)
+                            .font(.title2.weight(.semibold))
+                            .textSelection(.enabled)
+                            .fixedSize(horizontal: false, vertical: true)
+                    } onDismiss: { dismiss() }
+
+                    if isRemote {
+                        Picker("Section", selection: $selectedTab) {
+                            Text("Info").tag(Tab.info)
+                            Text("Fallbacks").tag(Tab.fallbacks)
+                        }
+                        .pickerStyle(.segmented)
+                        .labelsHidden()
+                        .padding(.horizontal, SheetDesign.contentHorizontalPadding)
+                        .padding(.bottom, 12)
+                    }
+                }
             } content: {
-                infoContent
+                if selectedTab == .fallbacks && isRemote {
+                    FilterFallbacksContent(
+                        filter: liveFilter,
+                        urls: FilterListURLMirror.fallbackURLs(for: liveFilter.url)
+                    )
+                } else {
+                    infoContent
+                }
             }
             #if os(macOS)
             .frame(width: 460)
@@ -59,19 +114,17 @@ struct FilterInfoView: View {
         }
         #if os(iOS)
         .expandableInfoSheetPresentationCompat(isExpanded: $isExpanded)
+        .onChangeCompat(of: selectedTab) { _, tab in
+            if tab != .info, !isExpanded {
+                withMotion(.layout) { isExpanded = true }
+            }
+        }
         #endif
+        .onChangeCompat(of: initialTab) { _, tab in
+            selectedTab = (tab == .fallbacks && isRemote) ? .fallbacks : .info
+        }
         .sheet(isPresented: $showingMetadataEditor) {
             EditCustomFilterView(filterManager: filterManager, filter: liveFilter)
-        }
-        .sheet(isPresented: $showingSettings) {
-            FilterSettingsView(filter: liveFilter, filterManager: filterManager)
-                .infoSheetPresentationCompat()
-        }
-        // From the view's root like the other sheets: attached to the row's
-        // button, the sheet's X sometimes did nothing on iOS (#999).
-        .sheet(isPresented: $showingFallbacks) {
-            FilterFallbacksView(filter: liveFilter, urls: FilterListURLMirror.fallbackURLs(for: liveFilter.url))
-                .infoSheetPresentationCompat()
         }
         .sheet(isPresented: $showingRules) {
             if liveFilter.isInlineUserList {
@@ -100,49 +153,64 @@ struct FilterInfoView: View {
 
     private var infoContent: some View {
         let credit = BuiltInFilterCredits.credit(for: liveFilter)
+        let author = credit?.author ?? cachedMetadata.author
+        let homepages = credit?.homepages ?? cachedMetadata.homepage.map { [$0] } ?? []
+        let hasAboutRows = sourceRuleDetail != nil
+            || (isDownloaded && !liveFilter.version.isEmpty)
+            || cachedByteCount != nil
+            || (showsAllDetails && isRemote)
+        let hasCreationRows = showsAllDetails && (author != nil || !homepages.isEmpty)
+
         return VStack(alignment: .leading, spacing: 16) {
             if !liveFilter.localizedDisplayDescription.isEmpty {
                 Text(liveFilter.localizedDisplayDescription)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
+
+            // Section 1: Info in wBlock (type, status, automatic updates)
             InfoMetadataList {
                 InfoMetadataRow(title: "Type", value: NSLocalizedString("Filters", comment: "Content type"), valueStyle: .typeBadge)
                 if isDownloaded || isRemote { InfoMetadataRow.downloadStatus(isDownloaded) }
-                if liveFilter.isSelected, let submitted = liveFilter.uniqueRuleCount {
-                    let ruleDetail: String = {
-                        if let total = liveFilter.sourceRuleCount, total > submitted {
-                            return "\(submitted.formatted()) / \(total.formatted())"
-                        }
-                        return submitted.formatted()
-                    }()
-                    InfoMetadataRow(title: "Source Rules", value: ruleDetail)
-                } else if let total = liveFilter.sourceRuleCount, total > 0 {
-                    InfoMetadataRow(title: "Source Rules", value: total.formatted())
-                }
-                if isDownloaded, !liveFilter.version.isEmpty { InfoMetadataRow(title: "Version", value: liveFilter.version) }
-                if let size = cachedByteCount {
-                    InfoMetadataRow(title: "Size", value: ByteCountFormatter.string(fromByteCount: Int64(size), countStyle: .file))
-                }
-                if showsAllDetails {
-                    if let author = credit?.author ?? cachedMetadata.author {
-                        InfoMetadataRow(title: "Author", value: author)
-                    }
-                    ForEach(credit?.homepages ?? cachedMetadata.homepage.map { [$0] } ?? [], id: \.self) { homepage in
-                        InfoMetadataRow(title: "Homepage", value: homepage.absoluteString, url: homepage)
-                    }
-                    if isRemote {
-                        VStack(alignment: .leading, spacing: 6) {
-                            InfoMetadataRow(title: "Source URL", value: liveFilter.url.absoluteString, url: liveFilter.url)
-                            HStack {
-                                CopyURLButton(url: liveFilter.url)
-                                FilterFallbacksButton { perform(.fallbacks) { showingFallbacks = true } }
-                            }
-                        }
-                    }
+                if liveFilter.isRemoteURL && isDownloaded {
+                    InfoAutomaticUpdatesRow(
+                        isOn: liveFilter.updatesAutomatically,
+                        disabledDescription: "When off, wBlock leaves this list at its current version."
+                    ) { filterManager.setFilterList(liveFilter.id, updatesAutomatically: $0) }
                 }
             }
             .zIndex(1)
+
+            // Section 2: Info about itself (source rules, version, size, source URL)
+            if hasAboutRows {
+                InfoMetadataList {
+                    if let ruleDetail = sourceRuleDetail {
+                        InfoMetadataRow(title: "Source Rules", value: ruleDetail)
+                    }
+                    if isDownloaded, !liveFilter.version.isEmpty {
+                        InfoMetadataRow(title: "Version", value: liveFilter.version)
+                    }
+                    if let size = cachedByteCount {
+                        InfoMetadataRow(title: "Size", value: ByteCountFormatter.string(fromByteCount: Int64(size), countStyle: .file))
+                    }
+                    if showsAllDetails && isRemote {
+                        InfoURLMetadataRow(url: liveFilter.url)
+                    }
+                }
+            }
+
+            // Section 3: Info about creation (author, homepage)
+            if hasCreationRows {
+                InfoMetadataList {
+                    if let author {
+                        InfoMetadataRow(title: "Author", value: author)
+                    }
+                    ForEach(homepages, id: \.self) { homepage in
+                        InfoMetadataRow(title: "Homepage", value: homepage.absoluteString, url: homepage)
+                    }
+                }
+            }
+
             if showsAllDetails {
                 actionList
                     .transition(.opacity)
@@ -160,80 +228,38 @@ struct FilterInfoView: View {
         .motion(.layout, value: showsAllDetails)
     }
 
+    @ViewBuilder
     private var actionList: some View {
         let actions = ContextMenuActionAvailability.filterActions(for: liveFilter, isDownloaded: isDownloaded)
-        return InfoActionList {
-            if actions.contains(.download), let onDownload {
-                Button {
-                    if onDownload() { dismiss() }
-                } label: {
-                    HStack(spacing: 12) {
-                        Image(systemName: "arrow.down.circle").frame(width: 22)
-                        if isDownloading {
-                            Text("Downloading…")
-                            Spacer()
-                            ProgressView().controlSize(.small)
-                        } else {
-                            Text("Download")
-                            Spacer()
-                            Image(systemName: "chevron.forward")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(.tertiary)
-                        }
-                    }
-                    .foregroundStyle(Color.accentColor)
-                    .padding(.horizontal, 14)
-                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                    .contentShape(Rectangle())
+        let hasBottomActions = actions.contains(.viewRules)
+            || actions.contains(.editRules)
+            || actions.contains(.editInfo)
+            || actions.contains(.deleteList)
+        if hasBottomActions {
+            InfoActionList {
+                if actions.contains(.viewRules) {
+                    InfoActionRow("View Rules", systemImage: "doc.text") { perform(.viewRules) { showingRules = true } }
                 }
-                .buttonStyle(.plain)
-                .disabled(isDownloading)
-            }
-            if actions.contains(.settings) {
-                InfoActionRow("Settings", systemImage: "gearshape") { perform(.settings) { showingSettings = true } }
-            }
-            if actions.contains(.viewRules) {
-                InfoActionRow("View Rules", systemImage: "doc.text") { perform(.viewRules) { showingRules = true } }
-            }
-            if actions.contains(.editRules) {
-                InfoActionRow("Edit Rules", systemImage: "pencil") { perform(.editRules) { showingRules = true } }
-            }
-            if actions.contains(.editInfo) {
-                InfoActionRow("Edit Info", systemImage: "square.and.pencil") { perform(.editInfo) { showingMetadataEditor = true } }
-            }
-            if actions.contains(.deleteList) {
-                InfoActionRow("Delete Added List", systemImage: "trash", role: .destructive) { confirmingDelete = true }
-                    // Anchored to the row so the iPad popover arrow points at it.
-                    .confirmationDialog("Delete Added List", isPresented: $confirmingDelete, titleVisibility: .visible) {
-                        Button("Delete", role: .destructive) {
-                            filterManager.removeFilterList(liveFilter)
-                            dismiss()
+                if actions.contains(.editRules) {
+                    InfoActionRow("Edit Rules", systemImage: "pencil") { perform(.editRules) { showingRules = true } }
+                }
+                if actions.contains(.editInfo) {
+                    InfoActionRow("Edit Info", systemImage: "square.and.pencil") { perform(.editInfo) { showingMetadataEditor = true } }
+                }
+                if actions.contains(.deleteList) {
+                    InfoActionRow("Delete Added List", systemImage: "trash", role: .destructive) { confirmingDelete = true }
+                        // Anchored to the row so the iPad popover arrow points at it.
+                        .confirmationDialog("Delete Added List", isPresented: $confirmingDelete, titleVisibility: .visible) {
+                            Button("Delete", role: .destructive) {
+                                filterManager.removeFilterList(liveFilter)
+                                dismiss()
+                            }
                         }
-                    }
+                }
             }
         }
     }
 
-}
-
-struct FilterSettingsView: View {
-    let filter: FilterList
-    @ObservedObject var filterManager: AppFilterManager
-
-    private var liveFilter: FilterList {
-        filterManager.filterLists.first(where: { $0.id == filter.id }) ?? filter
-    }
-
-    var body: some View {
-        ContentSettingsView(name: liveFilter.localizedDisplayName) {
-            if liveFilter.isRemoteURL {
-                AutomaticUpdatesToggle(
-                    isOn: liveFilter.updatesAutomatically,
-                    description: "When off, wBlock leaves this list at its current version."
-                ) { filterManager.setFilterList(liveFilter.id, updatesAutomatically: $0) }
-            }
-        }
-    }
 }
 
 struct FilterRulesView: View {

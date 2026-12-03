@@ -1,15 +1,12 @@
 import SwiftUI
 import wBlockCoreService
 
-/// Manages user-defined regex URL redirects backed by Safari DNR `regexSubstitution` (#1176).
+/// Manages user-defined regex URL redirects backed by Safari DNR `regexSubstitution` (#1176, #1191).
 struct RegexRedirectsView: View {
     @ObservedObject var filterManager: AppFilterManager
     @State private var rules: [RegexRedirectPreference.Rule] = RegexRedirectPreference.rules()
-    @State private var patternInput = ""
-    @State private var replacementInput = ""
-    @State private var excludePatternInput = ""
-    @State private var isDocumentOnly = true
     @State private var searchText = ""
+    @State private var showingAddSheet = false
     @State private var editingRule: RegexRedirectPreference.Rule?
     @State private var undoStack: [[RegexRedirectPreference.Rule]] = []
     @State private var redoStack: [[RegexRedirectPreference.Rule]] = []
@@ -24,95 +21,8 @@ struct RegexRedirectsView: View {
         }
     }
 
-    private var filteredPresets: [RegexRedirectPreference.Preset] {
-        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !query.isEmpty else { return RegexRedirectPreference.presets }
-        return RegexRedirectPreference.presets.filter {
-            $0.title.localizedCaseInsensitiveContains(query)
-                || $0.subtitle.localizedCaseInsensitiveContains(query)
-                || $0.rule.pattern.localizedCaseInsensitiveContains(query)
-                || $0.rule.replacement.localizedCaseInsensitiveContains(query)
-        }
-    }
-
-    private var validationError: String? {
-        let trimmedPattern = patternInput.trimmingCharacters(in: .whitespacesAndNewlines)
-        let trimmedReplacement = replacementInput.trimmingCharacters(in: .whitespacesAndNewlines)
-        let trimmedExclude = excludePatternInput.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmedPattern.isEmpty && trimmedReplacement.isEmpty && trimmedExclude.isEmpty { return nil }
-        return RegexRedirectPreference.validationError(
-            pattern: trimmedPattern,
-            replacement: trimmedReplacement,
-            excludePattern: trimmedExclude
-        )
-    }
-
-    private var canAdd: Bool {
-        RegexRedirectPreference.validationError(
-            pattern: patternInput,
-            replacement: replacementInput,
-            excludePattern: excludePatternInput
-        ) == nil
-    }
-
     var body: some View {
         SettingsPage {
-            SettingsGroup(
-                header: "Add Redirect",
-                footer: [
-                    "Use a regular expression (with or without /…/) and $1, $2, … for capture groups. Add an exclude pattern to skip matching URLs and avoid redirect loops. Requires Safari 17 or later."
-                ]
-            ) {
-                TextField(
-                    "Match pattern",
-                    text: $patternInput,
-                    prompt: Text("/^https?:\\/\\/(?:www\\.)?medium\\.com\\/(.*)$/")
-                )
-                .font(.system(.body, design: .monospaced))
-                .siteEntryField()
-
-                TextField(
-                    "Redirect to",
-                    text: $replacementInput,
-                    prompt: Text("https://scribe.rawbit.ninja/$1")
-                )
-                .font(.system(.body, design: .monospaced))
-                .siteEntryField()
-
-                TextField(
-                    "Exclude pattern (optional)",
-                    text: $excludePatternInput,
-                    prompt: Text("Skip URLs matching this regex (optional)")
-                )
-                .font(.system(.body, design: .monospaced))
-                .siteEntryField()
-                .onSubmit(addRule)
-
-                Toggle("Pages only", isOn: $isDocumentOnly)
-                    .settingsSwitch()
-
-                if let validationError {
-                    Text(validationError)
-                        .font(.caption)
-                        .foregroundStyle(.red)
-                }
-
-                Button(action: addRule) {
-                    Label("Add Redirect", systemImage: "plus.circle.fill")
-                }
-                .disabled(!canAdd)
-            }
-
-            if !filteredPresets.isEmpty {
-                Section {
-                    ForEach(filteredPresets) { preset in
-                        presetRow(preset)
-                    }
-                } header: {
-                    Text("Presets")
-                }
-            }
-
             if !filteredRules.isEmpty {
                 Section {
                     ForEach(filteredRules) { rule in
@@ -120,6 +30,8 @@ struct RegexRedirectsView: View {
                     }
                 } header: {
                     Text("Redirects")
+                } footer: {
+                    Text("Redirects run in Safari using regular expressions and capture groups ($1, $2, …). Requires Safari 17 or later.")
                 }
             } else if rules.isEmpty {
                 Section {
@@ -130,13 +42,33 @@ struct RegexRedirectsView: View {
                         Text("No Regex Redirects")
                             .font(.headline)
                             .foregroundStyle(.secondary)
-                        Text("Redirect matching URLs automatically using regular expressions and capture groups.")
+                        Text("Redirect matching URLs automatically using regular expressions or built-in presets.")
                             .font(.body)
                             .foregroundStyle(.secondary)
                             .multilineTextAlignment(.center)
+                        Button {
+                            showingAddSheet = true
+                        } label: {
+                            Label("Add Redirect", systemImage: "plus")
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .padding(.top, 4)
                     }
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 36)
+                }
+            } else {
+                Section {
+                    VStack(spacing: 12) {
+                        Image(systemName: "magnifyingglass")
+                            .scaledSystemFont(size: 36, relativeTo: .largeTitle)
+                            .foregroundStyle(.secondary.opacity(0.6))
+                        Text("No Matching Redirects")
+                            .font(.headline)
+                            .foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 32)
                 }
             }
         }
@@ -147,7 +79,22 @@ struct RegexRedirectsView: View {
             undo: undo,
             redo: redo,
             searchText: $searchText
-        ))
+        ) {
+            Button {
+                showingAddSheet = true
+            } label: {
+                Label("Add Redirect", systemImage: "plus")
+            }
+            .labelStyle(.iconOnly)
+            .help("Add Redirect")
+        })
+        .sheet(isPresented: $showingAddSheet) {
+            AddRegexRedirectSheet(existingRules: rules) { added in
+                guard !added.isEmpty else { return }
+                Haptics.play(.success)
+                commit(rules + added)
+            }
+        }
         .sheet(item: $editingRule) { rule in
             RegexRedirectRuleEditorSheet(rule: rule) { updated in
                 var next = rules
@@ -155,36 +102,6 @@ struct RegexRedirectsView: View {
                     next[idx] = updated
                     commit(next)
                 }
-            }
-        }
-    }
-
-    private func presetRow(_ preset: RegexRedirectPreference.Preset) -> some View {
-        let isAdded = rules.contains { $0.matchesDefinition(of: preset.rule) }
-        return HStack(spacing: 10) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(preset.title)
-                    .font(.body)
-                Text(preset.subtitle)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-
-            Spacer(minLength: 8)
-
-            if isAdded {
-                Label("Added", systemImage: "checkmark.circle.fill")
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(.secondary)
-            } else {
-                Button {
-                    addPreset(preset)
-                } label: {
-                    Label("Add", systemImage: "plus.circle.fill")
-                        .font(.caption.weight(.medium))
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
             }
         }
     }
@@ -267,30 +184,6 @@ struct RegexRedirectsView: View {
         }
     }
 
-    private func addRule() {
-        guard canAdd else { return }
-        let newRule = RegexRedirectPreference.Rule(
-            pattern: patternInput.trimmingCharacters(in: .whitespacesAndNewlines),
-            replacement: replacementInput.trimmingCharacters(in: .whitespacesAndNewlines),
-            excludePattern: excludePatternInput,
-            isEnabled: true,
-            isDocumentOnly: isDocumentOnly
-        )
-        patternInput = ""
-        replacementInput = ""
-        excludePatternInput = ""
-        Haptics.play(.success)
-        commit(rules + [newRule])
-    }
-
-    private func addPreset(_ preset: RegexRedirectPreference.Preset) {
-        guard !rules.contains(where: { $0.matchesDefinition(of: preset.rule) }) else { return }
-        var newRule = preset.rule
-        newRule.id = UUID()
-        Haptics.play(.success)
-        commit(rules + [newRule])
-    }
-
     private func commit(_ next: [RegexRedirectPreference.Rule]) {
         guard next != rules else { return }
         undoStack.append(rules)
@@ -316,6 +209,222 @@ struct RegexRedirectsView: View {
         rules = next
         RegexRedirectPreference.setRules(next)
         Task { await filterManager.refreshDNRRules() }
+    }
+}
+
+private struct AddRegexRedirectSheet: View {
+    enum Mode: String, AddContentMode {
+        case custom
+        case presets
+
+        var id: String { rawValue }
+
+        var localizedTitle: LocalizedStringKey {
+            switch self {
+            case .custom: return "Custom"
+            case .presets: return "Presets"
+            }
+        }
+
+        var systemImage: String {
+            switch self {
+            case .custom: return "slider.horizontal.3"
+            case .presets: return "sparkles"
+            }
+        }
+    }
+
+    let existingRules: [RegexRedirectPreference.Rule]
+    let onAdd: ([RegexRedirectPreference.Rule]) -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var mode: Mode = .custom
+    @State private var patternInput = ""
+    @State private var replacementInput = ""
+    @State private var excludePatternInput = ""
+    @State private var isDocumentOnly = true
+    @State private var selectedPresetIDs: Set<String> = []
+
+    private var customValidationError: String? {
+        let trimmedPattern = patternInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedReplacement = replacementInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedExclude = excludePatternInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmedPattern.isEmpty && trimmedReplacement.isEmpty && trimmedExclude.isEmpty { return nil }
+        return RegexRedirectPreference.validationError(
+            pattern: trimmedPattern,
+            replacement: trimmedReplacement,
+            excludePattern: trimmedExclude
+        )
+    }
+
+    private var canSubmitCustom: Bool {
+        RegexRedirectPreference.validationError(
+            pattern: patternInput,
+            replacement: replacementInput,
+            excludePattern: excludePatternInput
+        ) == nil
+    }
+
+    private var isSubmitDisabled: Bool {
+        switch mode {
+        case .custom: return !canSubmitCustom
+        case .presets: return selectedPresetIDs.isEmpty
+        }
+    }
+
+    var body: some View {
+        AddContentSheet(
+            title: "Add Redirect",
+            mode: $mode,
+            isLoading: false,
+            submitTitle: "Add",
+            isSubmitDisabled: isSubmitDisabled,
+            onDismiss: { dismiss() },
+            onSubmit: submit
+        ) { activeMode in
+            switch activeMode {
+            case .custom:
+                customForm
+            case .presets:
+                presetsForm
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var customForm: some View {
+        Section {
+            TextField(
+                "Match pattern",
+                text: $patternInput,
+                prompt: Text("Match pattern (e.g. /^https?:\\/\\/(?:www\\.)?reddit\\.com\\/(.*)$/)")
+            )
+            .labelsHidden()
+            .font(.system(.body, design: .monospaced))
+            .siteEntryField()
+
+            TextField(
+                "Redirect to",
+                text: $replacementInput,
+                prompt: Text("Redirect to (e.g. https://old.reddit.com/$1)")
+            )
+            .labelsHidden()
+            .font(.system(.body, design: .monospaced))
+            .siteEntryField()
+
+            TextField(
+                "Exclude pattern",
+                text: $excludePatternInput,
+                prompt: Text("Exclude pattern (optional)")
+            )
+            .labelsHidden()
+            .font(.system(.body, design: .monospaced))
+            .siteEntryField()
+            .onSubmit {
+                if canSubmitCustom { submit() }
+            }
+        } header: {
+            Text("Pattern")
+        } footer: {
+            AddContentNote(
+                text: "Use a regular expression (with or without /…/) and $1, $2, … for capture groups. Add an exclude pattern to skip URLs and avoid loops.",
+                error: customValidationError
+            )
+        }
+
+        Section {
+            Toggle(isOn: $isDocumentOnly) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Pages only")
+                    Text("Applies only when navigating to a page, not to images or subresources.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+        } footer: {
+            Text("Requires Safari 17 or later.")
+        }
+    }
+
+    @ViewBuilder
+    private var presetsForm: some View {
+        Section {
+            ForEach(RegexRedirectPreference.presets) { preset in
+                presetRow(preset)
+            }
+        } header: {
+            Text("Built-in Presets")
+        } footer: {
+            Text("Select one or more presets to add. You can edit or disable them afterward.")
+        }
+    }
+
+    private func presetRow(_ preset: RegexRedirectPreference.Preset) -> some View {
+        let isAlreadyAdded = existingRules.contains { $0.matchesDefinition(of: preset.rule) }
+        let isSelected = selectedPresetIDs.contains(preset.id)
+        return Button {
+            guard !isAlreadyAdded else { return }
+            Haptics.play(.toggle)
+            if isSelected {
+                selectedPresetIDs.remove(preset.id)
+            } else {
+                selectedPresetIDs.insert(preset.id)
+            }
+        } label: {
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(preset.title)
+                        .font(.body)
+                        .foregroundStyle(isAlreadyAdded ? .secondary : .primary)
+                    Text(preset.subtitle)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                Spacer(minLength: 8)
+
+                if isAlreadyAdded {
+                    InfoTypeBadge(text: NSLocalizedString("Added", comment: "Preset already added badge"), tint: .green)
+                } else {
+                    Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                        .font(.title3)
+                        .foregroundStyle(isSelected ? Color.accentColor : Color.secondary.opacity(0.6))
+                        .accessibilityHidden(true)
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(isAlreadyAdded)
+    }
+
+    private func submit() {
+        switch mode {
+        case .custom:
+            guard canSubmitCustom else { return }
+            let newRule = RegexRedirectPreference.Rule(
+                pattern: patternInput.trimmingCharacters(in: .whitespacesAndNewlines),
+                replacement: replacementInput.trimmingCharacters(in: .whitespacesAndNewlines),
+                excludePattern: excludePatternInput,
+                isEnabled: true,
+                isDocumentOnly: isDocumentOnly
+            )
+            onAdd([newRule])
+            dismiss()
+        case .presets:
+            let added = RegexRedirectPreference.presets.compactMap { preset -> RegexRedirectPreference.Rule? in
+                guard selectedPresetIDs.contains(preset.id),
+                      !existingRules.contains(where: { $0.matchesDefinition(of: preset.rule) })
+                else { return nil }
+                var rule = preset.rule
+                rule.id = UUID()
+                return rule
+            }
+            guard !added.isEmpty else { return }
+            onAdd(added)
+            dismiss()
+        }
     }
 }
 

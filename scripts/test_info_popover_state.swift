@@ -17,6 +17,16 @@ struct InfoPopoverStateTests {
         precondition(state.anchor(for: "list", in: anchors) == lower, "the clicked duplicate must present")
         state.clicked(lower, id: "list")
         precondition(state.anchor(for: "list", in: anchors, fromKeyboard: true) == upper, "a keyboard selection must show the topmost duplicate")
+
+        // Issue #1190: clicking the same row while its popover is open records a closing click
+        // for that token/event so MacReorderableList suppresses the duplicate tap.
+        precondition(state.request(upper, mouseUp: nil), "initial request must present")
+        precondition(state.dismiss(upper, mouseDown: 42), "dismissing the presented token must succeed")
+        precondition(state.isClosingClick(upper, eventNumber: 42), "same token + event number must match closing click")
+        precondition(!state.isClosingClick(lower, eventNumber: 42), "different token must not match closing click")
+        precondition(!state.isClosingClick(upper, eventNumber: 43), "next event number must not match closing click")
+        precondition(!state.request(upper, mouseUp: 42), "re-request on closing click must be suppressed")
+        precondition(state.request(upper, mouseUp: 43), "subsequent click must reopen")
         print("PASS: info popovers present from the clicked duplicate, otherwise from the topmost frame")
     }
 }

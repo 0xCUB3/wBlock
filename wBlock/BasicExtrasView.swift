@@ -21,8 +21,6 @@ struct BasicExtrasView: View {
     @State private var selectedScriptInfo: UserScript?
     @State private var scriptPendingDeletion: UserScript?
     @State private var selectedScriptAction: ScriptActionSelection?
-    @State private var selectedScriptSettings: ScriptActionSelection?
-    @State private var selectedScriptPatterns: ScriptActionSelection?
     @State private var rememberedAlsoOnScriptIDs: Set<UUID> = BasicExtrasView.readRememberedAlsoOnScriptIDs()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -155,28 +153,10 @@ struct BasicExtrasView: View {
                 UserScriptInfoView(
                     scriptId: script.id,
                     userScriptManager: userScriptManager,
-                    onDownload: {
-                        handleToggle(script, enabled: true)
-                    },
                     onAction: macOSWindowAction { action in
-                        let routed = ScriptActionSelection(id: script.id, action: action)
-                        switch action {
-                        case .settings: selectedScriptSettings = routed
-                        case .matchPatterns: selectedScriptPatterns = routed
-                        default: selectedScriptAction = routed
-                        }
+                        selectedScriptAction = ScriptActionSelection(id: script.id, action: action)
                     }
                 )
-            }
-            .infoPresentation(item: $selectedScriptSettings) { selection in
-                UserScriptSettingsView(scriptID: selection.id, userScriptManager: userScriptManager)
-                    .infoSheetPresentationCompat()
-            }
-            .infoPresentation(item: $selectedScriptPatterns) { selection in
-                if let script = userScriptManager.userScript(withId: selection.id) {
-                    ScriptMatchPatternsSheet(script: script)
-                        .infoSheetPresentationCompat()
-                }
             }
             .sheet(item: $selectedScriptAction) { selection in
                 UserScriptContentView(

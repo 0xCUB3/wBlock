@@ -66,6 +66,7 @@ nonisolated struct ContentInfoMetadata: Sendable {
 /// visibly acknowledged.
 struct CopyURLButton: View {
     let url: URL
+    var iconOnly: Bool = false
     @State private var copied = false
     @State private var resetTask: Task<Void, Never>?
 
@@ -86,44 +87,128 @@ struct CopyURLButton: View {
                 withMotion(.micro) { copied = false }
             }
         } label: {
-            // Keep both localized labels in layout so acknowledgement cannot
-            // resize the button or its surrounding metadata row.
-            ZStack {
-                Label("Copied", systemImage: "checkmark")
-                    .foregroundStyle(.green)
-                    .opacity(copied ? 1 : 0)
-                    .accessibilityHidden(!copied)
-                Label("Copy URL", systemImage: "doc.on.doc")
-                    .opacity(copied ? 0 : 1)
-                    .accessibilityHidden(copied)
+            if iconOnly {
+                ZStack {
+                    Image(systemName: "checkmark")
+                        .foregroundStyle(.green)
+                        .opacity(copied ? 1 : 0)
+                        .accessibilityHidden(!copied)
+                    Image(systemName: "doc.on.doc")
+                        .foregroundStyle(.secondary)
+                        .opacity(copied ? 0 : 1)
+                        .accessibilityHidden(copied)
+                }
+                .font(.callout)
+                .frame(width: 28, height: 28)
+                .contentShape(Rectangle())
+            } else {
+                // Keep both localized labels in layout so acknowledgement cannot
+                // resize the button or its surrounding metadata row.
+                ZStack {
+                    Label("Copied", systemImage: "checkmark")
+                        .foregroundStyle(.green)
+                        .opacity(copied ? 1 : 0)
+                        .accessibilityHidden(!copied)
+                    Label("Copy URL", systemImage: "doc.on.doc")
+                        .opacity(copied ? 0 : 1)
+                        .accessibilityHidden(copied)
+                }
             }
         }
-        .buttonStyle(.bordered)
-        .controlSize(.small)
+        .modifier(CopyURLButtonStyleModifier(iconOnly: iconOnly))
         .motion(.micro, value: copied)
+        .help(copied ? Text("Copied") : Text("Copy URL"))
         .accessibilityLabel(copied ? Text("Copied") : Text("Copy URL"))
+    }
+}
+
+private struct CopyURLButtonStyleModifier: ViewModifier {
+    let iconOnly: Bool
+
+    func body(content: Content) -> some View {
+        if iconOnly {
+            content.buttonStyle(.plain)
+        } else {
+            content.buttonStyle(.bordered).controlSize(.small)
+        }
+    }
+}
+
+/// Source URL row with an inline icon-only copy button placed to the right of the URL.
+struct InfoURLMetadataRow: View {
+    var title: LocalizedStringKey = "Source URL"
+    let url: URL
+    @Environment(\.openURL) private var openURL
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(alignment: .center, spacing: 8) {
+                Button { openURL(url) } label: {
+                    Text(verbatim: url.absoluteString)
+                        .foregroundStyle(Color.accentColor)
+                        .multilineTextAlignment(.leading)
+                }
+                .buttonStyle(.plain)
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+                CopyURLButton(url: url, iconOnly: true)
+            }
+        }
+        .font(.callout)
+    }
+}
+
+/// Automatic Updates toggle row styled to live inside `InfoMetadataList`.
+struct InfoAutomaticUpdatesRow: View {
+    let isOn: Bool
+    let disabledDescription: LocalizedStringKey
+    let onChange: (Bool) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Toggle(isOn: Binding(get: { isOn }, set: onChange)) {
+                Text("Automatic Updates")
+                    .font(.callout)
+                    .foregroundStyle(.primary)
+            }
+            .settingsSwitch()
+
+            if !isOn {
+                Text(disabledDescription)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
     }
 }
 
 enum InfoMetadataValueStyle: Equatable {
     case plain
     case typeBadge
+    case statusBadge(Color)
 }
 
 struct InfoTypeBadge: View {
     let text: String
+    var tint: Color? = nil
 
     var body: some View {
         Text(verbatim: text)
             .font(.callout.weight(.medium))
-            .foregroundStyle(.primary)
+            .foregroundStyle(tint ?? .primary)
             .multilineTextAlignment(.leading)
             .fixedSize(horizontal: false, vertical: true)
             .padding(.horizontal, 8)
             .padding(.vertical, 3)
             .background(
                 RoundedRectangle(cornerRadius: 5, style: .continuous)
-                    .fill(Color.secondary.opacity(0.18))
+                    .fill((tint ?? Color.secondary).opacity(tint == nil ? 0.18 : 0.16))
             )
     }
 }
@@ -155,11 +240,12 @@ struct InfoMetadataList<Content: View>: View {
 }
 
 extension InfoMetadataRow {
-    /// Whether a remote source has been fetched, as a details row (#1107).
+    /// Whether a remote source has been fetched, rendered as a tinted status badge (#1189).
     static func downloadStatus(_ isDownloaded: Bool) -> InfoMetadataRow {
         InfoMetadataRow(
             title: "Status",
-            value: NSLocalizedString(isDownloaded ? "Downloaded" : "Not Downloaded", comment: "Info status")
+            value: NSLocalizedString(isDownloaded ? "Downloaded" : "Not Downloaded", comment: "Info status"),
+            valueStyle: .statusBadge(isDownloaded ? .green : .red)
         )
     }
 }
@@ -228,6 +314,8 @@ struct InfoMetadataRow: View {
                 .buttonStyle(.plain)
             } else if valueStyle == .typeBadge {
                 InfoTypeBadge(text: value)
+            } else if case .statusBadge(let tint) = valueStyle {
+                InfoTypeBadge(text: value, tint: tint)
             } else {
                 Text(verbatim: value).foregroundStyle(color)
             }

@@ -60,6 +60,22 @@
                 </div>
                 <div id="filter-lists-panel" class="disclosure-panel" hidden>
                     <div class="disclosure-panel-inner">
+                        <div id="cosmetic-site-row" class="toggle-row">
+                            <div class="label-stack">
+                                <div id="cosmetic-site-title" class="label section-label">
+                                    <svg class="section-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.8 3.2a1.7 1.7 0 0 0-2.4 0L6.2 7.4l2.4 2.4 4.2-4.2a1.7 1.7 0 0 0 0-2.4Z"/><path d="M6.2 7.4c-1.4.2-2.2 1.2-2.4 2.5-.1.9-.5 1.7-1.3 2.1 1.1.7 2.8.8 4.2-.2.8-.6 1.3-1.4 1.5-2.4"/></svg>
+                                    <span data-i18n="popup_cosmetic_filtering">Cosmetic Filtering</span>
+                                </div>
+                                <div id="cosmetic-override-meta" class="override-meta" hidden>
+                                    <span id="cosmetic-override-text" class="override-caption"></span>
+                                    <button id="cosmetic-override-reset" class="override-reset" type="button" hidden>Reset</button>
+                                </div>
+                            </div>
+                            <label class="switch" for="cosmetic-site-toggle">
+                                <input id="cosmetic-site-toggle" type="checkbox" aria-labelledby="cosmetic-site-title" disabled />
+                                <span class="slider" aria-hidden="true"></span>
+                            </label>
+                        </div>
                         <div class="filter-mode-bar">
                             <span id="filter-lists-mode-label" class="filter-mode-heading">Categories</span>
                             <button id="filter-lists-mode" class="inline-link" type="button">Show Lists</button>
@@ -68,22 +84,6 @@
                         <div id="filter-lists-empty" class="hint" hidden>No filter lists are enabled.</div>
                     </div>
                 </div>
-            </div>
-            <div id="cosmetic-site-row" class="toggle-row">
-                <div class="label-stack">
-                    <div id="cosmetic-site-title" class="label section-label">
-                        <svg class="section-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.8 3.2a1.7 1.7 0 0 0-2.4 0L6.2 7.4l2.4 2.4 4.2-4.2a1.7 1.7 0 0 0 0-2.4Z"/><path d="M6.2 7.4c-1.4.2-2.2 1.2-2.4 2.5-.1.9-.5 1.7-1.3 2.1 1.1.7 2.8.8 4.2-.2.8-.6 1.3-1.4 1.5-2.4"/></svg>
-                        <span data-i18n="popup_cosmetic_filtering">Cosmetic Filtering</span>
-                    </div>
-                    <div id="cosmetic-override-meta" class="override-meta" hidden>
-                        <span id="cosmetic-override-text" class="override-caption"></span>
-                        <button id="cosmetic-override-reset" class="override-reset" type="button" hidden>Reset</button>
-                    </div>
-                </div>
-                <label class="switch" for="cosmetic-site-toggle">
-                    <input id="cosmetic-site-toggle" type="checkbox" aria-labelledby="cosmetic-site-title" disabled />
-                    <span class="slider" aria-hidden="true"></span>
-                </label>
             </div>
             <div id="userscripts-section" hidden>
                 <div class="disclosure-row">

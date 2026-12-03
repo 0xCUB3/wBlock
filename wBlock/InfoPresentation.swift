@@ -101,6 +101,10 @@ struct InfoPopoverState: Equatable {
     }
 
     mutating func clear() { presented = nil; click = nil }
+
+    func isClosingClick(_ token: UUID, eventNumber: Int) -> Bool {
+        closingClick == ClosingClick(token: token, eventNumber: eventNumber)
+    }
 }
 
 @MainActor
@@ -205,7 +209,7 @@ final class InfoPopoverPresenter: ObservableObject {
                   !view.bounds.intersection(view.visibleRect).isEmpty else { return nil }
             return .init(token: token, id: anchor.id, windowNumber: window.windowNumber, frame: view.convert(view.bounds, to: nil))
         }
-        let mouseUp = event?.type == .leftMouseUp ? event?.eventNumber : nil
+        let mouseEventNumber = (event?.type == .leftMouseUp || event?.type == .leftMouseDown) ? event?.eventNumber : nil
         if let event, event.type == .leftMouseUp || event.type == .leftMouseDown {
             let inWindow = visible.filter { $0.windowNumber == event.windowNumber }
             // Anchors sit on the row's name, so a click elsewhere on a duplicated
@@ -218,13 +222,19 @@ final class InfoPopoverPresenter: ObservableObject {
         // An item with no visible anchor, or a closing click, must not leave
         // a selection behind that no popover shows.
         guard let token = state.anchor(for: id, in: visible, fromKeyboard: fromKeyboard),
-              state.request(token, mouseUp: mouseUp) else {
+              state.request(token, mouseUp: mouseEventNumber) else {
             return clearSelection()
         }
     }
 
     func clicked(_ token: UUID, id: AnyHashable) {
         state.clicked(token, id: id)
+    }
+
+    func isClosingClick(for id: AnyHashable, eventNumber: Int) -> Bool {
+        anchors.contains { token, anchor in
+            anchor.id == id && state.isClosingClick(token, eventNumber: eventNumber)
+        }
     }
 
     func dismiss(_ token: UUID) {
@@ -286,7 +296,7 @@ private struct InfoPopoverEntriesKey: EnvironmentKey {
     static var defaultValue: [InfoPopoverPresenter] { [] }
 }
 
-private extension EnvironmentValues {
+extension EnvironmentValues {
     /// Native list rows host SwiftUI in their own NSHostingViews and receive
     /// the environment explicitly; preferences never reach the presenter.
     var infoPopoverEntries: [InfoPopoverPresenter] {
