@@ -927,10 +927,6 @@ struct ContentView: View {
             ? .secondary
             : (capacityFraction > 0.8 ? .orange : .primary)
         let capacityColor: Color = capacityFraction > 0.9 ? .red : (capacityFraction > 0.8 ? .orange : .secondary)
-        let enabledText = String.localizedStringWithFormat(
-            NSLocalizedString("%@ enabled", comment: "Count of enabled filter lists in capacity summary"),
-            enabledListsCount.formatted()
-        )
         let sourceSummaryText: String? = !filtersPaused && sourceRulesCount > 0 && hasAppliedFilters && sourceRulesCount != appliedSafariRulesCount
             ? String.localizedStringWithFormat(
                 NSLocalizedString("%@ source rules", comment: "Pre-conversion source rule count summary"),
@@ -940,33 +936,49 @@ struct ContentView: View {
         let limitText: String? = filtersPaused ? nil : "/ \(totalCapacity.formatted())"
         let percentText: String? = (filtersPaused || !hasAppliedFilters) ? nil : LocalizedFormatting.percent(capacityFraction)
 
-        return Button {
-            showingCapacityPopover = true
-        } label: {
-            FiltersRuleCapacityCard(
-                title: title,
-                valueText: valueText,
-                limitText: limitText,
-                valueColor: valueColor,
-                showsRuleLimitWarning: shouldShowRuleLimitIndicator,
-                enabledText: enabledText,
-                hidingRules: hidingRules,
-                usedRules: usedRules,
-                totalCapacity: totalCapacity,
-                sourceSummaryText: sourceSummaryText,
-                percentText: percentText,
-                capacityColor: capacityColor
-            )
+        return VStack(spacing: 12) {
+            StatsCardsView {
+                StatCard(
+                    title: "Enabled",
+                    value: enabledListsCount.formatted(),
+                    icon: "checkmark.circle",
+                    valueColor: enabledListsCount > 0 ? .primary : .secondary
+                )
+
+                StatCard(
+                    title: "Filter Lists",
+                    value: filterManager.filterLists.count.formatted(),
+                    icon: "list.bullet"
+                )
+            }
+
+            Button {
+                showingCapacityPopover = true
+            } label: {
+                FiltersRuleCapacityCard(
+                    title: title,
+                    valueText: valueText,
+                    limitText: limitText,
+                    valueColor: valueColor,
+                    showsRuleLimitWarning: shouldShowRuleLimitIndicator,
+                    hidingRules: hidingRules,
+                    usedRules: usedRules,
+                    totalCapacity: totalCapacity,
+                    sourceSummaryText: sourceSummaryText,
+                    percentText: percentText,
+                    capacityColor: capacityColor
+                )
+            }
+            .buttonStyle(.plain)
+            .noFocusRingCompat()
+            #if os(macOS)
+            .infoPopoverAnchor(CapacityPopoverItem().id)
+            #else
+            .sheet(isPresented: $showingCapacityPopover) {
+                RuleCapacityPopoverView(filterManager: filterManager)
+            }
+            #endif
         }
-        .buttonStyle(.plain)
-        .noFocusRingCompat()
-        #if os(macOS)
-        .infoPopoverAnchor(CapacityPopoverItem().id)
-        #else
-        .sheet(isPresented: $showingCapacityPopover) {
-            RuleCapacityPopoverView(filterManager: filterManager)
-        }
-        #endif
     }
 
     private func categoryHeader(_ category: FilterListCategory) -> some View {
@@ -2580,31 +2592,6 @@ struct RuleCapacityPopoverView: View {
         filterManager.lastRuleCount
     }
 
-    private var totalCapacity: Int {
-        filterManager.safariRuleCapacity
-    }
-
-    private var enabledListCount: Int {
-        filterManager.filterLists.filter(\.isSelected).count
-    }
-
-    private var totalListCount: Int {
-        filterManager.filterLists.count
-    }
-
-    /// Rules in the enabled source lists before Safari conversion. Conversion
-    /// merges and drops rules Safari cannot express, so this is usually larger
-    /// than the Safari total (#624).
-    private var sourceRules: Int {
-        filterManager.filterLists
-            .filter(\.isSelected)
-            .reduce(0) { $0 + ($1.sourceRuleCount ?? 0) }
-    }
-
-    private var overallFraction: Double {
-        filterManager.safariRuleCapacityFraction
-    }
-
     var body: some View {
         #if os(macOS)
         capacityContent
@@ -2667,56 +2654,6 @@ struct RuleCapacityPopoverView: View {
                 SheetDoneButton { dismiss() }.hidden()
                 #endif
             }
-
-            VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                    Text("Total Capacity")
-                        .font(.subheadline.weight(.medium))
-                    Spacer()
-                    Text("\(totalUsed.formatted()) / \(totalCapacity.formatted()) rules (\(LocalizedFormatting.percent(overallFraction)))")
-                        .font(.caption)
-                        .foregroundStyle(overallFraction > 0.8 ? Color.orange : Color.secondary)
-                }
-
-                RuleTypeCapacityBar(
-                    hiding: filterManager.appliedRuleCounts?.elementHiding ?? 0,
-                    total: totalUsed, capacity: totalCapacity
-                )
-                .frame(height: 8)
-
-                HStack {
-                    Text("Enabled Lists")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                    Text("\(enabledListCount.formatted()) / \(totalListCount.formatted())")
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-
-                if sourceRules > 0 {
-                    HStack {
-                        Text("Source Rules")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        Spacer()
-                        Text(
-                            LocalizedStrings.format(
-                                "%@ → %@ Safari rules",
-                                comment: "Rule capacity popover: source rule count converted to Safari rule count",
-                                sourceRules.formatted(),
-                                totalUsed.formatted()
-                            )
-                        )
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                    }
-                }
-            }
-            .padding(12)
-            .liquidGlassCompat(cornerRadius: 12, material: .regularMaterial)
 
             if let applied = filterManager.appliedRuleCounts, totalUsed > 0 {
                 VStack(alignment: .leading, spacing: 6) {
@@ -2826,7 +2763,6 @@ private struct FiltersRuleCapacityCard: View {
     let limitText: String?
     let valueColor: Color
     let showsRuleLimitWarning: Bool
-    let enabledText: String
     let hidingRules: Int
     let usedRules: Int
     let totalCapacity: Int
@@ -2853,15 +2789,6 @@ private struct FiltersRuleCapacityCard: View {
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
                         headerTitle
                         Spacer(minLength: 8)
-                        Text(enabledText)
-                            .font(.subheadline.monospacedDigit())
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
-
-                    HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        metricValue
-                        Spacer(minLength: 8)
                         if let percentText {
                             Text(percentText)
                                 .font(.subheadline.weight(.medium).monospacedDigit())
@@ -2869,6 +2796,8 @@ private struct FiltersRuleCapacityCard: View {
                                 .lineLimit(1)
                         }
                     }
+
+                    metricValue
 
                     RuleTypeCapacityBar(hiding: hidingRules, total: usedRules, capacity: totalCapacity)
                         .frame(height: 8)
@@ -2889,28 +2818,25 @@ private struct FiltersRuleCapacityCard: View {
                     .fixedSize(horizontal: true, vertical: false)
 
                     VStack(alignment: .leading, spacing: 8) {
-                        HStack(spacing: 8) {
-                            Text(enabledText)
-                                .font(.caption.monospacedDigit())
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                            Spacer(minLength: 8)
-                            if let percentText {
-                                Text(percentText)
-                                    .font(.caption.weight(.medium).monospacedDigit())
-                                    .foregroundStyle(capacityColor)
-                                    .lineLimit(1)
-                            }
-                        }
-
                         RuleTypeCapacityBar(hiding: hidingRules, total: usedRules, capacity: totalCapacity)
                             .frame(height: 8)
 
-                        if let sourceSummaryText {
-                            Text(sourceSummaryText)
-                                .font(.caption.monospacedDigit())
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
+                        if sourceSummaryText != nil || percentText != nil {
+                            HStack(spacing: 8) {
+                                if let sourceSummaryText {
+                                    Text(sourceSummaryText)
+                                        .font(.caption.monospacedDigit())
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                }
+                                Spacer(minLength: 8)
+                                if let percentText {
+                                    Text(percentText)
+                                        .font(.caption.weight(.medium).monospacedDigit())
+                                        .foregroundStyle(capacityColor)
+                                        .lineLimit(1)
+                                }
+                            }
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)

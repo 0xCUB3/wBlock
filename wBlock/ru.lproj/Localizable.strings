@@ -685,11 +685,11 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Zapper rules (%d)" = "Правила скрытия элементов (%d)";
 "·" = "·";
 "×%d" = "×%d";
-"⚠️ Auto-update: overdue (will run on next trigger)" = "⚠️ Автообновление: просрочено (запустится при следующем триггере)";
-"🔄 Auto-update: currently running" = "🔄 Автообновление: выполняется";
-"🕒 Auto-update: due now (will run on next trigger)" = "🕒 Автообновление: пора (запустится при следующем триггере)";
-"🕒 Auto-update: next in %dh %dm %ds" = "🕒 Автообновление: следующее через %dч %dмин %dс";
-"🕒 Auto-update: no prior run yet (interval=%dh)" = "🕒 Автообновление: ещё не запускалось (интервал=%dч)";
+"Auto-update: overdue (will run on next trigger)" = "Автообновление: просрочено (запустится при следующем триггере)";
+"Auto-update: currently running" = "Автообновление: выполняется";
+"Auto-update: due now (will run on next trigger)" = "Автообновление: пора (запустится при следующем триггере)";
+"Auto-update: next in %dh %dm %ds" = "Автообновление: следующее через %dч %dмин %dс";
+"Auto-update: no prior run yet (interval=%dh)" = "Автообновление: ещё не запускалось (интервал=%dч)";
 
 /* Language picker */
 "Selected" = "Выбранные";

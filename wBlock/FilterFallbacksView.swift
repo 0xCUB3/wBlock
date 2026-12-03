@@ -1,20 +1,20 @@
 import SwiftUI
-import wBlockCoreService
 
-/// Inline Fallbacks tab content shown inside `FilterInfoView` (#1189).
-struct FilterFallbacksContent: View {
-    let filter: FilterList
+/// Inline Fallbacks tab content shared by `FilterInfoView` and `UserScriptInfoView` (#1189, #1190).
+struct URLFallbacksContent: View {
+    let sourceURL: URL
     let urls: [URL]
+    let emptyMessage: LocalizedStringKey
     @Environment(\.openURL) private var openURL
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             InfoMetadataList {
-                InfoURLMetadataRow(title: "Source URL", url: filter.url)
+                InfoURLMetadataRow(title: "Source URL", url: sourceURL)
             }
             VStack(alignment: .leading, spacing: 8) {
                 Text(urls.isEmpty
-                     ? "No fallback URLs are configured for this list."
+                     ? emptyMessage
                      : "If the source URL fails, wBlock tries these URLs in order.")
                     .font(.callout)
                     .foregroundStyle(.secondary)

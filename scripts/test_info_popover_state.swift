@@ -1,6 +1,8 @@
-import Foundation
+import AppKit
 import CoreGraphics
+import Foundation
 
+@MainActor
 @main
 struct InfoPopoverStateTests {
     static func main() {
@@ -27,6 +29,46 @@ struct InfoPopoverStateTests {
         precondition(!state.isClosingClick(upper, eventNumber: 43), "next event number must not match closing click")
         precondition(!state.request(upper, mouseUp: 42), "re-request on closing click must be suppressed")
         precondition(state.request(upper, mouseUp: 43), "subsequent click must reopen")
-        print("PASS: info popovers present from the clicked duplicate, otherwise from the topmost frame")
+
+        // Issue #1192: InfoPopoverPresenter must retain its valid attachment rect
+        // if the anchor transiently loses bounds/window during a row rebuild,
+        // instead of falling back to .zero (top-left of the screen).
+        let window = NSWindow(
+            contentRect: CGRect(x: 100, y: 100, width: 600, height: 500),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: false
+        )
+        let source = NSView(frame: CGRect(x: 0, y: 0, width: 600, height: 500))
+        let anchorView = InfoPopoverAnchorView(frame: CGRect(x: 40, y: 220, width: 180, height: 24))
+        source.addSubview(anchorView)
+        window.contentView = source
+
+        let presenter = InfoPopoverPresenter()
+        presenter.sourceView = source
+        let token = UUID()
+        presenter.register(token, id: "row-1", view: anchorView)
+        presenter.select("row-1")
+        let initialRect = presenter.attachmentRect
+        precondition(presenter.state.presented == token, "visible anchor must present")
+        precondition(!initialRect.isEmpty && initialRect != .zero, "initial attachment rect must be non-zero")
+
+        // Simulate transient row re-hosting clearing the anchor's bounds/window.
+        anchorView.removeFromSuperview()
+        let fallbackRect = presenter.attachmentRect
+        precondition(fallbackRect == initialRect, "transiently detached anchor must keep its last valid rect instead of .zero")
+
+        // Selecting an item when sourceView has empty bounds must not open at .zero.
+        let emptyPresenter = InfoPopoverPresenter()
+        emptyPresenter.sourceView = NSView(frame: .zero)
+        let orphanAnchor = InfoPopoverAnchorView(frame: CGRect(x: 40, y: 220, width: 180, height: 24))
+        source.addSubview(orphanAnchor)
+        var cleared = false
+        emptyPresenter.clearSelection = { cleared = true }
+        emptyPresenter.register(UUID(), id: "row-2", view: orphanAnchor)
+        emptyPresenter.select("row-2")
+        precondition(emptyPresenter.state.presented == nil && cleared, "selection without a valid attachment rect must clear instead of opening at .zero")
+
+        print("PASS: info popovers present from the clicked duplicate, otherwise from the topmost frame, and never fall back to .zero")
     }
 }

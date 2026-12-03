@@ -683,11 +683,11 @@ Pour les réactiver, désactivez d’autres gros filtres puis appliquez à nouve
 "Zapper rules (%d)" = "Règles du zappeur (%d)";
 "·" = "·";
 "×%d" = "×%d";
-"⚠️ Auto-update: overdue (will run on next trigger)" = "⚠️ Mise à jour auto : en retard (s’exécutera au prochain déclenchement)";
-"🔄 Auto-update: currently running" = "🔄 Mise à jour auto : en cours d’exécution";
-"🕒 Auto-update: due now (will run on next trigger)" = "🕒 Mise à jour auto : prévue maintenant (s’exécutera au prochain déclenchement)";
-"🕒 Auto-update: next in %dh %dm %ds" = "🕒 Mise à jour auto : prochaine dans %dh %dm %ds";
-"🕒 Auto-update: no prior run yet (interval=%dh)" = "🕒 Mise à jour auto : aucune exécution antérieure (intervalle=%dh)";
+"Auto-update: overdue (will run on next trigger)" = "Mise à jour auto : en retard (s’exécutera au prochain déclenchement)";
+"Auto-update: currently running" = "Mise à jour auto : en cours d’exécution";
+"Auto-update: due now (will run on next trigger)" = "Mise à jour auto : prévue maintenant (s’exécutera au prochain déclenchement)";
+"Auto-update: next in %dh %dm %ds" = "Mise à jour auto : prochaine dans %dh %dm %ds";
+"Auto-update: no prior run yet (interval=%dh)" = "Mise à jour auto : aucune exécution antérieure (intervalle=%dh)";
 
 /* Language picker */
 "Selected" = "Sélectionnées";

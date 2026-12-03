@@ -154,17 +154,24 @@ final class InfoPopoverPresenter: ObservableObject {
         return CGRect(x: rect.minX + offset, y: rect.minY, width: 1, height: rect.height)
     }
 
-    var attachmentRect: CGRect {
-        guard let token = state.presented, let view = anchors[token]?.view, let sourceView,
-              let window = view.window, sourceView.window === window else { return .zero }
+    private var presentedAttachmentRect: CGRect?
+
+    /// Resolves the anchor's live rect inside `sourceView`, returning nil if
+    /// the anchor or source view is transiently unattached or empty during a
+    /// row rebuild so callers can fall back instead of anchoring at `(0, 0)`.
+    private func liveAttachmentRect(for token: UUID) -> CGRect? {
+        guard let view = anchors[token]?.view, let sourceView,
+              let window = view.window, sourceView.window === window,
+              !sourceView.bounds.isEmpty else { return nil }
         let visible = view.bounds.intersection(view.visibleRect)
-        guard !visible.isEmpty else { return .zero }
+        guard !visible.isEmpty else { return nil }
         let rect = sourceView.convert(visible, from: view)
         let swiftUIRect = CGRect(
             x: rect.minX - sourceView.bounds.minX,
             y: sourceView.isFlipped ? rect.minY - sourceView.bounds.minY : sourceView.bounds.maxY - rect.maxY,
             width: rect.width, height: rect.height
         )
+        guard swiftUIRect.width > 0, swiftUIRect.height > 0 else { return nil }
         guard arrowEdge == .leading || arrowEdge == .trailing,
               let screenVisible = window.screen?.visibleFrame else { return swiftUIRect }
         let screenRect = window.convertToScreen(view.convert(visible, to: nil))
@@ -173,6 +180,14 @@ final class InfoPopoverPresenter: ObservableObject {
             screenRect: screenRect,
             screenVisible: screenVisible
         )
+    }
+
+    var attachmentRect: CGRect {
+        if let token = state.presented, let live = liveAttachmentRect(for: token) {
+            presentedAttachmentRect = live
+            return live
+        }
+        return presentedAttachmentRect ?? .zero
     }
 
     private var anchors: [UUID: (id: AnyHashable, view: InfoPopoverAnchorView)] = [:]
@@ -189,6 +204,9 @@ final class InfoPopoverPresenter: ObservableObject {
         DispatchQueue.main.async { [self] in
             guard anchors[token] == nil, state.presented == token else { return }
             if let moved = anchors.first(where: { $0.value.id == id && $0.value.view.window != nil })?.key {
+                if let rect = liveAttachmentRect(for: moved) {
+                    presentedAttachmentRect = rect
+                }
                 _ = state.request(moved, mouseUp: nil)
             } else {
                 state.clear()
@@ -219,12 +237,14 @@ final class InfoPopoverPresenter: ObservableObject {
             if let hit { state.clicked(hit.token, id: id) }
         }
         let fromKeyboard = event?.type == .keyDown
-        // An item with no visible anchor, or a closing click, must not leave
-        // a selection behind that no popover shows.
+        // An item with no visible anchor, empty rect, or a closing click must
+        // not open a popover at `(0, 0)` or leave a selection behind (#1192).
         guard let token = state.anchor(for: id, in: visible, fromKeyboard: fromKeyboard),
+              let rect = liveAttachmentRect(for: token),
               state.request(token, mouseUp: mouseEventNumber) else {
             return clearSelection()
         }
+        presentedAttachmentRect = rect
     }
 
     func clicked(_ token: UUID, id: AnyHashable) {

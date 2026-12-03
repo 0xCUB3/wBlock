@@ -683,11 +683,11 @@ Para volver a activarlos, desactiva otros filtros grandes y aplica los cambios d
 "Zapper rules (%d)" = "Reglas del ocultador de elementos (%d)";
 "·" = "·";
 "×%d" = "×%d";
-"⚠️ Auto-update: overdue (will run on next trigger)" = "⚠️ Actualización automática: atrasada (se ejecutará en el próximo disparador)";
-"🔄 Auto-update: currently running" = "🔄 Actualización automática: en ejecución";
-"🕒 Auto-update: due now (will run on next trigger)" = "🕒 Actualización automática: pendiente ahora (se ejecutará en el próximo disparador)";
-"🕒 Auto-update: next in %dh %dm %ds" = "🕒 Actualización automática: próxima en %dh %dm %ds";
-"🕒 Auto-update: no prior run yet (interval=%dh)" = "🕒 Actualización automática: sin ejecución previa (intervalo=%dh)";
+"Auto-update: overdue (will run on next trigger)" = "Actualización automática: atrasada (se ejecutará en el próximo disparador)";
+"Auto-update: currently running" = "Actualización automática: en ejecución";
+"Auto-update: due now (will run on next trigger)" = "Actualización automática: pendiente ahora (se ejecutará en el próximo disparador)";
+"Auto-update: next in %dh %dm %ds" = "Actualización automática: próxima en %dh %dm %ds";
+"Auto-update: no prior run yet (interval=%dh)" = "Actualización automática: sin ejecución previa (intervalo=%dh)";
 
 /* Language picker */
 "Selected" = "Seleccionados";

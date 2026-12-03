@@ -297,7 +297,7 @@ private struct AddRegexRedirectSheet: View {
             TextField(
                 "Match pattern",
                 text: $patternInput,
-                prompt: Text("Match pattern (e.g. /^https?:\\/\\/(?:www\\.)?reddit\\.com\\/(.*)$/)")
+                prompt: Text(verbatim: NSLocalizedString("Match pattern (e.g. /^https?:\\/\\/(?:www\\.)?reddit\\.com\\/(.*)$/)", comment: "Regex redirect match pattern placeholder"))
             )
             .labelsHidden()
             .font(.system(.body, design: .monospaced))
@@ -306,7 +306,7 @@ private struct AddRegexRedirectSheet: View {
             TextField(
                 "Redirect to",
                 text: $replacementInput,
-                prompt: Text("Redirect to (e.g. https://old.reddit.com/$1)")
+                prompt: Text(verbatim: NSLocalizedString("Redirect to (e.g. https://old.reddit.com/$1)", comment: "Regex redirect replacement placeholder"))
             )
             .labelsHidden()
             .font(.system(.body, design: .monospaced))
@@ -315,7 +315,7 @@ private struct AddRegexRedirectSheet: View {
             TextField(
                 "Exclude pattern",
                 text: $excludePatternInput,
-                prompt: Text("Exclude pattern (optional)")
+                prompt: Text(verbatim: NSLocalizedString("Exclude pattern (optional)", comment: "Regex redirect exclude pattern placeholder"))
             )
             .labelsHidden()
             .font(.system(.body, design: .monospaced))

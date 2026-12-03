@@ -50,7 +50,7 @@ function machine(suite, r, inputs, project) {
     add(suite, values, output);
   }
 }
-for (const e of flags(["remote", "inline", "custom", "downloaded", "builtIn", "local", "hasPatterns"]).filter(
+for (const e of flags(["remote", "inline", "custom", "downloaded", "builtIn", "local", "hasPatterns", "hasFallbacks"]).filter(
   (e) => !(e.remote && e.inline),
 )) {
   decision("menus", [e], (o) => ({
@@ -63,6 +63,7 @@ for (const e of flags(["remote", "inline", "custom", "downloaded", "builtIn", "l
     script: [
       "info",
       ...(o.scriptPatterns ? ["matchPatterns"] : []),
+      ...(o.scriptFallbacks ? ["fallbacks"] : []),
       ...(o.scriptEdit ? ["editContent"] : o.scriptView ? ["viewContent"] : []),
       ...(o.scriptMetadata ? ["editInfo", "deleteScript"] : []),
     ],

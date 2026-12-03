@@ -65,7 +65,7 @@ final class ResumeCount: @unchecked Sendable { var count = 0 }
             "filter": filterActions.map(\.rawValue),
             "script": ContextMenuActionAvailability.userScriptActions(
               isBuiltIn: e.b("builtIn"), isLocal: e.b("local"), isDownloaded: e.b("downloaded"),
-              hasMatchPatterns: e.b("hasPatterns")
+              hasMatchPatterns: e.b("hasPatterns"), hasFallbacks: e.b("hasFallbacks")
             ).map(\.rawValue),
           ]
         }

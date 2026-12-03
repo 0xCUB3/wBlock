@@ -255,20 +255,20 @@ fileprivate func scheduleMessage(from status: SharedAutoUpdateManager.AutoUpdate
     var message = ""
     if let scheduledAt = status.scheduledAt, let remaining = status.remaining {
         if status.isRunning {
-            message = LocalizedStrings.text("🔄 Auto-update: currently running")
+            message = LocalizedStrings.text("Auto-update: currently running")
         } else if status.isOverdue {
-            message = LocalizedStrings.text("⚠️ Auto-update: overdue (will run on next trigger)")
+            message = LocalizedStrings.text("Auto-update: overdue (will run on next trigger)")
         } else if remaining == 0 {
-            message = LocalizedStrings.text("🕒 Auto-update: due now (will run on next trigger)")
+            message = LocalizedStrings.text("Auto-update: due now (will run on next trigger)")
         } else {
             let hrs = Int(remaining) / 3600
             let mins = (Int(remaining) % 3600) / 60
             let secs = Int(remaining) % 60
-            message = LocalizedStrings.format("🕒 Auto-update: next in %dh %dm %ds", hrs, mins, secs)
+            message = LocalizedStrings.format("Auto-update: next in %dh %dm %ds", hrs, mins, secs)
         }
         message += LocalizedStrings.format(" · Scheduled: %@", LogDateFormatters.exportTimeFormatter.string(from: scheduledAt))
     } else {
-        message = LocalizedStrings.format("🕒 Auto-update: no prior run yet (interval=%dh)", status.intervalHours)
+        message = LocalizedStrings.format("Auto-update: no prior run yet (interval=%dh)", status.intervalHours)
     }
 
     if let lastSuccessful = status.lastSuccessful {

@@ -19,6 +19,7 @@ enum UserScriptContextMenuAction: String {
     case editContent
     case editInfo
     case matchPatterns
+    case fallbacks
     case download
     case deleteScript
 }
@@ -43,11 +44,15 @@ enum ContextMenuActionAvailability {
         isBuiltIn: Bool,
         isLocal: Bool,
         isDownloaded: Bool,
-        hasMatchPatterns: Bool = false
+        hasMatchPatterns: Bool = false,
+        hasFallbacks: Bool = false
     ) -> [UserScriptContextMenuAction] {
         var actions: [UserScriptContextMenuAction] = [.info]
         if hasMatchPatterns {
             actions.append(.matchPatterns)
+        }
+        if !isLocal && hasFallbacks {
+            actions.append(.fallbacks)
         }
         if isDownloaded {
             // URL-sourced content remains read-only because updates replace it.

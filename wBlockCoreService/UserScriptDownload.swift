@@ -1,14 +1,14 @@
 import Foundation
 
 /// Keeps mirror transport separate from subscription identity and header update URLs.
-enum UserScriptDownload {
+public enum UserScriptDownload {
     struct Content {
         let text: String
         let response: URLResponse
         let sourceURL: URL
     }
 
-    static func fallbackURLs(for primary: URL) -> [URL] {
+    public static func fallbackURLs(for primary: URL) -> [URL] {
         guard BuiltInUserScripts.protectedURLs.contains(primary.absoluteString),
               primary.host == "raw.githubusercontent.com"
         else { return [] }

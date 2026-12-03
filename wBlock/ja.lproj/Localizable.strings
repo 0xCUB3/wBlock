@@ -683,11 +683,11 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Zapper rules (%d)" = "要素ブロックのルール（%d）";
 "·" = "·";
 "×%d" = "×%d";
-"⚠️ Auto-update: overdue (will run on next trigger)" = "⚠️ 自動アップデート：期限超過（次回トリガーで実行されます）";
-"🔄 Auto-update: currently running" = "🔄 自動アップデート：実行中です";
-"🕒 Auto-update: due now (will run on next trigger)" = "🕒 自動アップデート：実行対象です（次回トリガーで実行されます）";
-"🕒 Auto-update: next in %dh %dm %ds" = "🕒 自動アップデート：次回まで%d時間%d分%d秒";
-"🕒 Auto-update: no prior run yet (interval=%dh)" = "🕒 自動アップデート：まだ実行されていません（間隔：%d時間）";
+"Auto-update: overdue (will run on next trigger)" = "自動アップデート：期限超過（次回トリガーで実行されます）";
+"Auto-update: currently running" = "自動アップデート：実行中です";
+"Auto-update: due now (will run on next trigger)" = "自動アップデート：実行対象です（次回トリガーで実行されます）";
+"Auto-update: next in %dh %dm %ds" = "自動アップデート：次回まで%d時間%d分%d秒";
+"Auto-update: no prior run yet (interval=%dh)" = "自動アップデート：まだ実行されていません（間隔：%d時間）";
 
 /* Language picker */
 "Selected" = "選択済み";

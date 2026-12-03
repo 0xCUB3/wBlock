@@ -17,6 +17,7 @@ struct SiteOverridesView: View {
     @State private var expandedDomains: Set<String> = []
     @State private var cosmeticSites = CosmeticFilteringPreference.sites()
     @State private var cosmeticGlobalEnabled = CosmeticFilteringPreference.isEnabled()
+    @State private var showingAddSheet = false
     @State private var pendingConfirmation: PendingConfirmation?
     @State private var undoStack: [UndoRecord] = []
     @State private var redoStack: [UndoRecord] = []
@@ -153,7 +154,21 @@ struct SiteOverridesView: View {
                 undo: undoMutation,
                 redo: redoMutation,
                 searchText: $searchText
-            ))
+            ) {
+                Button {
+                    showingAddSheet = true
+                } label: {
+                    Label("Add Override", systemImage: "plus")
+                }
+                .labelStyle(.iconOnly)
+                .help("Add Override")
+                .disabled(isMutationInFlight)
+            })
+            .sheet(isPresented: $showingAddSheet) {
+                AddSiteOverrideSheet { request in
+                    addOverride(request)
+                }
+            }
             .task {
                 await ruleManager.refreshNow()
                 refreshCosmeticState()
@@ -202,7 +217,7 @@ struct SiteOverridesView: View {
             }
 
             if !entries.isEmpty {
-                SettingsGroup(footer: ["Removing an item returns that setting to your global default. Configure new per-site overrides from the wBlock button in Safari."]) {
+                SettingsGroup(footer: ["Removing an item returns that setting to your global default. Add overrides here or from the wBlock button in Safari."]) {
                     ForEach(entries) { entry in
                         siteHeaderRow(entry)
                         if expandedDomains.contains(entry.domain) {
@@ -527,11 +542,20 @@ struct SiteOverridesView: View {
                 .font(.headline)
                 .foregroundStyle(.secondary)
             Text(allEntries.isEmpty
-                 ? "Per-site choices and Element Zapper rules you set from the wBlock button in Safari appear here."
+                 ? "Add per-site overrides here or configure them from the wBlock button in Safari."
                  : "Try a different filter or search term.")
                 .font(.body)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
+            if allEntries.isEmpty {
+                Button {
+                    showingAddSheet = true
+                } label: {
+                    Label("Add Override", systemImage: "plus")
+                }
+                .buttonStyle(.borderedProminent)
+                .padding(.top, 4)
+            }
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 44)
@@ -821,6 +845,31 @@ struct SiteOverridesView: View {
         }
     }
 
+    private func addOverride(_ request: AddSiteOverrideRequest) {
+        let domain = request.domain
+        mutate(domain: domain) {
+            let current = snapshot(for: domain)
+            let next = SiteOverrideSnapshot(
+                isWhitelisted: request.disableAll ? true : current.isWhitelisted,
+                isFilterDisabled: request.disableContentFiltering ? true : current.isFilterDisabled,
+                excludedFilterIDs: current.excludedFilterIDs,
+                selectedFilterIDs: current.selectedFilterIDs,
+                cosmeticExcluded: request.disableCosmeticFiltering ? true : current.cosmeticExcluded,
+                cosmeticSelected: request.disableCosmeticFiltering ? false : current.cosmeticSelected,
+                areUserScriptsDisabled: request.disableUserScripts ? true : current.areUserScriptsDisabled,
+                disabledScriptIDs: current.disabledScriptIDs,
+                selectedScriptIDs: current.selectedScriptIDs,
+                scriptOnlySelectedIDs: current.scriptOnlySelectedIDs,
+                isZapperDisabled: request.disableZapper ? true : current.isZapperDisabled,
+                zapperRules: current.zapperRules,
+                autoplayOverride: request.autoplayOverride ?? current.autoplayOverride
+            )
+            await apply(next, to: domain)
+            expandedDomains.insert(domain)
+            Haptics.play(.success)
+        }
+    }
+
     private func beginMutation() -> Int? {
         guard !isMutationInFlight else { return nil }
         mutationGeneration += 1
@@ -831,5 +880,188 @@ struct SiteOverridesView: View {
     private func finishMutation(_ gen: Int) {
         guard gen == mutationGeneration else { return }
         isMutationInFlight = false
+    }
+}
+
+private struct AddSiteOverrideRequest {
+    let domain: String
+    let disableAll: Bool
+    let disableContentFiltering: Bool
+    let disableCosmeticFiltering: Bool
+    let disableUserScripts: Bool
+    let disableZapper: Bool
+    let autoplayOverride: Bool?
+}
+
+private struct AddSiteOverrideSheet: View {
+    enum AutoplayChoice: String, CaseIterable, Identifiable {
+        case `default`
+        case allow
+        case block
+
+        var id: String { rawValue }
+
+        var title: LocalizedStringKey {
+            switch self {
+            case .default: return "Default"
+            case .allow: return "Allow"
+            case .block: return "Block"
+            }
+        }
+
+        var overrideValue: Bool? {
+            switch self {
+            case .default: return nil
+            case .allow: return true
+            case .block: return false
+            }
+        }
+    }
+
+    let onAdd: (AddSiteOverrideRequest) -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @FocusState private var isDomainFocused: Bool
+    @State private var domainInput = ""
+    @State private var disableAll = true
+    @State private var disableContentFiltering = false
+    @State private var disableCosmeticFiltering = false
+    @State private var disableUserScripts = false
+    @State private var disableZapper = false
+    @State private var autoplayChoice: AutoplayChoice = .default
+
+    private var trimmedInput: String {
+        domainInput.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var normalizedDomain: String? {
+        guard !trimmedInput.isEmpty else { return nil }
+        return DisabledSitesNormalizer.normalizedDomain(trimmedInput)
+    }
+
+    private var hasSelectedOverride: Bool {
+        disableAll
+            || disableContentFiltering
+            || disableCosmeticFiltering
+            || disableUserScripts
+            || disableZapper
+            || autoplayChoice != .default
+    }
+
+    private var canSubmit: Bool {
+        normalizedDomain != nil && hasSelectedOverride
+    }
+
+    private var domainFooter: String {
+        if let normalizedDomain, normalizedDomain != trimmedInput.lowercased() {
+            return String.localizedStringWithFormat(
+                NSLocalizedString("Applies to %@", comment: "Normalized domain preview in Add Site Override"),
+                normalizedDomain
+            )
+        }
+        return NSLocalizedString(
+            "Enter a website domain or URL. Overrides apply to the domain and its subdomains.",
+            comment: "Add Site Override domain helper"
+        )
+    }
+
+    var body: some View {
+        CompatibleNavigationStack {
+            SettingsPage {
+                Section {
+                    TextField(
+                        "Website",
+                        text: $domainInput,
+                        prompt: Text(verbatim: "example.com")
+                    )
+                    .labelsHidden()
+                    .siteEntryField()
+                    .focused($isDomainFocused)
+                    .onSubmit {
+                        if canSubmit { submit() }
+                    }
+                } header: {
+                    Text("Website")
+                } footer: {
+                    if !trimmedInput.isEmpty && normalizedDomain == nil {
+                        Text("Enter a valid domain name (for example, example.com).")
+                            .foregroundStyle(.red)
+                    } else {
+                        Text(domainFooter)
+                    }
+                }
+
+                Section {
+                    Toggle(isOn: $disableAll) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Disable wBlock")
+                            Text("Turns off all blocking and scripts on this site.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .settingsSwitch()
+
+                    if !disableAll {
+                        Toggle("Disable Content Filtering", isOn: $disableContentFiltering)
+                            .settingsSwitch()
+                        Toggle("Disable Cosmetic Filtering", isOn: $disableCosmeticFiltering)
+                            .settingsSwitch()
+                        Toggle("Disable Userscripts & Userstyles", isOn: $disableUserScripts)
+                            .settingsSwitch()
+                        Toggle("Disable Element Zapper", isOn: $disableZapper)
+                            .settingsSwitch()
+                    }
+                } header: {
+                    Text("Disable on This Site")
+                }
+
+                Section {
+                    Picker("Autoplay", selection: $autoplayChoice) {
+                        ForEach(AutoplayChoice.allCases) { option in
+                            Text(option.title).tag(option)
+                        }
+                    }
+                    .pickerStyle(.menu)
+                } header: {
+                    Text("Autoplay")
+                }
+            }
+            .navigationTitle("Add Site Override")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Add") { submit() }
+                        .disabled(!canSubmit)
+                }
+            }
+        }
+        #if os(macOS)
+        .frame(minWidth: 440, minHeight: 400)
+        #endif
+        .onAppear {
+            DispatchQueue.main.async {
+                isDomainFocused = true
+            }
+        }
+    }
+
+    private func submit() {
+        guard let domain = normalizedDomain, hasSelectedOverride else { return }
+        onAdd(AddSiteOverrideRequest(
+            domain: domain,
+            disableAll: disableAll,
+            disableContentFiltering: !disableAll && disableContentFiltering,
+            disableCosmeticFiltering: !disableAll && disableCosmeticFiltering,
+            disableUserScripts: !disableAll && disableUserScripts,
+            disableZapper: !disableAll && disableZapper,
+            autoplayOverride: autoplayChoice.overrideValue
+        ))
+        dismiss()
     }
 }

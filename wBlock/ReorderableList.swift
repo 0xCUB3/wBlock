@@ -87,6 +87,11 @@ struct ListCategoryHeader: View {
             #endif
         }
         .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+        #if os(macOS)
+        // Hang the disclosure chevron in the leading margin so collapsible titles
+        // like Regional line up with non-collapsible category headers (#1190).
+        .padding(.leading, isExpanded != nil ? -14 : 0)
+        #endif
         .onTapGesture {
             guard let isExpanded else { return }
             Haptics.play(.toggle)

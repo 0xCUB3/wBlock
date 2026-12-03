@@ -33,6 +33,8 @@ struct LogsView: View {
     @State private var showSearch = false
     @State private var showingClearConfirmation = false
     @AppStorage(LogTimeZonePreference.storageKey) private var logTimeZoneIdentifier = LogTimeZonePreference.deviceIdentifier
+    @AppStorage(LogDisplayPreference.showDateStorageKey) private var showDate = LogDisplayPreference.defaultShowDate
+    @AppStorage(LogRetentionPeriod.storageKey) private var retentionPeriodRawValue = LogRetentionPeriod.defaultPeriod.rawValue
     #if os(iOS)
     /// The export is written to a file first and the sheet is keyed on the
     /// URL, so the share never presents before the text exists (#682).
@@ -108,6 +110,12 @@ struct LogsView: View {
         .onChangeCompat(of: searchText) { _, _ in
             updateFilteredEntries()
         }
+        .onChangeCompat(of: retentionPeriodRawValue) { _, _ in
+            Task {
+                await ConcurrentLogManager.shared.applyRetentionPolicy()
+                await loadLogs()
+            }
+        }
         #if os(iOS)
         .sheet(item: $exportFile) { file in
             ShareSheet(items: [file.url])
@@ -144,7 +152,7 @@ struct LogsView: View {
                     .hiddenListRowSeparatorCompat()
             }
             ForEach(filteredEntries) { entry in
-                LogEntryRow(entry: entry)
+                LogEntryRow(entry: entry, showDate: showDate, timeZoneIdentifier: logTimeZoneIdentifier)
                     .listRowInsets(rowInsets(vertical: 8))
             }
         }
@@ -183,6 +191,8 @@ struct LogsView: View {
 
                 clearButton
                     .disabled(hasLoadedLogs && entries.isEmpty)
+
+                optionsMenu
             }
         }
         .searchable(text: $searchText, prompt: "Search logs")
@@ -202,6 +212,8 @@ struct LogsView: View {
             clearButton
                 .help("Clear")
                 .disabled(entries.isEmpty)
+
+            optionsMenu
         })
         // The toolbar field the other pages use; .searchable drew nothing
         // on a pushed Mac page (#999).
@@ -248,19 +260,47 @@ struct LogsView: View {
             }
             .pickerStyle(.inline)
             .labelsHidden()
-            timeZoneToggle
         } label: {
             #if os(macOS)
-            // An explicit tint never dims with the window, so it applies only
-            // while the window is active. Settings pins controlActiveState to
-            // .active, so this reads appearsActive.
-            Label("Filter Logs", systemImage: isFiltering ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease")
-                .foregroundStyle(isFiltering && appearsActive ? AnyShapeStyle(.tint) : isFiltering ? AnyShapeStyle(.secondary) : AnyShapeStyle(.primary))
+            // Omit explicit foregroundStyle when unfiltered so AppKit dims the
+            // template icon automatically when the window is inactive (#1192).
+            if isFiltering {
+                Label("Filter Logs", systemImage: "line.3.horizontal.decrease.circle.fill")
+                    .foregroundStyle(appearsActive ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
+            } else {
+                Label("Filter Logs", systemImage: "line.3.horizontal.decrease")
+            }
             #else
             Label("Filter Logs", systemImage: "line.3.horizontal.decrease")
             #endif
         }
         .help("Filter Logs")
+    }
+
+    private var optionsMenu: some View {
+        Menu {
+            Toggle("Show Date", isOn: $showDate)
+            timeZoneToggle
+            Picker("Delete Entries After", selection: retentionBinding) {
+                ForEach(LogRetentionPeriod.allCases) { period in
+                    Text(period.localizedName).tag(period)
+                }
+            }
+        } label: {
+            #if os(macOS)
+            Label("More Options", systemImage: "ellipsis")
+            #else
+            Label("More Options", systemImage: "ellipsis.circle")
+            #endif
+        }
+        .help("More Options")
+    }
+
+    private var retentionBinding: Binding<LogRetentionPeriod> {
+        Binding(
+            get: { LogRetentionPeriod(rawValue: retentionPeriodRawValue) ?? .defaultPeriod },
+            set: { retentionPeriodRawValue = $0.rawValue }
+        )
     }
 
     private var clearButton: some View {
@@ -318,16 +358,21 @@ struct LogsView: View {
     }
 
     private var emptyStateView: some View {
-        VStack(spacing: 16) {
-            Image(systemName: "doc.text.magnifyingglass")
-                .scaledSystemFont(size: 48, relativeTo: .largeTitle)
-                .foregroundStyle(.secondary)
-            Text("No logs found")
+        VStack(spacing: 12) {
+            Image(systemName: entries.isEmpty ? "doc.text.magnifyingglass" : "magnifyingglass")
+                .scaledSystemFont(size: 44, relativeTo: .largeTitle)
+                .foregroundStyle(.secondary.opacity(0.6))
+            Text(entries.isEmpty ? "No logs found" : "No Matching Logs")
                 .font(.headline)
-            Text("Logs will appear here as the app runs")
-                .font(.caption)
                 .foregroundStyle(.secondary)
+            Text(entries.isEmpty
+                 ? "Logs will appear here as the app runs"
+                 : "Try a different filter or search term.")
+                .font(.body)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
         }
+        .padding(.horizontal, 24)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
@@ -366,6 +411,14 @@ struct LogsView: View {
 
 struct LogEntryRow: View {
     let entry: LogEntry
+    var showDate: Bool = LogDisplayPreference.defaultShowDate
+    var timeZoneIdentifier: String = LogTimeZonePreference.deviceIdentifier
+
+    private var formattedTimestamp: String {
+        _ = timeZoneIdentifier
+        let formatter = showDate ? LogDateFormatters.dateTimeFormatter : LogDateFormatters.timeFormatter
+        return formatter.string(from: entry.timestamp)
+    }
 
     private var levelColor: Color {
         switch entry.level {
@@ -449,7 +502,7 @@ struct LogEntryRow: View {
 
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 8) {
-                    Text(LogDateFormatters.timeFormatter.string(from: entry.timestamp))
+                    Text(formattedTimestamp)
                         .font(.system(.caption, design: .monospaced))
                         .foregroundStyle(.secondary)
 

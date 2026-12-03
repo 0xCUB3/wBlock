@@ -33,11 +33,12 @@ function decision(name, inputs, outputs, laws, broken) {
 }
 const booleans = (...names) => Object.fromEntries(names.map(k => [k, bool]));
 
-decision('menus', booleans('remote', 'inline', 'custom', 'downloaded', 'builtIn', 'local', 'hasPatterns'),
-  ({remote, inline, custom, downloaded, builtIn, local, hasPatterns}) => ({
+decision('menus', booleans('remote', 'inline', 'custom', 'downloaded', 'builtIn', 'local', 'hasPatterns', 'hasFallbacks'),
+  ({remote, inline, custom, downloaded, builtIn, local, hasPatterns, hasFallbacks}) => ({
     filterFallbacks: remote,
     filterEdit: inline, filterView: downloaded.and(inline.not()), filterMetadata: custom,
     scriptPatterns: hasPatterns,
+    scriptFallbacks: local.not().and(hasFallbacks),
     scriptEdit: downloaded.and(builtIn.not(), local), scriptView: downloaded.and(builtIn.or(local.not())), scriptMetadata: builtIn.not(),
   }), m => [
     m.law('built-in scripts cannot be edited', ({builtIn}) => builtIn, o => o.scriptEdit.not().and(o.scriptMetadata.not())),
@@ -47,6 +48,8 @@ decision('menus', booleans('remote', 'inline', 'custom', 'downloaded', 'builtIn'
     m.law('view and edit actions are exclusive', () => [], o => o.filterEdit.and(o.filterView).not().and(o.scriptEdit.and(o.scriptView).not())),
     m.law('remote script content stays read-only', ({local}) => local.not(), o => o.scriptEdit.not()),
     m.law('patternless scripts omit match patterns', ({hasPatterns}) => hasPatterns.not(), o => o.scriptPatterns.not()),
+    m.law('local scripts have no fallbacks', ({local}) => local, o => o.scriptFallbacks.not()),
+    m.law('scripts without fallbacks omit fallbacks', ({hasFallbacks}) => hasFallbacks.not(), o => o.scriptFallbacks.not()),
   ], e => ({scriptEdit: e.builtIn.or(e.builtIn.not())}));
 
 const recent = (has, timestamp, {now, interval}) => has.and(interval.gt(0), now.lt(timestamp.plus(interval)));

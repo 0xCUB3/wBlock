@@ -685,11 +685,11 @@ Az újbóli engedélyezésükhöz tilts le más nagy szűrőket, majd alkalmazd 
 "Zapper rules (%d)" = "Elemeltávolító szabályok (%d)";
 "·" = "·";
 "×%d" = "×%d";
-"⚠️ Auto-update: overdue (will run on next trigger)" = "⚠️ Automatikus frissítés: késésben (a következő indításkor lefut)";
-"🔄 Auto-update: currently running" = "🔄 Automatikus frissítés: folyamatban";
-"🕒 Auto-update: due now (will run on next trigger)" = "🕒 Automatikus frissítés: esedékes (a következő indításkor lefut)";
-"🕒 Auto-update: next in %dh %dm %ds" = "🕒 Automatikus frissítés: következő %dh %dm %ds múlva";
-"🕒 Auto-update: no prior run yet (interval=%dh)" = "🕒 Automatikus frissítés: még nem futott (időköz=%dh)";
+"Auto-update: overdue (will run on next trigger)" = "Automatikus frissítés: késésben (a következő indításkor lefut)";
+"Auto-update: currently running" = "Automatikus frissítés: folyamatban";
+"Auto-update: due now (will run on next trigger)" = "Automatikus frissítés: esedékes (a következő indításkor lefut)";
+"Auto-update: next in %dh %dm %ds" = "Automatikus frissítés: következő %dh %dm %ds múlva";
+"Auto-update: no prior run yet (interval=%dh)" = "Automatikus frissítés: még nem futott (időköz=%dh)";
 
 /* Language picker */
 "Selected" = "Kiválasztva";

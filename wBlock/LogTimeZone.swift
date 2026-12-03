@@ -6,12 +6,13 @@
 //
 
 import Foundation
+import SwiftUI
 
 /// User-facing preference controlling the time zone used to render log timestamps.
 ///
 /// See GitHub issue #472. By default log timestamps follow the device's current
 /// time zone ("Sync with device"). Users may instead pin timestamps to a specific
-/// time zone from Settings.
+/// time zone from Logs options.
 enum LogTimeZonePreference {
     /// Storage key for the chosen `TimeZone` identifier (empty == device timezone).
     static let storageKey = "logTimeZoneIdentifier"
@@ -36,7 +37,50 @@ enum LogTimeZonePreference {
     }
 }
 
-extension TimeZone {
+/// Display preferences for in-app logs (#1192).
+enum LogDisplayPreference {
+    static let showDateStorageKey = "logShowDate"
+    static let defaultShowDate = true
+}
+
+/// How long log entries are kept before automatic deletion (#1192).
+public enum LogRetentionPeriod: String, CaseIterable, Identifiable, Sendable {
+    case sixHours = "6h"
+    case oneDay = "1d"
+    case sevenDays = "7d"
+    case never = "never"
+
+    public static let storageKey = "logRetentionPeriod"
+    public static let defaultPeriod: LogRetentionPeriod = .never
+
+    public var id: String { rawValue }
+
+    public var timeInterval: TimeInterval? {
+        switch self {
+        case .sixHours: return 6 * 3600
+        case .oneDay: return 24 * 3600
+        case .sevenDays: return 7 * 24 * 3600
+        case .never: return nil
+        }
+    }
+
+    var localizedName: LocalizedStringKey {
+        switch self {
+        case .sixHours: return "6 Hours"
+        case .oneDay: return "1 Day"
+        case .sevenDays: return "7 Days"
+        case .never: return "Never"
+        }
+    }
+
+    public static var current: LogRetentionPeriod {
+        UserDefaults.standard.string(forKey: storageKey)
+            .flatMap(Self.init(rawValue:)) ?? defaultPeriod
+    }
+
+    public func cutoffDate(relativeTo now: Date = Date()) -> Date? {
+        timeInterval.map { now.addingTimeInterval(-$0) }
+    }
 }
 
 /// Centralized, preference-aware date formatters for log timestamps.
@@ -82,6 +126,11 @@ enum LogDateFormatters {
         lock.lock()
         defer { lock.unlock() }
         return timeFormatterCache
+    }
+
+    /// Formatter used for in-app log rows when showing date and time (#1192).
+    static var dateTimeFormatter: DateFormatter {
+        exportTimeFormatter
     }
 
     /// Formatter used when exporting logs to a text file.

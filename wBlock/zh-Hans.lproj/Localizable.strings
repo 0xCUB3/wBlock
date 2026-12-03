@@ -683,11 +683,11 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Zapper rules (%d)" = "元素清除器规则 (%d)";
 "·" = "·";
 "×%d" = "×%d";
-"⚠️ Auto-update: overdue (will run on next trigger)" = "⚠️ 自动更新：已逾期（将在下次触发时运行）";
-"🔄 Auto-update: currently running" = "🔄 自动更新：正在运行";
-"🕒 Auto-update: due now (will run on next trigger)" = "🕒 自动更新：现已到期（将在下次触发时运行）";
-"🕒 Auto-update: next in %dh %dm %ds" = "🕒 自动更新：下次在 %d 小时 %d 分 %d 秒后";
-"🕒 Auto-update: no prior run yet (interval=%dh)" = "🕒 自动更新：尚未运行过（间隔=%d 小时）";
+"Auto-update: overdue (will run on next trigger)" = "自动更新：已逾期（将在下次触发时运行）";
+"Auto-update: currently running" = "自动更新：正在运行";
+"Auto-update: due now (will run on next trigger)" = "自动更新：现已到期（将在下次触发时运行）";
+"Auto-update: next in %dh %dm %ds" = "自动更新：下次在 %d 小时 %d 分 %d 秒后";
+"Auto-update: no prior run yet (interval=%dh)" = "自动更新：尚未运行过（间隔=%d 小时）";
 
 /* Language picker */
 "Selected" = "已选择";

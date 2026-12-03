@@ -683,11 +683,11 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Zapper rules (%d)" = "قوانین حذف‌کننده (%d)";
 "·" = "·";
 "×%d" = "×%d";
-"⚠️ Auto-update: overdue (will run on next trigger)" = "⚠️ به‌روزرسانی خودکار: موعد گذشته (در راه‌انداز بعدی اجرا خواهد شد)";
-"🔄 Auto-update: currently running" = "🔄 به‌روزرسانی خودکار: در حال اجرا";
-"🕒 Auto-update: due now (will run on next trigger)" = "🕒 به‌روزرسانی خودکار: اکنون موعد آن است (در راه‌انداز بعدی اجرا خواهد شد)";
-"🕒 Auto-update: next in %dh %dm %ds" = "🕒 به‌روزرسانی خودکار: بعدی در %dh %dm %ds";
-"🕒 Auto-update: no prior run yet (interval=%dh)" = "🕒 به‌روزرسانی خودکار: هنوز اجرای قبلی وجود ندارد (interval=%dh)";
+"Auto-update: overdue (will run on next trigger)" = "به‌روزرسانی خودکار: موعد گذشته (در راه‌انداز بعدی اجرا خواهد شد)";
+"Auto-update: currently running" = "به‌روزرسانی خودکار: در حال اجرا";
+"Auto-update: due now (will run on next trigger)" = "به‌روزرسانی خودکار: اکنون موعد آن است (در راه‌انداز بعدی اجرا خواهد شد)";
+"Auto-update: next in %dh %dm %ds" = "به‌روزرسانی خودکار: بعدی در %dh %dm %ds";
+"Auto-update: no prior run yet (interval=%dh)" = "به‌روزرسانی خودکار: هنوز اجرای قبلی وجود ندارد (interval=%dh)";
 
 /* Language picker */
 "Selected" = "انتخاب‌شده";

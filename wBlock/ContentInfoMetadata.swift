@@ -98,9 +98,13 @@ struct CopyURLButton: View {
                         .opacity(copied ? 0 : 1)
                         .accessibilityHidden(copied)
                 }
-                .font(.callout)
+                .font(.footnote)
                 .frame(width: 28, height: 28)
-                .contentShape(Rectangle())
+                .overlay(
+                    Circle()
+                        .strokeBorder(Color.secondary.opacity(0.35), lineWidth: 1)
+                )
+                .contentShape(Circle())
             } else {
                 // Keep both localized labels in layout so acknowledgement cannot
                 // resize the button or its surrounding metadata row.

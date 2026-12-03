@@ -62,6 +62,7 @@ private struct UserScriptListItem: Identifiable, Hashable {
     let isDownloaded: Bool
     let updatesAutomatically: Bool
     let hasMatchPatterns: Bool
+    let hasFallbacks: Bool
     let isUserStyle: Bool
     var category: FilterListCategory
     var displayCategory: UserScriptDisplayCategory
@@ -104,6 +105,7 @@ private struct UserScriptListItem: Identifiable, Hashable {
         self.isDownloaded = isDownloaded
         updatesAutomatically = script.updatesAutomatically
         hasMatchPatterns = !script.matches.isEmpty
+        hasFallbacks = !script.isLocal && (script.url.map { !UserScriptDownload.fallbackURLs(for: $0).isEmpty } ?? false)
         isUserStyle = script.isUserStyle
         category = script.category
         displayCategory = UserScriptDisplayCategorySupport.category(
@@ -556,10 +558,15 @@ struct UserScriptManagerView: View {
     }
 
     private func scriptInfoContent(_ selection: SelectedUserScript) -> some View {
-        UserScriptInfoView(
+        let initialTab: UserScriptInfoView.Tab = switch selection.action {
+        case .matchPatterns: .patterns
+        case .fallbacks: .fallbacks
+        default: .info
+        }
+        return UserScriptInfoView(
             scriptId: selection.id,
             userScriptManager: userScriptManager,
-            initialTab: selection.action == .matchPatterns ? .patterns : .info,
+            initialTab: initialTab,
             onAction: macOSWindowAction { action in
                 selectedScript = SelectedUserScript(id: selection.id, action: action)
             }
@@ -827,7 +834,8 @@ struct UserScriptManagerView: View {
             isBuiltIn: script.isBuiltIn,
             isLocal: script.isLocal,
             isDownloaded: script.isDownloaded,
-            hasMatchPatterns: script.hasMatchPatterns
+            hasMatchPatterns: script.hasMatchPatterns,
+            hasFallbacks: script.hasFallbacks
         )
         if actions.contains(.info) {
             Button { selectedScriptInfo = SelectedUserScript(id: script.id, action: .info) } label: {
@@ -837,6 +845,11 @@ struct UserScriptManagerView: View {
         if actions.contains(.matchPatterns) {
             Button { selectedScriptInfo = SelectedUserScript(id: script.id, action: .matchPatterns) } label: {
                 Label(script.isUserStyle ? "Applies To" : "URL Patterns", systemImage: "list.bullet")
+            }
+        }
+        if actions.contains(.fallbacks) {
+            Button { selectedScriptInfo = SelectedUserScript(id: script.id, action: .fallbacks) } label: {
+                Label("Fallbacks", systemImage: "arrow.triangle.branch")
             }
         }
         if actions.contains(.viewContent) {
@@ -953,6 +966,7 @@ struct UserScriptInfoView: View {
     enum Tab: String, Hashable, Identifiable {
         case info
         case patterns
+        case fallbacks
 
         var id: String { rawValue }
     }
@@ -970,7 +984,6 @@ struct UserScriptInfoView: View {
     @State private var isLoading = true
     @State private var showingMetadataEditor = false
     @State private var showingSource = false
-    @State private var confirmingDelete = false
     #if os(iOS)
     @State private var isExpanded = false
     #endif
@@ -985,9 +998,20 @@ struct UserScriptInfoView: View {
         self.userScriptManager = userScriptManager
         self.initialTab = initialTab
         self.onAction = onAction
-        let hasPatterns = !(userScriptManager.userScript(withId: scriptId)?.matches.isEmpty ?? true)
-        let resolvedTab: Tab = (initialTab == .patterns && hasPatterns) ? .patterns : .info
+        let persisted = userScriptManager.userScript(withId: scriptId)
+        let hasPatterns = !(persisted?.matches.isEmpty ?? true)
+        let hasFallbacks = persisted.map { !Self.fallbackURLs(for: $0).isEmpty } ?? false
+        let resolvedTab: Tab = switch initialTab {
+        case .patterns where hasPatterns: .patterns
+        case .fallbacks where hasFallbacks: .fallbacks
+        default: .info
+        }
         _selectedTab = State(initialValue: resolvedTab)
+    }
+
+    private static func fallbackURLs(for script: UserScript) -> [URL] {
+        guard !script.isLocal, let url = script.url else { return [] }
+        return UserScriptDownload.fallbackURLs(for: url)
     }
 
     private var showsAllDetails: Bool {
@@ -1010,7 +1034,10 @@ struct UserScriptInfoView: View {
         Group {
             if let script = liveScript {
                 let hasPatterns = !script.matches.isEmpty
-                InfoSheetContainer(fixedHeight: hasPatterns ? 480 : nil) {
+                let fallbackURLs = Self.fallbackURLs(for: script)
+                let hasFallbacks = !fallbackURLs.isEmpty
+                let hasTabs = hasPatterns || hasFallbacks
+                InfoSheetContainer(fixedHeight: hasTabs ? 480 : nil) {
                     VStack(alignment: .leading, spacing: 0) {
                         InfoSheetHeader {
                             Text(script.localizedDisplayName)
@@ -1020,10 +1047,15 @@ struct UserScriptInfoView: View {
                                 .fixedSize(horizontal: false, vertical: true)
                         } onDismiss: { dismiss() }
 
-                        if hasPatterns {
+                        if hasTabs {
                             Picker("Section", selection: $selectedTab) {
                                 Text("Info").tag(Tab.info)
-                                Text(script.matchPatternsTabTitle).tag(Tab.patterns)
+                                if hasPatterns {
+                                    Text(script.matchPatternsTabTitle).tag(Tab.patterns)
+                                }
+                                if hasFallbacks {
+                                    Text("Fallbacks").tag(Tab.fallbacks)
+                                }
                             }
                             .pickerStyle(.segmented)
                             .labelsHidden()
@@ -1034,6 +1066,12 @@ struct UserScriptInfoView: View {
                 } content: {
                     if selectedTab == .patterns && hasPatterns {
                         patternsContent(for: script)
+                    } else if selectedTab == .fallbacks && hasFallbacks, let sourceURL = script.url {
+                        URLFallbacksContent(
+                            sourceURL: sourceURL,
+                            urls: fallbackURLs,
+                            emptyMessage: "No fallback URLs are configured for this script."
+                        )
                     } else {
                         infoContent(for: script)
                     }
@@ -1066,7 +1104,12 @@ struct UserScriptInfoView: View {
         #endif
         .onChangeCompat(of: initialTab) { _, tab in
             let hasPatterns = !(liveScript?.matches.isEmpty ?? true)
-            selectedTab = (tab == .patterns && hasPatterns) ? .patterns : .info
+            let hasFallbacks = liveScript.map { !Self.fallbackURLs(for: $0).isEmpty } ?? false
+            selectedTab = switch tab {
+            case .patterns where hasPatterns: .patterns
+            case .fallbacks where hasFallbacks: .fallbacks
+            default: .info
+            }
         }
         .sheet(isPresented: $showingMetadataEditor, onDismiss: {
             Task { script = await userScriptManager.userScriptEditorSnapshot(withId: scriptId) }
@@ -1218,7 +1261,8 @@ struct UserScriptInfoView: View {
         let actions = ContextMenuActionAvailability.userScriptActions(
             isBuiltIn: isBuiltIn, isLocal: script.isLocal,
             isDownloaded: userScriptManager.hasDownloadedContent(for: script),
-            hasMatchPatterns: !script.matches.isEmpty
+            hasMatchPatterns: !script.matches.isEmpty,
+            hasFallbacks: !Self.fallbackURLs(for: script).isEmpty
         )
         let hasBottomActions = actions.contains(.viewContent)
             || actions.contains(.editContent)
@@ -1239,19 +1283,12 @@ struct UserScriptInfoView: View {
                     InfoActionRow(
                         script.isUserStyle ? "Delete Style" : "Delete Script",
                         systemImage: "trash", role: .destructive
-                    ) { confirmingDelete = true }
-                    // Anchored to the row so the iPad popover arrow points at it.
-                    .confirmationDialog(
-                        script.isUserStyle ? "Delete Style" : "Delete Script",
-                        isPresented: $confirmingDelete, titleVisibility: .visible
                     ) {
-                        Button("Delete", role: .destructive) {
-                            Task {
-                                await ConcurrentLogManager.shared.info(.userScript, LocalizedStrings.text("Removing userscript"), metadata: ["script": script.name])
-                                await userScriptManager.removeUserScript(script)
-                            }
-                            dismiss()
+                        Task {
+                            await ConcurrentLogManager.shared.info(.userScript, LocalizedStrings.text("Removing userscript"), metadata: ["script": script.name])
+                            await userScriptManager.removeUserScript(script)
                         }
+                        dismiss()
                     }
                 }
             }

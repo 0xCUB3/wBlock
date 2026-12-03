@@ -20,7 +20,6 @@ struct FilterInfoView: View {
     @State private var selectedTab: Tab
     @State private var showingMetadataEditor = false
     @State private var showingRules = false
-    @State private var confirmingDelete = false
     @State private var cachedMetadata = ContentInfoMetadata()
     @State private var cachedByteCount: Int?
     #if os(iOS)
@@ -97,9 +96,10 @@ struct FilterInfoView: View {
                 }
             } content: {
                 if selectedTab == .fallbacks && isRemote {
-                    FilterFallbacksContent(
-                        filter: liveFilter,
-                        urls: FilterListURLMirror.fallbackURLs(for: liveFilter.url)
+                    URLFallbacksContent(
+                        sourceURL: liveFilter.url,
+                        urls: FilterListURLMirror.fallbackURLs(for: liveFilter.url),
+                        emptyMessage: "No fallback URLs are configured for this list."
                     )
                 } else {
                     infoContent
@@ -242,14 +242,10 @@ struct FilterInfoView: View {
                     InfoActionRow("Edit Info", systemImage: "square.and.pencil") { perform(.editInfo) { showingMetadataEditor = true } }
                 }
                 if actions.contains(.deleteList) {
-                    InfoActionRow("Delete Added List", systemImage: "trash", role: .destructive) { confirmingDelete = true }
-                        // Anchored to the row so the iPad popover arrow points at it.
-                        .confirmationDialog("Delete Added List", isPresented: $confirmingDelete, titleVisibility: .visible) {
-                            Button("Delete", role: .destructive) {
-                                filterManager.removeFilterList(liveFilter)
-                                dismiss()
-                            }
-                        }
+                    InfoActionRow("Delete Added List", systemImage: "trash", role: .destructive) {
+                        filterManager.removeFilterList(liveFilter)
+                        dismiss()
+                    }
                 }
             }
         }

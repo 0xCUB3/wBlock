@@ -493,7 +493,7 @@ struct SettingsView: View {
     }
 
     private var cosmeticFilteringRow: some View {
-        HStack(spacing: 12) {
+        Toggle(isOn: cosmeticFilteringBinding) {
             Button {
                 guard cosmeticFilteringEnabled else { return }
                 Haptics.play(.toggle)
@@ -515,15 +515,11 @@ struct SettingsView: View {
                             .accessibilityHidden(true)
                     }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .noFocusRingCompat()
-
-            Toggle("", isOn: cosmeticFilteringBinding)
-                .labelsHidden()
-                .toggleStyle(.switch)
-                .fixedSize()
         }
     }
 

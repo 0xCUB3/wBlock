@@ -61,9 +61,28 @@ public struct LogEntry: Identifiable, Codable, Equatable {
         self.timestamp = timestamp
         self.level = level
         self.category = category
-        self.message = message
+        self.message = Self.sanitizedMessage(message)
         self.metadata = metadata
         self.count = count
+    }
+
+    static func sanitizedMessage(_ message: String) -> String {
+        let cleaned = message.removingEmoji
+        return cleaned.isEmpty ? message : cleaned
+    }
+
+    var sanitizedForDisplay: LogEntry {
+        let cleaned = Self.sanitizedMessage(message)
+        guard cleaned != message else { return self }
+        return LogEntry(
+            id: id,
+            timestamp: timestamp,
+            level: level,
+            category: category,
+            message: cleaned,
+            metadata: metadata,
+            count: count
+        )
     }
 
     /// Check if this entry can be deduplicated with another
@@ -159,6 +178,7 @@ public actor ConcurrentLogManager {
                 logEntries.removeFirst(logEntries.count - maxLogEntries)
             }
         }
+        _ = pruneExpiredEntries()
 
         // Print to console for debugging
         #if DEBUG
@@ -289,8 +309,28 @@ public actor ConcurrentLogManager {
               let saved = try? JSONDecoder().decode([LogEntry].self, from: data),
               !saved.isEmpty else { return }
         let existingIDs = Set(logEntries.map(\.id))
-        let merged = saved.filter { !existingIDs.contains($0.id) } + logEntries
+        let sanitizedSaved = saved.filter { !existingIDs.contains($0.id) }.map(\.sanitizedForDisplay)
+        let merged = sanitizedSaved + logEntries
         logEntries = Array(merged.sorted { $0.timestamp < $1.timestamp }.suffix(maxLogEntries))
+        if pruneExpiredEntries() {
+            schedulePersist()
+        }
+    }
+
+    @discardableResult
+    private func pruneExpiredEntries(now: Date = Date()) -> Bool {
+        guard let cutoff = LogRetentionPeriod.current.cutoffDate(relativeTo: now) else { return false }
+        let originalCount = logEntries.count
+        logEntries.removeAll { $0.timestamp < cutoff }
+        return logEntries.count != originalCount
+    }
+
+    /// Immediately removes entries older than the configured retention period (#1192).
+    public func applyRetentionPolicy() {
+        loadPersistedEntriesIfNeeded()
+        if pruneExpiredEntries() {
+            persistNow()
+        }
     }
 
     private func schedulePersist() {
@@ -308,6 +348,7 @@ public actor ConcurrentLogManager {
     public func persistNow() {
         persistTask?.cancel()
         persistTask = nil
+        _ = pruneExpiredEntries()
         guard let url = Self.persistedLogURL else { return }
         let snapshot = Array(logEntries.suffix(maxLogEntries))
         do {
@@ -328,6 +369,9 @@ public actor ConcurrentLogManager {
     /// Get all log entries (for the UI)
     public func getEntries() -> [LogEntry] {
         loadPersistedEntriesIfNeeded()
+        if pruneExpiredEntries() {
+            schedulePersist()
+        }
         return logEntries.sorted { $0.timestamp < $1.timestamp }
     }
 

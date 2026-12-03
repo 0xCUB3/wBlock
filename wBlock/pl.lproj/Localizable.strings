@@ -683,11 +683,11 @@ Aby włączyć je ponownie, wyłącz inne duże filtry i ponownie zastosuj zmian
 "Zapper rules (%d)" = "Reguły usuwacza (%d)";
 "·" = "·";
 "×%d" = "×%d";
-"⚠️ Auto-update: overdue (will run on next trigger)" = "⚠️ Automatyczna aktualizacja: zaległa (uruchomi się przy następnym wyzwalaczu)";
-"🔄 Auto-update: currently running" = "🔄 Automatyczna aktualizacja: w toku";
-"🕒 Auto-update: due now (will run on next trigger)" = "🕒 Automatyczna aktualizacja: oczekująca (uruchomi się przy następnym wyzwalaczu)";
-"🕒 Auto-update: next in %dh %dm %ds" = "🕒 Automatyczna aktualizacja: następna za %dh %dm %ds";
-"🕒 Auto-update: no prior run yet (interval=%dh)" = "🕒 Automatyczna aktualizacja: brak wcześniejszego uruchomienia (interwał=%dh)";
+"Auto-update: overdue (will run on next trigger)" = "Automatyczna aktualizacja: zaległa (uruchomi się przy następnym wyzwalaczu)";
+"Auto-update: currently running" = "Automatyczna aktualizacja: w toku";
+"Auto-update: due now (will run on next trigger)" = "Automatyczna aktualizacja: oczekująca (uruchomi się przy następnym wyzwalaczu)";
+"Auto-update: next in %dh %dm %ds" = "Automatyczna aktualizacja: następna za %dh %dm %ds";
+"Auto-update: no prior run yet (interval=%dh)" = "Automatyczna aktualizacja: brak wcześniejszego uruchomienia (interwał=%dh)";
 
 /* Language picker */
 "Selected" = "Wybrane";

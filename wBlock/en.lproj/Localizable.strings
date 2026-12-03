@@ -683,11 +683,11 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Zapper rules (%d)" = "Zapper rules (%d)";
 "·" = "·";
 "×%d" = "×%d";
-"⚠️ Auto-update: overdue (will run on next trigger)" = "⚠️ Auto-update: overdue (will run on next trigger)";
-"🔄 Auto-update: currently running" = "🔄 Auto-update: currently running";
-"🕒 Auto-update: due now (will run on next trigger)" = "🕒 Auto-update: due now (will run on next trigger)";
-"🕒 Auto-update: next in %dh %dm %ds" = "🕒 Auto-update: next in %dh %dm %ds";
-"🕒 Auto-update: no prior run yet (interval=%dh)" = "🕒 Auto-update: no prior run yet (interval=%dh)";
+"Auto-update: overdue (will run on next trigger)" = "Auto-update: overdue (will run on next trigger)";
+"Auto-update: currently running" = "Auto-update: currently running";
+"Auto-update: due now (will run on next trigger)" = "Auto-update: due now (will run on next trigger)";
+"Auto-update: next in %dh %dm %ds" = "Auto-update: next in %dh %dm %ds";
+"Auto-update: no prior run yet (interval=%dh)" = "Auto-update: no prior run yet (interval=%dh)";
 
 /* Language picker */
 "Selected" = "Selected";

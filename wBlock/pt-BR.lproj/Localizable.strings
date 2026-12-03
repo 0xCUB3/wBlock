@@ -683,11 +683,11 @@ Para reativá-los, desative outros filtros grandes e aplique as alterações nov
 "Zapper rules (%d)" = "Regras do ocultador (%d)";
 "·" = "·";
 "×%d" = "×%d";
-"⚠️ Auto-update: overdue (will run on next trigger)" = "⚠️ Atualização automática: atrasada (executará no próximo disparo)";
-"🔄 Auto-update: currently running" = "🔄 Atualização automática: em execução";
-"🕒 Auto-update: due now (will run on next trigger)" = "🕒 Atualização automática: devida agora (executará no próximo disparo)";
-"🕒 Auto-update: next in %dh %dm %ds" = "🕒 Atualização automática: próxima em %dh %dm %ds";
-"🕒 Auto-update: no prior run yet (interval=%dh)" = "🕒 Atualização automática: sem execução anterior (intervalo=%dh)";
+"Auto-update: overdue (will run on next trigger)" = "Atualização automática: atrasada (executará no próximo disparo)";
+"Auto-update: currently running" = "Atualização automática: em execução";
+"Auto-update: due now (will run on next trigger)" = "Atualização automática: devida agora (executará no próximo disparo)";
+"Auto-update: next in %dh %dm %ds" = "Atualização automática: próxima em %dh %dm %ds";
+"Auto-update: no prior run yet (interval=%dh)" = "Atualização automática: sem execução anterior (intervalo=%dh)";
 
 /* Language picker */
 "Selected" = "Selecionados";

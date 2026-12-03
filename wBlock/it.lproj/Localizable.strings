@@ -683,11 +683,11 @@ Per riattivarli, disattiva altri filtri grandi e applica di nuovo le modifiche."
 "Zapper rules (%d)" = "Regole di Rimozione elementi (%d)";
 "·" = "·";
 "×%d" = "×%d";
-"⚠️ Auto-update: overdue (will run on next trigger)" = "⚠️ Aggiornamento automatico: in ritardo (sarà eseguito al prossimo avvio)";
-"🔄 Auto-update: currently running" = "🔄 Aggiornamento automatico: in esecuzione";
-"🕒 Auto-update: due now (will run on next trigger)" = "🕒 Aggiornamento automatico: in scadenza ora (sarà eseguito al prossimo avvio)";
-"🕒 Auto-update: next in %dh %dm %ds" = "🕒 Aggiornamento automatico: prossimo tra %dh %dm %ds";
-"🕒 Auto-update: no prior run yet (interval=%dh)" = "🕒 Aggiornamento automatico: nessuna esecuzione precedente (intervallo=%dh)";
+"Auto-update: overdue (will run on next trigger)" = "Aggiornamento automatico: in ritardo (sarà eseguito al prossimo avvio)";
+"Auto-update: currently running" = "Aggiornamento automatico: in esecuzione";
+"Auto-update: due now (will run on next trigger)" = "Aggiornamento automatico: in scadenza ora (sarà eseguito al prossimo avvio)";
+"Auto-update: next in %dh %dm %ds" = "Aggiornamento automatico: prossimo tra %dh %dm %ds";
+"Auto-update: no prior run yet (interval=%dh)" = "Aggiornamento automatico: nessuna esecuzione precedente (intervallo=%dh)";
 
 /* Language picker */
 "Selected" = "Selezionate";

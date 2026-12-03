@@ -54,6 +54,7 @@ struct SitePageToolbar<Trailing: View>: ViewModifier {
     let undo: () -> Void
     let redo: () -> Void
     @Binding var searchText: String
+    private let hasTrailing: Bool
     @ViewBuilder let trailing: () -> Trailing
     #if os(macOS)
     @State private var showSearch = false
@@ -72,27 +73,63 @@ struct SitePageToolbar<Trailing: View>: ViewModifier {
         self.undo = undo
         self.redo = redo
         self._searchText = searchText
+        self.hasTrailing = Trailing.self != EmptyView.self
         self.trailing = trailing
     }
 
+    @ViewBuilder
     func body(content: Content) -> some View {
         #if os(iOS)
-        content
-            .toolbar {
-                ToolbarItemGroup(placement: .topBarTrailing) {
+        if #available(iOS 26.0, *) {
+            content
+                .toolbar {
+                    ToolbarItemGroup(placement: .topBarTrailing) {
+                        UndoRedoButtons(canUndo: canUndo, canRedo: canRedo, undo: undo, redo: redo)
+                    }
+                    if hasTrailing {
+                        ToolbarSpacer(.fixed, placement: .topBarTrailing)
+                        ToolbarItem(placement: .topBarTrailing) {
+                            trailing()
+                        }
+                    }
+                }
+                .searchable(text: $searchText, prompt: "Search")
+                .searchKeepsBarCompat()
+        } else {
+            // No branching inside ToolbarContentBuilder for iOS 15 compatibility.
+            content
+                .toolbar {
+                    ToolbarItemGroup(placement: .topBarTrailing) {
+                        UndoRedoButtons(canUndo: canUndo, canRedo: canRedo, undo: undo, redo: redo)
+                        trailing()
+                    }
+                }
+                .searchable(text: $searchText, prompt: "Search")
+                .searchKeepsBarCompat()
+        }
+        #else
+        if #available(macOS 26.0, *) {
+            content
+                .toolbar {
+                    ToolbarItemGroup(placement: .automatic) {
+                        UndoRedoButtons(canUndo: canUndo, canRedo: canRedo, undo: undo, redo: redo)
+                    }
+                    if hasTrailing {
+                        ToolbarSpacer(.fixed, placement: .automatic)
+                        ToolbarItem(placement: .automatic) {
+                            trailing()
+                        }
+                    }
+                }
+                .toolbarSearch(text: $searchText, focusRequest: $showSearch, prompt: "Search")
+        } else {
+            content
+                .modifier(MacPushedActionsToolbar {
                     UndoRedoButtons(canUndo: canUndo, canRedo: canRedo, undo: undo, redo: redo)
                     trailing()
-                }
-            }
-            .searchable(text: $searchText, prompt: "Search")
-            .searchKeepsBarCompat()
-        #else
-        content
-            .modifier(MacPushedActionsToolbar {
-                UndoRedoButtons(canUndo: canUndo, canRedo: canRedo, undo: undo, redo: redo)
-                trailing()
-            })
-            .toolbarSearch(text: $searchText, focusRequest: $showSearch, prompt: "Search")
+                })
+                .toolbarSearch(text: $searchText, focusRequest: $showSearch, prompt: "Search")
+        }
         #endif
     }
 }

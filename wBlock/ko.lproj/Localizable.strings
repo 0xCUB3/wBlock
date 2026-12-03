@@ -685,11 +685,11 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Zapper rules (%d)" = "요소 제거기 규칙 (%d)";
 "·" = "·";
 "×%d" = "×%d";
-"⚠️ Auto-update: overdue (will run on next trigger)" = "⚠️ 자동 업데이트: 지연됨 (다음 트리거 시 실행)";
-"🔄 Auto-update: currently running" = "🔄 자동 업데이트: 실행 중";
-"🕒 Auto-update: due now (will run on next trigger)" = "🕒 자동 업데이트: 지금 실행 대기 (다음 트리거 시 실행)";
-"🕒 Auto-update: next in %dh %dm %ds" = "🕒 자동 업데이트: 다음까지 %d시간 %d분 %d초";
-"🕒 Auto-update: no prior run yet (interval=%dh)" = "🕒 자동 업데이트: 아직 실행된 적 없음 (간격=%d시간)";
+"Auto-update: overdue (will run on next trigger)" = "자동 업데이트: 지연됨 (다음 트리거 시 실행)";
+"Auto-update: currently running" = "자동 업데이트: 실행 중";
+"Auto-update: due now (will run on next trigger)" = "자동 업데이트: 지금 실행 대기 (다음 트리거 시 실행)";
+"Auto-update: next in %dh %dm %ds" = "자동 업데이트: 다음까지 %d시간 %d분 %d초";
+"Auto-update: no prior run yet (interval=%dh)" = "자동 업데이트: 아직 실행된 적 없음 (간격=%d시간)";
 
 /* Language picker */
 "Selected" = "선택됨";
