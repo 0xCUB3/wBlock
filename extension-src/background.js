@@ -674,6 +674,8 @@
           if (action === "wblock:userscriptsChanged") {
             clearDocumentStartSessionCache();
             void syncDynamicContentScripts(true);
+          } else if (action === "wblock:dnrRulesChanged") {
+            void scheduleInstallRemoveParamDNRRules(true);
           } else if (action === "wblock:zapperRulesChanged") {
             void syncDynamicContentScripts(true).then(() => {
               if (browser.tabs && typeof browser.tabs.query === "function") {

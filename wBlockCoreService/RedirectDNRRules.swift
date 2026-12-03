@@ -1143,51 +1143,56 @@ extension RemoveParamDNRRuleGenerator {
     }
 
     /// Compiles a user-defined `RegexRedirectPreference.Rule` into Safari DNR rules:
-    /// a `regexSubstitution` redirect and, when `excludePattern` is set, a higher-priority
-    /// `allow` rule that prevents redirecting matching URLs (e.g. avoiding redirect loops).
-    /// Returns empty if an explicit `excludePattern` is invalid so the redirect is never widened.
+    /// one or more `regexSubstitution` redirects and, when `excludePattern` is set,
+    /// higher-priority `allow` rules that prevent redirecting matching URLs (e.g.
+    /// avoiding redirect loops). Returns empty if an explicit `excludePattern` is
+    /// invalid so the redirect is never widened.
     static func regexRedirectDeclarativeRules(for rule: RegexRedirectPreference.Rule) -> [DeclarativeRule] {
         guard rule.isEnabled,
-              let parsed = RegexRedirectPreference.parsedRegexFilter(from: rule.pattern),
+              let parsed = RegexRedirectPreference.parsedRegexFilters(from: rule.pattern),
               let substitution = RegexRedirectPreference.normalizedSubstitution(from: rule.replacement)
         else { return [] }
 
-        var allowRule: DeclarativeRule?
+        var allowRules: [DeclarativeRule] = []
         if let rawExclude = rule.normalizedExcludePattern {
-            guard let parsedExclude = RegexRedirectPreference.parsedRegexFilter(from: rawExclude) else {
+            guard let parsedExclude = RegexRedirectPreference.parsedRegexFilters(from: rawExclude) else {
                 return []
             }
-            var excludeCondition = RuleCondition()
-            excludeCondition.regexFilter = parsedExclude.filter
-            if parsedExclude.isCaseSensitive {
-                excludeCondition.isUrlFilterCaseSensitive = true
+            allowRules = parsedExclude.filters.map { filter in
+                var excludeCondition = RuleCondition()
+                excludeCondition.regexFilter = filter
+                if parsedExclude.isCaseSensitive {
+                    excludeCondition.isUrlFilterCaseSensitive = true
+                }
+                if rule.isDocumentOnly {
+                    excludeCondition.resourceTypes = ["main_frame"]
+                }
+                return DeclarativeRule(
+                    id: 0,
+                    priority: uriTransformExceptionPriority,
+                    action: RuleAction(type: "allow", redirect: nil),
+                    condition: excludeCondition
+                )
             }
-            if rule.isDocumentOnly {
-                excludeCondition.resourceTypes = ["main_frame"]
-            }
-            allowRule = DeclarativeRule(
-                id: 0,
-                priority: uriTransformExceptionPriority,
-                action: RuleAction(type: "allow", redirect: nil),
-                condition: excludeCondition
-            )
         }
 
-        var condition = RuleCondition()
-        condition.regexFilter = parsed.filter
-        if parsed.isCaseSensitive {
-            condition.isUrlFilterCaseSensitive = true
+        let redirectRules = parsed.filters.map { filter -> DeclarativeRule in
+            var condition = RuleCondition()
+            condition.regexFilter = filter
+            if parsed.isCaseSensitive {
+                condition.isUrlFilterCaseSensitive = true
+            }
+            if rule.isDocumentOnly {
+                condition.resourceTypes = ["main_frame"]
+            }
+            return DeclarativeRule(
+                id: 0,
+                priority: uriTransformPriority,
+                action: RuleAction(type: "redirect", redirect: Redirect(regexSubstitution: substitution)),
+                condition: condition
+            )
         }
-        if rule.isDocumentOnly {
-            condition.resourceTypes = ["main_frame"]
-        }
-        let redirectRule = DeclarativeRule(
-            id: 0,
-            priority: uriTransformPriority,
-            action: RuleAction(type: "redirect", redirect: Redirect(regexSubstitution: substitution)),
-            condition: condition
-        )
-        return allowRule.map { [redirectRule, $0] } ?? [redirectRule]
+        return redirectRules + allowRules
     }
 
     static func uriTransformRule(for line: URITransformLine) -> DeclarativeRule? {

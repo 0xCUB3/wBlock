@@ -49,7 +49,10 @@ struct RegexRedirectsView: View {
                         Button {
                             showingAddSheet = true
                         } label: {
-                            Label("Add Redirect", systemImage: "plus")
+                            HStack(spacing: 6) {
+                                Image(systemName: "plus")
+                                Text("Add Redirect")
+                            }
                         }
                         .buttonStyle(.borderedProminent)
                         .padding(.top, 4)

@@ -1,4 +1,7 @@
 import Foundation
+#if os(macOS)
+import SafariServices
+#endif
 import wBlockCoreService
 
 @MainActor
@@ -64,6 +67,15 @@ extension AppFilterManager {
                 groupIdentifier: GroupIdentifier.shared.value
             )
         }.value
+        #if os(macOS)
+        if SafariProcessAvailability.isSafariOrTechnologyPreviewRunning {
+            SFSafariApplication.dispatchMessage(
+                withName: "wblock:dnrRulesChanged",
+                toExtensionWithIdentifier: "skula.wBlock.wBlock-Scripts",
+                userInfo: ["action": "wblock:dnrRulesChanged"]
+            ) { _ in }
+        }
+        #endif
     }
 
     /// Checks for changes in disabled sites and triggers fast rebuild if needed

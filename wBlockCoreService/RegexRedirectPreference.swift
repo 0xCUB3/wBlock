@@ -92,7 +92,7 @@ public enum RegexRedirectPreference {
             rule: Rule(
                 pattern: #"^https?://(?:www\.)?reddit\.com/(.*)$"#,
                 replacement: "https://old.reddit.com/$1",
-                excludePattern: #"^https?://(?:www\.)?reddit\.com/(?:media|poll|gallery|accounts|login|register|verification|api|rpan)\b"#,
+                excludePattern: #"^https?://(?:www\.)?reddit\.com/(?:media|poll|gallery|accounts|login|register|verification|api|rpan)(?:[/?#].*)?$"#,
                 isEnabled: true,
                 isDocumentOnly: true
             )
@@ -111,14 +111,21 @@ public enum RegexRedirectPreference {
         ),
     ]
 
-    /// Parses a raw regex or slash-delimited `/pattern/flags` literal into a DNR `regexFilter`
-    /// and case-sensitivity flag (`nil` when empty, invalid, or using RE2-unsupported lookarounds).
+    /// Parses a raw regex or slash-delimited `/pattern/flags` literal into one or more
+    /// Safari WebKit `URLFilterParser`-compatible DNR `regexFilter` strings and a
+    /// case-sensitivity flag. Expands shorthand classes (`\d`, `\w`, `\s`), bounded
+    /// repetitions (`{m,n}`), trailing `\b`, and finite alternations (`|`) so rules
+    /// compile cleanly in Safari's DNR engine.
+    public static func parsedRegexFilters(from rawPattern: String) -> (filters: [String], isCaseSensitive: Bool)? {
+        guard case let .success(result) = compileSafariDNRRegex(from: rawPattern) else { return nil }
+        return result
+    }
+
+    /// Single-pattern convenience wrapper returning the first lowered filter when a pattern
+    /// lowers cleanly to exactly one Safari DNR filter.
     public static func parsedRegexFilter(from rawPattern: String) -> (filter: String, isCaseSensitive: Bool)? {
-        guard let unwrapped = unwrapRegexLiteral(from: rawPattern) else { return nil }
-        guard !containsUnsupportedLookaround(unwrapped.body),
-              (try? NSRegularExpression(pattern: unwrapped.body)) != nil
-        else { return nil }
-        return (unwrapped.body, unwrapped.isCaseSensitive)
+        guard let parsed = parsedRegexFilters(from: rawPattern), parsed.filters.count == 1 else { return nil }
+        return (parsed.filters[0], parsed.isCaseSensitive)
     }
 
     /// Rewrites `$1`..`$N` capture references into DNR `regexSubstitution` `\1`..`\N` syntax.
@@ -137,23 +144,61 @@ public enum RegexRedirectPreference {
         let trimmedPattern = pattern.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedReplacement = replacement.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedPattern.isEmpty else { return "Enter a regular expression pattern." }
-        if let unwrapped = unwrapRegexLiteral(from: trimmedPattern),
-           containsUnsupportedLookaround(unwrapped.body) {
-            return "Safari redirects do not support lookaheads or lookbehinds. Use the exclude pattern field instead."
+        if case let .failure(error) = compileSafariDNRRegex(from: trimmedPattern, isExclude: false) {
+            return error.message
         }
-        guard parsedRegexFilter(from: trimmedPattern) != nil else { return "Invalid regular expression." }
         guard !trimmedReplacement.isEmpty else { return "Enter a destination URL." }
         let trimmedExclude = excludePattern?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        if !trimmedExclude.isEmpty {
-            if let unwrappedExclude = unwrapRegexLiteral(from: trimmedExclude),
-               containsUnsupportedLookaround(unwrappedExclude.body) {
-                return "Safari redirects do not support lookaheads or lookbehinds."
-            }
-            guard parsedRegexFilter(from: trimmedExclude) != nil else {
-                return "Invalid exclude regular expression."
-            }
+        if !trimmedExclude.isEmpty,
+           case let .failure(error) = compileSafariDNRRegex(from: trimmedExclude, isExclude: true) {
+            return error.message
         }
         return nil
+    }
+
+    private struct CompileFailure: Error {
+        let message: String
+    }
+
+    private static let maxExpandedBranches = 32
+    private static let maxBoundedRepetition = 16
+
+    private static func compileSafariDNRRegex(
+        from rawPattern: String,
+        isExclude: Bool = false
+    ) -> Result<(filters: [String], isCaseSensitive: Bool), CompileFailure> {
+        let invalidMessage = isExclude ? "Invalid exclude regular expression." : "Invalid regular expression."
+        guard let unwrapped = unwrapRegexLiteral(from: rawPattern) else {
+            return .failure(CompileFailure(message: invalidMessage))
+        }
+        if containsUnsupportedLookaround(unwrapped.body) {
+            return .failure(CompileFailure(
+                message: isExclude
+                    ? "Safari redirects do not support lookaheads or lookbehinds."
+                    : "Safari redirects do not support lookaheads or lookbehinds. Use the exclude pattern field instead."
+            ))
+        }
+        guard unwrapped.body.allSatisfy(\.isASCII) else {
+            return .failure(CompileFailure(message: "Safari redirects only support ASCII characters in patterns."))
+        }
+        guard (try? NSRegularExpression(pattern: unwrapped.body)) != nil else {
+            return .failure(CompileFailure(message: invalidMessage))
+        }
+        switch SafariDNRRegexLowerer.lower(
+            unwrapped.body,
+            maxBranches: maxExpandedBranches,
+            maxRepetition: maxBoundedRepetition
+        ) {
+        case let .success(filters):
+            guard !filters.isEmpty,
+                  filters.allSatisfy({ (try? NSRegularExpression(pattern: $0)) != nil })
+            else {
+                return .failure(CompileFailure(message: invalidMessage))
+            }
+            return .success((filters, unwrapped.isCaseSensitive))
+        case let .failure(failure):
+            return .failure(failure)
+        }
     }
 
     private static func unwrapRegexLiteral(from rawPattern: String) -> (body: String, isCaseSensitive: Bool)? {
@@ -296,5 +341,406 @@ public enum RegexRedirectPreference {
             out.append(char)
         }
         return out
+    }
+
+    /// Lowers user-authored regex patterns into one or more Safari WebKit
+    /// `URLFilterParser`-compatible `regexFilter` strings by expanding shorthand
+    /// character classes (`\d`, `\w`, `\s`), bounded repetitions (`{m,n}`),
+    /// trailing `\b`, and finite alternations (`|`).
+    private enum SafariDNRRegexLowerer {
+        enum Quantifier {
+            case simple(String) // "?", "*", "+", "??", "*?", "+?"
+            case bounded(min: Int, max: Int?, lazy: Bool)
+        }
+
+        indirect enum Node {
+            case raw(String)
+            case group(capturing: Bool, branches: [[Node]])
+            case quantified(Node, Quantifier)
+            case trailingWordBoundary
+
+            var containsCaptureGroup: Bool {
+                switch self {
+                case .raw, .trailingWordBoundary:
+                    return false
+                case let .group(capturing, branches):
+                    return capturing || branches.contains { $0.contains(where: \.containsCaptureGroup) }
+                case let .quantified(inner, _):
+                    return inner.containsCaptureGroup
+                }
+            }
+        }
+
+        static func lower(
+            _ pattern: String,
+            maxBranches: Int,
+            maxRepetition: Int
+        ) -> Result<[String], CompileFailure> {
+            var parser = Parser(chars: Array(pattern), maxRepetition: maxRepetition)
+            let branches: [[Node]]
+            do {
+                branches = try parser.parseBranches(isTopLevel: true)
+                guard parser.index == parser.chars.count else {
+                    return .failure(CompileFailure(message: "Invalid regular expression."))
+                }
+            } catch let failure as CompileFailure {
+                return .failure(failure)
+            } catch {
+                return .failure(CompileFailure(message: "Invalid regular expression."))
+            }
+
+            var expanded: [String] = []
+            do {
+                for branch in branches {
+                    let branchStrings = try expandSequence(branch, maxBranches: maxBranches)
+                    if expanded.count + branchStrings.count > maxBranches {
+                        return .failure(CompileFailure(
+                            message: "Pattern expands into too many Safari redirect rules (maximum \(maxBranches) alternatives)."
+                        ))
+                    }
+                    expanded.append(contentsOf: branchStrings)
+                }
+            } catch let failure as CompileFailure {
+                return .failure(failure)
+            } catch {
+                return .failure(CompileFailure(message: "Invalid regular expression."))
+            }
+
+            // Preserve order while removing duplicates.
+            var seen = Set<String>()
+            let unique = expanded.filter { !$0.isEmpty && seen.insert($0).inserted }
+            return .success(unique)
+        }
+
+        private static func expandSequence(_ nodes: [Node], maxBranches: Int) throws -> [String] {
+            var results = [""]
+            for node in nodes {
+                let options = try expandNode(node, maxBranches: maxBranches)
+                var next: [String] = []
+                next.reserveCapacity(min(results.count * options.count, maxBranches))
+                for prefix in results {
+                    for suffix in options {
+                        if next.count >= maxBranches {
+                            throw CompileFailure(
+                                message: "Pattern expands into too many Safari redirect rules (maximum \(maxBranches) alternatives)."
+                            )
+                        }
+                        next.append(prefix + suffix)
+                    }
+                }
+                results = next
+            }
+            return results
+        }
+
+        private static func expandNode(_ node: Node, maxBranches: Int) throws -> [String] {
+            switch node {
+            case let .raw(text):
+                return [text]
+            case .trailingWordBoundary:
+                return ["(?:[^A-Za-z0-9_].*)?$"]
+            case let .group(capturing, branches):
+                var options: [String] = []
+                for branch in branches {
+                    let expanded = try expandSequence(branch, maxBranches: maxBranches)
+                    if options.count + expanded.count > maxBranches {
+                        throw CompileFailure(
+                            message: "Pattern expands into too many Safari redirect rules (maximum \(maxBranches) alternatives)."
+                        )
+                    }
+                    options.append(contentsOf: expanded)
+                }
+                if capturing {
+                    return options.map { "(\($0))" }
+                }
+                if options.count == 1 {
+                    return ["(?:\(options[0]))"]
+                }
+                return options
+            case let .quantified(inner, quantifier):
+                switch quantifier {
+                case let .simple(q):
+                    if case let .group(capturing, branches) = inner {
+                        var options: [String] = []
+                        for branch in branches {
+                            let expanded = try expandSequence(branch, maxBranches: maxBranches)
+                            if options.count + expanded.count > maxBranches {
+                                throw CompileFailure(
+                                    message: "Pattern expands into too many Safari redirect rules (maximum \(maxBranches) alternatives)."
+                                )
+                            }
+                            options.append(contentsOf: expanded)
+                        }
+                        if options.count == 1 {
+                            let wrapped = capturing ? "(\(options[0]))" : "(?:\(options[0]))"
+                            return ["\(wrapped)\(q)"]
+                        }
+                        if q == "?" || q == "??" {
+                            if options.count + 1 > maxBranches {
+                                throw CompileFailure(
+                                    message: "Pattern expands into too many Safari redirect rules (maximum \(maxBranches) alternatives)."
+                                )
+                            }
+                            if capturing {
+                                return ["()"] + options.map { "(\($0))" }
+                            }
+                            return [""] + options
+                        }
+                        throw CompileFailure(
+                            message: "Safari redirects do not support repeating alternations (such as (a|b)+ or (a|b)*)."
+                        )
+                    }
+                    let options = try expandNode(inner, maxBranches: maxBranches)
+                    if options.count == 1 {
+                        return ["\(options[0])\(q)"]
+                    }
+                    if q == "?" || q == "??" {
+                        return [""] + options
+                    }
+                    throw CompileFailure(
+                        message: "Safari redirects do not support repeating alternations (such as (a|b)+ or (a|b)*)."
+                    )
+                case let .bounded(minCount, maxCount, lazy):
+                    guard !inner.containsCaptureGroup else {
+                        throw CompileFailure(
+                            message: "Safari redirects do not support {m,n} repetition on capturing groups."
+                        )
+                    }
+                    let qOptional = lazy ? "??" : "?"
+                    let qStar = lazy ? "*?" : "*"
+                    var sequence: [Node] = Array(repeating: inner, count: minCount)
+                    if let maxCount {
+                        if maxCount > minCount {
+                            sequence.append(contentsOf: Array(repeating: .quantified(inner, .simple(qOptional)), count: maxCount - minCount))
+                        }
+                    } else {
+                        sequence.append(.quantified(inner, .simple(qStar)))
+                    }
+                    return try expandSequence(sequence, maxBranches: maxBranches)
+                }
+            }
+        }
+
+        private struct Parser {
+            let chars: [Character]
+            let maxRepetition: Int
+            var index = 0
+
+            mutating func parseBranches(isTopLevel: Bool) throws -> [[Node]] {
+                var branches: [[Node]] = []
+                while true {
+                    let seq = try parseSequence(isTopLevel: isTopLevel)
+                    branches.append(seq)
+                    if index < chars.count && chars[index] == "|" {
+                        index += 1
+                        continue
+                    }
+                    break
+                }
+                return branches
+            }
+
+            private mutating func parseSequence(isTopLevel: Bool) throws -> [Node] {
+                var nodes: [Node] = []
+                let branchStart = index
+                while index < chars.count {
+                    let ch = chars[index]
+                    if ch == "|" || ch == ")" {
+                        break
+                    }
+                    let atomStart = index
+                    let atom: Node
+                    switch ch {
+                    case "^":
+                        guard isTopLevel && atomStart == branchStart else {
+                            throw CompileFailure(message: "Safari redirects only allow ^ at the start of a pattern.")
+                        }
+                        index += 1
+                        atom = .raw("^")
+                    case "$":
+                        let nextIsBranchEnd = index + 1 >= chars.count || chars[index + 1] == "|"
+                        guard isTopLevel && nextIsBranchEnd else {
+                            throw CompileFailure(message: "Safari redirects only allow $ at the end of a pattern.")
+                        }
+                        index += 1
+                        atom = .raw("$")
+                    case "(":
+                        atom = try parseGroup()
+                    case "[":
+                        atom = try parseCharClass()
+                    case "\\":
+                        atom = try parseEscape(isTopLevel: isTopLevel)
+                    case "?", "*", "+":
+                        throw CompileFailure(message: "Invalid regular expression.")
+                    default:
+                        index += 1
+                        atom = .raw(String(ch))
+                    }
+
+                    if let quantifier = try parseOptionalQuantifier() {
+                        if case .trailingWordBoundary = atom {
+                            throw CompileFailure(message: "Invalid regular expression.")
+                        }
+                        nodes.append(.quantified(atom, quantifier))
+                    } else {
+                        nodes.append(atom)
+                    }
+                }
+                return nodes
+            }
+
+            private mutating func parseGroup() throws -> Node {
+                index += 1 // consume '('
+                var capturing = true
+                if index < chars.count && chars[index] == "?" {
+                    if index + 1 < chars.count && chars[index + 1] == ":" {
+                        capturing = false
+                        index += 2
+                    } else {
+                        throw CompileFailure(
+                            message: "Safari redirects do not support inline regex flags or named groups."
+                        )
+                    }
+                }
+                let branches = try parseBranches(isTopLevel: false)
+                guard index < chars.count && chars[index] == ")" else {
+                    throw CompileFailure(message: "Invalid regular expression.")
+                }
+                index += 1 // consume ')'
+                return .group(capturing: capturing, branches: branches)
+            }
+
+            private mutating func parseCharClass() throws -> Node {
+                var out = "["
+                index += 1 // consume '['
+                if index < chars.count && chars[index] == "^" {
+                    out.append("^")
+                    index += 1
+                }
+                let contentStart = index
+                while index < chars.count {
+                    let ch = chars[index]
+                    if ch == "]" && index > contentStart {
+                        out.append("]")
+                        index += 1
+                        return .raw(out)
+                    }
+                    if ch == "\\" {
+                        guard index + 1 < chars.count else {
+                            throw CompileFailure(message: "Invalid regular expression.")
+                        }
+                        let escaped = chars[index + 1]
+                        index += 2
+                        switch escaped {
+                        case "d": out.append("0-9")
+                        case "w": out.append("A-Za-z0-9_")
+                        case "s": out.append(" \\t\\r\\n")
+                        case "D", "W", "S":
+                            throw CompileFailure(
+                                message: "Safari redirects do not support \\\(escaped) inside character classes."
+                            )
+                        default:
+                            out.append("\\")
+                            out.append(escaped)
+                        }
+                    } else {
+                        out.append(ch)
+                        index += 1
+                    }
+                }
+                throw CompileFailure(message: "Invalid regular expression.")
+            }
+
+            private mutating func parseEscape(isTopLevel: Bool) throws -> Node {
+                guard index + 1 < chars.count else {
+                    throw CompileFailure(message: "Invalid regular expression.")
+                }
+                let escaped = chars[index + 1]
+                index += 2
+                switch escaped {
+                case "d": return .raw("[0-9]")
+                case "D": return .raw("[^0-9]")
+                case "w": return .raw("[A-Za-z0-9_]")
+                case "W": return .raw("[^A-Za-z0-9_]")
+                case "s": return .raw("[ \\t\\r\\n]")
+                case "S": return .raw("[^ \\t\\r\\n]")
+                case "b":
+                    let atBranchEnd = index >= chars.count || chars[index] == "|"
+                    if isTopLevel && atBranchEnd {
+                        return .trailingWordBoundary
+                    }
+                    throw CompileFailure(
+                        message: "Safari redirects do not support word boundary assertions (\\b). Use [/?#] or end-of-URL anchors instead."
+                    )
+                case "B":
+                    throw CompileFailure(message: "Safari redirects do not support word boundary assertions (\\B).")
+                default:
+                    return .raw("\\\(escaped)")
+                }
+            }
+
+            private mutating func parseOptionalQuantifier() throws -> Quantifier? {
+                guard index < chars.count else { return nil }
+                let ch = chars[index]
+                if ch == "?" || ch == "*" || ch == "+" {
+                    index += 1
+                    if index < chars.count && chars[index] == "?" {
+                        index += 1
+                        return .simple("\(ch)?")
+                    }
+                    return .simple(String(ch))
+                }
+                if ch == "{" {
+                    let saved = index
+                    index += 1
+                    var minDigits = ""
+                    while index < chars.count && chars[index].isASCII && chars[index].isNumber {
+                        minDigits.append(chars[index])
+                        index += 1
+                    }
+                    guard !minDigits.isEmpty, let minVal = Int(minDigits) else {
+                        index = saved
+                        return nil
+                    }
+                    var maxVal: Int? = minVal
+                    if index < chars.count && chars[index] == "," {
+                        index += 1
+                        var maxDigits = ""
+                        while index < chars.count && chars[index].isASCII && chars[index].isNumber {
+                            maxDigits.append(chars[index])
+                            index += 1
+                        }
+                        if maxDigits.isEmpty {
+                            maxVal = nil
+                        } else if let parsedMax = Int(maxDigits) {
+                            maxVal = parsedMax
+                        } else {
+                            index = saved
+                            return nil
+                        }
+                    }
+                    guard index < chars.count && chars[index] == "}" else {
+                        index = saved
+                        return nil
+                    }
+                    index += 1
+                    var lazy = false
+                    if index < chars.count && chars[index] == "?" {
+                        lazy = true
+                        index += 1
+                    }
+                    if let maxVal, maxVal < minVal {
+                        throw CompileFailure(message: "Invalid regular expression.")
+                    }
+                    if minVal > maxRepetition || (maxVal ?? minVal) > maxRepetition {
+                        throw CompileFailure(
+                            message: "Safari redirects only support {m,n} counts up to \(maxRepetition)."
+                        )
+                    }
+                    return .bounded(min: minVal, max: maxVal, lazy: lazy)
+                }
+                return nil
+            }
+        }
     }
 }

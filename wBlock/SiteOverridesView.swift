@@ -551,7 +551,10 @@ struct SiteOverridesView: View {
                 Button {
                     showingAddSheet = true
                 } label: {
-                    Label("Add Override", systemImage: "plus")
+                    HStack(spacing: 6) {
+                        Image(systemName: "plus")
+                        Text("Add Override")
+                    }
                 }
                 .buttonStyle(.borderedProminent)
                 .padding(.top, 4)

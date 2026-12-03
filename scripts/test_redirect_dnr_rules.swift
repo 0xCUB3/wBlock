@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(WebKit)
+import WebKit
+#endif
 
 @main
 struct RedirectDNRRuleTests {
@@ -508,39 +511,43 @@ struct RedirectDNRRuleTests {
         expect(presetCopy.matchesDefinition(of: udm14Preset.rule), "matchesDefinition ignores id and enabled state")
 
         let presetGenerated = RemoveParamDNRRuleGenerator.generateRules(from: "", regexRedirects: [udm14Preset.rule])
-        expectEqual(presetGenerated.rules.count, 2, "preset emits both redirect and allow rules")
         expectEqual(presetGenerated.summary.resourceRedirectRules, 1, "preset counts 1 redirect rule")
-        expectEqual(presetGenerated.summary.exceptionRules, 1, "preset counts 1 allow exception rule")
+        expectEqual(presetGenerated.summary.exceptionRules, 2, "google udm=14 preset expands (?:udm|tbm) into 2 allow rules")
         let presetRedirect = presetGenerated.rules.first { $0.action.type == "redirect" }!
-        let presetAllow = presetGenerated.rules.first { $0.action.type == "allow" }!
+        let presetAllows = presetGenerated.rules.filter { $0.action.type == "allow" }
+        expectEqual(presetAllows.count, 2, "preset emits 2 WebKit-compatible allow rules")
         expectEqual(presetRedirect.priority, 11_000, "preset redirect uses uriTransformPriority")
-        expectEqual(presetAllow.priority, 12_000, "preset allow outranks redirect")
+        expect(presetAllows.allSatisfy { $0.priority == 12_000 }, "preset allows outrank redirect")
         expectEqual(presetRedirect.action.redirect?.regexSubstitution, #"\1&udm=14"#, "preset substitution appends &udm=14")
         expectEqual(presetRedirect.condition.resourceTypes, ["main_frame"], "preset redirect is main_frame only")
-        expectEqual(presetAllow.condition.resourceTypes, ["main_frame"], "preset allow matches main_frame scope")
+        expect(presetAllows.allSatisfy { $0.condition.resourceTypes == ["main_frame"] }, "preset allows match main_frame scope")
 
         let redirectRegex = try! NSRegularExpression(pattern: presetRedirect.condition.regexFilter!, options: [.caseInsensitive])
-        let allowRegex = try! NSRegularExpression(pattern: presetAllow.condition.regexFilter!, options: [.caseInsensitive])
+        let allowRegexes = presetAllows.map { try! NSRegularExpression(pattern: $0.condition.regexFilter!, options: [.caseInsensitive]) }
         func matches(_ regex: NSRegularExpression, _ url: String) -> Bool {
             regex.firstMatch(in: url, range: NSRange(url.startIndex..., in: url)) != nil
         }
+        func matchesAny(_ regexes: [NSRegularExpression], _ url: String) -> Bool {
+            regexes.contains { matches($0, url) }
+        }
         let safariSearch = "https://www.google.com/search?client=safari&rls=en&q=hello+world&ie=UTF-8"
-        expect(matches(redirectRegex, safariSearch) && !matches(allowRegex, safariSearch), "Safari Google search redirects")
+        expect(matches(redirectRegex, safariSearch) && !matchesAny(allowRegexes, safariSearch), "Safari Google search redirects")
         let redirectedSearch = redirectRegex.stringByReplacingMatches(
             in: safariSearch,
             range: NSRange(safariSearch.startIndex..., in: safariSearch),
             withTemplate: "$1&udm=14"
         )
         expectEqual(redirectedSearch, safariSearch + "&udm=14", "redirect appends &udm=14")
-        expect(matches(allowRegex, redirectedSearch), "redirected URL with udm=14 matches allow to stop loops")
-        expect(matches(redirectRegex, "https://www.google.co.uk/search?q=cats") && !matches(allowRegex, "https://www.google.co.uk/search?q=cats"), "regional Google TLD redirects")
-        expect(matches(allowRegex, "https://www.google.com/search?q=cats&udm=2"), "Google Images (udm=2) is excluded")
-        expect(matches(allowRegex, "https://www.google.com/search?q=cats&tbm=isch"), "legacy Google Images (tbm=isch) is excluded")
-        expect(matches(redirectRegex, "https://www.google.com/search?q=udm=14") && !matches(allowRegex, "https://www.google.com/search?q=udm=14"), "query containing literal udm=14 still redirects")
+        expect(matchesAny(allowRegexes, redirectedSearch), "redirected URL with udm=14 matches allow to stop loops")
+        expect(matches(redirectRegex, "https://www.google.co.uk/search?q=cats") && !matchesAny(allowRegexes, "https://www.google.co.uk/search?q=cats"), "regional Google TLD redirects")
+        expect(matchesAny(allowRegexes, "https://www.google.com/search?q=cats&udm=2"), "Google Images (udm=2) is excluded")
+        expect(matchesAny(allowRegexes, "https://www.google.com/search?q=cats&tbm=isch"), "legacy Google Images (tbm=isch) is excluded")
+        expect(matches(redirectRegex, "https://www.google.com/search?q=udm=14") && !matchesAny(allowRegexes, "https://www.google.com/search?q=udm=14"), "query containing literal udm=14 still redirects")
         expect(!matches(redirectRegex, "https://google.evil.com/search?q=cats"), "non-Google lookalike domain does not match")
 
-        // Issue #1191: every built-in preset validates cleanly and emits DNR rules
+        // Every built-in preset validates cleanly, emits WebKit-compatible DNR rules, and matches expected URLs.
         expect(RegexRedirectPreference.presets.count >= 4, "expected multiple built-in redirect presets")
+        var webkitCheckRules: [RemoveParamDNRRuleGenerator.DeclarativeRule] = []
         for preset in RegexRedirectPreference.presets {
             expect(
                 RegexRedirectPreference.validationError(
@@ -551,11 +558,95 @@ struct RedirectDNRRuleTests {
                 "preset \(preset.id) validates cleanly"
             )
             let generated = RemoveParamDNRRuleGenerator.generateRules(from: "", regexRedirects: [preset.rule])
-            expectEqual(generated.summary.resourceRedirectRules, 1, "preset \(preset.id) emits 1 redirect rule")
-            let expectedExceptions = preset.rule.normalizedExcludePattern == nil ? 0 : 1
-            expectEqual(generated.summary.exceptionRules, expectedExceptions, "preset \(preset.id) exception count matches")
+            expect(generated.summary.resourceRedirectRules >= 1, "preset \(preset.id) emits at least 1 redirect rule")
+            if preset.rule.normalizedExcludePattern != nil {
+                expect(generated.summary.exceptionRules >= 1, "preset \(preset.id) emits allow rules for excludePattern")
+            } else {
+                expectEqual(generated.summary.exceptionRules, 0, "preset \(preset.id) emits no allow rules")
+            }
+            webkitCheckRules.append(contentsOf: generated.rules)
         }
         expect(!matches(redirectRegex, "https://www.google.com/search?oq=cats"), "search URL without q= does not match")
+
+        // Old Reddit preset (both updated and legacy saved `\b` excludePattern) redirects reddit.com while excluding system paths.
+        guard let redditPreset = RegexRedirectPreference.presets.first(where: { $0.id == "old-reddit" }) else {
+            fatalError("FAIL: missing old-reddit preset")
+        }
+        let redditGenerated = RemoveParamDNRRuleGenerator.generateRules(from: "", regexRedirects: [redditPreset.rule])
+        let redditRedirect = redditGenerated.rules.first { $0.action.type == "redirect" }!
+        let redditAllows = redditGenerated.rules.filter { $0.action.type == "allow" }
+        expectEqual(redditAllows.count, 9, "old-reddit preset expands all 9 excluded path segments")
+        let redditRedirectRegex = try! NSRegularExpression(pattern: redditRedirect.condition.regexFilter!, options: [.caseInsensitive])
+        let redditAllowRegexes = redditAllows.map { try! NSRegularExpression(pattern: $0.condition.regexFilter!, options: [.caseInsensitive]) }
+        let redditPost = "https://www.reddit.com/r/apple/comments/abc123/test/"
+        expect(matches(redditRedirectRegex, redditPost) && !matchesAny(redditAllowRegexes, redditPost), "Reddit post URL redirects")
+        expectEqual(
+            redditRedirectRegex.stringByReplacingMatches(in: redditPost, range: NSRange(redditPost.startIndex..., in: redditPost), withTemplate: "https://old.reddit.com/$1"),
+            "https://old.reddit.com/r/apple/comments/abc123/test/",
+            "Old Reddit redirect preserves path"
+        )
+        expect(!matches(redditRedirectRegex, "https://old.reddit.com/r/apple/"), "old.reddit.com does not loop")
+        expect(matchesAny(redditAllowRegexes, "https://www.reddit.com/media?url=https%3A%2F%2Fi.redd.it%2Ffoo.jpg"), "Reddit /media is excluded")
+        expect(matchesAny(redditAllowRegexes, "https://www.reddit.com/gallery/abc123"), "Reddit /gallery is excluded")
+        expect(matchesAny(redditAllowRegexes, "https://www.reddit.com/login"), "Reddit /login is excluded")
+        expect(!matchesAny(redditAllowRegexes, "https://www.reddit.com/r/media/"), "Subreddit /r/media/ is not excluded")
+
+        // Legacy saved Old Reddit rule with trailing `\b` lowers cleanly into WebKit-compatible rules too.
+        let legacyRedditRule = RegexRedirectPreference.Rule(
+            pattern: #"^https?://(?:www\.)?reddit\.com/(.*)$"#,
+            replacement: "https://old.reddit.com/$1",
+            excludePattern: #"^https?://(?:www\.)?reddit\.com/(?:media|poll|gallery|accounts|login|register|verification|api|rpan)\b"#
+        )
+        let legacyRedditGenerated = RemoveParamDNRRuleGenerator.generateRules(from: "", regexRedirects: [legacyRedditRule])
+        expectEqual(legacyRedditGenerated.summary.resourceRedirectRules, 1, "legacy old-reddit emits 1 redirect rule")
+        expectEqual(legacyRedditGenerated.summary.exceptionRules, 9, "legacy old-reddit lowers trailing \\b and alternation to 9 allow rules")
+        webkitCheckRules.append(contentsOf: legacyRedditGenerated.rules)
+
+        // YouTube Shorts preset expands (?:www\.|m\.)? while preserving capture group 1 across all branches.
+        guard let ytPreset = RegexRedirectPreference.presets.first(where: { $0.id == "youtube-shorts-to-watch" }) else {
+            fatalError("FAIL: missing youtube-shorts-to-watch preset")
+        }
+        let ytGenerated = RemoveParamDNRRuleGenerator.generateRules(from: "", regexRedirects: [ytPreset.rule])
+        expectEqual(ytGenerated.rules.count, 3, "YouTube Shorts preset expands into bare, www, and m rules")
+        for sampleURL in [
+            "https://youtube.com/shorts/dQw4w9WgXcQ",
+            "https://www.youtube.com/shorts/dQw4w9WgXcQ?feature=share",
+            "https://m.youtube.com/shorts/dQw4w9WgXcQ",
+        ] {
+            let matchingRule = ytGenerated.rules.first { rule in
+                let rx = try! NSRegularExpression(pattern: rule.condition.regexFilter!, options: [.caseInsensitive])
+                return matches(rx, sampleURL)
+            }
+            expect(matchingRule != nil, "YouTube Shorts matches \(sampleURL)")
+            let rx = try! NSRegularExpression(pattern: matchingRule!.condition.regexFilter!, options: [.caseInsensitive])
+            let rewritten = rx.stringByReplacingMatches(in: sampleURL, range: NSRange(sampleURL.startIndex..., in: sampleURL), withTemplate: "https://www.youtube.com/watch?v=$1")
+            expectEqual(rewritten, "https://www.youtube.com/watch?v=dQw4w9WgXcQ", "YouTube Shorts preserves video ID capture")
+        }
+
+        // Shorthand character classes (\d, \w) and bounded repetitions lower cleanly; unsupported mid-pattern \b and repeating alternations fail validation.
+        let shorthandRule = RegexRedirectPreference.Rule(
+            pattern: #"^https://example\.com/item/(\d{2,4})/(\w+)$"#,
+            replacement: "https://example.com/p/$1-$2"
+        )
+        let shorthandGenerated = RemoveParamDNRRuleGenerator.generateRules(from: "", regexRedirects: [shorthandRule])
+        expectEqual(shorthandGenerated.rules.count, 1, "shorthand \\d{2,4} and \\w+ lower cleanly")
+        webkitCheckRules.append(contentsOf: shorthandGenerated.rules)
+        expect(
+            RegexRedirectPreference.validationError(
+                pattern: #"^https://example\.com/\bfoo/(.*)$"#,
+                replacement: "https://example.com/$1"
+            ) != nil,
+            "mid-pattern \\b is rejected by validation"
+        )
+        expect(
+            RegexRedirectPreference.validationError(
+                pattern: #"^https://example\.com/(?:a|b)+/(.*)$"#,
+                replacement: "https://example.com/$1"
+            ) != nil,
+            "repeating alternation (?:a|b)+ is rejected by validation"
+        )
+
+        verifyWebKitCompilesRegexFilters(webkitCheckRules)
 
         // Regression test: host-less `$redirect` directives with `.com` domains must NOT
         // collide on the bare `"com"` TLD with thousands of unrelated `.com` plain exceptions.
@@ -575,6 +666,49 @@ struct RedirectDNRRuleTests {
         let tldAllows = tldGenerated.rules.filter { $0.action.type == "allow" }
         expectEqual(tldAllows.count, 2, "only imdb.com and m.imdb.com exceptions emit allow rules (no bare TLD collisions)")
         expect(tldElapsed < 2.0, "host-less redirect domain matching completes without bare-TLD blowup (took \(tldElapsed)s)")
+    }
+
+    /// Compiles every emitted `regexFilter` with WebKit's actual `WKContentRuleListStore`
+    /// (`URLFilterParser`) so no preset or lowered pattern can ship if Safari's DNR
+    /// regex compiler would reject it.
+    static func verifyWebKitCompilesRegexFilters(_ rules: [RemoveParamDNRRuleGenerator.DeclarativeRule]) {
+        #if canImport(WebKit)
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("wblock-webkit-dnr-check-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        guard let store = WKContentRuleListStore(url: dir) else {
+            fatalError("FAIL: could not create WKContentRuleListStore")
+        }
+        for (index, rule) in rules.enumerated() {
+            guard let regexFilter = rule.condition.regexFilter else { continue }
+            var trigger: [String: Any] = ["url-filter": regexFilter]
+            if rule.condition.isUrlFilterCaseSensitive == true {
+                trigger["url-filter-is-case-sensitive"] = true
+            }
+            let action: [String: Any]
+            if let substitution = rule.action.redirect?.regexSubstitution {
+                action = ["type": "redirect", "redirect": ["regex-substitution": substitution]]
+            } else {
+                action = ["type": "ignore-previous-rules"]
+            }
+            let jsonData = try! JSONSerialization.data(withJSONObject: [["trigger": trigger, "action": action]])
+            let jsonString = String(data: jsonData, encoding: .utf8)!
+            var compileError: Error?
+            var done = false
+            DispatchQueue.main.async {
+                store.compileContentRuleList(forIdentifier: "rule-\(index)", encodedContentRuleList: jsonString) { _, error in
+                    compileError = error
+                    done = true
+                }
+            }
+            while !done {
+                RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 0.01))
+            }
+            if let compileError {
+                fatalError("FAIL: WebKit rejected regexFilter '\(regexFilter)': \(compileError.localizedDescription)")
+            }
+        }
+        #endif
     }
 
     static func expect(_ condition: Bool, _ message: String) {
