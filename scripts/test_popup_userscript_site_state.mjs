@@ -814,7 +814,7 @@ check("stale batched load cannot overwrite newer host or controls",
   && elements.get("enable-toggle").checked === true
   && elements.get("blocking-status").textContent === "Active");
 
-// Raw sender failure surfaces directly without falling back to 7 redundant calls.
+// Raw sender and transport failures surface directly without falling back to 7 redundant calls.
 const beforeSenderFail = nativeMessages.length;
 batchedPopupHook = () => { throw new Error("Invalid popup sender {\"tab\":false}"); };
 await sandbox.__refreshPopupForTest();
@@ -823,6 +823,25 @@ check("Invalid popup sender error surfaces without fallback calls",
   senderFailActions.length === 1
   && senderFailActions[0] === "getPopupState"
   && elements.get("error").textContent.includes("Invalid popup sender"));
+
+const beforeTransportFail = nativeMessages.length;
+batchedPopupHook = () => { throw new Error("Native message relay failed"); };
+await sandbox.__refreshPopupForTest();
+const transportFailActions = nativeMessages.slice(beforeTransportFail).map((m) => m.action);
+check("transport error surfaces directly without falling back to individual calls",
+  transportFailActions.length === 1
+  && transportFailActions[0] === "getPopupState"
+  && elements.get("error").textContent.includes("Native message relay failed"));
+
+// Storage write errors during preloaded zapper reconciliation fall back gracefully instead of aborting popup load.
+batchedPopupHook = null;
+const originalStorageSet = sandbox.browser.storage.local.set;
+sandbox.browser.storage.local.set = async () => { throw new Error("QuotaExceededError"); };
+await sandbox.__refreshPopupForTest();
+sandbox.browser.storage.local.set = originalStorageSet;
+check("storage failure during batched zapper reconciliation does not abort popup load",
+  elements.get("blocking-status").textContent === "Active"
+  && elements.get("error").textContent === "");
 
 batchedPopupHook = null;
 supportBatchedPopupState = false;

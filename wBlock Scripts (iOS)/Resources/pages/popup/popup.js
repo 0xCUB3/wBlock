@@ -325,7 +325,7 @@ async function fetchRulesFromNative(host) {
 async function getAuthoritativeZapperState(host, preloadedNative = undefined) {
     if (!host) return { rules: [], disabled: false };
     const nativeState = preloadedNative !== undefined
-        ? await reconcileNativeZapperState(host, preloadedNative)
+        ? await reconcileNativeZapperState(host, preloadedNative).catch(() => null)
         : await fetchRulesFromNative(host);
     if (nativeState && Array.isArray(nativeState.rules)) {
         return nativeState;
@@ -2464,13 +2464,13 @@ async function fetchPopupState(targetHost, targetUrl) {
         return { supported: true, data: response };
     } catch (error) {
         const reason = String((error && error.message) || error || '');
-        // Preserve raw sender/timeout failures (#896) without issuing 7 redundant calls.
-        if (/Invalid popup sender|timed out/i.test(reason)) {
-            console.error('[wBlock] Failed to load batched popup state:', error);
-            return { supported: true, error: reason };
-        }
         // Older background relays reject unknown actions with "Invalid popup native request".
-        return { supported: false };
+        if (/Invalid popup native request/i.test(reason)) {
+            return { supported: false };
+        }
+        // Preserve raw sender/timeout/transport failures (#896) without issuing 7 redundant calls.
+        console.error('[wBlock] Failed to load batched popup state:', error);
+        return { supported: true, error: reason };
     }
 }
 
