@@ -13,6 +13,19 @@ extension AppFilterManager {
         return capacity > 0 ? min(Double(lastRuleCount) / Double(capacity), 1.0) : 0.0
     }
 
+    /// Highest fill fraction across individual content blocker slots on this platform.
+    var maxSafariSlotFraction: Double {
+        let limit = Double(ContentBlockerService.safariContentBlockerRuleLimit)
+        guard limit > 0 else { return 0 }
+        let targets = ContentBlockerTargetManager.shared.allTargets(forPlatform: currentPlatform)
+        let maxCount = targets.map { ruleCountsByExtension[$0.bundleIdentifier] ?? 0 }.max() ?? 0
+        let countFraction = min(Double(maxCount) / limit, 1.0)
+        if countFraction < 0.8 && !extensionsApproachingLimit.isEmpty {
+            return 0.8
+        }
+        return countFraction
+    }
+
     /// Counted here, off the main thread, from the blocker files on disk, so Rule
     /// Capacity opens with its Rule Types already filled in (#999). A newer request
     /// supersedes one still reading, so a slow load cannot overwrite a newer result.

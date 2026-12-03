@@ -19,6 +19,18 @@ struct StatsCardsView<Content: View>: View {
 }
 
 struct StatCard: View {
+    struct Meter {
+        let fraction: Double
+        let color: Color
+        let opacity: Double
+
+        init(fraction: Double, color: Color, opacity: Double = 1) {
+            self.fraction = fraction
+            self.color = color
+            self.opacity = opacity
+        }
+    }
+
     let title: String
     let value: String
     let icon: String
@@ -26,26 +38,37 @@ struct StatCard: View {
     /// Draws the row chevron after the title so a tappable card reads as one,
     /// and stands apart from the static cards beside it.
     let showsDisclosure: Bool
+    let warningColor: Color?
+    let meter: Meter?
+    let isActive: Bool
 
     init(
         title: String,
         value: String,
         icon: String,
         valueColor: Color = .primary,
-        showsDisclosure: Bool = false
+        showsDisclosure: Bool = false,
+        warningColor: Color? = nil,
+        meter: Meter? = nil,
+        isActive: Bool = false
     ) {
         self.title = title
         self.value = value
         self.icon = icon
         self.valueColor = valueColor
         self.showsDisclosure = showsDisclosure
+        self.warningColor = warningColor
+        self.meter = meter
+        self.isActive = isActive
     }
 
     var body: some View {
+        let cardShape = RoundedRectangle(cornerRadius: DesignRadius.card, style: .continuous)
+
         HStack(spacing: 10) {
             Image(systemName: icon)
                 .scaledSystemFont(size: 22, relativeTo: .title2)
-                .foregroundStyle(valueColor)
+                .foregroundStyle(isActive ? Color.accentColor : valueColor)
                 .frame(width: 30)
                 .symbolRenderingMode(.hierarchical)
 
@@ -69,6 +92,11 @@ struct StatCard: View {
                     if showsDisclosure {
                         RowDisclosureChevron()
                     }
+                    if let warningColor {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .font(.caption2)
+                            .foregroundStyle(warningColor)
+                    }
                 }
 
                 Text(value)
@@ -79,19 +107,34 @@ struct StatCard: View {
                     .truncationMode(.tail)
                     .minimumScaleFactor(0.6)
                     .allowsTightening(true)
+
+                if let meter {
+                    RuleTypeCapacityBar(
+                        fraction: meter.fraction,
+                        color: meter.color,
+                        opacity: meter.opacity
+                    )
+                    .frame(height: 3.5)
+                    .padding(.top, 2)
+                }
             }
         }
         .padding(.vertical, 12)
         .padding(.horizontal, 16)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         .background {
-            #if os(iOS)
-            RoundedRectangle(cornerRadius: DesignRadius.card, style: .continuous)
-                .fill(Color(UIColor.secondarySystemGroupedBackground))
-            #else
-            RoundedRectangle(cornerRadius: DesignRadius.card, style: .continuous)
-                .fill(Color.groupFill)
-            #endif
+            ZStack {
+                #if os(iOS)
+                cardShape.fill(Color(UIColor.secondarySystemGroupedBackground))
+                #else
+                cardShape.fill(Color.groupFill)
+                #endif
+                if isActive {
+                    cardShape.fill(Color.accentColor.opacity(0.10))
+                    cardShape.strokeBorder(Color.accentColor.opacity(0.45), lineWidth: 1)
+                }
+            }
         }
+        .contentShape(cardShape)
     }
 }

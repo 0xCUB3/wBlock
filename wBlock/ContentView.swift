@@ -118,8 +118,9 @@ struct ContentView: View {
     /// Apply splits off and rejoins (#1087, #1098).
     @State private var splitsApply = false
 
-    private var shouldShowRuleLimitIndicator: Bool {
-        hasAppliedFilters && appliedSafariRulesCount >= filterManager.safariRuleCapacity
+    private var worstSafariCapacityFraction: Double {
+        guard !filtersPaused, hasAppliedFilters else { return 0 }
+        return max(filterManager.safariRuleCapacityFraction, filterManager.maxSafariSlotFraction)
     }
 
     private var applyChangesSymbolName: String {
@@ -910,63 +911,72 @@ struct ContentView: View {
 
     private var statsCardsView: some View {
         let totalCapacity = filterManager.safariRuleCapacity
-        let capacityFraction = filtersPaused ? 0 : filterManager.safariRuleCapacityFraction
-        let usedRules = filtersPaused ? 0 : appliedSafariRulesCount
-        let hidingRules = filtersPaused ? 0 : (filterManager.appliedRuleCounts?.elementHiding ?? 0)
-        let title: LocalizedStringKey = (enabledListsCount == 0 || !hasAppliedFilters) && !filtersPaused
-            ? "Source Rules"
-            : "Safari Rules"
-        let valueText: String = filtersPaused
-            ? String(localized: "N/A")
-            : enabledListsCount == 0
-            ? "0"
-            : (hasAppliedFilters
-                ? appliedSafariRulesCount.formatted()
-                : (sourceRulesCount > 0 ? "~\(sourceRulesCount.formatted())" : "0"))
-        let valueColor: Color = enabledListsCount == 0 || filtersPaused || !hasAppliedFilters
-            ? .secondary
-            : (capacityFraction > 0.8 ? .orange : .primary)
-        let capacityColor: Color = capacityFraction > 0.9 ? .red : (capacityFraction > 0.8 ? .orange : .secondary)
-        let sourceSummaryText: String? = !filtersPaused && sourceRulesCount > 0 && hasAppliedFilters && sourceRulesCount != appliedSafariRulesCount
-            ? String.localizedStringWithFormat(
-                NSLocalizedString("%@ source rules", comment: "Pre-conversion source rule count summary"),
-                sourceRulesCount.formatted()
-            )
+        let appliedFraction = filtersPaused ? 0 : filterManager.safariRuleCapacityFraction
+        let estimatedFraction = totalCapacity > 0 ? min(Double(sourceRulesCount) / Double(totalCapacity), 1.0) : 0
+        let worstFraction = worstSafariCapacityFraction
+        let isUnapplied = !filtersPaused && enabledListsCount > 0 && !hasAppliedFilters
+        let isFull = !filtersPaused && hasAppliedFilters && worstFraction >= 1.0
+        let warningColor: Color? = (!filtersPaused && hasAppliedFilters)
+            ? (worstFraction >= 0.9 ? .red : (worstFraction >= 0.8 ? .orange : nil))
             : nil
-        let limitText: String? = filtersPaused ? nil : "/ \(totalCapacity.formatted())"
-        let percentText: String? = (filtersPaused || !hasAppliedFilters) ? nil : LocalizedFormatting.percent(capacityFraction)
+        let neutralBarColor = Color.primary.opacity(0.45)
 
-        return VStack(spacing: 12) {
-            StatsCardsView {
+        let capacityValueText: String = filtersPaused
+            ? String(localized: "Paused")
+            : enabledListsCount == 0
+            ? LocalizedFormatting.percent(0)
+            : isUnapplied
+            ? (sourceRulesCount > 0 ? "~\(LocalizedFormatting.percent(estimatedFraction))" : LocalizedFormatting.percent(0))
+            : isFull
+            ? String(localized: "Full")
+            : LocalizedFormatting.percent(appliedFraction)
+
+        let capacityValueColor: Color = (filtersPaused || enabledListsCount == 0 || isUnapplied)
+            ? .secondary
+            : (warningColor ?? .primary)
+
+        let capacityMeter: StatCard.Meter = {
+            if filtersPaused || enabledListsCount == 0 {
+                return StatCard.Meter(fraction: 0, color: neutralBarColor)
+            }
+            if isUnapplied {
+                return StatCard.Meter(fraction: sourceRulesCount > 0 ? estimatedFraction : 0, color: neutralBarColor, opacity: 0.35)
+            }
+            if isFull {
+                return StatCard.Meter(fraction: 1.0, color: .red)
+            }
+            return StatCard.Meter(fraction: appliedFraction, color: warningColor ?? neutralBarColor)
+        }()
+
+        return StatsCardsView {
+            Button {
+                Haptics.play(.toggle)
+                showOnlyEnabledLists.toggle()
+            } label: {
                 StatCard(
                     title: "Enabled",
                     value: enabledListsCount.formatted(),
-                    icon: "checkmark.circle",
-                    valueColor: enabledListsCount > 0 ? .primary : .secondary
-                )
-
-                StatCard(
-                    title: "Filter Lists",
-                    value: filterManager.filterLists.count.formatted(),
-                    icon: "list.bullet"
+                    icon: showOnlyEnabledLists ? "checkmark.circle.fill" : "checkmark.circle",
+                    valueColor: enabledListsCount > 0 ? .primary : .secondary,
+                    isActive: showOnlyEnabledLists
                 )
             }
+            .buttonStyle(.plain)
+            .noFocusRingCompat()
+            .accessibilityAddTraits(showOnlyEnabledLists ? .isSelected : [])
+            .accessibilityHint(Text(showOnlyEnabledLists ? "Show all filter lists" : "Show enabled filter lists only"))
 
             Button {
                 showingCapacityPopover = true
             } label: {
-                FiltersRuleCapacityCard(
-                    title: title,
-                    valueText: valueText,
-                    limitText: limitText,
-                    valueColor: valueColor,
-                    showsRuleLimitWarning: shouldShowRuleLimitIndicator,
-                    hidingRules: hidingRules,
-                    usedRules: usedRules,
-                    totalCapacity: totalCapacity,
-                    sourceSummaryText: sourceSummaryText,
-                    percentText: percentText,
-                    capacityColor: capacityColor
+                StatCard(
+                    title: "Safari Rules",
+                    value: capacityValueText,
+                    icon: "shield.lefthalf.filled",
+                    valueColor: capacityValueColor,
+                    showsDisclosure: true,
+                    warningColor: warningColor,
+                    meter: capacityMeter
                 )
             }
             .buttonStyle(.plain)
@@ -2588,8 +2598,57 @@ struct RuleCapacityPopoverView: View {
         ContentBlockerTargetManager.shared.allTargets(forPlatform: filterManager.currentPlatform)
     }
 
+    private var filtersPaused: Bool {
+        filterManager.pausedComponents.contains(.filters)
+    }
+
+    private var totalCapacity: Int {
+        filterManager.safariRuleCapacity
+    }
+
+    private var enabledListsCount: Int {
+        filterManager.filterLists.filter(\.isSelected).count
+    }
+
+    private var sourceRulesCount: Int {
+        filterManager.filterLists
+            .filter(\.isSelected)
+            .reduce(0) { $0 + ($1.sourceRuleCount ?? 0) }
+    }
+
     private var totalUsed: Int {
-        filterManager.lastRuleCount
+        filtersPaused ? 0 : filterManager.lastRuleCount
+    }
+
+    private var isUnapplied: Bool {
+        !filtersPaused && enabledListsCount > 0 && filterManager.lastRuleCount == 0
+    }
+
+    private var hidingRules: Int {
+        filtersPaused ? 0 : (filterManager.appliedRuleCounts?.elementHiding ?? 0)
+    }
+
+    private var networkRules: Int {
+        max(0, totalUsed - hidingRules)
+    }
+
+    private var capacityFraction: Double {
+        filtersPaused ? 0 : filterManager.safariRuleCapacityFraction
+    }
+
+    private var estimatedFraction: Double {
+        totalCapacity > 0 ? min(Double(sourceRulesCount) / Double(totalCapacity), 1.0) : 0
+    }
+
+    private var worstFraction: Double {
+        filtersPaused ? 0 : max(capacityFraction, filterManager.maxSafariSlotFraction)
+    }
+
+    private var capacityPercentColor: Color {
+        if filtersPaused || isUnapplied { return .secondary }
+        if worstFraction >= 0.9 { return .red }
+        if worstFraction >= 0.8 { return .orange }
+        return .secondary
     }
 
     var body: some View {
@@ -2643,7 +2702,7 @@ struct RuleCapacityPopoverView: View {
     private var capacityContent: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
-                Label("Safari Rule Capacity", systemImage: "shield.lefthalf.filled")
+                Label("Applied Rules", systemImage: "shield.lefthalf.filled")
                     .font(.headline)
                     .foregroundStyle(Color.accentColor)
                 Spacer()
@@ -2655,236 +2714,317 @@ struct RuleCapacityPopoverView: View {
                 #endif
             }
 
-            if let applied = filterManager.appliedRuleCounts, totalUsed > 0 {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Rule Types")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                        .textCase(.uppercase)
-                    ruleTypeRow(.network, count: max(0, totalUsed - applied.elementHiding))
-                    ruleTypeRow(.elementHiding, count: applied.elementHiding)
-                    ruleTypeRow(.advanced, title: "wBlock Scripts", count: applied.scripts)
-                    ruleTypeRow(.removeParam, count: applied.urlParameters, limit: RemoveParamDNRRuleGenerator.maxGeneratedRules)
-                    Text(
-                        LocalizedStrings.format(
-                            "Network and element hiding rules count toward Safari's limit. wBlock Scripts applies its rules on its own, and URL parameter rules have a separate limit of %@.",
-                            comment: "Rule capacity popover: which rule types count toward which limit",
-                            RemoveParamDNRRuleGenerator.maxGeneratedRules.formatted()
-                        )
-                    )
-                    .font(.caption2)
-                    .foregroundStyle(.tertiary)
-                    .fixedSize(horizontal: false, vertical: true)
-                }
-            }
+            safariContentBlockersSection
+            scriptsExtensionSection
+            footerSummary
+        }
+    }
+
+    private var safariContentBlockersSection: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            sectionCaption("Safari Content Blockers")
 
             VStack(alignment: .leading, spacing: 10) {
-                Text("Extension Slots")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                    .textCase(.uppercase)
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    if filtersPaused {
+                        Text("Paused")
+                            .font(.title3.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                    } else if isUnapplied {
+                        HStack(alignment: .firstTextBaseline, spacing: 4) {
+                            Text(sourceRulesCount > 0 ? "~\(sourceRulesCount.formatted())" : "0")
+                                .font(.title3.weight(.semibold).monospacedDigit())
+                                .foregroundStyle(.secondary)
+                            if sourceRulesCount > 0 {
+                                Text("estimated")
+                                    .font(.subheadline)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                    } else {
+                        HStack(alignment: .firstTextBaseline, spacing: 4) {
+                            Text(totalUsed.formatted())
+                                .font(.title3.weight(.semibold).monospacedDigit())
+                            Text("/ \(totalCapacity.formatted())")
+                                .font(.subheadline.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    Spacer(minLength: 8)
+                    if !filtersPaused {
+                        Text(isUnapplied
+                            ? "~\(LocalizedFormatting.percent(sourceRulesCount > 0 ? estimatedFraction : 0))"
+                            : LocalizedFormatting.percent(capacityFraction))
+                            .font(.subheadline.weight(.medium).monospacedDigit())
+                            .foregroundStyle(capacityPercentColor)
+                    }
+                }
+
+                if isUnapplied {
+                    RuleTypeCapacityBar(
+                        fraction: sourceRulesCount > 0 ? estimatedFraction : 0,
+                        color: Color.primary.opacity(0.45),
+                        opacity: 0.35
+                    )
+                    .frame(height: 8)
+                } else {
+                    RuleTypeCapacityBar(hiding: hidingRules, total: totalUsed, capacity: totalCapacity)
+                        .frame(height: 8)
+                }
+
+                if isUnapplied {
+                    Text("Apply changes to see the exact Safari rule count.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else if !filtersPaused {
+                    safariLegendView
+                }
+
+                Divider()
 
                 VStack(spacing: 8) {
                     ForEach(targets, id: \.slot) { target in
-                        let count = filterManager.ruleCountsByExtension[target.bundleIdentifier] ?? 0
+                        let count = filtersPaused ? 0 : (filterManager.ruleCountsByExtension[target.bundleIdentifier] ?? 0)
+                        let slotHiding = filtersPaused ? 0 : (filterManager.appliedRuleCounts?.elementHidingByTarget[target.bundleIdentifier] ?? 0)
                         let slotFraction = min(Double(count) / Double(ContentBlockerService.safariContentBlockerRuleLimit), 1.0)
+                        let isApproaching = !filtersPaused && (slotFraction >= 0.8 || filterManager.extensionsApproachingLimit.contains(target.bundleIdentifier))
+                        let slotColor: Color = slotFraction >= 0.9 ? .red : (isApproaching ? .orange : .secondary)
 
                         VStack(alignment: .leading, spacing: 3) {
-                            HStack {
+                            HStack(spacing: 4) {
                                 Text(target.displayName)
                                     .font(.subheadline.weight(.medium))
+                                if isApproaching {
+                                    Image(systemName: "exclamationmark.triangle.fill")
+                                        .font(.caption2)
+                                        .foregroundStyle(slotColor)
+                                }
                                 Spacer()
                                 Text("\(count.formatted()) / \(ContentBlockerService.safariContentBlockerRuleLimit.formatted())")
                                     .font(.caption.monospacedDigit())
-                                    .foregroundStyle(slotFraction > 0.9 ? Color.red : (slotFraction > 0.8 ? Color.orange : Color.secondary))
+                                    .foregroundStyle(slotColor)
                             }
 
                             RuleTypeCapacityBar(
-                                hiding: filterManager.appliedRuleCounts?.elementHidingByTarget[target.bundleIdentifier] ?? 0,
-                                total: count, capacity: ContentBlockerService.safariContentBlockerRuleLimit
+                                hiding: slotHiding,
+                                total: count,
+                                capacity: ContentBlockerService.safariContentBlockerRuleLimit
                             )
-                            .frame(height: 5)
+                            .frame(height: 4)
                         }
                     }
                 }
             }
+            .padding(12)
+            .background(Color.groupFill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
 
-            Text("Safari allows 150,000 rules per content blocker. wBlock fills as few as it can, since each one in use makes Safari slower.")
+            Text("Safari allows 150,000 rules in each of wBlock's 5 content blockers.")
                 .font(.caption2)
                 .foregroundStyle(.tertiary)
                 .fixedSize(horizontal: false, vertical: true)
         }
     }
 
-    private func ruleTypeRow(_ kind: FilterRuleKind, title: String? = nil, count: Int, limit: Int? = nil) -> some View {
+    private var scriptsExtensionSection: some View {
+        let scriptsCount = filterManager.appliedRuleCounts?.scripts ?? 0
+        let urlParametersCount = filterManager.appliedRuleCounts?.urlParameters ?? 0
+        let urlParamLimit = RemoveParamDNRRuleGenerator.maxGeneratedRules
+        let urlParamFraction = min(Double(urlParametersCount) / Double(max(urlParamLimit, 1)), 1.0)
+        let urlParamColor: Color = urlParamFraction >= 0.9 ? .red : (urlParamFraction >= 0.8 ? .orange : .secondary)
+
+        return VStack(alignment: .leading, spacing: 6) {
+            sectionCaption("wBlock Scripts Extension")
+
+            VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: 2) {
+                    ruleTypeRow(.advanced, title: "Scripts & Advanced CSS", count: scriptsCount)
+                    Text("No rule limit")
+                        .font(.caption2)
+                        .foregroundStyle(.tertiary)
+                        .padding(.leading, 16)
+                }
+
+                Divider()
+
+                VStack(alignment: .leading, spacing: 5) {
+                    ruleTypeRow(
+                        .removeParam,
+                        count: urlParametersCount,
+                        limit: urlParamLimit,
+                        countColor: urlParamColor
+                    )
+                    RuleTypeCapacityBar(
+                        fraction: urlParamFraction,
+                        color: FilterRulesView.color(for: .removeParam)
+                    )
+                    .frame(height: 4)
+                }
+            }
+            .padding(12)
+            .background(Color.groupFill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+
+            Text(
+                LocalizedStrings.format(
+                    "Applied by wBlock Scripts. Not counted toward Safari's %@ limit.",
+                    comment: "Applied rules sheet: explains that wBlock Scripts rules do not count toward Safari's content blocker limit",
+                    totalCapacity.formatted()
+                )
+            )
+            .font(.caption2)
+            .foregroundStyle(.tertiary)
+            .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private var footerSummary: some View {
+        let text: String = {
+            if enabledListsCount == 0 {
+                return String(localized: "No lists enabled")
+            }
+            if sourceRulesCount > 0 {
+                if enabledListsCount == 1 {
+                    return LocalizedStrings.format(
+                        "From 1 enabled list · %@ source rules",
+                        comment: "Applied rules sheet footer for a single enabled list with source rule count",
+                        sourceRulesCount.formatted()
+                    )
+                }
+                return LocalizedStrings.format(
+                    "From %@ enabled lists · %@ source rules",
+                    comment: "Applied rules sheet footer for multiple enabled lists with source rule count",
+                    enabledListsCount.formatted(),
+                    sourceRulesCount.formatted()
+                )
+            }
+            if enabledListsCount == 1 {
+                return String(localized: "From 1 enabled list")
+            }
+            return LocalizedStrings.format(
+                "From %@ enabled lists",
+                comment: "Applied rules sheet footer for multiple enabled lists",
+                enabledListsCount.formatted()
+            )
+        }()
+
+        return Text(text)
+            .font(.caption.monospacedDigit())
+            .foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, alignment: .center)
+    }
+
+    private func sectionCaption(_ title: LocalizedStringKey) -> some View {
+        Text(title)
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(.secondary)
+            .textCase(.uppercase)
+    }
+
+    @ViewBuilder
+    private var safariLegendView: some View {
+        if #available(iOS 16.0, macOS 13.0, *) {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 12) {
+                    compactLegendItem(.network, count: networkRules)
+                    Spacer(minLength: 8)
+                    compactLegendItem(.elementHiding, count: hidingRules)
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    ruleTypeRow(.network, count: networkRules)
+                    ruleTypeRow(.elementHiding, count: hidingRules)
+                }
+            }
+        } else {
+            VStack(alignment: .leading, spacing: 4) {
+                ruleTypeRow(.network, count: networkRules)
+                ruleTypeRow(.elementHiding, count: hidingRules)
+            }
+        }
+    }
+
+    private func compactLegendItem(_ kind: FilterRuleKind, count: Int) -> some View {
+        HStack(spacing: 6) {
+            Circle()
+                .fill(FilterRulesView.color(for: kind))
+                .frame(width: 8, height: 8)
+            Text(FilterRulesView.title(for: kind))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            Text(count.formatted())
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(.secondary)
+        }
+        .fixedSize(horizontal: true, vertical: false)
+    }
+
+    private func ruleTypeRow(
+        _ kind: FilterRuleKind,
+        title: LocalizedStringKey? = nil,
+        count: Int,
+        limit: Int? = nil,
+        countColor: Color = .secondary
+    ) -> some View {
         HStack(spacing: 8) {
             Circle()
                 .fill(FilterRulesView.color(for: kind))
                 .frame(width: 8, height: 8)
-            Text(title ?? FilterRulesView.title(for: kind))
-                .font(.subheadline)
+            if let title {
+                Text(title)
+                    .font(.subheadline)
+            } else {
+                Text(FilterRulesView.title(for: kind))
+                    .font(.subheadline)
+            }
             Spacer()
             Text(limit.map { "\(count.formatted()) / \($0.formatted())" } ?? count.formatted())
                 .font(.caption.monospacedDigit())
-                .foregroundStyle(.secondary)
+                .foregroundStyle(countColor)
         }
     }
 }
 
-/// Network and element hiding rules in the colors of their Rule Types rows,
-/// shared by the Filters summary card and the Rule Capacity popover.
+/// Progress bar shared by the Filters header meter and the Applied Rules sheet,
+/// drawing either a Network + Element Hiding split or a single-color fill.
 struct RuleTypeCapacityBar: View {
-    let hiding: Int
-    let total: Int
-    let capacity: Int
+    private enum Mode {
+        case split(hiding: Int, total: Int, capacity: Int)
+        case single(fraction: Double, color: Color, opacity: Double)
+    }
+
+    private let mode: Mode
+
+    init(hiding: Int, total: Int, capacity: Int) {
+        self.mode = .split(hiding: hiding, total: total, capacity: capacity)
+    }
+
+    init(fraction: Double, color: Color, opacity: Double = 1) {
+        self.mode = .single(fraction: fraction, color: color, opacity: opacity)
+    }
 
     var body: some View {
         GeometryReader { proxy in
-            let scale = proxy.size.width / CGFloat(max(capacity, 1))
-            let hidingWidth = CGFloat(min(hiding, total)) * scale
-            let usedWidth = min(CGFloat(total) * scale, proxy.size.width)
-            // The filled part is its own capsule, so it ends rounded like a
-            // progress bar instead of square where element hiding stops.
-            HStack(spacing: 0) {
-                Rectangle().fill(FilterRulesView.color(for: .network)).frame(width: max(0, usedWidth - hidingWidth))
-                Rectangle().fill(FilterRulesView.color(for: .elementHiding)).frame(width: min(hidingWidth, usedWidth))
-            }
-            .clipShape(Capsule())
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Capsule().fill(Color.secondary.opacity(0.15)))
-        }
-    }
-}
-
-/// Full-width Safari Rules capacity summary card at the top of Filters (#1170).
-private struct FiltersRuleCapacityCard: View {
-    let title: LocalizedStringKey
-    let valueText: String
-    let limitText: String?
-    let valueColor: Color
-    let showsRuleLimitWarning: Bool
-    let hidingRules: Int
-    let usedRules: Int
-    let totalCapacity: Int
-    let sourceSummaryText: String?
-    let percentText: String?
-    let capacityColor: Color
-
-    #if os(iOS)
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
-    #endif
-
-    private var usesStackedLayout: Bool {
-        #if os(iOS)
-        horizontalSizeClass == .compact
-        #else
-        false
-        #endif
-    }
-
-    var body: some View {
-        Group {
-            if usesStackedLayout {
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        headerTitle
-                        Spacer(minLength: 8)
-                        if let percentText {
-                            Text(percentText)
-                                .font(.subheadline.weight(.medium).monospacedDigit())
-                                .foregroundStyle(capacityColor)
-                                .lineLimit(1)
-                        }
-                    }
-
-                    metricValue
-
-                    RuleTypeCapacityBar(hiding: hidingRules, total: usedRules, capacity: totalCapacity)
-                        .frame(height: 8)
-
-                    if let sourceSummaryText {
-                        Text(sourceSummaryText)
-                            .font(.caption.monospacedDigit())
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
+            switch mode {
+            case let .split(hiding, total, capacity):
+                let scale = proxy.size.width / CGFloat(max(capacity, 1))
+                let hidingWidth = CGFloat(min(hiding, total)) * scale
+                let usedWidth = min(CGFloat(total) * scale, proxy.size.width)
+                // The filled part is its own capsule, so it ends rounded like a
+                // progress bar instead of square where element hiding stops.
+                HStack(spacing: 0) {
+                    Rectangle().fill(FilterRulesView.color(for: .network)).frame(width: max(0, usedWidth - hidingWidth))
+                    Rectangle().fill(FilterRulesView.color(for: .elementHiding)).frame(width: min(hidingWidth, usedWidth))
                 }
-            } else {
-                HStack(alignment: .center, spacing: 20) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        headerTitle
-                        metricValue
-                    }
-                    .fixedSize(horizontal: true, vertical: false)
+                .clipShape(Capsule())
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Capsule().fill(Color.secondary.opacity(0.15)))
 
-                    VStack(alignment: .leading, spacing: 8) {
-                        RuleTypeCapacityBar(hiding: hidingRules, total: usedRules, capacity: totalCapacity)
-                            .frame(height: 8)
-
-                        if sourceSummaryText != nil || percentText != nil {
-                            HStack(spacing: 8) {
-                                if let sourceSummaryText {
-                                    Text(sourceSummaryText)
-                                        .font(.caption.monospacedDigit())
-                                        .foregroundStyle(.secondary)
-                                        .lineLimit(1)
-                                }
-                                Spacer(minLength: 8)
-                                if let percentText {
-                                    Text(percentText)
-                                        .font(.caption.weight(.medium).monospacedDigit())
-                                        .foregroundStyle(capacityColor)
-                                        .lineLimit(1)
-                                }
-                            }
-                        }
-                    }
+            case let .single(fraction, color, opacity):
+                let clamped = min(max(fraction, 0), 1)
+                Capsule()
+                    .fill(color.opacity(opacity))
+                    .frame(width: proxy.size.width * CGFloat(clamped))
                     .frame(maxWidth: .infinity, alignment: .leading)
-                }
-            }
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background {
-            #if os(iOS)
-            RoundedRectangle(cornerRadius: DesignRadius.card, style: .continuous)
-                .fill(Color(UIColor.secondarySystemGroupedBackground))
-            #else
-            RoundedRectangle(cornerRadius: DesignRadius.card, style: .continuous)
-                .fill(Color.groupFill)
-            #endif
-        }
-        .contentShape(Rectangle())
-    }
-
-    private var headerTitle: some View {
-        HStack(spacing: 4) {
-            Text(title)
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-            RowDisclosureChevron()
-            if showsRuleLimitWarning {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .font(.caption2)
-                    .foregroundStyle(.orange)
-            }
-        }
-    }
-
-    private var metricValue: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 4) {
-            Text(valueText)
-                .font(.title2.monospacedDigit())
-                .fontWeight(.semibold)
-                .foregroundStyle(valueColor)
-                .lineLimit(1)
-            if let limitText {
-                Text(limitText)
-                    .font(.subheadline.monospacedDigit())
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
+                    .background(Capsule().fill(Color.secondary.opacity(0.15)))
             }
         }
     }

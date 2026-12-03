@@ -304,6 +304,50 @@ function check(name, cond, detail = '') {
   }
 }
 
+// 7. Filters header simplification & engine-split Applied Rules sheet
+{
+  const contentView = read('wBlock/ContentView.swift');
+  const ruleCounts = read('wBlock/AppFilterManager+RuleCounts.swift');
+  check(
+    'Filters header uses single StatsCardsView row without total Filter Lists card or FiltersRuleCapacityCard',
+    !contentView.includes('struct FiltersRuleCapacityCard')
+      && !contentView.includes('title: "Filter Lists"')
+      && contentView.includes('showOnlyEnabledLists.toggle()')
+      && contentView.includes('meter: capacityMeter'),
+    'Keep Filters top header as a single two-card StatsCardsView row (Enabled + Safari Rules meter)',
+  );
+  check(
+    'Filters capacity warning considers per-slot fill as well as total capacity',
+    ruleCounts.includes('var maxSafariSlotFraction: Double')
+      && contentView.includes('max(filterManager.safariRuleCapacityFraction, filterManager.maxSafariSlotFraction)'),
+    'Compute worstSafariCapacityFraction from both safariRuleCapacityFraction and maxSafariSlotFraction',
+  );
+  check(
+    'Applied Rules sheet separates Safari Content Blockers and wBlock Scripts Extension with accurate slot copy',
+    contentView.includes('Label("Applied Rules"')
+      && contentView.includes('sectionCaption("Safari Content Blockers")')
+      && contentView.includes('sectionCaption("wBlock Scripts Extension")')
+      && !contentView.includes('fills as few as it can'),
+    'Keep Applied Rules split by engine and remove stale "fills as few as it can" slot packing copy',
+  );
+  for (const dir of readdirSync(resolve(root, 'wBlock')).filter((d) => d.endsWith('.lproj'))) {
+    const loc = read(`wBlock/${dir}/Localizable.strings`);
+    for (const key of [
+      '"Applied Rules" =',
+      '"Safari Content Blockers" =',
+      '"wBlock Scripts Extension" =',
+      '"Scripts & Advanced CSS" =',
+      '"No rule limit" =',
+    ]) {
+      check(
+        `${dir} localizes ${key}`,
+        loc.includes(key),
+        `Missing ${key} in wBlock/${dir}/Localizable.strings`,
+      );
+    }
+  }
+}
+
 if (failures.length > 0) {
   console.error(`Design-engineering verifier failed (${failures.length} checks):`);
   for (const f of failures) console.error(`  - ${f}`);
