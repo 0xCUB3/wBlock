@@ -298,10 +298,9 @@ struct BasicFiltersView: View {
             }
         }
         #else
-        Form {
+        CompatibleGroupedForm {
             basicFiltersSections
         }
-        .groupedFormStyleCompat()
         #endif
     }
 

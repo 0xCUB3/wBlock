@@ -25,6 +25,32 @@ struct SearchKeyboardDismissal: ViewModifier {
     }
 }
 
+/// Grouped `Form` on macOS 13+ / iOS 16+, and a scrollable inset `List` on
+/// macOS 12 Monterey where `Form` has no `.grouped` style, does not scroll,
+/// overflows behind the toolbar, and clips `Picker` labels on the leading edge (#1194).
+struct CompatibleGroupedForm<Content: View>: View {
+    private let content: Content
+
+    init(@ViewBuilder content: () -> Content) {
+        self.content = content()
+    }
+
+    var body: some View {
+        #if os(macOS)
+        if #available(macOS 13.0, *) {
+            Form { content }
+                .formStyle(.grouped)
+        } else {
+            List { content }
+                .listStyle(.inset)
+        }
+        #else
+        Form { content }
+            .groupedFormStyleCompat()
+        #endif
+    }
+}
+
 struct CompatibleNavigationStack<Content: View>: View {
     /// Pre-Tahoe non-navigation tabs must not own stacks because SwiftUI can
     /// duplicate their window toolbar contributions after closing panels.

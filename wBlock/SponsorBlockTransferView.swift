@@ -47,7 +47,7 @@ private struct SponsorBlockTransferView: View {
     @State private var showingStatus = false
 
     private var form: some View {
-        Form {
+        CompatibleGroupedForm {
             Section {
                 Text("Transfers category choices, skip notices, minimum segment length, and legacy channel allowlists. Private user IDs, contributions, and per-channel profiles are excluded. Seek-bar-only categories become Disabled.")
                 Text("Use Tube Cleaner 0.1.36 or later. Reload YouTube after importing; open a video before exporting settings changed in Safari.")
@@ -73,7 +73,6 @@ private struct SponsorBlockTransferView: View {
             .disabled(busy)
             if busy { ProgressView() }
         }
-        .groupedFormStyleCompat()
     }
 
     var body: some View {

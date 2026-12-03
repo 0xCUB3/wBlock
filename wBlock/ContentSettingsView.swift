@@ -15,8 +15,7 @@ struct SettingsPage<Content: View>: View {
 
     var body: some View {
         #if os(macOS)
-        Form { content() }
-            .groupedFormStyleCompat()
+        CompatibleGroupedForm { content() }
             .toggleStyle(MacTrailingSwitchToggleStyle())
             .environment(\.isInSettingsForm, true)
         #else

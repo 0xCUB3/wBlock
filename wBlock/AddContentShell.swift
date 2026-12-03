@@ -89,8 +89,7 @@ struct AddContentSheet<Mode: AddContentMode, Content: View>: View {
                 }
         }
         #else
-        Form { content(mode) }
-            .groupedFormStyleCompat()
+        CompatibleGroupedForm { content(mode) }
             .disabled(isLoading)
         #endif
     }
@@ -230,8 +229,7 @@ struct MetadataEditSheet<Content: View>: View {
     }
 
     private var form: some View {
-        Form { content() }
-            .groupedFormStyleCompat()
+        CompatibleGroupedForm { content() }
             .disabled(isSaving)
     }
 }

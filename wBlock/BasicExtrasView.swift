@@ -198,10 +198,9 @@ struct BasicExtrasView: View {
             await onRefresh()
         }
         #else
-        Form {
+        CompatibleGroupedForm {
             extrasSections
         }
-        .groupedFormStyleCompat()
         #endif
     }
 

@@ -792,7 +792,7 @@ struct SettingsView: View {
     @ViewBuilder
     private func diagnosticsContainer<Content: View>(@ViewBuilder content: () -> Content) -> some View {
         #if os(macOS)
-        Form { content() }.groupedFormStyleCompat()
+        CompatibleGroupedForm { content() }
         #else
         List { content() }
         #endif
@@ -1158,9 +1158,8 @@ struct SettingsView: View {
         .navigationTitle("Settings")
         .navigationBarTitleDisplayMode(.inline)
         #else
-        // A grouped Form, as in System Settings (#1018).
-        Form { settingsSections }
-        .groupedFormStyleCompat()
+        // A grouped Form, as in System Settings (#1018), falling back to a scrollable inset List on macOS 12 (#1194).
+        CompatibleGroupedForm { settingsSections }
         // The form lines a switch up with the label's first baseline, which sat
         // it high on a two-line row; this style centers it (#1034).
         .toggleStyle(MacTrailingSwitchToggleStyle())

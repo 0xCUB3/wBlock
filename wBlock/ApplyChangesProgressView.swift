@@ -200,7 +200,7 @@ struct ApplyChangesProgressView: View {
             .padding(.top, 8)
             .padding(.bottom, 12)
 
-            Form {
+            CompatibleGroupedForm {
                 ForEach(visibleCategories, id: \.self) { category in
                     Section {
                         ForEach(filtersByCategory[category] ?? []) { filter in
@@ -224,7 +224,6 @@ struct ApplyChangesProgressView: View {
                     }
                 }
             }
-            .groupedFormStyleCompat()
         }
     }
 
