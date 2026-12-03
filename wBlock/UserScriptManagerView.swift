@@ -972,7 +972,7 @@ struct UserScriptInfoView: View {
     @State private var showingSource = false
     @State private var confirmingDelete = false
     #if os(iOS)
-    @State private var isExpanded: Bool
+    @State private var isExpanded = false
     #endif
 
     init(
@@ -988,9 +988,6 @@ struct UserScriptInfoView: View {
         let hasPatterns = !(userScriptManager.userScript(withId: scriptId)?.matches.isEmpty ?? true)
         let resolvedTab: Tab = (initialTab == .patterns && hasPatterns) ? .patterns : .info
         _selectedTab = State(initialValue: resolvedTab)
-        #if os(iOS)
-        _isExpanded = State(initialValue: resolvedTab != .info)
-        #endif
     }
 
     private var showsAllDetails: Bool {
@@ -1062,12 +1059,10 @@ struct UserScriptInfoView: View {
             }
         }
         #if os(iOS)
-        .expandableInfoSheetPresentationCompat(isExpanded: $isExpanded)
-        .onChangeCompat(of: selectedTab) { _, tab in
-            if tab != .info, !isExpanded {
-                withMotion(.layout) { isExpanded = true }
-            }
-        }
+        .expandableInfoSheetPresentationCompat(
+            isExpanded: $isExpanded,
+            allowsCompactScroll: selectedTab != .info
+        )
         #endif
         .onChangeCompat(of: initialTab) { _, tab in
             let hasPatterns = !(liveScript?.matches.isEmpty ?? true)

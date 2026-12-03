@@ -195,9 +195,15 @@ extension View {
     /// Presents filter and userscript info sheets at medium height first, then
     /// expands to large on drag or tap to reveal full details and actions (#1168).
     @ViewBuilder
-    func expandableInfoSheetPresentationCompat(isExpanded: Binding<Bool>) -> some View {
+    func expandableInfoSheetPresentationCompat(
+        isExpanded: Binding<Bool>,
+        allowsCompactScroll: Bool = false
+    ) -> some View {
         if #available(iOS 16.0, *) {
-            modifier(ExpandableInfoSheetDetentsModifier(isExpanded: isExpanded))
+            modifier(ExpandableInfoSheetDetentsModifier(
+                isExpanded: isExpanded,
+                allowsCompactScroll: allowsCompactScroll
+            ))
         } else {
             self
         }
@@ -207,6 +213,7 @@ extension View {
 @available(iOS 16.0, *)
 private struct ExpandableInfoSheetDetentsModifier: ViewModifier {
     @Binding var isExpanded: Bool
+    var allowsCompactScroll: Bool = false
     @State private var selectedDetent: PresentationDetent = .medium
     @State private var allowsDetentGestureExpand = false
     @State private var detentSyncNonce = 0
@@ -216,7 +223,7 @@ private struct ExpandableInfoSheetDetentsModifier: ViewModifier {
         Group {
             if #available(iOS 16.4, *) {
                 content
-                    .presentationContentInteraction(isExpanded ? .scrolls : .resizes)
+                    .presentationContentInteraction(isExpanded || allowsCompactScroll ? .scrolls : .resizes)
             } else {
                 content
             }

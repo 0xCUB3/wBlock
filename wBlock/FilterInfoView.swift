@@ -24,7 +24,7 @@ struct FilterInfoView: View {
     @State private var cachedMetadata = ContentInfoMetadata()
     @State private var cachedByteCount: Int?
     #if os(iOS)
-    @State private var isExpanded: Bool
+    @State private var isExpanded = false
     #endif
 
     init(
@@ -40,9 +40,6 @@ struct FilterInfoView: View {
         let isRemote = ["http", "https"].contains(filter.url.scheme?.lowercased())
         let resolvedTab: Tab = (initialTab == .fallbacks && isRemote) ? .fallbacks : .info
         _selectedTab = State(initialValue: resolvedTab)
-        #if os(iOS)
-        _isExpanded = State(initialValue: resolvedTab != .info)
-        #endif
     }
 
     private var showsAllDetails: Bool {
@@ -113,12 +110,10 @@ struct FilterInfoView: View {
             #endif
         }
         #if os(iOS)
-        .expandableInfoSheetPresentationCompat(isExpanded: $isExpanded)
-        .onChangeCompat(of: selectedTab) { _, tab in
-            if tab != .info, !isExpanded {
-                withMotion(.layout) { isExpanded = true }
-            }
-        }
+        .expandableInfoSheetPresentationCompat(
+            isExpanded: $isExpanded,
+            allowsCompactScroll: selectedTab != .info
+        )
         #endif
         .onChangeCompat(of: initialTab) { _, tab in
             selectedTab = (tab == .fallbacks && isRemote) ? .fallbacks : .info
