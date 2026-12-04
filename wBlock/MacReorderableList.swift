@@ -522,7 +522,7 @@ struct MacReorderableList: NSViewRepresentable {
             roots = model.header.map { [node(.header, $0)] } ?? []
             for section in model.sections {
                 let parent = node(.section(section.id), AnyView(section.header
-                    .font(.headline).padding(.horizontal, 32).padding(.top, 16).padding(.bottom, 12)))
+                    .font(.headline).padding(.horizontal, 30).padding(.top, 16).padding(.bottom, 12)))
                 parent.children = section.rows.map { node(.row($0.id), $0.content) }
                 updateCardEdges(in: parent)
                 roots.append(parent)
@@ -778,7 +778,7 @@ struct MacReorderableList: NSViewRepresentable {
                         .overlay(alignment: .bottom) {
                             if node.showsSeparator { Divider().padding(.horizontal, 16) }
                         }
-                        .padding(.horizontal, 16)
+                        .padding(.horizontal, 20)
                 } else if case .header = node.id, let scroll = outline?.enclosingScrollView {
                     // Center on the whole scroll surface, not the clip view that
                     // narrows when a legacy scrollbar appears on a longer tab.

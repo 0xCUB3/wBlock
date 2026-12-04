@@ -62,6 +62,11 @@ function makeElement(tagName = "div", id = "") {
       this.children.push(child);
       return child;
     },
+    replaceChildren(...nodes) {
+      this.innerHtmlSetCount = (this.innerHtmlSetCount || 0) + 1;
+      this.children = [];
+      for (const child of nodes) this.appendChild(child);
+    },
     setAttribute(name, value) {
       attributes.set(name, String(value));
       if (name === "id") this.id = String(value);
@@ -105,6 +110,10 @@ function makeElement(tagName = "div", id = "") {
         if (selector === "input.userscript-toggle") {
           const classes = String(node.className || "").split(/\s+/);
           if (node.localName === "input" && classes.includes("userscript-toggle")) return node;
+        }
+        if (selector === "input.filter-scope-toggle") {
+          const classes = String(node.className || "").split(/\s+/);
+          if (node.localName === "input" && classes.includes("filter-scope-toggle")) return node;
         }
         if (selector === "button.rule-delete") {
           const classes = String(node.className || "").split(/\s+/);
@@ -174,6 +183,7 @@ const requiredIds = [
   "userscripts-panel",
   "userscripts-section",
   "userscripts-toggle",
+  "popup-body",
   "zapper-activate",
   "zapper-clear",
   "zapper-count",
@@ -337,7 +347,19 @@ const sandbox = {
           };
         }
         if (message?.action === "setSiteFilterCategoryState" || message?.action === "setSiteFilterListState") {
-          return { ok: true, categories: [], lists: [], changed: true, requiresFullApply: true };
+          return {
+            ok: true,
+            categories: [
+              { id: "Ads", name: "Ads", enabled: true, totalCount: 2, enabledCount: 2, overridden: false },
+              { id: "Annoyances", name: "Annoyances", enabled: message.enabled === true, totalCount: 1, enabledCount: message.enabled === true ? 1 : 0, overridden: true },
+            ],
+            lists: [
+              { id: "list-ads", name: "EasyList", category: "Ads", categoryName: "Ads", enabled: true, overridden: false },
+              { id: "list-annoy", name: "Cookie Notices", category: "Annoyances", categoryName: "Annoyances", enabled: message.enabled === true, overridden: true },
+            ],
+            changed: true,
+            requiresFullApply: true,
+          };
         }
         if (message?.action === "getSiteCosmeticFilteringState") {
           const overrideState = cosmeticGlobalEnabled
@@ -392,9 +414,10 @@ const sandbox = {
     activeElement: null,
     body: makeElement("body"),
     documentElement: makeElement("html"),
+    scrollingElement: makeElement("html"),
     getElementById: (id) => elements.get(id) ?? null,
     createElement: (tagName) => makeElement(tagName),
-    querySelector: () => null,
+    querySelector: (selector) => (selector === ".popup-body" ? elements.get("popup-body") ?? null : null),
     querySelectorAll: () => [],
     addEventListener(type, listener) {
       if (!documentListeners.has(type)) documentListeners.set(type, []);
@@ -842,6 +865,29 @@ sandbox.browser.storage.local.set = originalStorageSet;
 check("storage failure during batched zapper reconciliation does not abort popup load",
   elements.get("blocking-status").textContent === "Active"
   && elements.get("error").textContent === "");
+
+// Toggling inside Content Filtering must preserve scroll position even when requiresFullApply shows a warning banner.
+{
+  const popupBody = elements.get("popup-body");
+  const scroller = sandbox.document.scrollingElement;
+  const filterListEl = elements.get("filter-lists-list");
+  await sandbox.__refreshPopupForTest();
+  const initialFirstRow = filterListEl.children[0];
+  const secondRow = filterListEl.children[1];
+  const toggleInput = secondRow?.children?.[1]?.children?.[0];
+  popupBody.scrollTop = 180;
+  scroller.scrollTop = 180;
+  if (toggleInput) {
+    toggleInput.checked = true;
+    toggleInput.dispatchEvent({ type: "change" });
+    await settle();
+  }
+  check("toggling inside Content Filtering preserves popup scroll position",
+    popupBody.scrollTop === 180
+    && scroller.scrollTop === 180
+    && filterListEl.children[0] === initialFirstRow
+    && elements.get("error").hidden === false);
+}
 
 batchedPopupHook = null;
 supportBatchedPopupState = false;

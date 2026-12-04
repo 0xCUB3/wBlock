@@ -352,6 +352,7 @@ struct UserScriptManagerView: View {
             }
         }
         .unifiedTabListStyle()
+        .topScrollEdgeEffectCompat()
         .refreshable {
             await onRefresh()
         }
@@ -363,7 +364,7 @@ struct UserScriptManagerView: View {
         #else
         MacReorderableList(
             sections: scripts.isEmpty || sections.isEmpty ? [] : macScriptSections,
-            header: scripts.isEmpty ? nil : AnyView(statsCardsView.padding(.horizontal, 16).padding(.top, 16).padding(.bottom, 4)),
+            header: scripts.isEmpty ? nil : AnyView(statsCardsView.padding(.horizontal, 20).padding(.top, 20)),
             emptyContent: scripts.isEmpty ? AnyView(emptyStateView.padding(.vertical, 40))
                 : (sections.isEmpty ? AnyView(noSearchResultsView.padding(.vertical, 40)) : nil),
             onMove: commitScriptMove

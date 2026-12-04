@@ -789,6 +789,7 @@ struct ContentView: View {
                 }
             }
             .unifiedTabListStyle()
+            .topScrollEdgeEffectCompat()
             .refreshable {
                 guard !filterManager.isLoading else { return }
                 await filterManager.checkForUpdates(scope: .filters, presentation: .refresh)
@@ -803,7 +804,7 @@ struct ContentView: View {
         #else
         MacReorderableList(
             sections: macFilterSections,
-            header: AnyView(statsCardsView.padding(.horizontal, 16).padding(.top, 16).padding(.bottom, 4)),
+            header: AnyView(statsCardsView.padding(.horizontal, 20).padding(.top, 20)),
             scrollToTopToken: filtersScrollToTopToken,
             onMove: commitFilterMove
         )
@@ -2915,9 +2916,8 @@ struct RuleCapacityPopoverView: View {
 
     private func sectionCaption(_ title: LocalizedStringKey) -> some View {
         Text(title)
-            .font(.caption.weight(.semibold))
+            .font(.footnote.weight(.semibold))
             .foregroundStyle(.secondary)
-            .textCase(.uppercase)
     }
 
     @ViewBuilder

@@ -330,6 +330,11 @@ function check(name, cond, detail = '') {
       && !contentView.includes('fills as few as it can'),
     'Keep Applied Rules split by engine and remove stale "fills as few as it can" slot packing copy',
   );
+  check(
+    'Applied Rules sectionCaption uses natural case instead of all-caps',
+    !contentView.includes('private func sectionCaption(_ title: LocalizedStringKey) -> some View {\n        Text(title)\n            .font(.caption.weight(.semibold))\n            .foregroundStyle(.secondary)\n            .textCase(.uppercase)'),
+    'Remove .textCase(.uppercase) from RuleCapacityPopoverView.sectionCaption so headers keep natural casing',
+  );
   for (const dir of readdirSync(resolve(root, 'wBlock')).filter((d) => d.endsWith('.lproj'))) {
     const loc = read(`wBlock/${dir}/Localizable.strings`);
     for (const key of [
@@ -346,6 +351,47 @@ function check(name, cond, detail = '') {
       );
     }
   }
+}
+
+// 8. Cross-tab stat card geometry parity, sheet chrome consistency, and CopyURLButton style
+{
+  const statCard = read('wBlock/StatCard.swift');
+  check(
+    'StatCard renders capacity meter as a bottom overlay so card height stays identical across tabs',
+    statCard.includes('.overlay(alignment: .bottom)') && !statCard.includes('.padding(.top, 2)\n                }\n            }'),
+    'Keep StatCard meter inside .overlay(alignment: .bottom) so Filters, Userscripts, and Settings cards share one height',
+  );
+
+  const macList = read('wBlock/MacReorderableList.swift');
+  const contentView = read('wBlock/ContentView.swift');
+  const userScripts = read('wBlock/UserScriptManagerView.swift');
+  check(
+    'macOS Filters and Userscripts align stat cards and list cards to grouped Form 20pt margins',
+    contentView.includes('statsCardsView.padding(.horizontal, 20).padding(.top, 20)')
+      && userScripts.includes('statsCardsView.padding(.horizontal, 20).padding(.top, 20)')
+      && macList.includes('.padding(.horizontal, 20)'),
+    'Match MacReorderableList horizontal/top insets to macOS grouped Form 20pt margins',
+  );
+
+  const sheetDS = read('wBlock/SheetDesignSystem.swift');
+  const redirects = read('wBlock/RegexRedirectsView.swift');
+  const siteOverrides = read('wBlock/SiteOverridesView.swift');
+  check(
+    'Edit Redirect and Add Site Override use FormActionSheet for consistent macOS sheet chrome',
+    sheetDS.includes('struct FormActionSheet')
+      && redirects.includes('FormActionSheet(')
+      && siteOverrides.includes('FormActionSheet('),
+    'Use FormActionSheet so macOS edit/add sheets avoid NavigationStack leading title gap and bottom toolbar divider',
+  );
+
+  const contentInfo = read('wBlock/ContentInfoMetadata.swift');
+  check(
+    'CopyURLButton uses Liquid Glass circle on OS 26+ and filled circle fallback instead of outline ring',
+    contentInfo.includes('.buttonStyle(.glass)')
+      && contentInfo.includes('.buttonBorderShape(.circle)')
+      && !contentInfo.includes('.strokeBorder(Color.secondary.opacity(0.35)'),
+    'Style icon-only CopyURLButton with Liquid Glass circle on OS 26+ and subtle filled circle fallback',
+  );
 }
 
 if (failures.length > 0) {

@@ -73,55 +73,73 @@ struct StatCard: View {
                 .symbolRenderingMode(.hierarchical)
 
             VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 4) {
-                    Text(LocalizedStringKey({
-                        #if os(iOS)
-                        switch title {
-                        case "Next Update": "Updates"
-                        case "iCloud Sync": "iCloud"
-                        default: title
-                        }
-                        #else
-                        title
-                        #endif
-                    }()))
+                ZStack(alignment: .leading) {
+                    Text("A")
                         .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.75)
-                    if showsDisclosure {
-                        RowDisclosureChevron()
-                    }
-                    if let warningColor {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                            .font(.caption2)
-                            .foregroundStyle(warningColor)
+                        .hidden()
+                        .accessibilityHidden(true)
+                    HStack(spacing: 4) {
+                        Text(LocalizedStringKey({
+                            #if os(iOS)
+                            switch title {
+                            case "Next Update": "Updates"
+                            case "iCloud Sync": "iCloud"
+                            default: title
+                            }
+                            #else
+                            title
+                            #endif
+                        }()))
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.75)
+                        if showsDisclosure {
+                            RowDisclosureChevron()
+                        }
+                        if let warningColor {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .font(.caption2)
+                                .foregroundStyle(warningColor)
+                        }
                     }
                 }
 
-                Text(value)
-                    .font(.title2.monospacedDigit())
-                    .fontWeight(.semibold)
-                    .foregroundStyle(valueColor)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .minimumScaleFactor(0.6)
-                    .allowsTightening(true)
-
-                if let meter {
-                    RuleTypeCapacityBar(
-                        fraction: meter.fraction,
-                        color: meter.color,
-                        opacity: meter.opacity
-                    )
-                    .frame(height: 3.5)
-                    .padding(.top, 2)
+                ZStack(alignment: .leading) {
+                    Text("0")
+                        .font(.title2.monospacedDigit())
+                        .fontWeight(.semibold)
+                        .hidden()
+                        .accessibilityHidden(true)
+                    Text(value)
+                        .font(.title2.monospacedDigit())
+                        .fontWeight(.semibold)
+                        .foregroundStyle(valueColor)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .minimumScaleFactor(0.6)
+                        .allowsTightening(true)
                 }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .padding(.vertical, 12)
+        .padding(.top, 12)
+        .padding(.bottom, 14)
         .padding(.horizontal, 16)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        .overlay(alignment: .bottom) {
+            if let meter {
+                RuleTypeCapacityBar(
+                    fraction: meter.fraction,
+                    color: meter.color,
+                    opacity: meter.opacity
+                )
+                .frame(height: 3.5)
+                .padding(.leading, 56)
+                .padding(.trailing, 16)
+                .padding(.bottom, 5)
+            }
+        }
         .background {
             ZStack {
                 #if os(iOS)

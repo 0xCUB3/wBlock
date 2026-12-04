@@ -377,7 +377,7 @@ function syncIosPopupPresentation() {
 syncIosPopupPresentation();
 window.addEventListener('resize', syncIosPopupPresentation);
 
-function setError(message) {
+function setError(message, { scrollToTop = true } = {}) {
     const el = document.getElementById('error');
     if (!el) return;
     if (!message) {
@@ -387,9 +387,31 @@ function setError(message) {
     }
     el.hidden = false;
     el.textContent = message;
+    // `#error` lives inside `.popup-sticky` above `.popup-body`, so scrolling
+    // `.popup-body` is never needed on desktop or iPad popovers. Only scroll
+    // the document on iPhone full-height sheets where the header scrolls away.
+    if (scrollToTop && shouldFillIosPhoneSheet() && document.scrollingElement) {
+        document.scrollingElement.scrollTop = 0;
+    }
+}
+
+function replaceChildrenPreservingScroll(container, nodes) {
     const popupBody = document.querySelector('.popup-body');
-    if (popupBody) popupBody.scrollTop = 0;
-    if (document.scrollingElement) document.scrollingElement.scrollTop = 0;
+    const bodyScrollTop = popupBody ? popupBody.scrollTop : 0;
+    const docScroller = document.scrollingElement;
+    const docScrollTop = docScroller ? docScroller.scrollTop : 0;
+    if (typeof container.replaceChildren === 'function') {
+        container.replaceChildren(...nodes);
+    } else {
+        container.innerHTML = '';
+        for (const node of nodes) container.appendChild(node);
+    }
+    if (popupBody && popupBody.scrollTop !== bodyScrollTop) {
+        popupBody.scrollTop = bodyScrollTop;
+    }
+    if (docScroller && docScroller.scrollTop !== docScrollTop) {
+        docScroller.scrollTop = docScrollTop;
+    }
 }
 
 function setStatus(text, kind = 'neutral') {
@@ -987,17 +1009,105 @@ function renderSiteFilterLists(data, locked) {
             : t('popup_show_lists', undefined, 'Show Lists');
     }
     if (!listEl) return;
-    listEl.innerHTML = '';
 
     if (totalCats === 0) {
+        listEl.dataset.viewMode = '';
+        replaceChildrenPreservingScroll(listEl, []);
         listEl.hidden = true;
         if (emptyEl) emptyEl.hidden = false;
         return;
     }
 
-    const buildSwitchRow = ({ title, subtitle, checked, dataAttr, dataVal, disabled }) => {
+    const expectedEntries = [];
+    if (filterListsViewMode === 'categories') {
+        for (const cat of currentSiteFilterLists.categories) {
+            const sub = cat.overridden
+                ? `${cat.enabledCount}/${cat.totalCount} active`
+                : `${cat.totalCount} ${cat.totalCount === 1 ? 'list' : 'lists'}`;
+            expectedEntries.push({
+                kind: 'row',
+                key: `cat:${cat.id}`,
+                title: cat.name,
+                subtitle: sub,
+                checked: Boolean(cat.enabled),
+                dataAttr: 'data-category-id',
+                dataVal: cat.id,
+                disabled: Boolean(locked),
+            });
+        }
+    } else {
+        let lastCat = '';
+        for (const item of currentSiteFilterLists.lists) {
+            if (item.categoryName !== lastCat) {
+                lastCat = item.categoryName;
+                expectedEntries.push({
+                    kind: 'heading',
+                    key: `head:${item.categoryName}`,
+                    title: item.categoryName,
+                });
+            }
+            const sub = item.overridden
+                ? (item.enabled ? t('popup_override_on_site', undefined, 'On for this site only') : t('popup_override_off_site', undefined, 'Off on this site'))
+                : '';
+            expectedEntries.push({
+                kind: 'row',
+                key: `list:${item.id}`,
+                title: item.name,
+                subtitle: sub,
+                checked: Boolean(item.enabled),
+                dataAttr: 'data-filter-id',
+                dataVal: item.id,
+                disabled: Boolean(locked),
+            });
+        }
+    }
+
+    // Patch existing rows in place when structure is unchanged so switch
+    // animations, keyboard focus, and scroll position stay intact.
+    const existingChildren = Array.from(listEl.children || []);
+    const canPatchInPlace = listEl.dataset.viewMode === filterListsViewMode
+        && existingChildren.length === expectedEntries.length
+        && expectedEntries.every((entry, idx) => existingChildren[idx].dataset.scopeKey === entry.key);
+
+    if (canPatchInPlace) {
+        for (let idx = 0; idx < expectedEntries.length; idx += 1) {
+            const entry = expectedEntries[idx];
+            if (entry.kind !== 'row') continue;
+            const row = existingChildren[idx];
+            const textWrap = row.children && row.children[0];
+            if (textWrap && textWrap.children) {
+                const nameEl = textWrap.children[0];
+                if (nameEl) nameEl.textContent = entry.title;
+                let subEl = textWrap.children[1] || null;
+                if (entry.subtitle) {
+                    if (!subEl) {
+                        subEl = document.createElement('div');
+                        subEl.className = 'override-caption';
+                        textWrap.appendChild(subEl);
+                    }
+                    subEl.textContent = entry.subtitle;
+                    subEl.hidden = false;
+                } else if (subEl) {
+                    subEl.textContent = '';
+                    subEl.hidden = true;
+                }
+            }
+            const sw = row.children && row.children[1];
+            const input = sw && sw.children && sw.children[0];
+            if (input) {
+                input.checked = entry.checked;
+                input.disabled = entry.disabled;
+            }
+        }
+        listEl.hidden = false;
+        if (emptyEl) emptyEl.hidden = true;
+        return;
+    }
+
+    const buildSwitchRow = ({ key, title, subtitle, checked, dataAttr, dataVal, disabled }) => {
         const row = document.createElement('div');
         row.className = 'userscript-row';
+        row.dataset.scopeKey = key;
 
         const textWrap = document.createElement('div');
         textWrap.className = 'userscript-text';
@@ -1032,44 +1142,21 @@ function renderSiteFilterLists(data, locked) {
         return row;
     };
 
-    if (filterListsViewMode === 'categories') {
-        for (const cat of currentSiteFilterLists.categories) {
-            const sub = cat.overridden
-                ? `${cat.enabledCount}/${cat.totalCount} active`
-                : `${cat.totalCount} ${cat.totalCount === 1 ? 'list' : 'lists'}`;
-            listEl.appendChild(buildSwitchRow({
-                title: cat.name,
-                subtitle: sub,
-                checked: cat.enabled,
-                dataAttr: 'data-category-id',
-                dataVal: cat.id,
-                disabled: locked,
-            }));
-        }
-    } else {
-        let lastCat = '';
-        for (const item of currentSiteFilterLists.lists) {
-            if (item.categoryName !== lastCat) {
-                lastCat = item.categoryName;
-                const head = document.createElement('div');
-                head.className = 'filter-cat-heading';
-                head.textContent = item.categoryName;
-                listEl.appendChild(head);
-            }
-            const sub = item.overridden
-                ? (item.enabled ? t('popup_override_on_site', undefined, 'On for this site only') : t('popup_override_off_site', undefined, 'Off on this site'))
-                : '';
-            listEl.appendChild(buildSwitchRow({
-                title: item.name,
-                subtitle: sub,
-                checked: item.enabled,
-                dataAttr: 'data-filter-id',
-                dataVal: item.id,
-                disabled: locked,
-            }));
+    const nextNodes = [];
+    for (const entry of expectedEntries) {
+        if (entry.kind === 'heading') {
+            const head = document.createElement('div');
+            head.className = 'filter-cat-heading';
+            head.dataset.scopeKey = entry.key;
+            head.textContent = entry.title;
+            nextNodes.push(head);
+        } else {
+            nextNodes.push(buildSwitchRow(entry));
         }
     }
 
+    listEl.dataset.viewMode = filterListsViewMode;
+    replaceChildrenPreservingScroll(listEl, nextNodes);
     listEl.hidden = false;
     if (emptyEl) emptyEl.hidden = true;
 }
@@ -1077,16 +1164,16 @@ function renderSiteFilterLists(data, locked) {
 function renderZapperRules(rules) {
     const container = document.getElementById('zapper-rules');
     if (!container) return;
-    container.innerHTML = '';
 
     if (!rules.length) {
         const empty = document.createElement('div');
         empty.className = 'rule-empty';
         empty.textContent = t('popup_rules_empty', undefined, 'No rules');
-        container.appendChild(empty);
+        replaceChildrenPreservingScroll(container, [empty]);
         return;
     }
 
+    const nextNodes = [];
     for (let index = 0; index < rules.length; index += 1) {
         const rule = rules[index];
         const row = document.createElement('div');
@@ -1105,8 +1192,9 @@ function renderZapperRules(rules) {
 
         row.appendChild(text);
         row.appendChild(del);
-        container.appendChild(row);
+        nextNodes.push(row);
     }
+    replaceChildrenPreservingScroll(container, nextNodes);
 }
 
 function normalizeBlockingPausedState(response) {
@@ -1398,9 +1486,9 @@ function getClosestTarget(event, selector) {
 function renderUserscriptCommands(commands) {
     const container = document.getElementById('userscript-commands');
     if (!container) return;
-    container.innerHTML = '';
 
     if (!Array.isArray(commands) || commands.length === 0) {
+        replaceChildrenPreservingScroll(container, []);
         container.hidden = true;
         return;
     }
@@ -1438,11 +1526,12 @@ function renderUserscriptCommands(commands) {
     }
 
     if (list.childElementCount === 0) {
+        replaceChildrenPreservingScroll(container, []);
         container.hidden = true;
         return;
     }
 
-    container.appendChild(list);
+    replaceChildrenPreservingScroll(container, [list]);
     container.hidden = false;
 }
 
@@ -1527,10 +1616,10 @@ function renderPageUserScripts(scripts, controlsDisabled = false) {
 
     const normalizedScripts = Array.isArray(scripts) ? scripts : [];
     currentPageUserScripts = normalizedScripts;
-    list.innerHTML = '';
     if (count) count.textContent = String(normalizedScripts.filter((script) => script && script.running !== false).length);
 
     if (normalizedScripts.length === 0) {
+        replaceChildrenPreservingScroll(list, []);
         section.hidden = true;
         setUserscriptsExpanded(false);
         return;
@@ -1544,6 +1633,7 @@ function renderPageUserScripts(scripts, controlsDisabled = false) {
         siteToggle.disabled = controlsDisabled;
     }
 
+    const nextNodes = [];
     for (const script of normalizedScripts) {
         const idSuffix = String(script.id).replace(/[^A-Za-z0-9_-]/g, '_');
         const toggleId = `userscript-toggle-${idSuffix}`;
@@ -1585,9 +1675,10 @@ function renderPageUserScripts(scripts, controlsDisabled = false) {
         control.appendChild(slider);
         row.appendChild(text);
         row.appendChild(control);
-        list.appendChild(row);
+        nextNodes.push(row);
     }
 
+    replaceChildrenPreservingScroll(list, nextNodes);
     setUserscriptsExpanded(userscriptsExpanded);
 }
 
@@ -2017,7 +2108,7 @@ function setupListeners() {
                         'popup_warning_open_app_to_apply',
                         undefined,
                         'Open wBlock to finish applying filters.'
-                    ));
+                    ), { scrollToTop: false });
                 }
             } catch (error) {
                 console.error('[wBlock] Failed to update per-site filter scope:', error);
@@ -2041,7 +2132,7 @@ function setupListeners() {
                     await browser.runtime.sendMessage({ action: 'wblock:clearCache' });
                 } catch {}
                 if (result && result.requiresFullApply) {
-                    setError(t('popup_warning_open_app_to_apply', undefined, 'Open wBlock to finish applying filters.'));
+                    setError(t('popup_warning_open_app_to_apply', undefined, 'Open wBlock to finish applying filters.'), { scrollToTop: false });
                 }
                 await reloadActiveTab(tab && tab.id);
             } catch (error) {
@@ -2162,7 +2253,7 @@ function setupListeners() {
                         'popup_warning_open_app_to_apply',
                         undefined,
                         'Open wBlock to finish applying filters.'
-                    ));
+                    ), { scrollToTop: false });
                 } else if (failedTargets > 0) {
                     setError(t('popup_error_update_site_setting', undefined, 'Failed to update site setting.'));
                 }
@@ -2301,7 +2392,7 @@ function setupListeners() {
                         'popup_warning_open_app_to_apply',
                         undefined,
                         'Open wBlock to finish applying filters.'
-                    ));
+                    ), { scrollToTop: false });
                 } else if (failedTargets > 0) {
                     setError(t('popup_error_update_site_setting', undefined, 'Failed to update site setting.'));
                 }

@@ -88,23 +88,7 @@ struct CopyURLButton: View {
             }
         } label: {
             if iconOnly {
-                ZStack {
-                    Image(systemName: "checkmark")
-                        .foregroundStyle(.green)
-                        .opacity(copied ? 1 : 0)
-                        .accessibilityHidden(!copied)
-                    Image(systemName: "doc.on.doc")
-                        .foregroundStyle(.secondary)
-                        .opacity(copied ? 0 : 1)
-                        .accessibilityHidden(copied)
-                }
-                .font(.footnote)
-                .frame(width: 28, height: 28)
-                .overlay(
-                    Circle()
-                        .strokeBorder(Color.secondary.opacity(0.35), lineWidth: 1)
-                )
-                .contentShape(Circle())
+                iconOnlyLabel
             } else {
                 // Keep both localized labels in layout so acknowledgement cannot
                 // resize the button or its surrounding metadata row.
@@ -124,14 +108,48 @@ struct CopyURLButton: View {
         .help(copied ? Text("Copied") : Text("Copy URL"))
         .accessibilityLabel(copied ? Text("Copied") : Text("Copy URL"))
     }
+
+    @ViewBuilder
+    private var iconOnlyLabel: some View {
+        let icons = ZStack {
+            Image(systemName: "checkmark")
+                .foregroundStyle(.green)
+                .opacity(copied ? 1 : 0)
+                .accessibilityHidden(!copied)
+            Image(systemName: "doc.on.doc")
+                .foregroundStyle(.primary)
+                .opacity(copied ? 0 : 1)
+                .accessibilityHidden(copied)
+        }
+        .font(.footnote.weight(.medium))
+
+        if #available(iOS 26.0, macOS 26.0, *) {
+            icons
+                .frame(width: 20, height: 20)
+        } else {
+            icons
+                .frame(width: 28, height: 28)
+                .background(Circle().fill(Color.primary.opacity(0.08)))
+                .contentShape(Circle())
+        }
+    }
 }
 
 private struct CopyURLButtonStyleModifier: ViewModifier {
     let iconOnly: Bool
 
+    @ViewBuilder
     func body(content: Content) -> some View {
         if iconOnly {
-            content.buttonStyle(.plain)
+            if #available(iOS 26.0, macOS 26.0, *) {
+                content
+                    .buttonStyle(.glass)
+                    .buttonBorderShape(.circle)
+            } else {
+                content
+                    .buttonStyle(.plain)
+                    .noFocusRingCompat()
+            }
         } else {
             content.buttonStyle(.bordered).controlSize(.small)
         }

@@ -969,7 +969,13 @@ private struct AddSiteOverrideSheet: View {
     }
 
     var body: some View {
-        CompatibleNavigationStack {
+        FormActionSheet(
+            title: "Add Site Override",
+            submitTitle: "Add",
+            isSubmitDisabled: !canSubmit,
+            onCancel: { dismiss() },
+            onSubmit: { submit() }
+        ) {
             SettingsPage {
                 Section {
                     TextField(
@@ -1028,19 +1034,6 @@ private struct AddSiteOverrideSheet: View {
                     .pickerStyle(.menu)
                 } header: {
                     Text("Autoplay")
-                }
-            }
-            .navigationTitle("Add Site Override")
-            #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-            #endif
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Add") { submit() }
-                        .disabled(!canSubmit)
                 }
             }
         }

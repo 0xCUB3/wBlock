@@ -458,7 +458,22 @@ private struct RegexRedirectRuleEditorSheet: View {
     }
 
     var body: some View {
-        CompatibleNavigationStack {
+        FormActionSheet(
+            title: "Edit Redirect",
+            submitTitle: "Save",
+            isSubmitDisabled: error != nil,
+            onCancel: { dismiss() },
+            onSubmit: {
+                var updated = original
+                updated.pattern = pattern.trimmingCharacters(in: .whitespacesAndNewlines)
+                updated.replacement = replacement.trimmingCharacters(in: .whitespacesAndNewlines)
+                let trimmedExclude = excludePattern.trimmingCharacters(in: .whitespacesAndNewlines)
+                updated.excludePattern = trimmedExclude.isEmpty ? nil : trimmedExclude
+                updated.isDocumentOnly = isDocumentOnly
+                onSave(updated)
+                dismiss()
+            }
+        ) {
             SettingsPage {
                 SettingsGroup(header: "Redirect Rule") {
                     TextField("Match pattern", text: $pattern)
@@ -481,28 +496,6 @@ private struct RegexRedirectRuleEditorSheet: View {
                             .font(.caption)
                             .foregroundStyle(.red)
                     }
-                }
-            }
-            .navigationTitle("Edit Redirect")
-            #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-            #endif
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Save") {
-                        var updated = original
-                        updated.pattern = pattern.trimmingCharacters(in: .whitespacesAndNewlines)
-                        updated.replacement = replacement.trimmingCharacters(in: .whitespacesAndNewlines)
-                        let trimmedExclude = excludePattern.trimmingCharacters(in: .whitespacesAndNewlines)
-                        updated.excludePattern = trimmedExclude.isEmpty ? nil : trimmedExclude
-                        updated.isDocumentOnly = isDocumentOnly
-                        onSave(updated)
-                        dismiss()
-                    }
-                    .disabled(error != nil)
                 }
             }
         }

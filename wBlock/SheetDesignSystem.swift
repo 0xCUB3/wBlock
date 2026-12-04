@@ -477,6 +477,57 @@ struct SheetContainer<Content: View>: View {
     #endif
 }
 
+// MARK: - Form Action Sheet
+
+/// Modal form sheet with Cancel and a primary confirmation action. Uses a
+/// navigation bar on iOS and the same borderless top title + bottom action bar
+/// chrome as `AddContentSheet` on macOS (avoiding NavigationStack's leading
+/// title inset and bottom toolbar divider line).
+struct FormActionSheet<Content: View>: View {
+    let title: LocalizedStringKey
+    let submitTitle: LocalizedStringKey
+    let isSubmitDisabled: Bool
+    let onCancel: () -> Void
+    let onSubmit: () -> Void
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        #if os(iOS)
+        CompatibleNavigationStack {
+            content()
+                .navigationTitle(title)
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Cancel", action: onCancel)
+                    }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button(submitTitle, action: onSubmit)
+                            .disabled(isSubmitDisabled)
+                    }
+                }
+        }
+        #else
+        SheetContainer {
+            Text(title)
+                .font(.headline)
+                .padding([.horizontal, .top], SheetDesign.contentHorizontalPadding)
+                .padding(.bottom, 12)
+            content()
+            SheetBottomToolbar {
+                Spacer()
+                Button("Cancel", action: onCancel)
+                    .keyboardShortcut(.cancelAction)
+                Button(submitTitle, action: onSubmit)
+                    .primaryActionButtonStyle()
+                    .disabled(isSubmitDisabled)
+                    .keyboardShortcut(.defaultAction)
+            }
+        }
+        #endif
+    }
+}
+
 // MARK: - Standard Button Styles
 
 extension View {
