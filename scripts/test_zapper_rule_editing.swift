@@ -112,6 +112,22 @@ struct ZapperRuleEditingTests {
         _ = await browser.synchronizeZapperRules(forHost: deltaHost, rules: [])
         precondition(!browser.getZapperDomains().contains(deltaHost),
                      "A host with no rules and no pending deletions must be dropped")
+
+        // www.youtube.com and youtube.com unify to one canonical Zapper domain.
+        await app.setZapperRules(forHost: "www.youtube.com", rules: [".yt-banner"])
+        precondition(app.getZapperRules(forHost: "youtube.com") == [".yt-banner"],
+                     "www-prefixed zapper rules must read under the apex domain")
+        precondition(app.getZapperRules(forHost: "www.youtube.com") == [".yt-banner"],
+                     "www-prefixed lookup must resolve to the apex domain")
+        precondition(app.getZapperDomains().filter { $0.contains("youtube.com") } == ["youtube.com"],
+                     "Site Overrides must not list www.youtube.com and youtube.com separately")
+        await app.setZapperRulesDisabled(true, forHost: "www.youtube.com")
+        precondition(app.isZapperDisabled(forHost: "youtube.com"),
+                     "Disabling zapper on www.youtube.com must disable youtube.com")
+        await app.deleteAllZapperRules(forHost: "youtube.com")
+        await app.setZapperRulesDisabled(false, forHost: "youtube.com")
+        precondition(!app.isZapperDisabled(forHost: "www.youtube.com"),
+                     "Re-enabling zapper on youtube.com must re-enable www.youtube.com")
         print("PASS zapper replacement, validation, ordering, disabled state, disk persistence, stale editors, browser reconciliation, and write failures")
     }
 }

@@ -20,13 +20,12 @@ struct DisabledSitesNormalizationTests {
             [
                 "example.com",
                 "sub.example.com",
-                "www.example.com",
             ],
-            "expected trimmed, lowercased, unique, sorted valid domains"
+            "expected trimmed, lowercased, www-unified, unique, sorted valid domains"
         )
 
         let single = DisabledSitesNormalizer.normalizedDomain(" WWW.Clubic.COM ")
-        expectEqual(single, "www.clubic.com", "expected single domain normalization")
+        expectEqual(single, "clubic.com", "expected www-stripped single domain normalization")
 
         let invalid = DisabledSitesNormalizer.normalizedDomain("not a host/path")
         expectEqual(invalid, nil, "expected invalid domain to be rejected")
@@ -37,6 +36,12 @@ struct DisabledSitesNormalizationTests {
             ("http://example.com/path?q=1#frag", "example.com"),
             ("example.com:8080/path", "example.com"),
             ("user:pass@example.com", "example.com"),
+            ("www.youtube.com", "youtube.com"),
+            ("https://www.youtube.com/watch?v=dQw4w9WgXcQ", "youtube.com"),
+            ("m.youtube.com", "m.youtube.com"),
+            ("www.bbc.co.uk", "bbc.co.uk"),
+            ("www.com", "www.com"),
+            ("www.co.uk", "www.co.uk"),
             ("https://", nil),
             ("https://127.0.0.1/", "127.0.0.1"),
             ("http://192.168.20.2", "192.168.20.2"),

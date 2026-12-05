@@ -369,6 +369,12 @@ function check(name, cond, detail = '') {
     !statCard.includes('struct Meter') && !statCard.includes('RuleTypeCapacityBar('),
     'Keep StatCard free of the bottom meter bar so Filters, Userscripts, and Settings cards share one balanced height',
   );
+  check(
+    'StatCard omits active highlight fill and border so corners are never clipped',
+    !statCard.includes('cardShape.strokeBorder(Color.accentColor')
+      && !statCard.includes('cardShape.fill(Color.accentColor.opacity('),
+    'Remove the active blue fill/stroke highlight from StatCard',
+  );
 
   const credits = read('wBlock/BuiltInFilterCredits.swift');
   check(
@@ -380,6 +386,11 @@ function check(name, cond, detail = '') {
   const macList = read('wBlock/MacReorderableList.swift');
   const contentView = read('wBlock/ContentView.swift');
   const userScripts = read('wBlock/UserScriptManagerView.swift');
+  check(
+    'RuleCapacityPopoverView spans full sheet width on iOS so X stays in the top-right corner in landscape',
+    contentView.includes('.frame(idealWidth: 560, maxWidth: .infinity, maxHeight: .infinity, alignment: .top)'),
+    'Keep capacitySheetContent full-width so capacityColumn overlay puts SheetDoneButton in the sheet corner in landscape',
+  );
   check(
     'Filters and Userscripts context menus use the same Fallbacks icon',
     contentView.includes('Label("Fallbacks", systemImage: "point.topleft.down.curvedto.point.bottomright.up")')

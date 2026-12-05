@@ -132,15 +132,15 @@ struct SiteOverridesView: View {
         domains.formUnion(DisabledSitesNormalizer.normalizedDomains(from: dataManager.noAutoplayAllowedSites))
         domains.formUnion(DisabledSitesNormalizer.normalizedDomains(from: dataManager.noAutoplayBlockedSites))
         domains.formUnion(DisabledSitesNormalizer.normalizedDomains(from: dataManager.userScriptsDisabledSites))
-        domains.formUnion(dataManager.getUserScriptDisabledHosts().values.flatMap { $0 })
-        domains.formUnion(dataManager.getUserScriptAllowedHosts().values.flatMap { $0 })
+        domains.formUnion(DisabledSitesNormalizer.normalizedDomains(from: dataManager.getUserScriptDisabledHosts().values.flatMap { $0 }))
+        domains.formUnion(DisabledSitesNormalizer.normalizedDomains(from: dataManager.getUserScriptAllowedHosts().values.flatMap { $0 }))
         domains.formUnion(DisabledSitesNormalizer.normalizedDomains(from: dataManager.getDisabledZapperDomains()))
-        domains.formUnion(ruleManager.domains)
-        domains.formUnion(cosmeticSites.excludedSites)
-        domains.formUnion(cosmeticSites.selectedSites ?? [])
+        domains.formUnion(DisabledSitesNormalizer.normalizedDomains(from: ruleManager.domains))
+        domains.formUnion(FilterListSiteExclusion.normalizedDomains(from: cosmeticSites.excludedSites))
+        domains.formUnion(FilterListSiteExclusion.normalizedDomains(from: cosmeticSites.selectedSites ?? []))
         for list in filterManager.filterLists {
-            domains.formUnion(list.excludedSites)
-            domains.formUnion(list.selectedSites)
+            domains.formUnion(FilterListSiteExclusion.normalizedDomains(from: list.excludedSites))
+            domains.formUnion(FilterListSiteExclusion.normalizedDomains(from: list.selectedSites))
         }
         return domains.sorted()
     }
@@ -618,18 +618,20 @@ struct SiteOverridesView: View {
         mutate(domain: domain) {
             switch line.action {
             case .whitelist:
-                let remaining = dataManager.disabledSites.filter { $0 != domain }
+                let remaining = DisabledSitesNormalizer.normalizedDomains(from: dataManager.disabledSites).filter { $0 != domain }
                 await dataManager.setWhitelistedDomains(remaining)
             case .filterDisabled:
-                let remaining = dataManager.filterDisabledSites.filter { $0 != domain }
+                let remaining = DisabledSitesNormalizer.normalizedDomains(from: dataManager.filterDisabledSites).filter { $0 != domain }
                 await dataManager.setFilterDisabledDomains(remaining)
             case .filterList(let listID):
                 if let list = filterManager.filterLists.first(where: { $0.id == listID }) {
-                    if list.excludedSites.contains(domain) {
-                        filterManager.setExcludedSites(list.excludedSites.filter { $0 != domain }, for: listID)
+                    let excluded = FilterListSiteExclusion.normalizedDomains(from: list.excludedSites)
+                    if excluded.contains(domain) {
+                        filterManager.setExcludedSites(excluded.filter { $0 != domain }, for: listID)
                     }
-                    if list.selectedSites.contains(domain) {
-                        filterManager.setSelectedSites(list.selectedSites.filter { $0 != domain }, for: listID)
+                    let selected = FilterListSiteExclusion.normalizedDomains(from: list.selectedSites)
+                    if selected.contains(domain) {
+                        filterManager.setSelectedSites(selected.filter { $0 != domain }, for: listID)
                     }
                 }
             case .cosmetic:

@@ -2638,7 +2638,7 @@ struct RuleCapacityPopoverView: View {
             .frame(width: 340)
         #else
         capacitySheetContent
-            .frame(idealWidth: 560, maxWidth: 560, maxHeight: .infinity, alignment: .top)
+            .frame(idealWidth: 560, maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             .largeSheetPresentationCompat()
             .fittedFormSheetSizingCompat()
         #endif

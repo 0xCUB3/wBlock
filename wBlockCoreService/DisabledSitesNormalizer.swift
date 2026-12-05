@@ -1,4 +1,5 @@
 import Foundation
+internal import WBEngine
 
 public enum DisabledSitesNormalizer {
     public static func normalizedDomain(_ rawDomain: String) -> String? {
@@ -23,6 +24,14 @@ public enum DisabledSitesNormalizer {
         // means the same as "example.com" (#870).
         if candidate.hasPrefix("*.") {
             candidate.removeFirst(2)
+        }
+        // Treat "www.example.com" the same as "example.com" when the parent is
+        // a registrable domain (avoids turning "www.com" or "www.co.uk" into a TLD).
+        if candidate.hasPrefix("www.") {
+            let parent = String(candidate.dropFirst(4))
+            if WBEngine.registrableDomain(of: parent) != nil {
+                candidate = parent
+            }
         }
 
         let range = NSRange(candidate.startIndex..., in: candidate)

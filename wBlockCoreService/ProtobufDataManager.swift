@@ -62,12 +62,74 @@ private func normalizeAppDataIdentifiers(_ data: inout Wblock_Data_AppData) -> B
         data.userScripts = uniqueScripts
         changed = true
     }
-    // Older saves kept whitelist entries as typed, like "*.example.com", which
-    // blocking normalizes but host checks matched literally.
-    let whitelist = DisabledSitesNormalizer.normalizedDomains(from: data.whitelist.disabledSites)
-    if whitelist != data.whitelist.disabledSites {
-        data.whitelist.disabledSites = whitelist
-        changed = true
+    // Older saves kept site entries as typed (e.g. "*.example.com" or "www.youtube.com"),
+    // which created duplicate Site Overrides entries and missed literal host checks.
+    func normalizeSiteArray(_ array: inout [String]) {
+        let normalized = DisabledSitesNormalizer.normalizedDomains(from: array)
+        if normalized != array {
+            array = normalized
+            changed = true
+        }
+    }
+    normalizeSiteArray(&data.whitelist.disabledSites)
+    normalizeSiteArray(&data.whitelist.filterDisabledSites)
+    normalizeSiteArray(&data.whitelist.noAutoplayAllowedSites)
+    normalizeSiteArray(&data.whitelist.noAutoplayBlockedSites)
+    normalizeSiteArray(&data.whitelist.userScriptsDisabledSites)
+    for (id, var hostList) in data.userScriptDisabledHosts {
+        let normalized = DisabledSitesNormalizer.normalizedDomains(from: hostList.hosts)
+        if normalized != hostList.hosts {
+            hostList.hosts = normalized
+            data.userScriptDisabledHosts[id] = hostList
+            changed = true
+        }
+    }
+    for (id, var hostList) in data.userScriptAllowedHosts {
+        let normalized = DisabledSitesNormalizer.normalizedDomains(from: hostList.hosts)
+        if normalized != hostList.hosts {
+            hostList.hosts = normalized
+            data.userScriptAllowedHosts[id] = hostList
+            changed = true
+        }
+    }
+    for index in data.filterLists.indices {
+        let excluded = FilterListSiteExclusion.normalizedDomains(from: data.filterLists[index].excludedSites)
+        if excluded != data.filterLists[index].excludedSites {
+            data.filterLists[index].excludedSites = excluded
+            changed = true
+        }
+        if data.filterLists[index].hasSelectedSites {
+            let selected = FilterListSiteExclusion.normalizedDomains(from: data.filterLists[index].selectedSites.hosts)
+            if selected != data.filterLists[index].selectedSites.hosts {
+                data.filterLists[index].selectedSites.hosts = selected
+                changed = true
+            }
+        }
+    }
+    if !data.extensionData.zapperRulesByHost.isEmpty {
+        var mergedZapper: [String: Wblock_Data_ZapperRuleList] = [:]
+        var zapperChanged = false
+        for key in data.extensionData.zapperRulesByHost.keys.sorted() {
+            guard let incoming = data.extensionData.zapperRulesByHost[key] else { continue }
+            let canonical = ProtobufDataManager.normalizedZapperHost(key)
+            if canonical != key { zapperChanged = true }
+            if var existing = mergedZapper[canonical] {
+                zapperChanged = true
+                var seen = Set(existing.selectors)
+                for selector in incoming.selectors where seen.insert(selector).inserted {
+                    existing.selectors.append(selector)
+                }
+                existing.pendingDeletions = Array(Set(existing.pendingDeletions + incoming.pendingDeletions)).sorted()
+                existing.disabled = existing.disabled || incoming.disabled
+                mergedZapper[canonical] = existing
+            } else {
+                mergedZapper[canonical] = incoming
+            }
+        }
+        if zapperChanged {
+            data.extensionData.zapperRulesByHost = mergedZapper
+            changed = true
+        }
     }
     return changed
 }
@@ -1096,6 +1158,11 @@ public class ProtobufDataManager: ObservableObject {
 
     // MARK: - Zapper Rules
 
+    nonisolated static func normalizedZapperHost(_ host: String) -> String {
+        DisabledSitesNormalizer.normalizedDomain(host)
+            ?? host.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    }
+
     /// Returns sorted hostnames that have a zapper rule or a kill switch. A disabled
     /// host with no rules still counts, so its switch syncs and backs up.
     public func getZapperDomains() -> [String] {
@@ -1107,12 +1174,14 @@ public class ProtobufDataManager: ObservableObject {
 
     /// Returns the selectors array for a given hostname, filtered for non-empty entries.
     public func getZapperRules(forHost host: String) -> [String] {
+        let host = Self.normalizedZapperHost(host)
         guard let ruleList = appData.extensionData.zapperRulesByHost[host] else { return [] }
         return ruleList.selectors.filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     }
 
     /// Applicable parent/www rules are read-only here; never merge them into stored selectors.
     public func getInheritedZapperRules(forHost host: String) -> [String] {
+        let host = Self.normalizedZapperHost(host)
         let selectors = appData.extensionData.zapperRulesByHost
             .filter { key, value in
                 key != host && !value.disabled
@@ -1142,12 +1211,35 @@ public class ProtobufDataManager: ObservableObject {
         rulesByHost: [String: [String]],
         disabledByHost: [String: Bool]? = nil
     ) async {
-        let filteredRules = rulesByHost.mapValues { rules in
-            rules.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        let normalizedHostsToDelete = Array(Set(hostsToDelete.map(Self.normalizedZapperHost)))
+        var filteredRules: [String: [String]] = [:]
+        for rawHost in rulesByHost.keys.sorted() {
+            let host = Self.normalizedZapperHost(rawHost)
+            let cleaned = (rulesByHost[rawHost] ?? [])
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+            if var existing = filteredRules[host] {
+                var seen = Set(existing)
+                for rule in cleaned where seen.insert(rule).inserted {
+                    existing.append(rule)
+                }
+                filteredRules[host] = existing
+            } else {
+                filteredRules[host] = cleaned
+            }
+        }
+        let normalizedDisabledByHost: [String: Bool]? = disabledByHost.map { map in
+            var result: [String: Bool] = [:]
+            for rawHost in map.keys.sorted() {
+                let host = Self.normalizedZapperHost(rawHost)
+                let disabled = map[rawHost] ?? false
+                result[host] = (result[host] ?? false) || disabled
+            }
+            return result
         }
         await updateDataImmediately { data in
             var changed = false
-            for host in hostsToDelete {
+            for host in normalizedHostsToDelete {
                 guard var ruleList = data.extensionData.zapperRulesByHost[host] else { continue }
                 ruleList.pendingDeletions.append(contentsOf: ruleList.selectors)
                 ruleList.selectors.removeAll()
@@ -1174,8 +1266,8 @@ public class ProtobufDataManager: ObservableObject {
                 }
                 changed = true
             }
-            if let disabledByHost {
-                for (host, disabled) in disabledByHost {
+            if let normalizedDisabledByHost {
+                for (host, disabled) in normalizedDisabledByHost {
                     var ruleList = data.extensionData.zapperRulesByHost[host] ?? Wblock_Data_ZapperRuleList()
                     guard ruleList.disabled != disabled else { continue }
                     ruleList.disabled = disabled
@@ -1193,6 +1285,7 @@ public class ProtobufDataManager: ObservableObject {
     /// The disk transaction checks the original again so a stale editor cannot recreate a deleted rule.
     @MainActor
     public func replaceZapperRule(_ original: String, with replacement: String, forHost host: String) async -> Bool {
+        let host = Self.normalizedZapperHost(host)
         let replacement = replacement.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !replacement.isEmpty, replacement != original else { return false }
         let outcome = ZapperReplacementOutcome()
@@ -1217,6 +1310,7 @@ public class ProtobufDataManager: ObservableObject {
     /// Pending native changes win over a stale browser snapshot, including newly edited selectors.
     @MainActor
     public func synchronizeZapperRules(forHost host: String, rules incoming: [String]) async -> [String]? {
+        let host = Self.normalizedZapperHost(host)
         let incoming = incoming.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
         let saved = await updateDataImmediately { data in
             var rules = data.extensionData.zapperRulesByHost[host] ?? Wblock_Data_ZapperRuleList()
@@ -1240,6 +1334,7 @@ public class ProtobufDataManager: ObservableObject {
     /// Returns the host's rules after the write, or nil when the write failed.
     @MainActor
     public func applyZapperRuleDelta(forHost host: String, added: [String], removed: [String]) async -> [String]? {
+        let host = Self.normalizedZapperHost(host)
         let added = added.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
         let removed = removed.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
         let saved = await updateDataImmediately { data in
@@ -1261,6 +1356,7 @@ public class ProtobufDataManager: ObservableObject {
     }
 
     @MainActor public func deleteZapperRule(_ selector: String, forHost host: String) async {
+        let host = Self.normalizedZapperHost(host)
         await updateDataImmediately { data in
             guard var rules = data.extensionData.zapperRulesByHost[host], rules.selectors.contains(selector) else { return }
             rules.selectors.removeAll { $0 == selector }
@@ -1274,6 +1370,7 @@ public class ProtobufDataManager: ObservableObject {
     /// so the extension sync handler can filter them out.
     @MainActor
     public func deleteAllZapperRules(forHost host: String) async {
+        let host = Self.normalizedZapperHost(host)
         await updateDataImmediately { data in
             var ruleList = data.extensionData.zapperRulesByHost[host] ?? Wblock_Data_ZapperRuleList()
             guard !ruleList.selectors.isEmpty else { return }
@@ -1287,6 +1384,7 @@ public class ProtobufDataManager: ObservableObject {
     /// Re-inserts a selector at the given index (clamped to bounds).
     @MainActor
     public func restoreZapperRule(_ selector: String, forHost host: String, at index: Int) async {
+        let host = Self.normalizedZapperHost(host)
         await updateDataImmediately { data in
             var ruleList = data.extensionData.zapperRulesByHost[host] ?? Wblock_Data_ZapperRuleList()
             guard !ruleList.selectors.contains(selector) else { return }
@@ -1300,7 +1398,7 @@ public class ProtobufDataManager: ObservableObject {
 
     /// True when the host's zapper rules are kept but not applied.
     public func isZapperDisabled(forHost host: String) -> Bool {
-        appData.extensionData.zapperRulesByHost[host]?.disabled ?? false
+        appData.extensionData.zapperRulesByHost[Self.normalizedZapperHost(host)]?.disabled ?? false
     }
 
     /// Sorted hostnames whose zapper rules are currently disabled, with or without rules.
@@ -1320,6 +1418,7 @@ public class ProtobufDataManager: ObservableObject {
     }
 
     nonisolated static func setZapperRulesDisabled(_ disabled: Bool, forHost host: String, in data: inout Wblock_Data_AppData) {
+        let host = Self.normalizedZapperHost(host)
         var ruleList = data.extensionData.zapperRulesByHost[host] ?? Wblock_Data_ZapperRuleList()
         guard ruleList.disabled != disabled else { return }
         ruleList.disabled = disabled

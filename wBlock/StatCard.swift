@@ -112,17 +112,11 @@ struct StatCard: View {
         .padding(.horizontal, 16)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         .background {
-            ZStack {
-                #if os(iOS)
-                cardShape.fill(Color(UIColor.secondarySystemGroupedBackground))
-                #else
-                cardShape.fill(Color.groupFill)
-                #endif
-                if isActive {
-                    cardShape.fill(Color.accentColor.opacity(0.10))
-                    cardShape.strokeBorder(Color.accentColor.opacity(0.45), lineWidth: 1)
-                }
-            }
+            #if os(iOS)
+            cardShape.fill(Color(UIColor.secondarySystemGroupedBackground))
+            #else
+            cardShape.fill(Color.groupFill)
+            #endif
         }
         .contentShape(cardShape)
     }
