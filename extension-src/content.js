@@ -107,18 +107,20 @@
   }
   // Check markup only before applying a local payload or rewriting the URL.
   // Neither action needs an observer watching every parsing mutation.
+  // Match interstitial challenge containers only: normal sites embed Turnstile
+  // (challenges.cloudflare.com) and passive Cloudflare precursor scripts
+  // (/cdn-cgi/challenge-platform/scripts/precursor/) outside any challenge page.
   const isCloudflareChallenge = (checkMarkup = false) => {
     if (!cloudflareChallengeContext && (isCloudflareChallengeFrameNow()
       || cloudflareChallengeTitle(document.title)
-      || (checkMarkup && document.querySelector('script[src^="/cdn-cgi/challenge-platform"],script[src*="challenges.cloudflare.com"],#challenge-form,#challenge-stage,#challenge-runner')))) {
+      || (checkMarkup && document.querySelector('#challenge-form,#challenge-stage,#challenge-runner')))) {
       markCloudflareChallenge();
     }
     return cloudflareChallengeContext;
   };
   /**
    * Applies a payload in this frame when the background page could not, which
-   * is the case for blank frames. Filters come from procedural.js, which is
-   * loaded as a content script ahead of this file.
+   * is the case for blank frames and preloaded tabs.
    *
    * @param configuration Payload from the native handler.
    */
@@ -129,6 +131,13 @@
       const response = await browser.runtime.sendMessage({ action: 'wblock:injectScriptlets', scriptlets }).catch(() => null);
       if (response?.injected) return;
       if (Array.isArray(response?.failedScriptlets)) scriptlets = response.failedScriptlets;
+    }
+  };
+  const requestProceduralInjection = async procedural => {
+    for (const delay of SCRIPTLET_RETRY_DELAYS_MS) {
+      if (delay) await new Promise(resolve => setTimeout(resolve, delay));
+      const response = await browser.runtime.sendMessage({ action: 'wblock:injectProcedural', procedural }).catch(() => null);
+      if (response?.injected) return;
     }
   };
   // Set once this frame's styles live in the page itself. Those survive a bfcache
@@ -146,9 +155,18 @@
         protectStyleElementContent(style);
         pageStyleApplied = true;
       }
-      if (configuration.procedural && configuration.procedural.length > 0
-          && window.wbeProcedural && typeof window.wbeProcedural.apply === 'function') {
-        window.wbeProcedural.apply(configuration.procedural.filter(rule => !/"type"\s*:\s*"matches-(?:prop|property)"/.test(rule)));
+      const procedural = configuration.procedural || [];
+      if (procedural.length > 0) {
+        const isolated = procedural.filter(rule => !/"type"\s*:\s*"matches-(?:prop|property)"/.test(rule));
+        const main = procedural.filter(rule => /"type"\s*:\s*"matches-(?:prop|property)"/.test(rule));
+        const hasLocal = window.wbeProcedural && typeof window.wbeProcedural.apply === 'function';
+        if (hasLocal && isolated.length > 0) {
+          window.wbeProcedural.apply(isolated);
+        }
+        const pendingProcedural = hasLocal ? main : procedural;
+        if (pendingProcedural.length > 0 && location.protocol.startsWith('http')) {
+          void requestProceduralInjection(pendingProcedural);
+        }
       }
       const scriptlets = configuration.scriptlets || [];
       // Only the background can run scriptlets past the page's CSP. A page

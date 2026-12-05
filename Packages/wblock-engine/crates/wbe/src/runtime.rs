@@ -530,6 +530,12 @@ impl Engine {
                         (CosmeticBody::Hide(selector), None) => vec!["wbe:hide".into(), selector],
                         (CosmeticBody::Hide(selector) | CosmeticBody::Procedural(selector), path) => {
                             let Ok(mut filter) = crate::parse::cosmetic::procedural(&selector) else { continue };
+                            if path.is_none() {
+                                if let Some(css) = plain_important_style(&filter) {
+                                    scriptlets.add_filter(r.exception, r.domains, vec!["wbe:css".into(), css]);
+                                    continue;
+                                }
+                            }
                             if let Some(path) = path {
                                 filter["selector"].as_array_mut().unwrap().insert(0, serde_json::json!({"type":"matches-path", "arg":path}));
                             }
@@ -898,6 +904,92 @@ fn page_exception(r: &NetworkRule) -> Option<(DomainList, Vec<String>)> {
     let call = vec!["wbe:page".into(), scope.bits().to_string(), if r.match_case { "1" } else { "0" }.into(),
         required_literal(&pattern), pattern, keys(&r.to.include), not_to];
     Some((domains, call))
+}
+
+/// Lowers a plain CSS `:style(...)` rule whose declarations are all `!important`
+/// to a USER-origin stylesheet rule (`wbe:css`), bypassing page CSP and avoiding
+/// `procedural.js` / MutationObserver overhead. Non-`!important` styles stay in
+/// `procedural.js` because USER normal rules lose to author stylesheets, and SVG
+/// `d: path(...)` stays there because WebKit has no CSS `d` property (#1122).
+fn plain_important_style(filter: &serde_json::Value) -> Option<String> {
+    let ops = filter.get("selector")?.as_array()?;
+    if ops.len() != 1 || ops[0].get("type")?.as_str()? != "css-selector" {
+        return None;
+    }
+    let action = filter.get("action")?;
+    if action.get("type")?.as_str()? != "style" {
+        return None;
+    }
+    let sel = ops[0].get("arg")?.as_str()?.trim();
+    let decls = action.get("arg")?.as_str()?.trim();
+    if sel.is_empty()
+        || sel.starts_with(['>', '+', '~'])
+        || decls.is_empty()
+        || decls.contains(['{', '}', '<', '>'])
+        || decls.to_ascii_lowercase().contains("expression(")
+    {
+        return None;
+    }
+    let mut parts = Vec::new();
+    let mut start = 0;
+    let mut quote: Option<u8> = None;
+    let mut depth: u32 = 0;
+    let bytes = decls.as_bytes();
+    for (i, &b) in bytes.iter().enumerate() {
+        if let Some(q) = quote {
+            if b == q {
+                quote = None;
+            }
+            continue;
+        }
+        match b {
+            b'"' | b'\'' => quote = Some(b),
+            b'(' => depth += 1,
+            b')' => depth = depth.checked_sub(1)?,
+            b';' if depth == 0 => {
+                parts.push(&decls[start..i]);
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    if quote.is_some() || depth != 0 {
+        return None;
+    }
+    parts.push(&decls[start..]);
+    let mut count = 0;
+    for raw in parts {
+        let decl = raw.trim();
+        if decl.is_empty() {
+            continue;
+        }
+        let (prop, val) = decl.split_once(':')?;
+        let prop = prop.trim();
+        let val = val.trim();
+        if prop.is_empty() || val.is_empty() {
+            return None;
+        }
+        if prop.eq_ignore_ascii_case("d")
+            && val.len() >= 5
+            && val.is_char_boundary(5)
+            && val[..5].eq_ignore_ascii_case("path(")
+        {
+            return None;
+        }
+        if val.len() < 10 {
+            return None;
+        }
+        let imp_start = val.len() - 9;
+        if !val.is_char_boundary(imp_start) || !val[imp_start..].eq_ignore_ascii_case("important") {
+            return None;
+        }
+        let before_bang = val[..imp_start].trim_end().strip_suffix('!')?;
+        if before_bang.trim().is_empty() {
+            return None;
+        }
+        count += 1;
+    }
+    (count > 0).then(|| format!("{sel} {{ {decls} }}"))
 }
 
 #[cfg(test)]
@@ -1554,6 +1646,45 @@ example.com##+js(set-constant, adsEnabled, false)
         for host in ["skip.example.com", "blocked.net"] {
             assert!(engine.lookup(&format!("https://{host}/")).scriptlets.is_empty());
         }
+    }
+
+    #[test]
+    fn plain_important_style_actions_lower_to_user_stylesheets() {
+        let text = "\
+gerbeaud.com,artnet.com###newsletterModal:style(display: none !important;)
+gerbeaud.com,artnet.com##.modal-backdrop:style(display: none !important;)
+gerbeaud.com,artnet.com##body:style(overflow: auto !important;)
+@@||artnet.com^$generichide
+example.com##.keep:style(opacity: 0.1)
+example.com##path:style(d: path(\"M0 0\") !important)
+example.com##:matches-path(/p) .p:style(display: none !important)
+example.com##div:has-text(Ad):style(display: none !important)
+example.com##.cancelled:style(color: red !important)
+example.com#@#.cancelled:style(color: red !important)
+example.com##.cancelled-adg:style(color: blue !important)
+example.com#@$#.cancelled-adg { color: blue !important }
+example.com##.spaced:style(margin: 0 ! important; padding: 0 !important)
+";
+        let output = crate::compile(
+            &[crate::ListInput { text, trusted: false }],
+            &crate::CompileOptions { safari: crate::webkit::SafariVersion::new(18, 0) },
+        );
+        let engine = Engine::deserialize(&Engine::build(&output.runtime).serialize()).unwrap();
+
+        let artnet = engine.lookup("https://www.artnet.com/");
+        assert!(artnet.generichide);
+        assert!(artnet.procedural.is_empty(), "plain !important :style() should not need procedural.js: {:?}", artnet.procedural);
+        for expected in [
+            "#newsletterModal { display: none !important; }",
+            ".modal-backdrop { display: none !important; }",
+            "body { overflow: auto !important; }",
+        ] {
+            assert!(artnet.styles.contains(&expected.to_string()), "missing {expected} in {:?}", artnet.styles);
+        }
+
+        let example = engine.lookup("https://example.com/p");
+        assert_eq!(example.styles, [".spaced { margin: 0 ! important; padding: 0 !important }"]);
+        assert_eq!(example.procedural.len(), 4, "non-!important, svg d:path, :matches-path, and procedural :style() stay in procedural: {:?}", example.procedural);
     }
 
 }

@@ -658,6 +658,31 @@ for (const message of [
   check("AdGuard calls report only failed injections", response?.injected === false && JSON.stringify(response.failedScriptlets) === JSON.stringify([calls[1]]));
 }
 
+{
+  const procedural = ['{"selector":[{"type":"css-selector","arg":"div"},{"type":"has-text","arg":"Ad"}]}'];
+  let loadedFile = false;
+  let appliedFilters = null;
+  const state = loadBackground({
+    nativeHandler: () => ({ payload: makeConfig([], 20) }),
+    executeScript: async injection => {
+      if (injection.files?.includes("procedural.js")) {
+        loadedFile = true;
+        return [{ result: null }];
+      }
+      if (typeof injection.func === "function") {
+        if (!loadedFile) return [{ result: false }];
+        appliedFilters = injection.args?.[0] ?? null;
+        return [{ result: true }];
+      }
+      return [{}];
+    }
+  });
+  const noTab = await state.onMessage({ action: "wblock:injectProcedural", procedural }, { url: "https://artnet.example/", frameId: 0 });
+  check("wblock:injectProcedural rejects frames without a tabId", noTab?.injected === false);
+  const ok = await state.onMessage({ action: "wblock:injectProcedural", procedural }, topFrameSender("https://artnet.example/"));
+  check("wblock:injectProcedural loads procedural.js and applies filters", ok?.injected === true && loadedFile && JSON.stringify(appliedFilters) === JSON.stringify(procedural));
+}
+
 // Scenario I: blank frames receive the payload back so the content script can
 // apply it; normal HTTP frames are applied by the background page.
 {

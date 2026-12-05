@@ -638,6 +638,69 @@ try {
   check("scriptlet retry excludes already successful calls", JSON.stringify(requests[1]) === JSON.stringify([calls[1]]));
 }
 
+// Normal pages with Turnstile / Cloudflare precursor scripts still apply local
+// payload styles and retry procedural handoff when procedural.js is not loaded.
+{
+  const rules = ['{"selector":[{"type":"css-selector","arg":"div"},{"type":"has-text","arg":"Ad"}]}'];
+  const proceduralRequests = [];
+  const appendedStyles = [];
+  const location = { href: "https://www.artnet.com/", hostname: "www.artnet.com", protocol: "https:" };
+  const doc = {
+    ...documentStub,
+    title: "Artnet",
+    head: { appendChild(el) { appendedStyles.push(el.textContent); } },
+    querySelector: sel => sel.includes("challenges.cloudflare.com") || sel.includes("challenge-platform") ? {} : null,
+  };
+  const win = { ...windowStub, location };
+  win.top = win;
+  await withGlobals({ ...frameGlobals(doc), location }, async () => {
+    new Function("browser", "window", "self", source)({ runtime: {
+      onMessage: { addListener() {} },
+      sendMessage: async message => {
+        if (message.type === "InitContentScript") {
+          return {
+            disabled: false,
+            paused: false,
+            payload: { styles: ["#newsletterModal { display: none !important; }"], procedural: rules },
+          };
+        }
+        if (message.action === "wblock:injectProcedural") {
+          proceduralRequests.push(message.procedural);
+          return proceduralRequests.length === 1 ? { injected: false } : { injected: true };
+        }
+        return {};
+      }
+    } }, win, win);
+    await sleep(100);
+  });
+  check("Turnstile/precursor pages still apply fallback styles", appendedStyles.some(css => css.includes("#newsletterModal")));
+  check("preloaded frame without procedural.js retries wblock:injectProcedural until acknowledged", proceduralRequests.length === 2);
+}
+
+// Real Cloudflare interstitial challenge containers still skip fallback payload application.
+{
+  const appendedStyles = [];
+  const location = { href: "https://challenge.example/", hostname: "challenge.example", protocol: "https:" };
+  const doc = {
+    ...documentStub,
+    title: "Site",
+    head: { appendChild(el) { appendedStyles.push(el.textContent); } },
+    querySelector: sel => sel.includes("#challenge-form") ? {} : null,
+  };
+  const win = { ...windowStub, location };
+  win.top = win;
+  await withGlobals({ ...frameGlobals(doc), location }, async () => {
+    new Function("browser", "window", "self", source)({ runtime: {
+      onMessage: { addListener() {} },
+      sendMessage: async message => message.type === "InitContentScript"
+        ? { disabled: false, paused: false, payload: { styles: ["#ad { display: none !important; }"] } }
+        : {},
+    } }, win, win);
+    await sleep(40);
+  });
+  check("real Cloudflare interstitial (#challenge-form) still skips fallback payload", appendedStyles.length === 0);
+}
+
 if (failures > 0) {
   console.error(`\n${failures} content scriptlet injection check(s) failed`);
   process.exit(1);

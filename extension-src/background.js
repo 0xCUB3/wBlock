@@ -381,18 +381,13 @@
     }
     return { state: "applied" };
   };
-  const applyConfiguration = (tabId, frameId, configuration, url) => {
-    const target = { tabId, frameIds: [frameId] };
-    const procedural = configuration.procedural || [];
+  const applyProcedural = async (target, procedural) => {
     const isolatedProcedural = procedural.filter(rule => !/"type"\s*:\s*"matches-(?:prop|property)"/.test(rule));
-    if (frameId === 0 && url) syncWarmProcedural(url, isolatedProcedural);
-    const pending = [runScriptlets(target, configuration.scriptlets || [], url), insertFrameStyles(target, configuration)];
-    for (const world of ['ISOLATED', 'MAIN']) {
-      const filters = world === 'ISOLATED'
-        ? isolatedProcedural
-        : procedural.filter(rule => /"type"\s*:\s*"matches-(?:prop|property)"/.test(rule));
+    const mainProcedural = procedural.filter(rule => /"type"\s*:\s*"matches-(?:prop|property)"/.test(rule));
+    const jobs = [];
+    for (const [world, filters] of [['ISOLATED', isolatedProcedural], ['MAIN', mainProcedural]]) {
       if (!filters.length) continue;
-      pending.push((async () => {
+      jobs.push((async () => {
         const applied = await executeInFrame({ target, world, func: filters => {
           if (!globalThis.wbeProcedural) return false;
           try {
@@ -400,17 +395,29 @@
           } catch (_) {}
           return true;
         }, args: [filters] });
-        if (applied?.result) return;
+        if (applied?.result) return true;
         const loaded = await executeInFrame({ target, world, files: ['procedural.js'], injectImmediately: true });
-        if (!loaded) return;
-        await executeInFrame({ target, world, func: filters => {
+        if (!loaded) return false;
+        const done = await executeInFrame({ target, world, func: filters => {
+          if (!globalThis.wbeProcedural) return false;
           try {
-            globalThis.wbeProcedural?.apply(filters);
+            globalThis.wbeProcedural.apply(filters);
           } catch (_) {}
           return true;
         }, args: [filters] });
+        return done?.result === true;
       })());
     }
+    const results = await Promise.all(jobs);
+    return results.every(Boolean);
+  };
+  const applyConfiguration = (tabId, frameId, configuration, url) => {
+    const target = { tabId, frameIds: [frameId] };
+    const procedural = configuration.procedural || [];
+    const isolatedProcedural = procedural.filter(rule => !/"type"\s*:\s*"matches-(?:prop|property)"/.test(rule));
+    if (frameId === 0 && url) syncWarmProcedural(url, isolatedProcedural);
+    const pending = [runScriptlets(target, configuration.scriptlets || [], url), insertFrameStyles(target, configuration)];
+    if (procedural.length > 0) pending.push(applyProcedural(target, procedural));
     return Promise.allSettled(pending).then(results => {
       for (const result of results) {
         if (result.status === 'rejected' && !isSkippedTarget(result.reason)) {
@@ -2142,6 +2149,12 @@
       if (!tabId || !Array.isArray(message.scriptlets) || isCloudflareChallengeURL(sender.url)) return { injected: false };
       const failedScriptlets = await runScriptlets({ tabId, frameIds: [sender.frameId ?? 0] }, message.scriptlets, sender.url);
       return { injected: failedScriptlets.length === 0, failedScriptlets };
+    }
+    if (message && message.action === "wblock:injectProcedural") {
+      const tabId = sender.tab && sender.tab.id;
+      if (!tabId || !Array.isArray(message.procedural) || isCloudflareChallengeURL(sender.url)) return { injected: false };
+      const injected = await applyProcedural({ tabId, frameIds: [sender.frameId ?? 0] }, message.procedural);
+      return { injected };
     }
     if (message && message.action === "validateUserScriptExecutions") {
       try {
