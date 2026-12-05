@@ -1,32 +1,25 @@
 # Safari ad blocker comparison
 
-_Last checked September 24, 2026, against wBlock 3.1, uBlock Origin Lite, Wipr 2, AdGuard Mini, and AdGuard for iOS._
+_Last checked December 5, 2026, against wBlock 4.0, uBlock Origin Lite, Wipr 2, AdGuard Mini, and AdGuard for iOS. I build wBlock, so weigh what follows accordingly._
 
-A Safari blocker is not uBlock Origin on Firefox. The app gives Safari a compiled rule list up front, and Safari enforces it inside the browser engine without asking the app anything during a page load. It's fast and private, but the blocker can't make a call on each request. Cosmetic filtering, scriptlets, element picking, YouTube fixes, and per-site switches all need a separate Safari Web Extension running next to the rules.
+## The short version
 
-Every app below mixes those two halves differently. What sets them apart is how much of each you get and how much the app lets you see.
-
-## Short version
-
-If you want to control everything, use wBlock. It has custom lists, userscripts and userstyles, native video players, per-site switches, and iCloud sync, and it shows you what every list compiled into.
-
-If you ran uBlock Origin on defaults and never opened its settings, uBlock Origin Lite will feel familiar. It's light and declarative, and it isn't classic uBO.
-
-If you never want to open the app again, get Wipr 2. It has almost no settings, and that's deliberate.
-
-If you already trust AdGuard's filters and don't mind paying for the advanced parts, use AdGuard Mini on the Mac or AdGuard for iOS.
+- **wBlock 4.0** ships in Standard mode with uBlock Origin's default lists and URL tracking cleanup on, keeping things minimal out of the box. Flip Show All Lists in Settings and you get full list ordering, custom sources, userscripts, UserCSS, Regex Redirects, native video controls, and iCloud sync.
+- **uBlock Origin Lite** tries to be uBO with its defaults and not much else, with no digging through settings.
+- **Wipr 2** is for anyone who expects to pay once and never touch the app again.
+- **AdGuard Mini and AdGuard for iOS** fit if you already use AdGuard's filter lists and can live with the Mac/iOS split or paying extra for Pro/Premium features.
 
 ## At a glance
 
-| | wBlock | uBlock Origin Lite | Wipr 2 | AdGuard Mini / iOS |
-|-|-|-|-|-|
-| Good for | Control | uBO defaults | Set and forget | AdGuard users |
-| Price | Free | Free | One-time purchase | Free, Pro for extras |
-| Source | GPL-3.0 | GPL-3.0 | Closed | Mini source-available, iOS GPL-3.0 |
+| Feature | wBlock 4.0 | uBlock Origin Lite | Wipr 2 | AdGuard Mini / iOS |
+|---|---|---|---|---|
+| Price | Free | Free | One-time purchase | Free, Pro/Premium for extras |
+| License | GPL-3.0 | GPL-3.0 | Closed | Mini source-available, iOS GPL-3.0 |
 | Platforms | macOS, iOS, iPadOS, visionOS | macOS, iOS, iPadOS, visionOS | macOS, iOS, iPadOS, visionOS | Mini on Mac, iOS app elsewhere |
-| Rule capacity | 750,000 | Set by the browser | Not published | 900,000 |
-| Custom lists | Yes | Yes, with limits | No | Yes |
+| Rule capacity | 750,000 + 30,000 DNR | Set by browser (MV3) | Not published | 900,000 |
+| Custom lists | Yes | Yes, within MV3 limits | No | Yes |
 | Userscripts | Yes | No | No | No |
+| Regex redirects | Yes (Safari DNR) | No | No | No |
 | Element picker | Yes | Cosmetic only | No | Yes |
 | Native video | Yes | No | No | No |
 | Logs | Yes | No | No | Yes |
@@ -41,15 +34,15 @@ If you already trust AdGuard's filters and don't mind paying for the advanced pa
   </picture>
 </div>
 
-I make wBlock. Weigh this section with that in mind. It runs on macOS, iOS, iPadOS, and visionOS (on Vision Pro as the iPad app) with five content blockers of 150,000 rules each. That 750,000 counts compiled Safari rules. One AdGuard rule can turn into several Safari rules, or none if Safari can't express it, and wBlock shows you both counts plus every line it had to drop.
+wBlock 4.0 runs on macOS 12.3+, iOS and iPadOS 15.4+, and visionOS 2+ (as the iPad app on Vision Pro). It now relies on a new filter engine written in Rust (`wblock-engine`) rather than AdGuard's SafariConverterLib, built around uBlock Origin's filter syntax and default lists while still translating AdGuard and ABP rules. Compiled rules pack dynamically across five content blockers named `wBlock 1` through `wBlock 5`. Each can hold 150,000 rules, for a total of 750,000 compiled rules, and oversized lists spread across the available slots automatically. Site-scoped cosmetic hides compile straight into native Safari rules when exceptions allow, and the Applied Rules sheet breaks everything down by engine so you can see content-blocker usage, DNR usage, and every line Safari dropped.
 
-The other half is wBlock Scripts, a Web Extension for what rules can't do. It runs AdGuard scriptlets and cosmetic CSS, strips tracking parameters from links, and hosts the userscript engine and UserCSS. The element zapper lives there too. You can walk up and down the DOM with it until you're hiding the ad's container and not some span inside it.
+What static content blockers cannot express runs in `wBlock Scripts` across two layers. On the network side, Safari's Declarative Net Request engine (up to 30,000 dynamic rules) handles `$removeparam` tracking cleanup, `$uritransform` rewrites, `$redirect` stand-ins from 42 bundled files, opt-in Global Privacy Control (`Sec-GPC`, stepping aside automatically on Safari 27.3+), an optional toolbar blocked-request counter, and user Regex Redirects with exclusions and presets for Google Web Search (`udm=14`), YouTube Shorts, Old Reddit, and desktop Wikipedia. On the page side, a memory-mapped runtime runs procedural cosmetics and 103 uBO scriptlets synchronously at `document_start` per origin (with AdGuard scriptlets lazy-loaded only when a list asks for them), along with userscripts, UserCSS, and the Element Zapper.
 
-No other Safari blocker runs userscripts. wBlock covers both `GM_*` and `GM.*` for the common APIs, and `GM_xmlhttpRequest` only reaches hosts a script declares. The built-in catalog has Tube Cleaner and Player Cleaner (native Safari video on YouTube and elsewhere, with SponsorBlock), DeArrow, Dark Reader, Return YouTube Dislike, Bypass Paywalls Clean, and two Twitch ad scripts. Scripts that depend on odd Tampermonkey behavior might still need fixes.
+wBlock is still the only Safari blocker that runs userscripts. The engine supports both `GM_*` and `GM.*` for common APIs, restricts `GM_xmlhttpRequest` to hosts declared in `@connect`, and uses the Public Suffix List for `.tld` magic TLD matching. The built-in catalog ships with `tinyShield` (on by default), AdGuard Popup Blocker, AdGuard Extra, Disable AMP, Cross-Site Redirect Protection (Safari 26.2+), Bypass Paywalls Clean, Tube Cleaner and Player Cleaner (native Safari video controls on YouTube and other web players, with SponsorBlock plus YouTube toggles for autoplay, stable volume, and ambient mode), TwitchAdSolutions (`vaft`), Return YouTube Dislike, Dark Reader, and DeArrow. Scripts built around unusual Tampermonkey quirks may still need edits.
 
-The toolbar popup has separate switches for filtering, userscripts, and autoplay on the current site, and you can limit lists or scripts to the sites you choose. Lists update on a schedule (hourly to weekly), use diff patches when the list publishes them, and on macOS keep updating with the app closed.
+New installs start in Standard mode with Express Setup, a single protection overview, core category toggles, and an annoyances picker for cookie notices, pop-ups, mobile app banners, social and chat widgets, and anti-AI lists. One switch in Settings opens Show All Lists for full list management, drag-and-drop ordering, custom lists, and manual apply. From the Safari toolbar popover you get master protection, content filtering, per-site cosmetic filtering, list and category toggles, userscripts, the Element Zapper (plus right-click zap on macOS and Share Sheet zapping in in-app browsers on iOS and iPadOS), and autoplay toggles. Every per-site exception lives in one searchable Site Overrides ledger with undo and redo. Lists update from hourly to weekly using uBO diff patches when published, and on macOS updates keep running after you close the app.
 
-The cost is that wBlock asks more of you. There are more screens than in Wipr, and a userscript can break a site in ways a blocklist never will.
+Even with Standard mode cutting down initial setup, wBlock still has more moving parts than Wipr, and optional userscripts or aggressive lists can break a site in ways a static blocklist will not.
 
 Sources: [wBlock on GitHub](https://github.com/0xCUB3/wBlock), [App Store](https://apps.apple.com/us/app/wblock/id6746388723), [Apple content blocker docs](https://developer.apple.com/documentation/safariservices/creating-a-content-blocker)
 
@@ -59,11 +52,11 @@ Sources: [wBlock on GitHub](https://github.com/0xCUB3/wBlock), [App Store](https
   <img src="docs/media/img/adblock_comparison/ublock_origin_lite.png" alt="uBlock Origin Lite" width="760" />
 </div>
 
-uBlock Origin Lite is its own Manifest V3 project, not uBO with a smaller UI. Rules are prepared ahead of time and the browser enforces them, with nothing filtering in the background. It ships with uBO's own lists, EasyList, EasyPrivacy, and Peter Lowe's list, and there are App Store builds for Mac, iPhone, iPad, and Vision Pro. The popup's Basic, Optimal, and Complete modes decide how much it can do on the current site.
+uBlock Origin Lite is a separate Manifest V3 project, rather than classic uBO in a smaller UI. It ships on the App Store for Mac, iPhone, iPad, and Vision Pro with uBO's own lists, EasyList, EasyPrivacy, and Peter Lowe's list. Everything is compiled ahead of time so the browser enforces the rules without running anything in the background. Click the toolbar icon and you can pick Basic, Optimal, or Complete mode per site.
 
-Classic uBO is powerful because it decides at runtime, and MV3 takes most of that away. The uBOL FAQ lists what doesn't carry over (dynamic filtering, rewriting response bodies, some `removeparam` cases, many regex rules). Generic cosmetic filtering stays off unless you pick Complete.
+Classic uBO gets its power from deciding at runtime what to do on every request, and MV3 strips most of that away. Dynamic filtering, response-body rewrites, some `removeparam` cases, and many regex rules do not carry over, and generic cosmetic filtering stays off unless you switch to Complete.
 
-In June 2026 the FAQ started saying custom filters and external list subscriptions work now, within the declarative model. That closes part of the gap. It's still a blocker you set up once and mostly forget.
+In June 2026 the FAQ began noting that custom filters and external list subscriptions work within the declarative model. That gives you a little more room to tweak things, though the goal is still an install-once blocker you mostly leave alone.
 
 Sources: [uBOL on GitHub](https://github.com/uBlockOrigin/uBOL-home), [README](https://github.com/uBlockOrigin/uBOL-home/blob/main/README.md), [FAQ](https://github.com/uBlockOrigin/uBOL-home/wiki/Frequently-asked-questions-(FAQ)), [App Store](https://apps.apple.com/us/app/ublock-origin-lite/id6745342698)
 
@@ -76,13 +69,11 @@ Sources: [uBOL on GitHub](https://github.com/uBlockOrigin/uBOL-home), [README](h
   </picture>
 </div>
 
-Wipr 2 is nearly the opposite of wBlock. You pay once, turn on four blocklist extensions and Wipr Extra, and leave it alone. There's no custom list, rule editor, element picker, or log, and Wipr's FAQ says custom filters and element blocking aren't coming because having nothing to configure is the point.
+Wipr 2 sits at the opposite end from wBlock. You pay once, flip on four native content-blocker extensions plus Wipr Extra, and walk away. Wipr Extra is a Web Extension for YouTube ads, cookie banners, and anti-adblock scripts (which needs broad site access), and regional lists pick themselves up from your device languages.
 
-It's still a real Safari blocker. The blocklists are content blockers, and Wipr Extra is a Web Extension that handles YouTube ads, cookie warnings, and anti-adblock (it needs broader site access for that). Regional lists get picked from your device languages. Wipr's help pages say it doesn't strip UTM parameters, and they ask iOS users not to force-quit the app because updates can stall.
+Filtr is a separate in-app purchase built on Apple's URL Filters API for iOS and macOS 26. It blocks URLs system-wide without a VPN or DNS server, though it lives outside the Safari blocker and requires the newer OS.
 
-Filtr is a separate in-app purchase built on Apple's URL Filters API for iOS and macOS 26. It blocks URLs system-wide without a VPN or DNS server. That's handy, but it lives outside the Safari blocker and needs the new OS.
-
-If Wipr misses an ad or breaks a site, you don't have anything to adjust.
+If there is something Wipr misses or breaks, you have no way to fix it: no custom lists, no rule editor, no element picker, and no logs. Wipr's help pages note that it does not strip UTM parameters from links, and they warn iOS users not to force-quit the app because background updates can stall.
 
 Sources: [Wipr 2 on the App Store](https://apps.apple.com/us/app/wipr-2/id1662217862), [Wipr Help](https://kaylees.site/wipr-help.html)
 
@@ -95,13 +86,13 @@ Sources: [Wipr 2 on the App Store](https://apps.apple.com/us/app/wipr-2/id166221
   </picture>
 </div>
 
-AdGuard splits Safari across two apps. AdGuard Mini (it used to be AdGuard for Safari) is the Mac one, and AdGuard for iOS covers iPhone, iPad, and Vision. The full AdGuard for Mac is a separate paid, system-wide product, and I'm leaving it out.
+AdGuard splits Safari protection across two apps: AdGuard Mini (formerly AdGuard for Safari) on the Mac, and AdGuard for iOS on iPhone, iPad, and Vision. The full standalone AdGuard for Mac is a separate paid system-wide blocker, so I am leaving it out here.
 
-Mini has six content blockers (General, Privacy, Social, Security, Other, Custom) for a ceiling of 900,000 rules. Filter categories, custom lists, user rules, element blocking, and issue reporting are free. Pro adds real-time filter updates, AdGuard Extra for harder anti-adblock cases, and a few advanced filtering features. Starting in v3.0, Mini also includes an experimental system-wide protection option for macOS 26 and later (with an AdGuard license) built on Apple's URL Filters API with Private Information Retrieval.
+Mini uses six content blockers (General, Privacy, Social, Security, Other, Custom) for up to 900,000 rules, with filter categories, custom lists, user rules, element blocking, and issue reporting all free. Starting in v3.0, Mini moved to WKWebView to cut memory use and added an experimental system-wide protection option for macOS 26 and later (using Apple's URL Filters API with Private Information Retrieval, with an AdGuard license). Pro unlocks real-time filter updates, AdGuard Extra, and extra advanced filtering features.
 
-AdGuard for iOS has the same six blockers plus a Web Extension for per-site toggles and element blocking. Premium adds advanced rules and scriptlets. There's also DNS protection. It catches ad and tracker domains in other apps, but it only sees hostnames and can't hide anything on a page. AdGuard and AdGuard Pro on the iOS App Store unlock the same features now, and you only need one of them.
+AdGuard for iOS uses the same six content blockers plus a Web Extension for per-site toggles and element blocking, with Premium adding advanced rules and scriptlets. It also includes DNS protection to catch ad and tracker domains in other apps, though DNS only sees hostnames and cannot hide elements on a page. AdGuard and AdGuard Pro on the iOS App Store unlock the same features now, so you only need one.
 
-AdGuard has the deepest filter ecosystem here, and most of these apps (wBlock included) build on its rule syntax. What gets in the way is the two-app split and paying for the good parts.
+AdGuard maintains a deep filter ecosystem that nobody else in this group really matches, and plenty of Safari blockers still borrow from its syntax. What gets in the way is the Mac/iOS app split and paying to unlock the strongest pieces.
 
 Sources: [AdGuard Mini](https://adguard.com/en/adguard-mini-mac/overview.html), [Mini on GitHub](https://github.com/AdguardTeam/AdGuardMiniForMac), [rule limit](https://adguard.com/kb/adguard-mini-for-mac/solving-problems/rule-limit/), [AdGuard for iOS](https://adguard.com/en/adguard-ios/overview.html), [iOS on GitHub](https://github.com/AdguardTeam/AdguardForiOS), [Safari protection](https://adguard.com/kb/adguard-for-ios/features/safari-protection/), [Web Extension](https://adguard.com/kb/adguard-for-ios/web-extension/), [AdGuard vs AdGuard Pro](https://adguard.com/kb/adguard-for-ios/adguard-and-adguard-pro/)
 
@@ -109,47 +100,51 @@ Sources: [AdGuard Mini](https://adguard.com/en/adguard-mini-mac/overview.html), 
 
 ### Blocking
 
-| | wBlock | uBlock Origin Lite | Wipr 2 | AdGuard Mini / iOS |
-|-|-|-|-|-|
+| Capability | wBlock 4.0 | uBlock Origin Lite | Wipr 2 | AdGuard Mini / iOS |
+|---|---|---|---|---|
+| Filter engine | Custom Rust (uBO-first, AdGuard/ABP compat) | uBOL MV3 | Native content blockers | SafariConverterLib |
 | Page scripts | wBlock Scripts | Content scripts | Wipr Extra | Web Extension |
-| Scriptlets | Yes | Some | Wipr Extra only | Yes, Premium on iOS |
-| Cosmetic filtering | Yes | Depends on mode | Yes | Yes |
+| Scriptlets | uBO + AdGuard (warm start) | Some | Wipr Extra only | Yes, Premium on iOS |
+| Cosmetic filtering | Native Safari + procedural | Depends on mode | Yes | Yes |
 | YouTube ads | Yes | Yes, breaks often | Yes, via Wipr Extra | Yes, better with Pro |
 | Twitch ads | Opt-in scripts | No dedicated option | Not documented | AdGuard Extra (Pro) |
-| Strips `utm_*` | Yes, by default | Yes | No | Yes |
+| Strips `utm_*` | Yes (Safari DNR, default) | Yes | No | Yes |
+| URL rewrites / redirects | `$uritransform`, `$redirect`, Regex Redirects | Limited | No | Limited |
 | System-wide | No | No | Filtr (paid, OS 26) | Mini (experimental, paid, macOS 26+), DNS on iOS |
 
 ### Control
 
-| | wBlock | uBlock Origin Lite | Wipr 2 | AdGuard Mini / iOS |
-|-|-|-|-|-|
-| Custom lists | URL, paste, or file | Yes, with limits | No | Yes |
+| Capability | wBlock 4.0 | uBlock Origin Lite | Wipr 2 | AdGuard Mini / iOS |
+|---|---|---|---|---|
+| Modes | Standard + Show All Lists | Basic / Optimal / Complete | Single mode | Single mode |
+| Custom lists | URL, paste, or file | Yes, within MV3 limits | No | Yes |
 | User rules | Yes | Custom filters | No | Yes |
-| Userscripts | Yes | No | No | No |
-| Userstyles | Yes | No | No | No |
-| Element picker | Yes, rules editable | Cosmetic only | No | Yes |
-| Per-site switches | Filtering, scripts, autoplay | Filtering mode | On/off | On/off |
+| Userscripts | Yes (`.tld` + `GM_*`/`GM.*`) | No | No | No |
+| Userstyles | Yes (CSS, USO, Less, Stylus) | No | No | No |
+| Regex redirects | Yes, with exclusions & presets | No | No | No |
+| Element picker | Popover, right-click, iOS share sheet | Cosmetic only | No | Yes |
+| Per-site switches | Master, filtering, cosmetic, lists, scripts, zapper, autoplay | Filtering mode | On/off | On/off |
 | Lists for chosen sites | Yes | No | No | No |
-| Updates | Hourly to weekly | With extension updates | Automatic | Automatic, real-time with Pro |
+| Updates | Hourly to weekly (uBO diffs) | With extension updates | Automatic | Automatic, real-time with Pro |
 | Sync | iCloud | No | Settings only | No |
 | Logs | Yes | No | No | Yes |
 
 ### Project
 
-| | wBlock | uBlock Origin Lite | Wipr 2 | AdGuard Mini / iOS |
-|-|-|-|-|-|
-| Written in | Swift, JavaScript | JavaScript | Swift | Swift, web UI |
-| GitHub stars | 2,943 | 3,804 | n/a | 1,185 / 1,703 |
+| Detail | wBlock 4.0 | uBlock Origin Lite | Wipr 2 | AdGuard Mini / iOS |
+|---|---|---|---|---|
+| Written in | Swift, Rust, JavaScript | JavaScript | Swift | Swift, WKWebView UI (Mini) / Swift (iOS) |
+| GitHub stars | 3,308 | 4,118 | n/a | 1,195 / 1,733 |
 | Privacy label | Data Not Collected | Data Not Collected | Data Not Collected | Data Not Collected |
-| Idle RAM | ~40 MB | ~120 MB | ~50 MB | ~100 MB (Mini) |
+| Idle RAM | ~40 MB | ~120 MB | ~50 MB | ~100 MB (Mini v2; v3 moved to WKWebView) |
 
-Star counts are from September 24, 2026. I measured RAM roughly on a 2023 M2 Pro MacBook Pro with a few tabs open and one blocker active. Lists, tabs, and sites move it a lot. Treat it as a ballpark.
+Star counts are from December 5, 2026. Idle RAM is a rough measurement from a 2023 M2 Pro MacBook Pro with a few tabs open and one blocker active (AdGuard Mini moved from Electron to WKWebView in v3.0 and has not been re-benchmarked yet). Lists, tabs, and sites move memory use around a lot, so treat those numbers as a ballpark.
 
 ## How wBlock works around static rules
 
-Classic uBO looks at each request and decides on the spot. A Safari app can't do that through the content blocker API. wBlock gets as close as Safari lets it with exception rules, targeted rebuilds, and page scripts.
+Static rules cannot do everything on Safari. Every real Safari blocker is a mix of native content blockers inside WebKit (enforced without waking the app) and a Safari Web Extension. Classic uBlock Origin checks each request on the spot, which Safari's content blocker API does not allow, so wBlock combines exception rules, Safari's Declarative Net Request engine, fingerprinted rebuilds, and page scripts.
 
-When you turn filtering off for a site, wBlock appends one rule:
+When you turn content filtering off for a domain, wBlock appends one rule to the content blockers alongside a high-priority DNR `allow` rule for that domain:
 
 ```json
 {
@@ -158,21 +153,21 @@ When you turn filtering off for a site, wBlock appends one rule:
 }
 ```
 
-Safari then ignores every blocking rule before it on that domain. That's coarser than uBO's dynamic matrix, but it's a real off switch with nothing running in the background. Userscripts and autoplay have their own per-site switches in the extension, and turning filtering off leaves them alone.
+Safari then ignores every blocking rule before it on that domain. That is coarser than uBO's dynamic matrix, though it gives you a clean off switch with nothing running in the background. Cosmetic filtering, userscripts, the Element Zapper, and autoplay each keep their own per-site switches, so turning content filtering off leaves the rest running unless you flip the master switch.
 
-wBlock tracks changes per list and per blocker. If you toggle one list, only the blockers it feeds get recompiled. An `@@` exception also stays in the same blocker as the rule it cancels, even if the two lists would otherwise land in different blockers. Safari still reloads the affected rule sets before a change shows up. There's no way around that.
+wBlock's Rust engine packs lists dynamically across `wBlock 1` through `wBlock 5`, sharding oversized lists when needed, and hashes each target with a 64-bit fingerprint. When you toggle a list or edit a site, only the blockers whose output actually changed get recompiled and reloaded by Safari. An `@@` exception stays in the same blocker as the rule it cancels, even if the two lists would otherwise land in different slots. Safari still has to reload the affected rule sets before a change takes effect, and there is no way around that.
 
-Anything a network rule can't express goes to wBlock Scripts (cosmetic CSS, scriptlets, userscripts, the zapper, URL cleanup). Safari's content blocker API can block a request but can't rewrite its URL. Stripping `utm_*` has to happen in a script before the navigation.
+Site-scoped cosmetic hides compile straight into Safari's native `css-display-none` rules whenever exceptions allow. Network rules the content blocker API cannot express (`$removeparam`, `$uritransform`, `$redirect`, user Regex Redirects, and `Sec-GPC`) compile into Safari's Declarative Net Request engine inside `wBlock Scripts`, with a lightweight page fallback only for value-dependent regexes or older Safari top-frame cases. Everything dynamic (procedural cosmetics, warm-replayed scriptlets, userscripts, userstyles, the Element Zapper, and autoplay control) stays in `wBlock Scripts`.
 
 ## Notes
 
-Safari caps each content blocker at 150,000 compiled rules. wBlock has five, AdGuard six, and Wipr four without publishing a total. uBOL's limits come from how the browser handles declarative rulesets, not from content blocker slots.
+Safari caps each content blocker at 150,000 compiled rules. wBlock uses five content blockers (plus up to 30,000 dynamic DNR rules), AdGuard uses six, and Wipr uses four without publishing a total. uBOL's limits come from how the browser enforces MV3 declarative rulesets instead of content blocker slots.
 
-The paid standalone AdGuard for Mac does run userscripts. AdGuard Mini and AdGuard for iOS don't.
+The paid standalone AdGuard for Mac runs userscripts; AdGuard Mini and AdGuard for iOS do not.
 
-GitHub's language bars count bundled filter data. The "Written in" row describes the apps as built, not the repo percentages.
+GitHub's language bar counts bundled filter data and test harnesses, so the "Written in" row describes the shipped apps rather than raw repository percentages.
 
-I left out ad-block tester scores on purpose. Those sites mostly measure which lists you have on, and one list update can change the result.
+I left out ad-block tester scores on purpose since they mostly measure which filter lists you have turned on, and a single list update can shift the score.
 
 ## Sources
 

@@ -42,17 +42,17 @@ A free, open-source ad blocker for Safari on Mac, iPhone, iPad, and Apple Vision
 
 ### Blocking
 
-Up to 750,000 Safari rules across five content blockers, with recommended lists, regional lists picked for you, and optional annoyance and cookie-banner filters.
+Up to 750,000 Safari content-blocking rules across five content blockers plus 30,000 Declarative Net Request rules, powered by a custom Rust filter engine (`wblock-engine`) built around uBlock Origin defaults with full AdGuard and ABP compatibility.
 
 <details>
 <summary>More about blocking</summary>
 <br>
 
-- AdGuard-compatible filter lists compiled into Safari's native rules and spread across five content blockers, with a limit of 150,000 rules each. Safari applies the rules outside the app process.
-- Recommended default lists, automatic regional filter selection, and optional annoyance and cookie-banner filters. Add custom lists by URL, pasted text, or file import.
-- Scheduled updates from hourly to weekly, with incremental downloads for lists that support them. On macOS, a launch agent checks for updates while the app is closed.
-- Tracking-parameter removal, including `utm_*`, and link-shortener resolution. Both are on by default.
-- A capacity indicator and a rules viewer that shows compiled rules, unsupported entries, duplicate rules, rules handled by the scripts extension, and changes from the latest update.
+- Start in Standard mode with a 2-step Express Setup, a clean protection overview, category toggles, and an annoyances picker for cookie notices, pop-ups, mobile banners, social widgets, and anti-AI lists. Turn on Show All Lists in Settings anytime for full list management, drag-and-drop ordering, and custom lists by URL, pasted text, or file import.
+- Rules pack dynamically across five content blockers (`wBlock 1` through `wBlock 5`, up to 150,000 rules each), automatically splitting oversized lists across slots. Safari applies compiled rules outside the app process.
+- Scheduled updates from hourly to weekly using uBO diff patches when available. On macOS, a launch agent checks for updates while the app is closed.
+- Safari Declarative Net Request handles `$removeparam` tracking cleanup, `$uritransform` rewrites, `$redirect` stand-ins, opt-in Global Privacy Control (`Sec-GPC`), and user Regex Redirects with exclusion patterns and built-in presets (Google Web Search `udm=14`, YouTube Shorts, Old Reddit, and desktop Wikipedia).
+- The Applied Rules sheet breaks down usage by engine (content blockers and DNR) and shows compiled rules, unsupported entries, duplicates, and changes from the latest update.
 
 </details>
 
@@ -65,9 +65,9 @@ A Greasemonkey-compatible engine, UserCSS themes, and a built-in catalog with Tu
 <br>
 
 - A separate scripts extension supports scriptlets, cosmetic filtering, userscripts, userstyles, and element hiding.
-- A Greasemonkey-compatible engine supporting `GM_*` and `GM.*` APIs. `GM_xmlhttpRequest` is restricted to hosts declared in a script's `@connect` metadata.
+- A Greasemonkey-compatible engine supporting `GM_*` and `GM.*` APIs and `.tld` magic TLD matching via the Public Suffix List. `GM_xmlhttpRequest` is restricted to hosts declared in a script's `@connect` metadata.
 - UserCSS themes (`.user.css`) with Less and Stylus support. See [docs/USERSTYLES.md](docs/USERSTYLES.md).
-- A built-in catalog with Tube Cleaner, Player Cleaner, DeArrow, Dark Reader, Return YouTube Dislike, Bypass Paywalls Clean, AdGuard Extra, AdGuard Popup Blocker, and TwitchAdSolutions. Catalog scripts are off by default except tinyShield, which handles anti-adblock checks.
+- A built-in catalog with Tube Cleaner, Player Cleaner, DeArrow, Dark Reader (including OLED mode), Return YouTube Dislike, Bypass Paywalls Clean, Disable AMP, Cross-Site Redirect Protection (Safari 26.2+), AdGuard Extra, AdGuard Popup Blocker, and TwitchAdSolutions. Catalog scripts are off by default except tinyShield, which handles anti-adblock checks.
 
 </details>
 
@@ -97,9 +97,9 @@ The Safari popup turns filtering, userscripts, and autoplay on or off for each s
 <summary>More about per-site controls and sync</summary>
 <br>
 
-The Safari toolbar popup has separate switches for filtering, userscripts, and autoplay, plus the Element Zapper. Filter lists and userscripts can be limited to selected sites or excluded from specific domains. Zapper rules can be edited in Settings. On iPhone and iPad, Element Zapper is also in the share sheet, so pages from other apps' built-in browsers can be zapped too. Those rules reach other apps after the next Apply in wBlock.
+The Safari toolbar popup has switches for master site protection, content filtering, per-site cosmetic filtering, list and category toggles, userscripts, autoplay, and the Element Zapper. Every per-site exception and Zapper rule lives in one searchable Site Overrides ledger in Settings with undo and redo. On iPhone and iPad, Element Zapper is also in the share sheet, so pages from other apps' built-in browsers can be zapped too. Those rules reach other apps after the next Apply in wBlock.
 
-wBlock runs on macOS, iOS, iPadOS, and visionOS. iCloud sync covers filter lists, custom filters, userscripts, the allowlist, and settings. Local backup export is also available.
+wBlock runs on macOS, iOS, iPadOS, and visionOS. iCloud sync covers filter lists, custom filters, userscripts, site overrides, Regex Redirects, and settings. Local backup export is also available.
 
 </details>
 
@@ -168,9 +168,9 @@ On first launch, wBlock walks you through turning on its extensions in Safari.
 
 ## How it works
 
-The app downloads filter lists and converts them with [SafariConverterLib](https://github.com/AdguardTeam/SafariConverterLib) 4.3.0. Rules are spread across five content blockers: Ads, Privacy, Security, Foreign, and Custom. Safari compiles and applies them independently of the app. The wBlock Scripts extension handles what static rules can't express.
+The app downloads filter lists and converts them with a custom Rust engine (`wblock-engine`) built around uBlock Origin filter syntax while staying compatible with AdGuard and ABP rules. Compiled rules pack dynamically across five content blockers (`wBlock 1` through `wBlock 5`), with oversized lists split automatically across slots. Safari compiles and applies them independently of the app. Site-scoped cosmetic hides compile straight into native Safari rules when exceptions allow, and `wBlock Scripts` handles Safari Declarative Net Request rules (up to 30,000 dynamic rules), scriptlets, procedural cosmetics, userscripts, UserCSS, and the Element Zapper.
 
-Filter data is stored in Protocol Buffers with LZ4 compression, and streaming writes keep peak memory low during compilation. Changing a list rebuilds only the affected content blockers. Safari must reload the updated rule sets before changes take effect.
+Filter data is stored in Protocol Buffers with LZ4 compression, and 64-bit target fingerprints rebuild only the content blockers whose output changed. Safari must reload the updated rule sets before changes take effect.
 
 The [comparison guide](Adblock_Comparison.md#how-wblock-works-around-static-rules) includes the rule used to turn off filtering for a specific site.
 
@@ -285,7 +285,7 @@ wBlock is free and open source. If it's useful to you, you can support developme
 
 <div align="center">
 
-<sub>Contributors include [@arjpar](https://github.com/arjpar), [@ameshkov](https://github.com/ameshkov), [@shindgew](https://github.com/shindgew), and [@braverug](https://github.com/braverug). Rule conversion and scriptlets come from [AdGuard](https://github.com/AdguardTeam). SponsorBlock and DeArrow data come from [Ajay Ramachandran's](https://sponsor.ajay.app/) projects under CC BY-NC-SA 4.0.</sub>
+<sub>Contributors include [@arjpar](https://github.com/arjpar), [@ameshkov](https://github.com/ameshkov), [@shindgew](https://github.com/shindgew), and [@braverug](https://github.com/braverug). Default filter lists and scriptlets draw from [uBlock Origin](https://github.com/gorhill/uBlock), [EasyList](https://easylist.to/), and [AdGuard](https://github.com/AdguardTeam). SponsorBlock and DeArrow data come from [Ajay Ramachandran's](https://sponsor.ajay.app/) projects under CC BY-NC-SA 4.0.</sub>
 
 <br>
 <br>

@@ -155,7 +155,7 @@ compile_direct_test userscript-update-operation \
   wBlockCoreService/UserScriptUpdateOperation.swift scripts/test_userscript_update_operation.swift
 
 compile_direct_test userscript-world-isolation scripts/test_userscript_world_isolation.swift
-compile_direct_test tab-selection-isolation wBlock/AppTabView.swift scripts/test_tab_selection_isolation.swift
+compile_direct_test tab-selection-isolation wBlock/Haptics.swift wBlock/SwiftUICompatibility.swift wBlock/LiquidGlassDesignSystem.swift wBlock/AppTabView.swift scripts/test_tab_selection_isolation.swift
 compile_direct_test shared-auto-update-lease \
   wBlockCoreService/FileLock.swift wBlockCoreService/SharedAutoUpdateLease.swift scripts/test_shared_auto_update_lease.swift
 
