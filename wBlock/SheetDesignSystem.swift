@@ -394,14 +394,17 @@ struct InfoSheetTabOption<Selection: Hashable>: Identifiable {
 }
 
 /// Full-width segmented page switcher for info popovers and sheets.
-/// Renders a full-width Liquid Glass capsule control on macOS 26+ to match iOS.
+/// Renders a full-width interactive Liquid Glass capsule control on macOS 26+
+/// with a persistent sliding glass thumb and drag-to-scrub gesture matching iOS.
 struct InfoSheetTabPicker<Selection: Hashable>: View {
     @Binding var selection: Selection
     let options: [InfoSheetTabOption<Selection>]
 
     #if os(macOS)
-    @Namespace private var glassNamespace
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var dragThumbX: CGFloat?
+    @State private var isThumbLifted = false
+    @State private var liftResetTask: Task<Void, Never>?
     #endif
 
     var body: some View {
@@ -430,65 +433,122 @@ struct InfoSheetTabPicker<Selection: Hashable>: View {
     #if os(macOS)
     @available(macOS 26.0, *)
     private var macGlassPicker: some View {
-        GlassEffectContainer(spacing: 4) {
-            HStack(spacing: 0) {
-                ForEach(Array(options.enumerated()), id: \.element.id) { index, option in
-                    let isSelected = selection == option.value
-                    if index > 0 {
-                        let prevSelected = selection == options[index - 1].value
-                        Capsule()
-                            .fill(Color.primary.opacity(0.14))
-                            .frame(width: 1, height: 14)
-                            .opacity(isSelected || prevSelected ? 0 : 1)
-                    }
-                    Button {
-                        withMotion(.micro, reduceMotion: reduceMotion) {
-                            selection = option.value
-                        }
-                    } label: {
-                        Text(option.title)
-                            .font(.subheadline.weight(isSelected ? .semibold : .medium))
-                            .foregroundStyle(isSelected ? .primary : .secondary)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.85)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 6)
-                            .padding(.horizontal, 10)
-                            .contentShape(Capsule())
-                            .modifier(InfoSheetTabGlassThumb(isSelected: isSelected, namespace: glassNamespace))
-                    }
-                    .buttonStyle(.plain)
-                    .noFocusRingCompat()
-                    .accessibilityAddTraits(isSelected ? .isSelected : [])
+        let count = max(options.count, 1)
+        let selectedIndex = options.firstIndex(where: { $0.value == selection }) ?? 0
+
+        return GeometryReader { geo in
+            let inset: CGFloat = 3
+            let innerWidth = max(0, geo.size.width - inset * 2)
+            let segmentWidth = innerWidth / CGFloat(count)
+            let thumbHeight = max(0, geo.size.height - inset * 2)
+            let restingX = inset + CGFloat(selectedIndex) * segmentWidth
+            let currentX = dragThumbX ?? restingX
+            let visualIndex: Int = {
+                guard let dragThumbX, segmentWidth > 0 else { return selectedIndex }
+                let center = dragThumbX - inset + segmentWidth * 0.5
+                return min(max(Int(floor(center / segmentWidth)), 0), count - 1)
+            }()
+            let lifted = !reduceMotion && (dragThumbX != nil || isThumbLifted)
+
+            ZStack(alignment: .leading) {
+                Capsule()
+                    .fill(Color.primary.opacity(0.07))
+
+                GlassEffectContainer(spacing: 0) {
+                    Color.clear
+                        .frame(width: segmentWidth, height: thumbHeight)
+                        .glassEffect(.regular.interactive(), in: .capsule)
+                        .scaleEffect(x: lifted ? 1.05 : 1.0, y: lifted ? 1.12 : 1.0)
+                        .offset(x: currentX)
+                        .animation(
+                            (dragThumbX != nil ? Motion.Token.micro : Motion.Token.layout).resolved(reduceMotion: reduceMotion),
+                            value: currentX
+                        )
+                        .motion(.layout, value: lifted)
                 }
+                .allowsHitTesting(false)
+
+                HStack(spacing: 0) {
+                    ForEach(Array(options.enumerated()), id: \.element.id) { index, option in
+                        let isSelected = index == visualIndex
+                        if index > 0 {
+                            let prevSelected = (index - 1) == visualIndex
+                            Capsule()
+                                .fill(Color.primary.opacity(0.14))
+                                .frame(width: 1, height: 14)
+                                .opacity(isSelected || prevSelected ? 0 : 1)
+                                .motion(.fade, value: visualIndex)
+                        }
+                        Button {
+                            selectOption(option.value)
+                        } label: {
+                            Text(option.title)
+                                .font(.subheadline.weight(isSelected ? .semibold : .medium))
+                                .foregroundStyle(isSelected ? .primary : .secondary)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.85)
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                .padding(.horizontal, 10)
+                                .contentShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .noFocusRingCompat()
+                        .accessibilityAddTraits(option.value == selection ? .isSelected : [])
+                    }
+                }
+                .padding(inset)
+                .zIndex(1)
             }
-            .padding(3)
-            .frame(maxWidth: .infinity)
-            .background(Color.primary.opacity(0.07), in: Capsule())
+            .contentShape(Capsule())
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 6, coordinateSpace: .local)
+                    .onChanged { value in
+                        guard segmentWidth > 0 else { return }
+                        let minX = inset
+                        let maxX = inset + CGFloat(count - 1) * segmentWidth
+                        let rawX = value.location.x - segmentWidth * 0.5
+                        dragThumbX = min(max(rawX, minX), maxX)
+                    }
+                    .onEnded { value in
+                        guard segmentWidth > 0 else {
+                            dragThumbX = nil
+                            return
+                        }
+                        let idx = min(max(Int(floor((value.location.x - inset) / segmentWidth)), 0), count - 1)
+                        let target = options[idx].value
+                        dragThumbX = nil
+                        selectOption(target)
+                    }
+            )
+        }
+        .frame(height: 34)
+        .frame(maxWidth: .infinity)
+        .onDisappear {
+            liftResetTask?.cancel()
+            liftResetTask = nil
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(Text("Section"))
     }
-    #endif
-}
 
-#if os(macOS)
-@available(macOS 26.0, *)
-private struct InfoSheetTabGlassThumb: ViewModifier {
-    let isSelected: Bool
-    let namespace: Namespace.ID
-
-    func body(content: Content) -> some View {
-        if isSelected {
-            content
-                .glassEffect(.regular.interactive(), in: .capsule)
-                .glassEffectID("selection", in: namespace)
-        } else {
-            content
+    @available(macOS 26.0, *)
+    private func selectOption(_ target: Selection) {
+        guard selection != target else { return }
+        if !reduceMotion {
+            liftResetTask?.cancel()
+            isThumbLifted = true
+            liftResetTask = Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 170_000_000)
+                guard !Task.isCancelled else { return }
+                isThumbLifted = false
+            }
+        }
+        withMotion(.layout, reduceMotion: reduceMotion) {
+            selection = target
         }
     }
+    #endif
 }
-#endif
 
 // MARK: - Reusable Sheet Header
 

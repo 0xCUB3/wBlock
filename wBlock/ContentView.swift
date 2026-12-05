@@ -230,7 +230,17 @@ struct ContentView: View {
         safariHealth.status(filterManager: filterManager, lastUpdatedDate: latestFilterUpdateDate)
     }
 
+    private var showPausedBottomAccessory: Bool {
+        guard filterManager.isBlockingPaused else { return false }
+        // Basic Filters already surfaces paused protection in ProtectionHero with its own Resume button.
+        if appMode == .basic && tabSelection.value == 0 {
+            return false
+        }
+        return true
+    }
+
     private var showBasicBottomAccessory: Bool {
+        #if os(iOS)
         guard appMode == .basic,
               !healthStatus.isProtected,
               healthStatus != .applying,
@@ -238,14 +248,17 @@ struct ContentView: View {
         else { return false }
         // Keep Filters owned solely by ProtectionHero so scrolling never resizes
         // the iOS 26 floating tab bar mid-scroll; show the accessory on Extras/Settings.
-        if tabSelection.value == 0 {
-            return false
-        }
-        // Extras and Settings already show PauseBlockingBanner at the top while paused (#1162).
-        if healthStatus.isPaused {
+        if tabSelection.value == 0 || healthStatus.isPaused {
             return false
         }
         return true
+        #else
+        return false
+        #endif
+    }
+
+    private var showBottomAccessory: Bool {
+        showPausedBottomAccessory || showBasicBottomAccessory
     }
 
     private func handleHealthAction(_ action: SafariHealthStatus.Action) {
@@ -420,13 +433,17 @@ struct ContentView: View {
             settings: settingsView,
             secondTabTitle: appMode == .basic ? "Extras" : "Userscripts",
             tabBarIdentity: appMode.rawValue,
-            isBottomAccessoryEnabled: showBasicBottomAccessory
+            isBottomAccessoryEnabled: showBottomAccessory
         ) {
-            SafariHealthBottomAccessory(
-                status: healthStatus,
-                onTap: { showingHealthDetail = true },
-                onAction: handleHealthAction
-            )
+            if showPausedBottomAccessory {
+                PauseBlockingBanner(filterManager: filterManager)
+            } else {
+                SafariHealthBottomAccessory(
+                    status: healthStatus,
+                    onTap: { showingHealthDetail = true },
+                    onAction: handleHealthAction
+                )
+            }
         }
         .background(keyboardShortcutHandlers)
         .keyboardScrollingCompat()
@@ -844,9 +861,6 @@ struct ContentView: View {
                 .topScrollEdgeEffectCompat()
                 #endif
                 .modifier(basicToolbar)
-                .topBarCompat(isVisible: filterManager.isBlockingPaused) {
-                    PauseBlockingBanner(filterManager: filterManager)
-                }
                 #if os(iOS)
                 .transition(.opacity)
                 #endif
@@ -886,26 +900,17 @@ struct ContentView: View {
 
     private var topBanners: some ViewModifier {
         let showsDegradedBanner = safariHealth.isDegraded && healthStatus.isExtensionDegraded
-        let showsPausedBanner = filterManager.isBlockingPaused
         return ProgressBanners(
             filterManager: filterManager,
             applyProgress: filterManager.applyProgressViewModel,
-            hasLeading: showsDegradedBanner || showsPausedBanner
+            hasLeading: showsDegradedBanner
         ) {
-            VStack(spacing: 0) {
-                if showsDegradedBanner {
-                    SafariHealthCompactBanner(
-                        status: healthStatus,
-                        onTapDetail: { showingHealthDetail = true },
-                        onOpenSettings: { SafariExtensionSetupSupport.openScriptsExtensionSettings() }
-                    )
-                }
-                if showsDegradedBanner && showsPausedBanner {
-                    Divider()
-                }
-                if showsPausedBanner {
-                    PauseBlockingBanner(filterManager: filterManager)
-                }
+            if showsDegradedBanner {
+                SafariHealthCompactBanner(
+                    status: healthStatus,
+                    onTapDetail: { showingHealthDetail = true },
+                    onOpenSettings: { SafariExtensionSetupSupport.openScriptsExtensionSettings() }
+                )
             }
         }
     }

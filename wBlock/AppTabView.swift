@@ -38,11 +38,19 @@ struct AppTabView<Filters: View, Userscripts: View, Settings: View, Accessory: V
 
     var body: some View {
         #if os(macOS)
-        if #available(macOS 26.0, *) {
-            nativeTabs
-        } else {
-            legacyTabs
+        Group {
+            if #available(macOS 26.0, *) {
+                nativeTabs
+            } else {
+                legacyTabs
+            }
         }
+        .modifier(
+            MacBottomAccessoryCompat(
+                isEnabled: isBottomAccessoryEnabled,
+                accessory: bottomAccessory
+            )
+        )
         #else
         iosTabs.modifier(
             TabBottomAccessoryCompat(
@@ -264,6 +272,37 @@ private struct TabBottomAccessoryCompat<Accessory: View>: ViewModifier {
 #endif
 
 #if os(macOS)
+private struct MacBottomAccessoryCompat<Accessory: View>: ViewModifier {
+    let isEnabled: Bool
+    let accessory: () -> Accessory
+
+    func body(content: Content) -> some View {
+        content
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if isEnabled {
+                    floatingAccessory
+                        .padding(.horizontal, 20)
+                        .padding(.bottom, 14)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
+            }
+            .motion(.layout, value: isEnabled)
+    }
+
+    @ViewBuilder
+    private var floatingAccessory: some View {
+        if #available(macOS 26.0, *) {
+            accessory()
+                .glassEffect(.regular, in: .capsule)
+        } else {
+            accessory()
+                .background(.regularMaterial, in: Capsule())
+                .overlay(Capsule().strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.5))
+                .shadow(color: .black.opacity(0.12), radius: 8, y: 2)
+        }
+    }
+}
+
 enum MacTabWindow {
     /// Narrow enough for the toolbar and no narrower. Below it AppKit moved
     /// the tab picker into the overflow menu and packed the other buttons

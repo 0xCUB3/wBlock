@@ -1085,9 +1085,6 @@ struct SettingsView: View {
                 .toolbar {
                     PauseBlockingToolbarItem(filterManager: filterManager)
                 }
-                .topBarCompat(isVisible: filterManager.isBlockingPaused) {
-                    PauseBlockingBanner(filterManager: filterManager)
-                }
                 .onChangeCompat(of: scrollTarget) { _, target in
                     guard let target else { return }
                     withMotion(.layout, reduceMotion: reduceMotion) { proxy.scrollTo(target, anchor: Self.sectionScrollAnchor) }
@@ -1671,25 +1668,40 @@ private final class ScheduleRefreshTimer: ObservableObject {
     }
 }
 
-/// Shown while blocking is paused, on Filters, Extras/Userscripts, and Settings.
+/// Floating bottom accessory shown while blocking is paused.
 struct PauseBlockingBanner: View {
     @ObservedObject var filterManager: AppFilterManager
-    @AppStorage(AppMode.storageKey) private var appMode: AppMode = .basic
+
+    private var pausedSubtitle: String? {
+        let normalized = filterManager.pausedComponents.intersection(.all)
+        guard !normalized.isEmpty else { return nil }
+        if normalized == .all {
+            return nil
+        }
+        return PauseBlockingCopy.pausedSummary(for: normalized)
+    }
 
     var body: some View {
         HStack(spacing: 10) {
             Image(systemName: "shield.slash.fill")
-                .font(.title3)
+                .font(.subheadline.weight(.semibold))
                 .foregroundStyle(.orange)
 
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: 1) {
                 Text("Protection Paused")
                     .font(.subheadline.weight(.semibold))
-                Text(PauseBlockingCopy.message(for: filterManager.pausedComponents, appMode: appMode))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+                if let pausedSubtitle {
+                    Text(pausedSubtitle)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
             }
+            .layoutPriority(1)
 
             Spacer(minLength: 8)
 
@@ -1702,19 +1714,40 @@ struct PauseBlockingBanner: View {
                         .controlSize(.small)
                 } else {
                     Text("Resume")
-                        .font(.subheadline)
+                        .font(.caption.weight(.semibold))
                 }
             }
             .buttonStyle(.borderedProminent)
+            .modifier(CapsuleButtonShapeCompat())
             .tint(.orange)
+            #if os(iOS)
+            .controlSize(.mini)
+            #else
             .controlSize(.small)
+            #endif
+            .fixedSize()
             .disabled(filterManager.isReloadBusy)
             .accessibilityLabel("Resume Blocking")
         }
-        .padding(.horizontal, 12)
+        #if os(macOS)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+        #else
+        .padding(.horizontal, 14)
         .padding(.vertical, 8)
+        #endif
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .contain)
+    }
+}
+
+private struct CapsuleButtonShapeCompat: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(iOS 15.0, macOS 14.0, *) {
+            content.buttonBorderShape(.capsule)
+        } else {
+            content
+        }
     }
 }
 

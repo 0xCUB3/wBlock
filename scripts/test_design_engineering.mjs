@@ -418,6 +418,17 @@ function check(name, cond, detail = '') {
 
   const contentInfo = read('wBlock/ContentInfoMetadata.swift');
   const filterInfo = read('wBlock/FilterInfoView.swift');
+  const appTabView = read('wBlock/AppTabView.swift');
+  const settingsView = read('wBlock/SettingsView.swift');
+  check(
+    'PauseBlockingBanner floats as a bottom Liquid Glass accessory instead of a top bar banner',
+    contentView.includes('isBottomAccessoryEnabled: showBottomAccessory')
+      && contentView.includes('if showPausedBottomAccessory {')
+      && appTabView.includes('MacBottomAccessoryCompat')
+      && appTabView.includes('.glassEffect(.regular, in: .capsule)')
+      && !settingsView.includes('.topBarCompat(isVisible: filterManager.isBlockingPaused)'),
+    'Mount PauseBlockingBanner via AppTabView bottom accessory on iOS and macOS instead of top bars',
+  );
   check(
     'CopyURLButton uses Liquid Glass circle on OS 26+ and filled circle fallback instead of outline ring',
     contentInfo.includes('.buttonStyle(.glass)')
