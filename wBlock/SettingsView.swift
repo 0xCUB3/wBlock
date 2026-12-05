@@ -1685,7 +1685,7 @@ struct PauseBlockingBanner: View {
         HStack(spacing: 10) {
             Image(systemName: "shield.slash.fill")
                 .font(.subheadline.weight(.semibold))
-                .foregroundStyle(.red)
+                .foregroundStyle(.orange)
 
             VStack(alignment: .leading, spacing: 1) {
                 Text("Protection Paused")
@@ -1719,6 +1719,7 @@ struct PauseBlockingBanner: View {
             }
             .buttonStyle(.borderedProminent)
             .modifier(CapsuleButtonShapeCompat())
+            .tint(.orange)
             #if os(iOS)
             .controlSize(.mini)
             #else
