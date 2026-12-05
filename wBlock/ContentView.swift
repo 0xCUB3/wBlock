@@ -911,27 +911,21 @@ struct ContentView: View {
     }
 
     private var statsCardsView: some View {
-        let totalCapacity = filterManager.safariRuleCapacity
-        let appliedFraction = filtersPaused ? 0 : filterManager.safariRuleCapacityFraction
-        let estimatedFraction = totalCapacity > 0 ? min(Double(sourceRulesCount) / Double(totalCapacity), 1.0) : 0
         let worstFraction = worstSafariCapacityFraction
         let isUnapplied = !filtersPaused && enabledListsCount > 0 && !hasAppliedFilters
-        let isFull = !filtersPaused && hasAppliedFilters && worstFraction >= 1.0
         let warningColor: Color? = (!filtersPaused && hasAppliedFilters)
             ? (worstFraction >= 0.9 ? .red : (worstFraction >= 0.8 ? .orange : nil))
             : nil
 
-        let capacityValueText: String = filtersPaused
+        let rulesValueText: String = filtersPaused
             ? String(localized: "Paused")
             : enabledListsCount == 0
-            ? LocalizedFormatting.percent(0)
+            ? 0.formatted()
             : isUnapplied
-            ? (sourceRulesCount > 0 ? "~\(LocalizedFormatting.percent(estimatedFraction))" : LocalizedFormatting.percent(0))
-            : isFull
-            ? String(localized: "Full")
-            : LocalizedFormatting.percent(appliedFraction)
+            ? (sourceRulesCount > 0 ? "~\(sourceRulesCount.formatted())" : 0.formatted())
+            : appliedSafariRulesCount.formatted()
 
-        let capacityValueColor: Color = (filtersPaused || enabledListsCount == 0 || isUnapplied)
+        let rulesValueColor: Color = (filtersPaused || enabledListsCount == 0 || isUnapplied)
             ? .secondary
             : (warningColor ?? .primary)
 
@@ -958,9 +952,9 @@ struct ContentView: View {
             } label: {
                 StatCard(
                     title: "Safari Rules",
-                    value: capacityValueText,
+                    value: rulesValueText,
                     icon: "shield.lefthalf.filled",
-                    valueColor: capacityValueColor,
+                    valueColor: rulesValueColor,
                     showsDisclosure: true,
                     warningColor: warningColor
                 )

@@ -317,6 +317,14 @@ function check(name, cond, detail = '') {
     'Keep Filters top header as a single two-card StatsCardsView row (Enabled + Safari Rules without bottom meter bar)',
   );
   check(
+    'Safari Rules stat card displays raw converted rule count instead of percentage or Full label',
+    contentView.includes('appliedSafariRulesCount.formatted()')
+      && contentView.includes('"~\\(sourceRulesCount.formatted())"')
+      && !contentView.includes('LocalizedFormatting.percent(appliedFraction)')
+      && !contentView.includes('String(localized: "Full")'),
+    'Show formatted rule counts on the Safari Rules StatCard while keeping percentage breakdown in RuleCapacityPopoverView',
+  );
+  check(
     'Filters capacity warning considers per-slot fill as well as total capacity',
     ruleCounts.includes('var maxSafariSlotFraction: Double')
       && contentView.includes('max(filterManager.safariRuleCapacityFraction, filterManager.maxSafariSlotFraction)'),
