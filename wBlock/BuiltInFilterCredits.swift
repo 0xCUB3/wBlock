@@ -24,7 +24,7 @@ enum BuiltInFilterCredits {
     private static let adGuard = credit("AdGuard", "https://github.com/AdguardTeam/AdguardFilters")
     private static let dandelionSprout = credit("DandelionSprout", "https://github.com/DandelionSprout/adfilt")
     private static let uAssets = credit("Raymond Hill and the uAssets contributors", "https://github.com/uBlockOrigin/uAssets")
-    private static let easyList = credit("EasyList team", "https://easylist.to/")
+    private static let easyList = credit("EasyList Team", "https://easylist.to/")
     private static let ruAdList = credit("dimisa-RUAdList", "https://github.com/easylist/ruadlist")
 
     private static let byName: [String: Credit] = [

@@ -19,18 +19,6 @@ struct StatsCardsView<Content: View>: View {
 }
 
 struct StatCard: View {
-    struct Meter {
-        let fraction: Double
-        let color: Color
-        let opacity: Double
-
-        init(fraction: Double, color: Color, opacity: Double = 1) {
-            self.fraction = fraction
-            self.color = color
-            self.opacity = opacity
-        }
-    }
-
     let title: String
     let value: String
     let icon: String
@@ -39,7 +27,6 @@ struct StatCard: View {
     /// and stands apart from the static cards beside it.
     let showsDisclosure: Bool
     let warningColor: Color?
-    let meter: Meter?
     let isActive: Bool
 
     init(
@@ -49,7 +36,6 @@ struct StatCard: View {
         valueColor: Color = .primary,
         showsDisclosure: Bool = false,
         warningColor: Color? = nil,
-        meter: Meter? = nil,
         isActive: Bool = false
     ) {
         self.title = title
@@ -58,7 +44,6 @@ struct StatCard: View {
         self.valueColor = valueColor
         self.showsDisclosure = showsDisclosure
         self.warningColor = warningColor
-        self.meter = meter
         self.isActive = isActive
     }
 
@@ -123,23 +108,9 @@ struct StatCard: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .padding(.top, 12)
-        .padding(.bottom, 14)
+        .padding(.vertical, 12)
         .padding(.horizontal, 16)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-        .overlay(alignment: .bottom) {
-            if let meter {
-                RuleTypeCapacityBar(
-                    fraction: meter.fraction,
-                    color: meter.color,
-                    opacity: meter.opacity
-                )
-                .frame(height: 3.5)
-                .padding(.leading, 56)
-                .padding(.trailing, 16)
-                .padding(.bottom, 5)
-            }
-        }
         .background {
             ZStack {
                 #if os(iOS)

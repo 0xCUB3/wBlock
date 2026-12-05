@@ -920,7 +920,6 @@ struct ContentView: View {
         let warningColor: Color? = (!filtersPaused && hasAppliedFilters)
             ? (worstFraction >= 0.9 ? .red : (worstFraction >= 0.8 ? .orange : nil))
             : nil
-        let neutralBarColor = Color.primary.opacity(0.45)
 
         let capacityValueText: String = filtersPaused
             ? String(localized: "Paused")
@@ -935,19 +934,6 @@ struct ContentView: View {
         let capacityValueColor: Color = (filtersPaused || enabledListsCount == 0 || isUnapplied)
             ? .secondary
             : (warningColor ?? .primary)
-
-        let capacityMeter: StatCard.Meter = {
-            if filtersPaused || enabledListsCount == 0 {
-                return StatCard.Meter(fraction: 0, color: neutralBarColor)
-            }
-            if isUnapplied {
-                return StatCard.Meter(fraction: sourceRulesCount > 0 ? estimatedFraction : 0, color: neutralBarColor, opacity: 0.35)
-            }
-            if isFull {
-                return StatCard.Meter(fraction: 1.0, color: .red)
-            }
-            return StatCard.Meter(fraction: appliedFraction, color: warningColor ?? neutralBarColor)
-        }()
 
         return StatsCardsView {
             Button {
@@ -976,8 +962,7 @@ struct ContentView: View {
                     icon: "shield.lefthalf.filled",
                     valueColor: capacityValueColor,
                     showsDisclosure: true,
-                    warningColor: warningColor,
-                    meter: capacityMeter
+                    warningColor: warningColor
                 )
             }
             .buttonStyle(.plain)

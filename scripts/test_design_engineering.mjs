@@ -313,8 +313,8 @@ function check(name, cond, detail = '') {
     !contentView.includes('struct FiltersRuleCapacityCard')
       && !contentView.includes('title: "Filter Lists"')
       && contentView.includes('showOnlyEnabledLists.toggle()')
-      && contentView.includes('meter: capacityMeter'),
-    'Keep Filters top header as a single two-card StatsCardsView row (Enabled + Safari Rules meter)',
+      && !contentView.includes('meter: capacityMeter'),
+    'Keep Filters top header as a single two-card StatsCardsView row (Enabled + Safari Rules without bottom meter bar)',
   );
   check(
     'Filters capacity warning considers per-slot fill as well as total capacity',
@@ -357,9 +357,16 @@ function check(name, cond, detail = '') {
 {
   const statCard = read('wBlock/StatCard.swift');
   check(
-    'StatCard renders capacity meter as a bottom overlay so card height stays identical across tabs',
-    statCard.includes('.overlay(alignment: .bottom)') && !statCard.includes('.padding(.top, 2)\n                }\n            }'),
-    'Keep StatCard meter inside .overlay(alignment: .bottom) so Filters, Userscripts, and Settings cards share one height',
+    'StatCard omits bottom capacity meter bar so card spacing and height stay uniform across tabs',
+    !statCard.includes('struct Meter') && !statCard.includes('RuleTypeCapacityBar('),
+    'Keep StatCard free of the bottom meter bar so Filters, Userscripts, and Settings cards share one balanced height',
+  );
+
+  const credits = read('wBlock/BuiltInFilterCredits.swift');
+  check(
+    'BuiltInFilterCredits capitalizes EasyList Team',
+    credits.includes('"EasyList Team"') && !credits.includes('"EasyList team"'),
+    'Capitalize "EasyList Team" in BuiltInFilterCredits.swift',
   );
 
   const macList = read('wBlock/MacReorderableList.swift');

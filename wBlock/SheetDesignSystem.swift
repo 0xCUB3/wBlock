@@ -146,8 +146,13 @@ struct InfoSheetContainer<Header: View, Content: View>: View {
             }
             .scrollBounceBasedOnSizeCompat()
             // An inset reserves space but still lets rows draw behind the
-            // header. Keep the viewport below it, including Duo's side bars.
+            // header. Clip top and sides (including Duo's side bars) while
+            // letting the scroll viewport extend to the sheet's bottom edge.
+            #if os(iOS)
+            .clipShape(InfoSheetScrollClipShape())
+            #else
             .clipped()
+            #endif
         }
         #if os(macOS)
         .modifier(InfoPopoverHeightModifier(fixedHeight: fixedHeight))
@@ -163,6 +168,17 @@ struct InfoSheetContainer<Header: View, Content: View>: View {
             .padding(.bottom, SheetDesign.contentHorizontalPadding)
     }
 }
+
+#if os(iOS)
+/// Clips the scroll viewport along its top and horizontal edges while leaving
+/// the bottom open so rows flow cleanly through the bottom safe area into the
+/// sheet's rounded lower edge instead of cutting off above it.
+private struct InfoSheetScrollClipShape: Shape {
+    func path(in rect: CGRect) -> Path {
+        Path(CGRect(x: rect.minX, y: rect.minY, width: rect.width, height: rect.height + 512))
+    }
+}
+#endif
 
 #if os(macOS)
 private struct InfoPopoverHeightModifier: ViewModifier {
