@@ -84,12 +84,13 @@ struct FilterInfoView: View {
                     } onDismiss: { dismiss() }
 
                     if isRemote {
-                        Picker("Section", selection: $selectedTab) {
-                            Text("Info").tag(Tab.info)
-                            Text("Fallbacks").tag(Tab.fallbacks)
-                        }
-                        .pickerStyle(.segmented)
-                        .labelsHidden()
+                        InfoSheetTabPicker(
+                            selection: $selectedTab,
+                            options: [
+                                InfoSheetTabOption("Info", value: .info),
+                                InfoSheetTabOption("Fallbacks", value: .fallbacks),
+                            ]
+                        )
                         .padding(.horizontal, SheetDesign.contentHorizontalPadding)
                         .padding(.bottom, 12)
                     }

@@ -291,6 +291,15 @@ extension View {
         }
     }
 
+    @ViewBuilder
+    func scrollBounceAlwaysCompat() -> some View {
+        if #available(iOS 16.4, macOS 13.3, *) {
+            scrollBounceBehavior(.always)
+        } else {
+            self
+        }
+    }
+
     /// Sub-sheets (Settings, Fallbacks, Match Patterns, Category Info) open
     /// expanded so forms and lists have full height.
     @ViewBuilder

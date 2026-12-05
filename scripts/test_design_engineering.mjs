@@ -406,12 +406,29 @@ function check(name, cond, detail = '') {
   );
 
   const contentInfo = read('wBlock/ContentInfoMetadata.swift');
+  const filterInfo = read('wBlock/FilterInfoView.swift');
   check(
     'CopyURLButton uses Liquid Glass circle on OS 26+ and filled circle fallback instead of outline ring',
     contentInfo.includes('.buttonStyle(.glass)')
       && contentInfo.includes('.buttonBorderShape(.circle)')
       && !contentInfo.includes('.strokeBorder(Color.secondary.opacity(0.35)'),
     'Style icon-only CopyURLButton with Liquid Glass circle on OS 26+ and subtle filled circle fallback',
+  );
+  check(
+    'Info popovers always enable scroll bounce for consistent rebound behavior',
+    sheetDS.includes('.scrollBounceAlwaysCompat()')
+      && !sheetDS.includes('.scrollBounceBasedOnSizeCompat()')
+      && contentInfo.includes('.scrollBounceAlwaysCompat()'),
+    'Use scrollBounceAlwaysCompat() in InfoSheetContainer and InfoContentScrollView so scrolling always rebounds',
+  );
+  check(
+    'Info popover page picker uses shared full-width Liquid Glass InfoSheetTabPicker on macOS',
+    sheetDS.includes('struct InfoSheetTabPicker')
+      && sheetDS.includes('GlassEffectContainer(')
+      && sheetDS.includes('.glassEffect(.regular.interactive(), in: .capsule)')
+      && filterInfo.includes('InfoSheetTabPicker(')
+      && userScripts.includes('InfoSheetTabPicker('),
+    'Use InfoSheetTabPicker in FilterInfoView and UserScriptManagerView for full-width Liquid Glass segmented pages on macOS',
   );
 }
 

@@ -357,6 +357,7 @@ struct InfoContentScrollView<Content: View>: View {
 
     var body: some View {
         ScrollView { content() }
+            .scrollBounceAlwaysCompat()
             .infoPopoverHeightCap()
     }
 }

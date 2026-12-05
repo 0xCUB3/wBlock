@@ -144,7 +144,7 @@ struct InfoSheetContainer<Header: View, Content: View>: View {
                     .padding(.top, 4)
                     #endif
             }
-            .scrollBounceBasedOnSizeCompat()
+            .scrollBounceAlwaysCompat()
             // An inset reserves space but still lets rows draw behind the
             // header. Clip top and sides (including Duo's side bars) while
             // letting the scroll viewport extend to the sheet's bottom edge.
@@ -380,6 +380,115 @@ struct InfoSheetHeader<Title: View>: View {
         .padding(.bottom, 12)
     }
 }
+
+struct InfoSheetTabOption<Selection: Hashable>: Identifiable {
+    let value: Selection
+    let title: LocalizedStringKey
+
+    var id: Selection { value }
+
+    init(_ title: LocalizedStringKey, value: Selection) {
+        self.title = title
+        self.value = value
+    }
+}
+
+/// Full-width segmented page switcher for info popovers and sheets.
+/// Renders a full-width Liquid Glass capsule control on macOS 26+ to match iOS.
+struct InfoSheetTabPicker<Selection: Hashable>: View {
+    @Binding var selection: Selection
+    let options: [InfoSheetTabOption<Selection>]
+
+    #if os(macOS)
+    @Namespace private var glassNamespace
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    #endif
+
+    var body: some View {
+        #if os(macOS)
+        if #available(macOS 26.0, *) {
+            macGlassPicker
+        } else {
+            nativePicker
+                .frame(maxWidth: .infinity)
+        }
+        #else
+        nativePicker
+        #endif
+    }
+
+    private var nativePicker: some View {
+        Picker("Section", selection: $selection) {
+            ForEach(options) { option in
+                Text(option.title).tag(option.value)
+            }
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+    }
+
+    #if os(macOS)
+    @available(macOS 26.0, *)
+    private var macGlassPicker: some View {
+        GlassEffectContainer(spacing: 4) {
+            HStack(spacing: 0) {
+                ForEach(Array(options.enumerated()), id: \.element.id) { index, option in
+                    let isSelected = selection == option.value
+                    if index > 0 {
+                        let prevSelected = selection == options[index - 1].value
+                        Capsule()
+                            .fill(Color.primary.opacity(0.14))
+                            .frame(width: 1, height: 14)
+                            .opacity(isSelected || prevSelected ? 0 : 1)
+                    }
+                    Button {
+                        withMotion(.micro, reduceMotion: reduceMotion) {
+                            selection = option.value
+                        }
+                    } label: {
+                        Text(option.title)
+                            .font(.subheadline.weight(isSelected ? .semibold : .medium))
+                            .foregroundStyle(isSelected ? .primary : .secondary)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.85)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 6)
+                            .padding(.horizontal, 10)
+                            .contentShape(Capsule())
+                            .modifier(InfoSheetTabGlassThumb(isSelected: isSelected, namespace: glassNamespace))
+                    }
+                    .buttonStyle(.plain)
+                    .noFocusRingCompat()
+                    .accessibilityAddTraits(isSelected ? .isSelected : [])
+                }
+            }
+            .padding(3)
+            .frame(maxWidth: .infinity)
+            .background(Color.primary.opacity(0.07), in: Capsule())
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(Text("Section"))
+    }
+    #endif
+}
+
+#if os(macOS)
+@available(macOS 26.0, *)
+private struct InfoSheetTabGlassThumb: ViewModifier {
+    let isSelected: Bool
+    let namespace: Namespace.ID
+
+    func body(content: Content) -> some View {
+        if isSelected {
+            content
+                .glassEffect(.regular.interactive(), in: .capsule)
+                .glassEffectID("selection", in: namespace)
+        } else {
+            content
+        }
+    }
+}
+#endif
 
 // MARK: - Reusable Sheet Header
 

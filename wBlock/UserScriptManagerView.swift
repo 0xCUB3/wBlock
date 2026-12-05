@@ -1037,7 +1037,12 @@ struct UserScriptInfoView: View {
                 let hasPatterns = !script.matches.isEmpty
                 let fallbackURLs = Self.fallbackURLs(for: script)
                 let hasFallbacks = !fallbackURLs.isEmpty
-                let hasTabs = hasPatterns || hasFallbacks
+                let tabOptions: [InfoSheetTabOption<Tab>] = [
+                    InfoSheetTabOption("Info", value: .info),
+                    hasPatterns ? InfoSheetTabOption(script.matchPatternsTabTitle, value: .patterns) : nil,
+                    hasFallbacks ? InfoSheetTabOption("Fallbacks", value: .fallbacks) : nil,
+                ].compactMap { $0 }
+                let hasTabs = tabOptions.count > 1
                 InfoSheetContainer(fixedHeight: hasTabs ? 480 : nil) {
                     VStack(alignment: .leading, spacing: 0) {
                         InfoSheetHeader {
@@ -1049,19 +1054,9 @@ struct UserScriptInfoView: View {
                         } onDismiss: { dismiss() }
 
                         if hasTabs {
-                            Picker("Section", selection: $selectedTab) {
-                                Text("Info").tag(Tab.info)
-                                if hasPatterns {
-                                    Text(script.matchPatternsTabTitle).tag(Tab.patterns)
-                                }
-                                if hasFallbacks {
-                                    Text("Fallbacks").tag(Tab.fallbacks)
-                                }
-                            }
-                            .pickerStyle(.segmented)
-                            .labelsHidden()
-                            .padding(.horizontal, SheetDesign.contentHorizontalPadding)
-                            .padding(.bottom, 12)
+                            InfoSheetTabPicker(selection: $selectedTab, options: tabOptions)
+                                .padding(.horizontal, SheetDesign.contentHorizontalPadding)
+                                .padding(.bottom, 12)
                         }
                     }
                 } content: {
