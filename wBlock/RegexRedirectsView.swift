@@ -300,7 +300,7 @@ private struct AddRegexRedirectSheet: View {
             TextField(
                 "Match pattern",
                 text: $patternInput,
-                prompt: Text(verbatim: NSLocalizedString("Match pattern (e.g. /^https?:\\/\\/(?:www\\.)?reddit\\.com\\/(.*)$/)", comment: "Regex redirect match pattern placeholder"))
+                prompt: Text("Match pattern")
             )
             .labelsHidden()
             .font(.system(.body, design: .monospaced))
@@ -309,7 +309,7 @@ private struct AddRegexRedirectSheet: View {
             TextField(
                 "Redirect to",
                 text: $replacementInput,
-                prompt: Text(verbatim: NSLocalizedString("Redirect to (e.g. https://old.reddit.com/$1)", comment: "Regex redirect replacement placeholder"))
+                prompt: Text("Redirect to")
             )
             .labelsHidden()
             .font(.system(.body, design: .monospaced))
@@ -318,7 +318,7 @@ private struct AddRegexRedirectSheet: View {
             TextField(
                 "Exclude pattern",
                 text: $excludePatternInput,
-                prompt: Text(verbatim: NSLocalizedString("Exclude pattern (optional)", comment: "Regex redirect exclude pattern placeholder"))
+                prompt: Text("Exclude pattern (optional)")
             )
             .labelsHidden()
             .font(.system(.body, design: .monospaced))
@@ -329,10 +329,25 @@ private struct AddRegexRedirectSheet: View {
         } header: {
             Text("Pattern")
         } footer: {
-            AddContentNote(
-                text: "Use a regular expression (with or without /…/) and $1, $2, … for capture groups. Add an exclude pattern to skip URLs and avoid loops.",
-                error: customValidationError
-            )
+            VStack(alignment: .leading, spacing: 8) {
+                AddContentNote(
+                    text: "Use a regular expression (with or without /…/) and $1, $2, … for capture groups. Add an exclude pattern to skip URLs and avoid loops.",
+                    error: customValidationError
+                )
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Example")
+                        .fontWeight(.medium)
+                    (Text("Match: ") + Text(verbatim: "^https?://(?:www\\.)?reddit\\.com/(.*)$").font(.system(.caption, design: .monospaced)))
+                    (Text("Redirect: ") + Text(verbatim: "https://old.reddit.com/$1").font(.system(.caption, design: .monospaced)))
+                }
+                #if os(macOS)
+                .font(.caption)
+                #else
+                .font(.footnote)
+                #endif
+                .foregroundStyle(.secondary)
+                .textSelection(.enabled)
+            }
         }
 
         Section {
@@ -483,9 +498,9 @@ private struct RegexRedirectRuleEditorSheet: View {
                         .font(.system(.body, design: .monospaced))
                         .siteEntryField()
                     TextField(
-                        "Exclude pattern (optional)",
+                        "Exclude pattern",
                         text: $excludePattern,
-                        prompt: Text("Skip URLs matching this regex (optional)")
+                        prompt: Text("Exclude pattern (optional)")
                     )
                         .font(.system(.body, design: .monospaced))
                         .siteEntryField()
