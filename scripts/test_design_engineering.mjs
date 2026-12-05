@@ -373,6 +373,12 @@ function check(name, cond, detail = '') {
   const contentView = read('wBlock/ContentView.swift');
   const userScripts = read('wBlock/UserScriptManagerView.swift');
   check(
+    'Filters and Userscripts context menus use the same Fallbacks icon',
+    contentView.includes('Label("Fallbacks", systemImage: "point.topleft.down.curvedto.point.bottomright.up")')
+      && userScripts.includes('Label("Fallbacks", systemImage: "point.topleft.down.curvedto.point.bottomright.up")'),
+    'Keep the Fallbacks context menu icon identical across Filters and Userscripts',
+  );
+  check(
     'macOS Filters and Userscripts align stat cards and list cards to grouped Form 20pt margins',
     contentView.includes('statsCardsView.padding(.horizontal, 20).padding(.top, 20)')
       && userScripts.includes('statsCardsView.padding(.horizontal, 20).padding(.top, 20)')

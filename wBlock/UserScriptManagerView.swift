@@ -850,7 +850,7 @@ struct UserScriptManagerView: View {
         }
         if actions.contains(.fallbacks) {
             Button { selectedScriptInfo = SelectedUserScript(id: script.id, action: .fallbacks) } label: {
-                Label("Fallbacks", systemImage: "arrow.triangle.branch")
+                Label("Fallbacks", systemImage: "point.topleft.down.curvedto.point.bottomright.up")
             }
         }
         if actions.contains(.viewContent) {
