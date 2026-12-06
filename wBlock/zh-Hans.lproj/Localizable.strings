@@ -1311,3 +1311,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "From %@ enabled lists · %@ source rules" = "来自 %@ 个已启用列表 · %@ 条源规则";
 "Show all filter lists" = "显示所有过滤列表";
 "Show enabled filter lists only" = "仅显示已启用的过滤列表";
+"Default" = "默认";
+"Recommended by default" = "默认推荐";
+"Recommended for this category" = "此分类推荐";

@@ -1320,3 +1320,6 @@ Bu filtreleri yeniden etkinleştirmek için diğer büyük filtreleri devre dı�
 "From %@ enabled lists · %@ source rules" = "%@ etkin listeden · %@ kaynak kuralı";
 "Show all filter lists" = "Tüm filtre listelerini göster";
 "Show enabled filter lists only" = "Yalnızca etkin filtre listelerini göster";
+"Default" = "Varsayılan";
+"Recommended by default" = "Varsayılan olarak önerilir";
+"Recommended for this category" = "Bu kategori için önerilir";

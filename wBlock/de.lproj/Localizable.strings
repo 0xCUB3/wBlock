@@ -1311,3 +1311,6 @@ Um diese Filter wieder zu aktivieren, deaktiviere andere große Filter und wende
 "From %@ enabled lists · %@ source rules" = "Aus %@ aktivierten Listen · %@ Quellregeln";
 "Show all filter lists" = "Alle Filterlisten anzeigen";
 "Show enabled filter lists only" = "Nur aktivierte Filterlisten anzeigen";
+"Default" = "Standard";
+"Recommended by default" = "Standardmäßig empfohlen";
+"Recommended for this category" = "Für diese Kategorie empfohlen";

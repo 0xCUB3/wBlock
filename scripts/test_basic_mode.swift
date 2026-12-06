@@ -147,40 +147,67 @@ struct BasicModeTests {
     }
 
     private static func testCategoricalDefaultsSupport() {
-        let lists = FilterListLoader().getDefaultFilterLists()
+        var lists = FilterListLoader().getDefaultFilterLists()
 
-        // Categories with defaults expose a description; categories without defaults stay nil.
-        for category in [FilterListCategory.ads, .privacy, .security, .annoyances, .foreign] {
+        // Only Annoyances and Regional open category info sheets; core categories
+        // use inline recommended checkmarks + Reset to Recommended directly in the list.
+        for category in [FilterListCategory.annoyances, .foreign] {
             precondition(
-                FilterCategorySupport.description(for: category) != nil,
+                FilterCategorySupport.descriptionKey(for: category) != nil,
                 "Category \(category.rawValue) must expose a category info description"
             )
         }
-        for category in [FilterListCategory.multipurpose, .experimental, .custom, .all] {
+        for category in [FilterListCategory.ads, .privacy, .security, .multipurpose, .experimental, .custom, .all] {
             precondition(
-                FilterCategorySupport.description(for: category) == nil,
-                "Category \(category.rawValue) has no defaults and must not expose category info"
+                FilterCategorySupport.descriptionKey(for: category) == nil,
+                "Category \(category.rawValue) must not open a category info sheet"
             )
         }
 
-        // Core category info defaults stay 1:1 with BasicBundle core members.
+        // Core category info defaults stay 1:1 with BasicBundle core members, and
+        // Reset to Recommended only appears when a core category diverges from defaults.
         for core in CoreProtectionBundle.allCases {
             let fromSupport = FilterCategorySupport.recommendedFilters(for: core.category, in: lists).map(\.id)
             let fromBundle = BasicBundle.core(core).memberFilters(in: lists).map(\.id)
             precondition(!fromSupport.isEmpty, "Core category \(core.rawValue) must have recommended defaults")
             precondition(fromSupport == fromBundle, "FilterCategorySupport and BasicBundle must agree for \(core.rawValue)")
+            precondition(!FilterCategorySupport.needsResetToRecommended(for: core.category, in: lists), "Default \(core.rawValue) must not show Reset to Recommended")
         }
 
-        // Non-core categories return empty static core defaults.
+        if let easyIdx = lists.firstIndex(where: { $0.name == "EasyList" }) {
+            lists[easyIdx].isSelected = false
+            precondition(FilterCategorySupport.needsResetToRecommended(for: .ads, in: lists), "Modified Ads must show Reset to Recommended")
+            precondition(!FilterCategorySupport.needsResetToRecommended(for: .privacy, in: lists), "Unmodified Privacy must not show Reset to Recommended")
+            lists[easyIdx].isSelected = true
+        }
+        if let baseIdx = lists.firstIndex(where: { $0.name == "AdGuard Base Filter" }) {
+            lists[baseIdx].isSelected = true
+            precondition(FilterCategorySupport.needsResetToRecommended(for: .ads, in: lists), "Extra optional Ads list must show Reset to Recommended")
+            lists[baseIdx].isSelected = false
+        }
+
+        // Non-core categories return empty static core defaults and never show inline Reset.
         precondition(FilterCategorySupport.recommendedFilters(for: .multipurpose, in: lists).isEmpty)
         precondition(FilterCategorySupport.recommendedFilters(for: .experimental, in: lists).isEmpty)
+        precondition(!FilterCategorySupport.needsResetToRecommended(for: .annoyances, in: lists))
+        precondition(!FilterCategorySupport.needsResetToRecommended(for: .multipurpose, in: lists))
+
+        // Out-of-the-box default checkmarks in Advanced mode cover core defaults + Cookie Notices only.
+        for filter in lists {
+            let isCookieDefault = filter.category == .annoyances && AnnoyanceChoice.cookies.filterNames.contains(filter.name)
+            let expected = !filter.isCustom && (FilterListLoader.recommendedFilterNames.contains(filter.name) || isCookieDefault)
+            precondition(
+                FilterCategorySupport.isDefaultRecommended(filter) == expected,
+                "Unexpected Advanced default checkmark for \(filter.name)"
+            )
+        }
 
         // Basic mode Customize Lists marks recommended lists whenever a bundle has multiple choices,
-        // and omits redundant badges on single-list opt-in bundles.
+        // and omits redundant checkmarks on single-list opt-in bundles.
         for core in CoreProtectionBundle.allCases {
             let bundle = BasicBundle.core(core)
             let scoped = bundle.scopedFilters(in: lists)
-            precondition(bundle.showsRecommendedBadges(in: scoped), "Core bundle \(core.rawValue) must show recommended badges")
+            precondition(bundle.showsRecommendedBadges(in: scoped), "Core bundle \(core.rawValue) must show recommended checkmarks")
             for filter in scoped {
                 let expected = !filter.isCustom && FilterListLoader.recommendedFilterNames.contains(filter.name)
                 precondition(
@@ -194,7 +221,7 @@ struct BasicModeTests {
         for choice in multiListAnnoyances {
             let bundle = BasicBundle.annoyance(choice)
             let scoped = bundle.scopedFilters(in: lists)
-            precondition(bundle.showsRecommendedBadges(in: scoped), "Multi-list annoyance \(choice.rawValue) must show recommended badges")
+            precondition(bundle.showsRecommendedBadges(in: scoped), "Multi-list annoyance \(choice.rawValue) must show recommended checkmarks")
             for filter in scoped {
                 precondition(
                     bundle.isRecommendedMember(filter) == choice.filterNames.contains(filter.name),
@@ -207,7 +234,7 @@ struct BasicModeTests {
             let bundle = BasicBundle.annoyance(singleChoice)
             let scoped = bundle.scopedFilters(in: lists)
             precondition(scoped.count == 1, "Expected single scoped list for \(singleChoice.rawValue)")
-            precondition(!bundle.showsRecommendedBadges(in: scoped), "Single-list opt-in bundle \(singleChoice.rawValue) must not show Recommended badge")
+            precondition(!bundle.showsRecommendedBadges(in: scoped), "Single-list opt-in bundle \(singleChoice.rawValue) must not show recommended checkmark")
         }
 
         // Custom lists inside a core category are never marked recommended.
@@ -220,6 +247,7 @@ struct BasicModeTests {
         )
         customAds.isCustom = true
         precondition(!BasicBundle.core(.ads).isRecommendedMember(customAds), "Custom list must never be marked recommended")
+        precondition(!FilterCategorySupport.isDefaultRecommended(customAds), "Custom list must never be marked default recommended")
     }
 
     private static func testBasicBundlePartlyOnSnapshotIdentityAndReset() {

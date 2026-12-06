@@ -1311,3 +1311,6 @@ Aby włączyć je ponownie, wyłącz inne duże filtry i ponownie zastosuj zmian
 "From %@ enabled lists · %@ source rules" = "Z %@ włączonych list · %@ reguł źródłowych";
 "Show all filter lists" = "Pokaż wszystkie listy filtrów";
 "Show enabled filter lists only" = "Pokaż tylko włączone listy filtrów";
+"Default" = "Domyślne";
+"Recommended by default" = "Domyślnie zalecane";
+"Recommended for this category" = "Zalecane dla tej kategorii";

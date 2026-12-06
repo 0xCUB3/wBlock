@@ -48,6 +48,8 @@ struct ListCategoryHeader: View {
     let info: (() -> Void)?
     var anchorID: AnyHashable? = nil
     var isExpanded: Binding<Bool>? = nil
+    var trailingActionTitle: LocalizedStringKey? = nil
+    var trailingAction: (() -> Void)? = nil
 
     var body: some View {
         HStack(spacing: 6) {
@@ -74,6 +76,20 @@ struct ListCategoryHeader: View {
                     .buttonStyle(.plain).noFocusRingCompat()
                     .foregroundStyle(.secondary).accessibilityLabel("Info").help("Info")
                     .infoPopoverAnchor(anchorID)
+            }
+            if let trailingActionTitle, let trailingAction {
+                Spacer(minLength: 8)
+                Button {
+                    Haptics.play(.tap)
+                    trailingAction()
+                } label: {
+                    Text(trailingActionTitle)
+                        .font(.footnote.weight(.medium))
+                        .foregroundStyle(Color.accentColor)
+                        .textCase(.none)
+                }
+                .buttonStyle(.plain)
+                .noFocusRingCompat()
             }
             #if os(iOS)
             if let isExpanded {

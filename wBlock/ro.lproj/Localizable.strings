@@ -1311,3 +1311,6 @@ Pentru a le reactiva, dezactivează alte filtre mari și aplică din nou modific
 "From %@ enabled lists · %@ source rules" = "Din %@ liste activate · %@ reguli sursă";
 "Show all filter lists" = "Afișează toate listele de filtre";
 "Show enabled filter lists only" = "Afișează doar listele de filtre activate";
+"Default" = "Implicit";
+"Recommended by default" = "Recomandat implicit";
+"Recommended for this category" = "Recomandat pentru această categorie";

@@ -1311,3 +1311,6 @@ Para volver a activarlos, desactiva otros filtros grandes y aplica los cambios d
 "From %@ enabled lists · %@ source rules" = "De %@ listas activadas · %@ reglas originales";
 "Show all filter lists" = "Mostrar todas las listas de filtros";
 "Show enabled filter lists only" = "Mostrar solo las listas de filtros activadas";
+"Default" = "Predeterminado";
+"Recommended by default" = "Recomendado de forma predeterminada";
+"Recommended for this category" = "Recomendado para esta categoría";

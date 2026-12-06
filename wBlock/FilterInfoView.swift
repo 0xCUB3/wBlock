@@ -167,6 +167,12 @@ struct FilterInfoView: View {
             // Section 1: Info in wBlock (type, status, automatic updates)
             InfoMetadataList {
                 InfoMetadataRow(title: "Type", value: NSLocalizedString("Filters", comment: "Content type"), valueStyle: .typeBadge)
+                if FilterCategorySupport.isDefaultRecommended(liveFilter) {
+                    InfoMetadataRow(
+                        title: "Default",
+                        value: NSLocalizedString("Recommended", comment: "Filter recommended by default")
+                    )
+                }
                 if isDownloaded || isRemote { InfoMetadataRow.downloadStatus(isDownloaded) }
                 if liveFilter.isRemoteURL && isDownloaded {
                     InfoAutomaticUpdatesRow(

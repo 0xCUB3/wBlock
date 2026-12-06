@@ -1320,3 +1320,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "From %@ enabled lists · %@ source rules" = "有効な%@個のリストから · 元のルール %@";
 "Show all filter lists" = "すべてのフィルターリストを表示";
 "Show enabled filter lists only" = "有効なフィルターリストのみ表示";
+"Default" = "デフォルト";
+"Recommended by default" = "デフォルトで推奨";
+"Recommended for this category" = "このカテゴリで推奨";

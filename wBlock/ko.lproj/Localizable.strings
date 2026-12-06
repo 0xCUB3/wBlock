@@ -1311,3 +1311,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "From %@ enabled lists · %@ source rules" = "활성화된 목록 %@개 · 원본 규칙 %@";
 "Show all filter lists" = "모든 필터 목록 보기";
 "Show enabled filter lists only" = "활성화된 필터 목록만 보기";
+"Default" = "기본값";
+"Recommended by default" = "기본 권장 항목";
+"Recommended for this category" = "이 카테고리의 권장 항목";

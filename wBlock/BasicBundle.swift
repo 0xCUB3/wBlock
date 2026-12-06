@@ -315,13 +315,27 @@ enum BasicBundle: Hashable, Identifiable, Sendable {
         filters.filter { isRecommendedMember($0, recommendedNames: recommendedNames) }
     }
 
-    /// Show per-list "Recommended" badges in Customize Lists whenever a bundle
+    /// Show per-list recommended checkmarks in Customize Lists whenever a bundle
     /// has more than one list to choose between (recommended vs optional/legacy).
     func showsRecommendedBadges(
         in scopedFilters: [FilterList],
         recommendedNames: Set<String> = FilterListLoader.recommendedFilterNames
     ) -> Bool {
         scopedFilters.count > 1 && scopedFilters.contains { isRecommendedMember($0, recommendedNames: recommendedNames) }
+    }
+
+    /// Tooltip/popover explanation for the gray recommended checkmark inside
+    /// Customize Lists: default-on bundles say "defaults", opt-in annoyance
+    /// bundles explain the list is recommended when that category is enabled.
+    var recommendedIndicatorMessage: LocalizedStringKey {
+        switch self {
+        case .core:
+            "Recommended by default"
+        case .annoyance(let choice):
+            AnnoyanceChoice.recommended.contains(choice)
+                ? "Recommended by default"
+                : "Recommended for this category"
+        }
     }
 
     /// Derives `.off`, `.on`, or `.partlyOn` directly from `filters`.

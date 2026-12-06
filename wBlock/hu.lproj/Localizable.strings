@@ -1311,3 +1311,6 @@ Az újbóli engedélyezésükhöz tilts le más nagy szűrőket, majd alkalmazd 
 "From %@ enabled lists · %@ source rules" = "%@ engedélyezett listából · %@ forrásszabály";
 "Show all filter lists" = "Összes szűrőlista megjelenítése";
 "Show enabled filter lists only" = "Csak az engedélyezett szűrőlisták megjelenítése";
+"Default" = "Alapértelmezett";
+"Recommended by default" = "Alapértelmezés szerint ajánlott";
+"Recommended for this category" = "Ehhez a kategóriához ajánlott";

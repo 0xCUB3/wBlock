@@ -1338,3 +1338,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "From %@ enabled lists · %@ source rules" = "From %@ enabled lists · %@ source rules";
 "Show all filter lists" = "Show all filter lists";
 "Show enabled filter lists only" = "Show enabled filter lists only";
+"Default" = "Default";
+"Recommended by default" = "Recommended by default";
+"Recommended for this category" = "Recommended for this category";

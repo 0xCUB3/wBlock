@@ -1311,3 +1311,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "From %@ enabled lists · %@ source rules" = "Από %@ ενεργοποιημένες λίστες · %@ αρχικοί κανόνες";
 "Show all filter lists" = "Εμφάνιση όλων των λιστών φίλτρων";
 "Show enabled filter lists only" = "Εμφάνιση μόνο ενεργοποιημένων λιστών φίλτρων";
+"Default" = "Προεπιλογή";
+"Recommended by default" = "Συνιστάται από προεπιλογή";
+"Recommended for this category" = "Συνιστάται για αυτήν την κατηγορία";

@@ -1311,3 +1311,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "From %@ enabled lists · %@ source rules" = "من %@ قوائم مفعّلة · %@ قاعدة مصدر";
 "Show all filter lists" = "عرض كل قوائم الفلاتر";
 "Show enabled filter lists only" = "عرض قوائم الفلاتر المفعّلة فقط";
+"Default" = "افتراضي";
+"Recommended by default" = "موصى به افتراضيًا";
+"Recommended for this category" = "موصى به لهذه الفئة";

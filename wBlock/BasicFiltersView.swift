@@ -671,48 +671,46 @@ struct BasicFiltersView: View {
             : choice.subtitle
 
         return HStack(spacing: 12) {
-            Button {
-                peekBundle = bundle
-            } label: {
-                HStack(spacing: 12) {
-                    IconBadge(
-                        systemName: choice.symbolName,
-                        tint: choice.tint,
-                        isOn: isOn,
-                        ringPhase: ringPhase(for: bundle),
-                        showsFailedDot: hasFailed(for: bundle)
-                    )
+            HStack(spacing: 12) {
+                IconBadge(
+                    systemName: choice.symbolName,
+                    tint: choice.tint,
+                    isOn: isOn,
+                    ringPhase: ringPhase(for: bundle),
+                    showsFailedDot: hasFailed(for: bundle)
+                )
 
-                    VStack(alignment: .leading, spacing: 2) {
-                        HStack(spacing: 6) {
-                            Text(LocalizedStringKey(choice.title))
-                                .font(.body.weight(.medium))
-                                .foregroundStyle(.primary)
-                                .fixedSize(horizontal: false, vertical: true)
-                                .infoPopoverAnchor(bundle.id, capturesClicks: false)
-                            if state == .partlyOn {
-                                Text("Custom")
-                                    .font(.caption2.weight(.semibold))
-                                    .foregroundStyle(.orange)
-                                    .padding(.horizontal, 6)
-                                    .padding(.vertical, 2)
-                                    .background(Color.orange.opacity(0.14), in: Capsule())
-                            }
-                        }
-                        Text(rowSubtitle)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(2)
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 5) {
+                        Text(LocalizedStringKey(choice.title))
+                            .font(.body.weight(.medium))
+                            .foregroundStyle(.primary)
                             .fixedSize(horizontal: false, vertical: true)
+                            .infoPopoverAnchor(bundle.id, capturesClicks: false)
+                        if AnnoyanceChoice.recommended.contains(choice) {
+                            RecommendedIndicator()
+                        }
+                        if state == .partlyOn {
+                            Text("Custom")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(.orange)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(Color.orange.opacity(0.14), in: Capsule())
+                        }
                     }
-                    Spacer(minLength: 4)
+                    Text(rowSubtitle)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                .contentShape(Rectangle())
+                Spacer(minLength: 4)
             }
-            .buttonStyle(.plain)
-            .noFocusRingCompat()
-            .accessibilityLabel(Text(LocalizedStringKey(choice.title)))
-            .accessibilityValue(Text(state.accessibilityLabel))
+            .contentShape(Rectangle())
+            .onTapGesture {
+                peekBundle = bundle
+            }
 
             Toggle("", isOn: Binding(
                 get: { isOn },
@@ -1143,16 +1141,25 @@ struct BasicBundlePeekView: View {
 
     private func inlineScopedRow(_ filter: FilterList, showsRecommendedBadges: Bool) -> some View {
         let note = BasicBundle.concisePeekNote(for: filter)
-        let badge: (text: LocalizedStringKey, foreground: Color, background: Color)? = if filter.isCustom {
-            ("Custom", .secondary, Color.primary.opacity(0.08))
-        } else if showsRecommendedBadges && bundle.isRecommendedMember(filter) {
-            ("Recommended", Color.accentColor, Color.accentColor.opacity(0.14))
-        } else {
-            nil
-        }
         return HStack(alignment: .center, spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
-                inlineScopedTitle(filter.localizedDisplayName, badge: badge)
+                HStack(spacing: 6) {
+                    RecommendedInlineTitle(
+                        title: filter.localizedDisplayName,
+                        isRecommended: showsRecommendedBadges && bundle.isRecommendedMember(filter),
+                        message: bundle.recommendedIndicatorMessage
+                    )
+                    if filter.isCustom {
+                        Text("Custom")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(Color.primary.opacity(0.08), in: Capsule())
+                            .lineLimit(1)
+                            .fixedSize()
+                    }
+                }
                 if let note {
                     Text(note)
                         .font(.caption)
@@ -1178,56 +1185,6 @@ struct BasicBundlePeekView: View {
             .fixedSize()
         }
         .padding(.vertical, 7)
-    }
-
-    @ViewBuilder
-    private func inlineScopedTitle(
-        _ title: String,
-        badge: (text: LocalizedStringKey, foreground: Color, background: Color)?
-    ) -> some View {
-        if let badge {
-            let pill = Text(badge.text)
-                .font(.caption2.weight(.semibold))
-                .foregroundStyle(badge.foreground)
-                .padding(.horizontal, 6)
-                .padding(.vertical, 2)
-                .background(badge.background, in: Capsule())
-                .lineLimit(1)
-                .fixedSize()
-
-            if #available(iOS 16.0, macOS 13.0, *) {
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 6) {
-                        Text(title)
-                            .font(.subheadline.weight(.medium))
-                            .foregroundStyle(.primary)
-                            .lineLimit(1)
-                            .fixedSize(horizontal: true, vertical: false)
-                        pill
-                    }
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(title)
-                            .font(.subheadline.weight(.medium))
-                            .foregroundStyle(.primary)
-                            .fixedSize(horizontal: false, vertical: true)
-                        pill
-                    }
-                }
-            } else {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(title)
-                        .font(.subheadline.weight(.medium))
-                        .foregroundStyle(.primary)
-                        .fixedSize(horizontal: false, vertical: true)
-                    pill
-                }
-            }
-        } else {
-            Text(title)
-                .font(.subheadline.weight(.medium))
-                .foregroundStyle(.primary)
-                .fixedSize(horizontal: false, vertical: true)
-        }
     }
 }
 

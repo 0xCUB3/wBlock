@@ -977,11 +977,17 @@ struct ContentView: View {
     }
 
     private func categoryHeader(_ category: FilterListCategory) -> some View {
-        ListCategoryHeader(title: LocalizedStringKey(category.localizedName),
-                           info: FilterCategorySupport.description(for: category) == nil
+        let needsReset = FilterCategorySupport.needsResetToRecommended(for: category, in: filterManager.filterLists)
+        return ListCategoryHeader(title: LocalizedStringKey(category.localizedName),
+                           info: FilterCategorySupport.descriptionKey(for: category) == nil
                                ? nil : { selectedCategoryInfo = category },
                            anchorID: category.id,
-                           isExpanded: foreignExpansion(for: category))
+                           isExpanded: foreignExpansion(for: category),
+                           trailingActionTitle: needsReset ? "Reset to Recommended" : nil,
+                           trailingAction: needsReset ? {
+                               let ids = Set(FilterCategorySupport.recommendedFilters(for: category, in: filterManager.filterLists).map(\.id))
+                               enableRecommended(ids, in: category)
+                           } : nil)
     }
 
     // The Foreign section is the one collapsible category; its disclosure lives
@@ -1120,6 +1126,7 @@ struct ContentView: View {
                 lastModified: filterLastModified[filter.id.uuidString]),
             isDownloaded: isDownloaded,
             isDownloading: downloadingFilterIDs.contains(filter.id),
+            isRecommended: FilterCategorySupport.isDefaultRecommended(filter),
             onDownload: { confirmingExperimental(filter) { downloadFilter(filter) } },
             onInfo: { selectedFilterInfo = SelectedFilterInfo(filter: filter, tab: .info) },
             onFallbacks: { selectedFilterInfo = SelectedFilterInfo(filter: filter, tab: .fallbacks) },
@@ -1162,7 +1169,7 @@ struct ContentView: View {
         FilterCategoryInfoView(
             category: category, filterLists: filterManager.filterLists,
             onEnableRecommended: { enableRecommended($0, in: category) }
-        ).infoSheetPresentationCompat(compactDetent: FilterCategorySupport.coreBundle(for: category) != nil)
+        ).infoSheetPresentationCompat()
     }
 
     #if os(macOS)
@@ -1260,12 +1267,14 @@ struct FilterRowView: View, Equatable {
     static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.filter == rhs.filter && lhs.text == rhs.text
             && lhs.isDownloaded == rhs.isDownloaded && lhs.isDownloading == rhs.isDownloading
+            && lhs.isRecommended == rhs.isRecommended
     }
 
     let filter: FilterList
     let text: FilterListPresentation.RowText
     let isDownloaded: Bool
     let isDownloading: Bool
+    let isRecommended: Bool
     var onDownload: () -> Void
     var onInfo: () -> Void
     var onFallbacks: () -> Void
@@ -1374,17 +1383,12 @@ struct FilterRowView: View, Equatable {
     private var filterDetails: some View {
         HStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 6) {
-                    Text(text.name)
-                        .fontWeight(.medium)
-                        .foregroundStyle(.primary)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .infoPopoverAnchor(filter.id, capturesClicks: false)
-                    #if os(iOS)
-                    RowDisclosureChevron()
-                    #endif
-                }
-                .font(.body)
+                filterTitleText
+                    .font(.body.weight(.medium))
+                    .foregroundStyle(.primary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .infoPopoverAnchor(filter.id, capturesClicks: false)
+                    .help(isRecommended ? Text("Recommended by default") : Text(verbatim: ""))
 
                 if !text.languages.isEmpty {
                     Text(text.languages)
@@ -1414,6 +1418,19 @@ struct FilterRowView: View, Equatable {
             }
             Spacer(minLength: 0)
         }
+    }
+
+    private var filterTitleText: Text {
+        var result = Text(text.name)
+        if isRecommended {
+            result = result + RecommendedIndicator.inlineCheckmarkText
+        }
+        #if os(iOS)
+        result = result + Text(verbatim: " ") + Text(Image(systemName: "chevron.right"))
+            .font(.footnote.weight(.semibold))
+            .foregroundColor(Color.secondary.opacity(0.55))
+        #endif
+        return result
     }
 
 }

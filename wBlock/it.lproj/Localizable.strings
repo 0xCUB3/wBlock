@@ -1311,3 +1311,6 @@ Per riattivarli, disattiva altri filtri grandi e applica di nuovo le modifiche."
 "From %@ enabled lists · %@ source rules" = "Da %@ liste attive · %@ regole sorgente";
 "Show all filter lists" = "Mostra tutte le liste di filtri";
 "Show enabled filter lists only" = "Mostra solo le liste di filtri attive";
+"Default" = "Predefinito";
+"Recommended by default" = "Consigliato per impostazione predefinita";
+"Recommended for this category" = "Consigliato per questa categoria";

@@ -38,15 +38,12 @@ struct FilterCategoryInfoView: View {
         if category == .annoyances {
             return AnnoyanceChoice.filters(for: annoyanceChoices.wrappedValue, in: filterLists)
         }
-        if category == .foreign {
-            let selectedLanguages = RegionalLanguageOption.expanding(selectedLanguages)
-            let matching = filterLists.filter {
-                $0.category == .foreign
-                    && !Set($0.languages.map { $0.lowercased() }).isDisjoint(with: selectedLanguages)
-            }
-            return ForeignFilterOrganizer.recommendationBuckets(from: matching).recommended
+        let selectedLanguages = RegionalLanguageOption.expanding(selectedLanguages)
+        let matching = filterLists.filter {
+            $0.category == .foreign
+                && !Set($0.languages.map { $0.lowercased() }).isDisjoint(with: selectedLanguages)
         }
-        return FilterCategorySupport.recommendedFilters(for: category, in: filterLists)
+        return ForeignFilterOrganizer.recommendationBuckets(from: matching).recommended
     }
 
     var body: some View {
@@ -58,11 +55,9 @@ struct FilterCategoryInfoView: View {
             } onDismiss: { dismiss() }
         } content: {
 
-            if let description = FilterCategorySupport.description(for: category) {
-                Text(description)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
+            Text(LocalizedStringKey(FilterCategorySupport.descriptionKey(for: category) ?? ""))
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
 
             if category == .foreign {
                 RegionalLanguagePickerView(
@@ -82,14 +77,10 @@ struct FilterCategoryInfoView: View {
                         RecommendedNamesList(names: recommendedFilters.map(\.name))
                     }
                 }
-            } else if category == .annoyances {
+            }
+
+            if category == .annoyances {
                 AnnoyanceChoicePicker(selection: annoyanceChoices)
-            } else if !recommendedFilters.isEmpty {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("Recommended")
-                        .font(.headline)
-                    RecommendedNamesList(names: recommendedFilters.map(\.name))
-                }
             }
 
             Button("Enable Recommended") {
@@ -134,8 +125,7 @@ struct AnnoyanceChoicePicker: View {
                     LocalizedStrings.text($0, comment: "Filter list name")
                 }),
                 subtitle: choice.subtitle,
-                badge: AnnoyanceChoice.recommended.contains(choice) ? "Recommended" : nil,
-                badgeColor: .accentColor,
+                isRecommended: AnnoyanceChoice.recommended.contains(choice),
                 isSelected: isSelected
             ) {
                 if isSelected { selection.remove(choice) } else { selection.insert(choice) }

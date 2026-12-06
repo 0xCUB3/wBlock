@@ -1311,3 +1311,6 @@ Pour les réactiver, désactivez d’autres gros filtres puis appliquez à nouve
 "From %@ enabled lists · %@ source rules" = "D'après %@ listes activées · %@ règles sources";
 "Show all filter lists" = "Afficher toutes les listes de filtres";
 "Show enabled filter lists only" = "Afficher uniquement les listes de filtres activées";
+"Default" = "Par défaut";
+"Recommended by default" = "Recommandé par défaut";
+"Recommended for this category" = "Recommandé pour cette catégorie";

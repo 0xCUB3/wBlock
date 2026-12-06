@@ -1311,3 +1311,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "From %@ enabled lists · %@ source rules" = "Из %@ включённых списков · %@ исходных правил";
 "Show all filter lists" = "Показать все списки фильтров";
 "Show enabled filter lists only" = "Показать только включённые списки фильтров";
+"Default" = "По умолчанию";
+"Recommended by default" = "Рекомендуется по умолчанию";
+"Recommended for this category" = "Рекомендуется для этой категории";

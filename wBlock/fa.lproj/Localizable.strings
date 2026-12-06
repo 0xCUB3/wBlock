@@ -1320,3 +1320,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "From %@ enabled lists · %@ source rules" = "از %@ فهرست فعال · %@ قانون منبع";
 "Show all filter lists" = "نمایش همهٔ فهرست‌های فیلتر";
 "Show enabled filter lists only" = "نمایش فقط فهرست‌های فیلتر فعال";
+"Default" = "پیش‌فرض";
+"Recommended by default" = "توصیه‌شده به صورت پیش‌فرض";
+"Recommended for this category" = "توصیه‌شده برای این دسته";
