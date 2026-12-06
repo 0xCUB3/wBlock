@@ -82,6 +82,7 @@ final class ResumeCount: @unchecked Sendable { var count = 0 }
         let byID = Dictionary(uniqueKeysWithValues: zip(lists.map(\.id), values))
         let result = FilterRefreshPlanner.filtersRequiringNetworkRefresh(
           lists, fileExists: { byID[$0.id]!.b("exists") },
+          autoUpdateEnabled: first.b("globalAuto"),
           lastSuccessfulCheck: first.b("hasGlobal") ? Date(timeIntervalSince1970: Double(first.n("global"))) : nil,
           lastChecked: { f in
             let e = byID[f.id]!

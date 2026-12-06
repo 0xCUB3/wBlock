@@ -136,7 +136,7 @@ for (const e of flags(["tomb", "local", "remote", "existed"]))
 for (const e of flags(["tomb", "local", "remote", "added", "synced"]))
   for (const generation of [0, 1, 2, Number.MAX_SAFE_INTEGER - 1])
     for (const snapshot of [0, 1, 2, Number.MAX_SAFE_INTEGER - 1]) decision("remote", [{ ...e, generation, snapshot }]);
-for (const e of flags(["remote", "exists", "automatic", "hasGlobal", "hasDownload", "hasCheck"])) {
+for (const e of flags(["remote", "exists", "globalAuto", "automatic", "hasGlobal", "hasDownload", "hasCheck"])) {
   for (const interval of [0, 1, 100])
     for (const global of [0, 900, 901, 1001])
       for (const download of [0, 900, 901, 1001])

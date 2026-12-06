@@ -358,14 +358,16 @@ public struct FilterList: Identifiable, Codable, Hashable, Sendable {
 }
 
 public enum FilterRefreshPlanner {
-    /// Apply should not re-download lists that already exist when a successful
-    /// check happened inside the auto-update interval or the list has opted out.
-    /// Missing files still fetch regardless of the automatic update preference.
+    /// Apply should not re-download lists that already exist when global automatic
+    /// updates are off, a successful check happened inside the auto-update
+    /// interval, or the list has opted out. Missing files still fetch regardless
+    /// of the automatic update preferences.
     /// `lastChecked` is the per-list time of the last successful check, so a run
     /// that partly failed resumes with only the lists that were not verified.
     public static func filtersRequiringNetworkRefresh(
         _ filters: [FilterList],
         fileExists: (FilterList) -> Bool,
+        autoUpdateEnabled: Bool = true,
         lastSuccessfulCheck: Date?,
         lastChecked: (FilterList) -> Date? = { _ in nil },
         interval: TimeInterval,
@@ -383,7 +385,7 @@ public enum FilterRefreshPlanner {
             guard filter.isRemoteURL else { continue }
             if !fileExists(filter) {
                 missing.append(filter)
-            } else if filter.canUpdateAutomatically && needsRefresh(filter) {
+            } else if autoUpdateEnabled && filter.canUpdateAutomatically && needsRefresh(filter) {
                 refreshes.append(filter)
             }
         }

@@ -643,11 +643,12 @@ final class FilterListUpdater: @unchecked Sendable {
     /// Returns the subset of `filters` that currently need a network refresh check.
     func filtersNeedingRefresh(_ filters: [FilterList]) async -> [FilterList] {
         guard !filters.isEmpty else { return [] }
-        let (lastSuccessfulCheck, interval) = await refreshFreshnessWindow()
+        let (autoUpdateEnabled, lastSuccessfulCheck, interval) = await refreshFreshnessWindow()
         let lastCheckedByID = await perFilterLastChecked(for: filters)
         return FilterRefreshPlanner.filtersRequiringNetworkRefresh(
             filters,
             fileExists: { loader.filterFileExists($0) },
+            autoUpdateEnabled: autoUpdateEnabled,
             lastSuccessfulCheck: lastSuccessfulCheck,
             lastChecked: { lastCheckedByID[$0.id] },
             interval: interval
@@ -664,11 +665,12 @@ final class FilterListUpdater: @unchecked Sendable {
     ) async -> RefreshFiltersResult {
         await ProtobufDataManager.shared.waitUntilLoaded()
         _ = await ProtobufDataManager.shared.refreshFromDiskIfModified()
-        let (lastSuccessfulCheck, interval) = await refreshFreshnessWindow()
+        let (autoUpdateEnabled, lastSuccessfulCheck, interval) = await refreshFreshnessWindow()
         let lastCheckedByID = await perFilterLastChecked(for: filters)
         let filtersToRefresh = FilterRefreshPlanner.filtersRequiringNetworkRefresh(
             filters,
             fileExists: { loader.filterFileExists($0) },
+            autoUpdateEnabled: autoUpdateEnabled,
             lastSuccessfulCheck: lastSuccessfulCheck,
             lastChecked: { lastCheckedByID[$0.id] },
             interval: interval
@@ -698,7 +700,7 @@ final class FilterListUpdater: @unchecked Sendable {
             }
         }
         await ProtobufDataManager.shared.setFilterLastChecked(verifiedTimes)
-        let checkedAllExisting = lastSuccessfulCheck.map { Date().timeIntervalSince($0) >= interval } ?? true
+        let checkedAllExisting = autoUpdateEnabled && (lastSuccessfulCheck.map { Date().timeIntervalSince($0) >= interval } ?? true)
         if checkedAllExisting && allSucceeded {
             await markRefreshCheckSuccessful()
         }
@@ -718,14 +720,15 @@ final class FilterListUpdater: @unchecked Sendable {
         }
     }
 
-    private func refreshFreshnessWindow() async -> (Date?, TimeInterval) {
+    private func refreshFreshnessWindow() async -> (Bool, Date?, TimeInterval) {
         await ProtobufDataManager.shared.waitUntilLoaded()
         return await MainActor.run {
+            let enabled = ProtobufDataManager.shared.autoUpdateEnabled
             let last = ProtobufDataManager.shared.autoUpdateLastSuccessfulTime
             let hours = ProtobufDataManager.shared.autoUpdateIntervalHours
             let intervalHours = hours.isFinite && hours > 0 ? min(max(hours, 1), 24 * 7) : 6
             let lastDate = last > 0 ? Date(timeIntervalSince1970: TimeInterval(last)) : nil
-            return (lastDate, intervalHours * 3600)
+            return (enabled, lastDate, intervalHours * 3600)
         }
     }
 

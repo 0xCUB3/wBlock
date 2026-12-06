@@ -3602,6 +3602,8 @@ public class UserScriptManager: ObservableObject {
     }
 
     private func autoUpdateCandidates(skipFresh: Bool) async -> [UserScript] {
+        await dataManager.waitUntilLoaded()
+        guard dataManager.autoUpdateEnabled else { return [] }
         var candidates = userScripts.filter { $0.isEnabled && $0.canUpdateAutomatically }
 
         if skipFresh {

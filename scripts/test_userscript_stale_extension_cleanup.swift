@@ -25,7 +25,7 @@ struct UserScriptStaleExtensionCleanupTests {
 
         // The extension loads first and sees AdGuard Extra disabled by default.
         let (ext, extData) = await manager()
-        let (app, _) = await manager()
+        let (app, appData) = await manager()
         guard let script = app.userScripts.first(where: { $0.name == "AdGuard Extra" }),
               let disabled = app.userScripts.first(where: { $0.name == "Bypass Paywalls Clean" }),
               ext.userScripts.first(where: { $0.id == script.id })?.isEnabled == false
@@ -53,6 +53,18 @@ struct UserScriptStaleExtensionCleanupTests {
         }
         guard !FileManager.default.fileExists(atPath: disabledFile.path) else {
             fatalError("cleanup kept the download of a script disabled everywhere")
+        }
+
+        // Global automatic updates off must prevent pre-apply userscript refreshes
+        // even when individual scripts still have updatesAutomatically enabled.
+        guard await app.autoUpdateCandidateCount(skipFresh: false) > 0 else {
+            fatalError("expected enabled remote script to be eligible when autoUpdateEnabled is true")
+        }
+        await appData.setAutoUpdateEnabled(false)
+        guard await app.autoUpdateCandidateCount(skipFresh: false) == 0,
+              await app.autoUpdateCandidateCount(skipFresh: true) == 0
+        else {
+            fatalError("autoUpdateEnabled = false must suppress userscript auto-update candidates")
         }
         print("userscript stale extension cleanup passed")
     }
