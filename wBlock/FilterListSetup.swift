@@ -25,6 +25,11 @@ enum FilterListSetup {
             if filter.isCustom {
                 let address = FilterListLoader.migratedURL(for: filter.url.absoluteString) ?? filter.url
                 if let catalogURL = defaultsByIdentity[FilterListURLSupport.identityKey(for: address)] {
+                    if filter.url != catalogURL {
+                        filter.version = ""
+                        filter.sourceRuleCount = nil
+                        filter.lastUpdated = nil
+                    }
                     filter.url = catalogURL
                     filter.etag = nil
                     filter.serverLastModified = nil
@@ -53,6 +58,16 @@ enum FilterListSetup {
                             result[index].onlySelectedSites = false
                             result[index].selectedSites = []
                         }
+                    }
+                    let adoptIncomingMetadata =
+                        (result[index].lastUpdated == nil && (filter.lastUpdated != nil || filter.sourceRuleCount != nil))
+                        || (!wasSelected && filter.isSelected && (filter.lastUpdated != nil || filter.sourceRuleCount != nil))
+                    if adoptIncomingMetadata {
+                        result[index].version = filter.version
+                        result[index].sourceRuleCount = filter.sourceRuleCount
+                        result[index].lastUpdated = filter.lastUpdated
+                        result[index].etag = filter.etag
+                        result[index].serverLastModified = filter.serverLastModified
                     }
                     continue
                 }

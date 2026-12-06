@@ -515,6 +515,50 @@ private final class TestLoader: FilterListLoader {
                 }
             }
         }
+        // Former 3.x RU AdList / Counters URLs retired in #882 returned to the catalog under new URLs;
+        // both built-in and custom-kept copies must fold into the single catalog entry without clobbering live metadata.
+        for (oldURLString, name) in [
+            ("https://easylist-downloads.adblockplus.org/advblock.txt", "RU AdList"),
+            ("https://easylist-downloads.adblockplus.org/cntblock.txt", "RU AdList: Counters"),
+        ] {
+            let oldURL = URL(string: oldURLString)!
+            let catalog = defaults.first { $0.name == name }!
+            precondition(!FilterListLoader.isRetiredBuiltInURL(oldURL), "\(oldURLString) must migrate instead of staying retired")
+            for custom in [false, true] {
+                for copyFirst in [false, true] {
+                    var staleCopy = FilterList(
+                        name: name, url: oldURL, category: .foreign, isCustom: custom,
+                        isSelected: false, description: "Old description",
+                        sourceRuleCount: 27_228, hasUserProvidedName: custom
+                    )
+                    staleCopy.version = "old"
+                    staleCopy.lastUpdated = Date(timeIntervalSince1970: 1_700_000_000)
+
+                    let catalogEntries = defaults.map { list -> FilterList in
+                        var list = list
+                        if list.url == catalog.url {
+                            list.isSelected = true
+                            list.version = "current"
+                            list.sourceRuleCount = 34_436
+                            list.lastUpdated = Date(timeIntervalSince1970: 1_700_003_600)
+                        } else {
+                            list.isSelected = false
+                        }
+                        return list
+                    }
+                    let stored = copyFirst ? [staleCopy] + catalogEntries : catalogEntries + [staleCopy]
+                    let result = FilterListSetup.hydrate(loader.migrateFilterURLs(in: stored), defaults: defaults)
+                    let matches = result.filter { $0.url == catalog.url }
+                    precondition(
+                        matches.count == 1 && !matches[0].isCustom && matches[0].isSelected
+                            && matches[0].name == name && matches[0].description == catalog.description
+                            && matches[0].sourceRuleCount == 34_436 && matches[0].version == "current",
+                        "\(oldURLString) custom=\(custom) copyFirst=\(copyFirst) failed to fold cleanly: \(matches)"
+                    )
+                    precondition(result.count == defaults.count && !result.contains { $0.url == oldURL || $0.isCustom })
+                }
+            }
+        }
         // 3.2.3 Fanboy's Social migrated on this launch keeps its selection across swappingToAdGuardTopicAnnoyances.
         let fanboy = FilterList(name: "Fanboy's Social Blocking List", url: URL(string: "\(registry)/extension/safari/filters/123_optimized.txt")!,
                                 category: .annoyances, isSelected: true)

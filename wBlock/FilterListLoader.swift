@@ -280,6 +280,7 @@ class FilterListLoader {
         return URL(string: "https://filters.adtidy.org/extension/ublock/filters/\(file)")!
     }
 
+    private static let ruAdListURL = URL(string: "https://cdn.jsdelivr.net/gh/dimisa-RUAdList/RUAdListCDN@main/lists/ruadlist.ubo.min.txt")!
     private static let ruAdListCountersURL = URL(string: "https://raw.githubusercontent.com/easylist/ruadlist/master/cntblock.txt")!
     private static let urlTrackingURL = URL(string: "https://ublockorigin.github.io/uAssetsCDN/filters/privacy-removeparam.txt")!
 
@@ -313,6 +314,8 @@ class FilterListLoader {
         registryURL(107): URL(string: "https://easylist.to/easylistgermany/easylistgermany.txt")!,
         registryURL(109): URL(string: "https://easylist-downloads.adblockplus.org/easylistitaly.txt")!,
         registryURL(212): ruAdListCountersURL,
+        "https://easylist-downloads.adblockplus.org/advblock.txt": ruAdListURL,
+        "https://easylist-downloads.adblockplus.org/cntblock.txt": ruAdListCountersURL,
         "https://cdn.jsdelivr.net/gh/easylist/ruadlist@master/cntblock.txt": ruAdListCountersURL,
         registryURL(216):
             URL(string: "https://raw.githubusercontent.com/MajkiIT/polish-ads-filter/master/polish-adblock-filters/adblock.txt")!,
@@ -408,8 +411,6 @@ class FilterListLoader {
         "raw.githubusercontent.com/MajkiIT/polish-ads-filter/master/adblock_social_filters/adblock_social_list.txt",  // Polish Social Filters (#882)
         "www.zoso.ro/pages/rolist.txt",  // ROList (#882)
         "www.zoso.ro/pages/rolist2.txt",  // ROLIST2 (#882)
-        "easylist-downloads.adblockplus.org/advblock.txt",  // RU AdList (#882)
-        "easylist-downloads.adblockplus.org/cntblock.txt",  // RU AdList: Counters (#882)
         "raw.githubusercontent.com/gioxx/xfiles/master/filtri.txt",  // Xfiles (#882)
         "raw.githubusercontent.com/xinggsf/Adblock-Plus-Rule/master/rule.txt",  // xinggsf (#882)
         "raw.githubusercontent.com/yous/YousList/master/youslist.txt",  // YousList (#882)
@@ -981,7 +982,7 @@ class FilterListLoader {
                 languages: ["ro"], trustLevel: "high"),
             FilterList(
                 id: UUID(), name: "RU AdList",
-                url: URL(string: "https://cdn.jsdelivr.net/gh/dimisa-RUAdList/RUAdListCDN@main/lists/ruadlist.ubo.min.txt")!,
+                url: Self.ruAdListURL,
                 category: .foreign, description: "Blocks ads on Russian websites, from the EasyList project.",
                 languages: ["ru", "uk", "kk", "uz"], trustLevel: "full"),
             FilterList(
