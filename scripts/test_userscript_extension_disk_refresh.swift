@@ -45,6 +45,7 @@ struct UserScriptExtensionDiskRefreshTests {
         let initialSourceA = """
         // ==UserScript==
         // @name Local Refresh Probe A
+        // @namespace https://probe-a.example/v1
         // @match *://*/*
         // ==/UserScript==
         window.__scriptA = 'v1';
@@ -84,6 +85,7 @@ struct UserScriptExtensionDiskRefreshTests {
         let updatedSourceA = """
         // ==UserScript==
         // @name Local Refresh Probe A
+        // @namespace https://probe-a.example/v2
         // @match *://*/*
         // ==/UserScript==
         window.__scriptA = 'v2';
@@ -125,9 +127,69 @@ struct UserScriptExtensionDiskRefreshTests {
         }
         let contentA = descA["content"] as? String ?? ""
         expect(contentA.contains("window.__scriptA = 'v2'"), "getUserScripts must return updated content for script A")
+        expect(descA["namespace"] as? String == "https://probe-a.example/v2", "getUserScripts must return updated @namespace for script A")
         let disabledA = descA["disabledHosts"] as? [String] ?? []
         expect(disabledA.contains("other.example"), "getUserScripts must include app-saved disabledHosts for script A")
         expect(byID[scriptB.id.uuidString] != nil, "getUserScripts must return newly added script B")
+
+        // Unchanged second request hits short-circuit + namespace cache and matches the first.
+        let cachedResponse = await send([
+            "action": "getUserScripts",
+            "url": "https://example.com/",
+            "isTopFrame": true,
+            "includeContent": true
+        ])
+        let cachedDescriptors = cachedResponse["userScripts"] as? [[String: Any]] ?? []
+        let cachedA = cachedDescriptors.first(where: { $0["id"] as? String == scriptA.id.uuidString })
+        expect(cachedA?["namespace"] as? String == "https://probe-a.example/v2", "cached request keeps @namespace")
+        expect(cachedA?["content"] as? String == contentA, "cached request keeps content")
+
+        let thirdEditSourceA = """
+        // ==UserScript==
+        // @name Local Refresh Probe A
+        // @namespace https://probe-a.example/v3
+        // @match *://*/*
+        // ==/UserScript==
+        window.__scriptA = 'v3';
+        """
+        let thirdEditError = await app.saveEditedContent(for: scriptA.id, newContent: thirdEditSourceA)
+        expect(thirdEditError == nil, "third edit should succeed")
+        let refreshedAfterCache = await send([
+            "action": "getUserScripts",
+            "url": "https://example.com/",
+            "isTopFrame": true,
+            "includeContent": true
+        ])
+        let refreshedA = (refreshedAfterCache["userScripts"] as? [[String: Any]] ?? [])
+            .first(where: { $0["id"] as? String == scriptA.id.uuidString })
+        expect(refreshedA?["namespace"] as? String == "https://probe-a.example/v3", "disk edit invalidates cached @namespace")
+        expect((refreshedA?["content"] as? String ?? "").contains("window.__scriptA = 'v3'"), "disk edit invalidates short-circuited script cache")
+
+        // In-place (non-atomic) edits leave the parent directory stamp unchanged,
+        // so refreshFromDiskForExecution must check script file stamps too.
+        let inPlaceSourceA = """
+        // ==UserScript==
+        // @name Local Refresh Probe A
+        // @namespace https://probe-a.example/v4
+        // @match *://*/*
+        // ==/UserScript==
+        window.__scriptA = 'v4';
+        """
+        let scriptAFile = scripts.appendingPathComponent("\(scriptA.id.uuidString).user.js")
+        let handle = try FileHandle(forWritingTo: scriptAFile)
+        try handle.truncate(atOffset: 0)
+        try handle.write(contentsOf: Data(inPlaceSourceA.utf8))
+        try handle.close()
+        let refreshedAfterInPlaceEdit = await send([
+            "action": "getUserScripts",
+            "url": "https://example.com/",
+            "isTopFrame": true,
+            "includeContent": true
+        ])
+        let inPlaceA = (refreshedAfterInPlaceEdit["userScripts"] as? [[String: Any]] ?? [])
+            .first(where: { $0["id"] as? String == scriptA.id.uuidString })
+        expect(inPlaceA?["namespace"] as? String == "https://probe-a.example/v4", "in-place script edit invalidates cached @namespace")
+        expect((inPlaceA?["content"] as? String ?? "").contains("window.__scriptA = 'v4'"), "in-place script edit invalidates short-circuited script cache")
 
         let excludedResponse = await send([
             "action": "getUserScripts",

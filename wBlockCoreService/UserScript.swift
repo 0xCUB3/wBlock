@@ -625,6 +625,98 @@ public struct UserScript: Identifiable, Codable, Hashable, Sendable {
             && localImportIdentity == other.localImportIdentity
     }
 
+    static func payloadRevision(for scripts: [UserScript], manifestToken: String?) -> UInt64 {
+        var hasher = SHA256()
+        hash(UInt64(scripts.count), into: &hasher)
+        for script in scripts {
+            script.hashAuthoritativeState(into: &hasher)
+        }
+        hash(manifestToken, into: &hasher)
+        let digest = hasher.finalize()
+        // 53 bits: the injector and JSON carry it as a safe integer.
+        return digest.prefix(8).reduce(UInt64(0)) { $0 << 8 | UInt64($1) } >> 11
+    }
+
+    private func hashAuthoritativeState(into hasher: inout SHA256) {
+        withUnsafeBytes(of: id.uuid) { hasher.update(bufferPointer: $0) }
+        Self.hash(name, into: &hasher)
+        Self.hash(url?.absoluteString, into: &hasher)
+        Self.hash(isEnabled, into: &hasher)
+        Self.hash(description, into: &hasher)
+        Self.hash(author, into: &hasher)
+        Self.hash(homepage, into: &hasher)
+        Self.hash(metadataAuthorOverride, into: &hasher)
+        Self.hash(metadataHomepageOverride, into: &hasher)
+        Self.hash(version, into: &hasher)
+        Self.hash(matches, into: &hasher)
+        Self.hash(excludeMatches, into: &hasher)
+        Self.hash(includes, into: &hasher)
+        Self.hash(excludes, into: &hasher)
+        Self.hash(runAt, into: &hasher)
+        Self.hash(injectInto, into: &hasher)
+        Self.hash(grant, into: &hasher)
+        Self.hash(require, into: &hasher)
+        Self.hash(UInt64(resource.count), into: &hasher)
+        for entry in resource {
+            Self.hash(entry.name, into: &hasher)
+            Self.hash(entry.url, into: &hasher)
+        }
+        Self.hash(UInt64(resourceContents.count), into: &hasher)
+        for key in resourceContents.keys.sorted() {
+            Self.hash(key, into: &hasher)
+            Self.hash(resourceContents[key] ?? "", into: &hasher)
+        }
+        Self.hash(noframes, into: &hasher)
+        Self.hash(isUserStyle, into: &hasher)
+        Self.hash(isLocal, into: &hasher)
+        Self.hash(updateURL, into: &hasher)
+        Self.hash(downloadURL, into: &hasher)
+        Self.hash(content, into: &hasher)
+        if let lastUpdated {
+            Self.hash(true, into: &hasher)
+            Self.hash(lastUpdated.timeIntervalSinceReferenceDate.bitPattern, into: &hasher)
+        } else {
+            Self.hash(false, into: &hasher)
+        }
+        Self.hash(updatesAutomatically, into: &hasher)
+        Self.hash(category.rawValue, into: &hasher)
+        Self.hash(localImportIdentity, into: &hasher)
+    }
+
+    private static func hash(_ value: UInt64, into hasher: inout SHA256) {
+        var littleEndian = value.littleEndian
+        withUnsafeBytes(of: &littleEndian) { hasher.update(bufferPointer: $0) }
+    }
+
+    private static func hash(_ value: Bool, into hasher: inout SHA256) {
+        var byte: UInt8 = value ? 1 : 0
+        withUnsafeBytes(of: &byte) { hasher.update(bufferPointer: $0) }
+    }
+
+    private static func hash(_ string: String, into hasher: inout SHA256) {
+        var copy = string
+        copy.withUTF8 { buffer in
+            hash(UInt64(buffer.count), into: &hasher)
+            hasher.update(bufferPointer: UnsafeRawBufferPointer(buffer))
+        }
+    }
+
+    private static func hash(_ string: String?, into hasher: inout SHA256) {
+        guard let string else {
+            hash(false, into: &hasher)
+            return
+        }
+        hash(true, into: &hasher)
+        hash(string, into: &hasher)
+    }
+
+    private static func hash(_ strings: [String], into hasher: inout SHA256) {
+        hash(UInt64(strings.count), into: &hasher)
+        for string in strings {
+            hash(string, into: &hasher)
+        }
+    }
+
     /// Computed property to check if the userscript is downloaded and ready to use
     public var isDownloaded: Bool {
         !content.isEmpty

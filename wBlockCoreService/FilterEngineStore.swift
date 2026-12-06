@@ -22,6 +22,11 @@ enum FilterEngineStore {
         let timestamp: Int64
     }
 
+    private struct ContainerPaths {
+        let directory: URL
+        let engineFilePath: String
+    }
+
     enum PublishError: Error {
         case containerNotFound
         case lockUnavailable
@@ -85,20 +90,26 @@ enum FilterEngineStore {
     /// a subframe, nil for a top frame.
     static func lookup(url: URL, topURL: URL?, groupIdentifier: String) throws -> [String: Any]? {
         try WebExtensionGate.shared.withLock {
-            guard let containerURL = FileManager.default.containerURL(
-                forSecurityApplicationGroupIdentifier: groupIdentifier
-            ) else { throw PublishError.containerNotFound }
-            let directory = containerURL.appendingPathComponent(directoryName, isDirectory: true)
-            // Each publish atomically replaces the file, so its file number
-            // changes; the snapshot is read and mapped only then.
-            let file = directory.appendingPathComponent(engineFileName)
-            guard let fileNumber = (try? FileManager.default.attributesOfItem(atPath: file.path))?[.systemFileNumber] as? Int
-            else { return nil }
-            if cached?.fileNumber != fileNumber {
-                guard let snapshot = readSnapshot(in: directory) else { return nil }
-                cached = (fileNumber, snapshot.timestamp, try WBEngine.Engine(path: file.path, offset: headerLength))
+            let paths = try containerPaths(for: groupIdentifier)
+            // Each publish atomically replaces the file, so its stamp changes;
+            // the snapshot is read and mapped only then.
+            guard let stamp = FileStamp.capture(atPath: paths.engineFilePath) else {
+                cached = nil
+                return nil
             }
-            guard let (_, timestamp, engine) = cached,
+            if cached?.groupIdentifier != groupIdentifier || cached?.stamp != stamp {
+                guard let snapshot = readSnapshot(in: paths.directory) else {
+                    cached = nil
+                    return nil
+                }
+                cached = (
+                    groupIdentifier,
+                    stamp,
+                    snapshot.timestamp,
+                    try WBEngine.Engine(path: paths.engineFilePath, offset: headerLength)
+                )
+            }
+            guard let (_, _, timestamp, engine) = cached,
                   var payload = try JSONSerialization.jsonObject(with: engine.lookup(url: url.absoluteString, topUrl: topURL?.absoluteString)) as? [String: Any]
             else { return nil }
             payload["css"] = payload.removeValue(forKey: "hide")
@@ -107,8 +118,25 @@ enum FilterEngineStore {
         }
     }
 
-    /// The engine the extension process last loaded. Guarded by WebExtensionGate.
-    nonisolated(unsafe) private static var cached: (fileNumber: Int, timestamp: Int64, engine: WBEngine.Engine)?
+    private static func containerPaths(for groupIdentifier: String) throws -> ContainerPaths {
+        if let paths = cachedPathsByGroup[groupIdentifier] {
+            return paths
+        }
+        guard let containerURL = FileManager.default.containerURL(
+            forSecurityApplicationGroupIdentifier: groupIdentifier
+        ) else { throw PublishError.containerNotFound }
+        let directory = containerURL.appendingPathComponent(directoryName, isDirectory: true)
+        let paths = ContainerPaths(
+            directory: directory,
+            engineFilePath: directory.appendingPathComponent(engineFileName).path
+        )
+        cachedPathsByGroup[groupIdentifier] = paths
+        return paths
+    }
+
+    /// Cached container paths and last-loaded engine. Guarded by WebExtensionGate.
+    nonisolated(unsafe) private static var cachedPathsByGroup: [String: ContainerPaths] = [:]
+    nonisolated(unsafe) private static var cached: (groupIdentifier: String, stamp: FileStamp, timestamp: Int64, engine: WBEngine.Engine)?
 
     /// Maps the file, so a header read touches one page. Publishes replace the
     /// file by rename, so the engine's own mapping stays valid while it is in use.

@@ -62,6 +62,24 @@ struct UserScriptPayloadRevisionRegression {
         precondition(restarted.userScript(withId: script.id)?.content.hasSuffix("void 1;") == true,
                      "restarted host saw the edit")
         precondition(restarted.payloadMutationRevision != unchanged, "changed content changes the revision")
+
+        let beforeMetadataEdit = restarted.payloadMutationRevision
+        var updatedScript = restarted.userScript(withId: script.id)!
+        updatedScript.noframes.toggle()
+        updatedScript.matches.append("https://example.org/*")
+        _ = await store.replaceUserScripts([updatedScript])
+        await restarted.refreshFromDiskForExecution()
+        precondition(restarted.payloadMutationRevision != beforeMetadataEdit,
+                     "non-content metadata changes must alter the revision")
+
+        var dictA = updatedScript
+        dictA.resourceContents = ["alpha": "1", "beta": "2"]
+        var dictB = updatedScript
+        dictB.resourceContents = ["beta": "2", "alpha": "1"]
+        first.userScripts = [dictA]
+        restarted.userScripts = [dictB]
+        precondition(first.payloadMutationRevision == restarted.payloadMutationRevision,
+                     "resourceContents key order must not affect payloadMutationRevision")
         print("PASS: userscript payload revision is stable across hosts and follows script changes")
     }
 }

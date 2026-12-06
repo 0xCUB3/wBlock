@@ -59,11 +59,20 @@ struct Scriptlets {
     /// Compiled on the first lookup that needs it, so opening an engine that
     /// answers no regex domain compiles no DFAs.
     regexes: OnceLock<regex::bytes::RegexSet>,
-    // Global calls are consulted on every lookup; their scopes are decoded on
+    // Global calls are consulted on every lookup; their scopes are indexed on
     // the first, so an engine that only answers pages never decodes popups'.
-    generic_rules: OnceLock<Vec<(u32, Box<[String]>)>>,
+    generic_rules: OnceLock<GenericIndex>,
     /// Whether any key is `name>>`; a subframe lookup tries ancestor keys only then.
     ancestors: bool,
+}
+
+/// Inverted index for generic rules (`key == ""`) splitting unconditional rules
+/// from conditional ones keyed by excluded host.
+struct GenericIndex {
+    unconditional_other: Box<[u32]>,
+    unconditional_hides: Box<[u32]>,
+    conditional: Box<[(u32, bool)]>,
+    excluded_by_key: HashMap<String, Box<[u32]>>,
 }
 
 fn build_regex(pattern: &str, case_insensitive: bool) -> Result<regex::bytes::Regex, regex::Error> {
@@ -370,22 +379,55 @@ impl Scriptlets {
         matches!(self.name(id), "wbe:hide" | "wbe:css" | "wbe:procedural")
     }
 
-    /// The call ids that apply to `host`, the ids excepted there, and whether
-    /// `#@#+js()` applies. `site_cosmetic` false leaves out the site-specific
-    /// cosmetics (`$specifichide`), `generic_hides` false the generic hides
-    /// (`$generichide`); all other scriptlets stay.
-    fn ids(&self, host: &str, site_cosmetic: bool, generic_hides: bool) -> (Vec<u32>, HashSet<u32>, bool) {
-        self.ids_for(&self.keys(host), site_cosmetic, generic_hides)
-    }
-
-    /// `host_keys`, and `/regex/` for each regex domain `host` matches.
-    fn keys(&self, host: &str) -> Vec<String> {
-        let mut keys = host_keys(host);
+    /// Appends `/regex/` keys for each regex domain `host` matches into `keys`.
+    fn extend_regex_keys(&self, host: &str, keys: &mut Vec<String>) {
         if !self.patterns.is_empty() {
             let regexes = self.regexes();
             keys.extend(regexes.matches(host.as_bytes()).iter().map(|i| format!("/{}/", regexes.patterns()[i])));
         }
-        keys
+    }
+
+    fn build_generic_index(&self) -> GenericIndex {
+        let mut unconditional_other = Vec::new();
+        let mut unconditional_hides = Vec::new();
+        let mut conditional = Vec::new();
+        let mut excluded_by_key: HashMap<String, Vec<u32>> = HashMap::new();
+
+        for (id, exclude) in self.rules.rules("") {
+            if exclude.is_empty() {
+                if self.name(id) == "wbe:hide" {
+                    unconditional_hides.push(id);
+                } else {
+                    unconditional_other.push(id);
+                }
+            } else if !exclude.iter().any(|e| e.is_empty()) {
+                let idx = conditional.len() as u32;
+                conditional.push((id, self.name(id) == "wbe:hide"));
+                for e in exclude {
+                    excluded_by_key.entry(e.to_owned()).or_default().push(idx);
+                }
+            }
+        }
+
+        unconditional_other.sort_unstable();
+        unconditional_other.dedup();
+        unconditional_hides.sort_unstable();
+        unconditional_hides.dedup();
+        let excluded_by_key = excluded_by_key
+            .into_iter()
+            .map(|(k, mut indices)| {
+                indices.sort_unstable();
+                indices.dedup();
+                (k, indices.into_boxed_slice())
+            })
+            .collect();
+
+        GenericIndex {
+            unconditional_other: unconditional_other.into_boxed_slice(),
+            unconditional_hides: unconditional_hides.into_boxed_slice(),
+            conditional: conditional.into_boxed_slice(),
+            excluded_by_key,
+        }
     }
 
     fn ids_for(&self, keys: &[String], site_cosmetic: bool, generic_hides: bool) -> (Vec<u32>, HashSet<u32>, bool) {
@@ -402,10 +444,43 @@ impl Scriptlets {
                 }
             }
         }
-        let mut ids: Vec<u32> = self.generic_rules.get_or_init(|| generic_rules(&self.rules)).iter()
-            .filter(|(id, excluded)| !keys.iter().any(|k| excluded.binary_search(k).is_ok())
-                && (generic_hides || self.name(*id) != "wbe:hide"))
-            .map(|(id, _)| *id).collect();
+        let generic = self.generic_rules.get_or_init(|| self.build_generic_index());
+        let mut ids = Vec::with_capacity(
+            generic.unconditional_other.len()
+                + if generic_hides { generic.unconditional_hides.len() } else { 0 }
+                + generic.conditional.len(),
+        );
+        ids.extend_from_slice(&generic.unconditional_other);
+        if generic_hides {
+            ids.extend_from_slice(&generic.unconditional_hides);
+        }
+        if !generic.conditional.is_empty() {
+            let mut excluded_indices: Vec<u32> = Vec::new();
+            for k in keys {
+                if let Some(indices) = generic.excluded_by_key.get(k.as_str()) {
+                    excluded_indices.extend_from_slice(indices);
+                }
+            }
+            if excluded_indices.is_empty() {
+                for &(id, is_hide) in generic.conditional.iter() {
+                    if generic_hides || !is_hide {
+                        ids.push(id);
+                    }
+                }
+            } else {
+                excluded_indices.sort_unstable();
+                excluded_indices.dedup();
+                let mut ex = excluded_indices.iter().copied().peekable();
+                for (idx, &(id, is_hide)) in generic.conditional.iter().enumerate() {
+                    if ex.next_if_eq(&(idx as u32)).is_some() {
+                        continue;
+                    }
+                    if generic_hides || !is_hide {
+                        ids.push(id);
+                    }
+                }
+            }
+        }
         for k in keys.iter().filter(|k| !k.is_empty()) {
             for (id, exclude) in self.rules.rules(k) {
                 if !exclude.iter().any(|e| keys.iter().any(|k| k == e))
@@ -423,24 +498,23 @@ impl Scriptlets {
     }
 
     /// `top`, the host of a subframe's top page, also selects `name>>` rules.
-    fn lookup(&self, host: &str, top: Option<&str>, site_cosmetic: bool, generic_hides: bool) -> Vec<Vec<&str>> {
-        let mut keys = self.keys(host);
+    /// `keys` must hold `host_keys(host)` on entry; this method may append
+    /// regex and ancestor keys to it.
+    fn lookup(&self, host: &str, keys: &mut Vec<String>, top: Option<&str>, site_cosmetic: bool, generic_hides: bool) -> Vec<Vec<&str>> {
+        self.extend_regex_keys(host, keys);
         if let Some(top) = top.filter(|_| self.ancestors) {
             keys.extend(host_keys(top).into_iter().skip(1).map(|k| k + ">>"));
         }
-        let (ids, excepted, all_scriptlets_excepted) = self.ids_for(&keys, site_cosmetic, generic_hides);
+        let (ids, excepted, all_scriptlets_excepted) = self.ids_for(keys, site_cosmetic, generic_hides);
         let mut calls: Vec<Vec<&str>> = ids.into_iter().map(|id| self.call(id)).collect();
         // Pair matched response rules with Safari's player requests and watch mode.
         const REQUEST: &str = "trusted-youtube-player-request";
-        let request_excepted = excepted
-            .iter()
-            .any(|id| self.call(*id).as_slice() == [REQUEST]);
         if matches!(
             host,
             "youtube.com" | "www.youtube.com" | "youtube-nocookie.com" | "www.youtube-nocookie.com"
         )
             && !all_scriptlets_excepted
-            && !request_excepted
+            && !excepted.iter().any(|id| self.call(*id).as_slice() == [REQUEST])
             && calls.iter().any(|call| {
                 call.len() == 4
                     && matches!(
@@ -494,16 +568,6 @@ fn host_keys(host: &str) -> Vec<String> {
         }
     }
     keys
-}
-
-// A global rule can exclude thousands of hosts. Index those scopes once instead
-// of scanning the complete exclusion list on every page.
-fn generic_rules(rules: &Table) -> Vec<(u32, Box<[String]>)> {
-    rules.rules("").into_iter().map(|(id, exclude)| {
-        let mut exclude: Vec<String> = exclude.into_iter().map(str::to_owned).collect();
-        exclude.sort_unstable();
-        (id, exclude.into())
-    }).collect()
 }
 
 fn host_of(url: &str) -> &str {
@@ -645,14 +709,15 @@ impl Engine {
     }
 
     /// The scopes of the page exceptions that apply to the page at `url`.
-    fn page_scope(&self, url: &str) -> ExceptionScope {
-        let host = host_of(url).to_ascii_lowercase();
-        let mut keys = self.pages.keys(&host);
+    /// `keys` must hold `host_keys(host)` on entry; this method may append
+    /// regex and label keys to it.
+    fn page_scope(&self, url: &str, host: &str, keys: &mut Vec<String>) -> ExceptionScope {
+        self.pages.extend_regex_keys(host, keys);
         keys.extend(host.split('.').map(|label| format!("|{label}")));
         let lowered = url.to_ascii_lowercase();
         let mut regexes = self.page_regexes.borrow_mut();
         let mut scope = ExceptionScope::empty();
-        for id in self.pages.ids_for(&keys, true, true).0 {
+        for id in self.pages.ids_for(keys, true, true).0 {
             let mut call = self.pages.reader(id);
             let (Some(7), Some(_), Some(bits), Some(case), Some(needle), Some(pattern), Some(to), Some(not_to)) =
                 (call.varint(), call.bytes(), call.str(), call.bytes(), call.bytes(), call.str(), call.str(), call.str()) else { continue };
@@ -682,19 +747,27 @@ impl Engine {
     /// intermediate frame's host is not an ancestor here.
     pub fn lookup_frame(&self, url: &str, top_url: Option<&str>) -> PagePayload {
         if let Some((source, target)) = url.strip_prefix("wbe-popup-").and_then(|query| query.split_once('#')) {
-            let scope = self.page_scope(source);
+            let host = host_of(source).to_ascii_lowercase();
+            let mut keys = host_keys(&host);
+            let base_len = keys.len();
+            let scope = self.page_scope(source, &host, &mut keys);
+            keys.truncate(base_len);
             let blocked = !scope.contains(ExceptionScope::DOC)
-                && self.blocks_popup(source, target, scope.contains(ExceptionScope::GENERICBLOCK));
+                && self.blocks_popup(&host, &mut keys, target, scope.contains(ExceptionScope::GENERICBLOCK));
             return PagePayload { hide: vec![], styles: vec![], procedural: vec![], scriptlets: vec![], generichide: false, popup_blocked: Some(blocked) };
         }
-        let scope = self.page_scope(url);
+        let host = host_of(url).to_ascii_lowercase();
+        let mut keys = host_keys(&host);
+        let base_len = keys.len();
+        let scope = self.page_scope(url, &host, &mut keys);
         let specific_off = scope.contains(ExceptionScope::SHIDE);
         let generic_off = scope.contains(ExceptionScope::GHIDE);
         let document = scope.contains(ExceptionScope::DOC);
         let elemhide = scope.intersects(ExceptionScope::DOC | ExceptionScope::EHIDE);
         let calls = if document { Vec::new() } else {
+            keys.truncate(base_len);
             let top = top_url.map(|t| host_of(t).to_ascii_lowercase());
-            self.scriptlets.lookup(&host_of(url).to_ascii_lowercase(), top.as_deref(), !specific_off, !generic_off)
+            self.scriptlets.lookup(&host, &mut keys, top.as_deref(), !specific_off, !generic_off)
         };
         let (mut hide, mut styles, mut procedural, mut scriptlets) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
         for call in calls {
@@ -712,21 +785,21 @@ impl Engine {
         hide.sort_unstable();
         PagePayload { hide, styles, procedural, scriptlets, generichide: elemhide || generic_off, popup_blocked: None }
     }
-    fn blocks_popup(&self, source: &str, target: &str, genericblock: bool) -> bool {
+    fn blocks_popup(&self, host: &str, keys: &mut Vec<String>, target: &str, genericblock: bool) -> bool {
         // As uBO, data: and blob: targets are tested too; about:blank is where
         // every popup starts, before it reaches its URL.
         if !["http://", "https://", "blob:", "data:"].iter().any(|p| target.starts_with(p)) { return false; }
-        let host = host_of(source).to_ascii_lowercase();
         let target_host = host_of(target).to_ascii_lowercase();
         let site = |h: &str| crate::registrable_domain(h).map_or_else(|| h.to_string(), str::to_string);
-        let third = site(&host) != site(&target_host);
+        let third = site(host) != site(&target_host);
         let lowered = target.to_ascii_lowercase();
         let mut regexes = self.popup_regexes.borrow_mut();
         let mut block = false;
         let mut allow = false;
         let mut important_block = false;
         let mut important_allow = false;
-        for id in self.popups.ids(&host, true, true).0 {
+        self.popups.extend_regex_keys(host, keys);
+        for id in self.popups.ids_for(keys, true, true).0 {
             // Read only as far as each check needs.
             let mut call = self.popups.reader(id);
             let (Some(4), Some(_), Some(flags), Some(needle)) = (call.varint(), call.bytes(), call.bytes(), call.bytes()) else { continue };
@@ -1685,6 +1758,51 @@ example.com##.spaced:style(margin: 0 ! important; padding: 0 !important)
         let example = engine.lookup("https://example.com/p");
         assert_eq!(example.styles, [".spaced { margin: 0 ! important; padding: 0 !important }"]);
         assert_eq!(example.procedural.len(), 4, "non-!important, svg d:path, :matches-path, and procedural :style() stay in procedural: {:?}", example.procedural);
+    }
+
+    #[test]
+    fn generic_rules_with_shared_calls_keep_disjoint_exclusions() {
+        let popups = "||ads.example^$popup,domain=~a.com\n||ads.example^$popup,domain=~b.com\n";
+        assert!(popup_blocked(popups, "https://a.com/", "https://ads.example/"));
+        assert!(popup_blocked(popups, "https://b.com/", "https://ads.example/"));
+        let single_excluded = "||ads.example^$popup,domain=~a.com\n";
+        assert!(!popup_blocked(single_excluded, "https://a.com/", "https://ads.example/"));
+        assert!(popup_blocked(single_excluded, "https://b.com/", "https://ads.example/"));
+    }
+
+    #[test]
+    fn generic_index_respects_generichide_exclusions_and_subframe_ancestors() {
+        let rules = "\
+##.uncond-hide
+~skip.example##.cond-hide
+##+js(set, g, 1)
+~skip.example##+js(set, c, 1)
+top.example>>##+js(set, anc, 1)
+@@||ghide.example^$generichide
+";
+        let engine = Engine::deserialize(&Engine::build(&lines(rules)).serialize()).unwrap();
+        let plain = engine.lookup_frame("https://other.example/", Some("https://top.example/"));
+        assert_eq!(plain.hide, [".cond-hide", ".uncond-hide"]);
+        assert_eq!(
+            plain.scriptlets,
+            vec![
+                call(&["set-constant", "g", "1"]),
+                call(&["set-constant", "c", "1"]),
+                call(&["set-constant", "anc", "1"]),
+            ]
+        );
+        let skipped = engine.lookup("https://sub.skip.example/");
+        assert_eq!(skipped.hide, [".uncond-hide"]);
+        assert_eq!(skipped.scriptlets, vec![call(&["set-constant", "g", "1"])]);
+        let ghide = engine.lookup("https://ghide.example/");
+        assert!(ghide.hide.is_empty() && ghide.generichide);
+        assert_eq!(
+            ghide.scriptlets,
+            vec![
+                call(&["set-constant", "g", "1"]),
+                call(&["set-constant", "c", "1"]),
+            ]
+        );
     }
 
 }

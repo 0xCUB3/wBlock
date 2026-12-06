@@ -5,10 +5,35 @@
 //  Created by Andrey Meshkov on 29/01/2025.
 //
 
+import Darwin
 import Dispatch
 import Foundation
 import CryptoKit
 import os.log
+
+struct FileStamp: Equatable, Sendable {
+    let device: Int32
+    let inode: UInt64
+    let size: Int64
+    let mtimeSec: Int
+    let mtimeNsec: Int
+    let ctimeSec: Int
+    let ctimeNsec: Int
+
+    static func capture(atPath path: String) -> FileStamp? {
+        var info = stat()
+        guard stat(path, &info) == 0 else { return nil }
+        return FileStamp(
+            device: info.st_dev,
+            inode: UInt64(info.st_ino),
+            size: Int64(info.st_size),
+            mtimeSec: info.st_mtimespec.tv_sec,
+            mtimeNsec: info.st_mtimespec.tv_nsec,
+            ctimeSec: info.st_ctimespec.tv_sec,
+            ctimeNsec: info.st_ctimespec.tv_nsec
+        )
+    }
+}
 
 /// SHA-256 digests as lowercase hex, the form every cache fingerprint is stored in.
 public enum DigestSupport {
@@ -830,16 +855,99 @@ public struct UserScriptSiteAccess: Codable, Equatable, Sendable {
 }
 
 public enum HostMatcher {
+    /// Zero-allocation exact or dot-boundary subdomain match for already-normalized ASCII strings.
+    static func matchesNormalizedASCII(host: String, domain: String) -> Bool {
+        let hostUTF8 = host[...].utf8
+        let domainUTF8 = domain[...].utf8
+        return matchesASCIIDomain(hostUTF8, hostCount: hostUTF8.count, domain: domainUTF8, domainCount: domainUTF8.count)
+    }
+
+    /// Zero-allocation exact or dot-boundary subdomain match against a single domain.
+    public static func matches(host: String, domain: String) -> Bool {
+        let trimmedHost = RuleText.trimmed(host, newlines: true)
+        let trimmedDomain = RuleText.trimmed(domain, newlines: true)
+        let hostUTF8 = trimmedHost.utf8
+        let domainUTF8 = trimmedDomain.utf8
+        guard !hostUTF8.isEmpty, !domainUTF8.isEmpty else { return false }
+        if hostUTF8.allSatisfy({ $0 < 0x80 }) && domainUTF8.allSatisfy({ $0 < 0x80 }) {
+            return matchesASCIIDomain(hostUTF8, hostCount: hostUTF8.count, domain: domainUTF8, domainCount: domainUTF8.count)
+        }
+        return matchesUnicodeDomain(String(trimmedHost).lowercased(), domain: String(trimmedDomain).lowercased())
+    }
+
     public static func isHostDisabled(host: String, disabledSites: [String]) -> Bool {
-        let normalizedHost = host.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        if normalizedHost.isEmpty { return false }
+        guard !disabledSites.isEmpty else { return false }
+        let trimmedHost = RuleText.trimmed(host, newlines: true)
+        guard !trimmedHost.isEmpty else { return false }
+
+        let hostUTF8 = trimmedHost.utf8
+        if hostUTF8.allSatisfy({ $0 < 0x80 }) {
+            let hostCount = hostUTF8.count
+            var lowercasedHost: String?
+            for site in disabledSites {
+                let trimmedSite = RuleText.trimmed(site, newlines: true)
+                let siteUTF8 = trimmedSite.utf8
+                guard !siteUTF8.isEmpty else { continue }
+                if siteUTF8.allSatisfy({ $0 < 0x80 }) {
+                    if matchesASCIIDomain(hostUTF8, hostCount: hostCount, domain: siteUTF8, domainCount: siteUTF8.count) {
+                        return true
+                    }
+                } else {
+                    let normalizedHost = lowercasedHost ?? {
+                        let value = RuleText.lowercased(trimmedHost)
+                        lowercasedHost = value
+                        return value
+                    }()
+                    let normalizedDomain = String(trimmedSite).lowercased()
+                    if matchesUnicodeDomain(normalizedHost, domain: normalizedDomain) {
+                        return true
+                    }
+                }
+            }
+            return false
+        }
+
+        let normalizedHost = String(trimmedHost).lowercased()
         for site in disabledSites {
-            let disabled = site.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            if disabled.isEmpty { continue }
-            if normalizedHost == disabled { return true }
-            if normalizedHost.hasSuffix("." + disabled) { return true }
+            let trimmedSite = RuleText.trimmed(site, newlines: true)
+            guard !trimmedSite.isEmpty else { continue }
+            if matchesUnicodeDomain(normalizedHost, domain: String(trimmedSite).lowercased()) {
+                return true
+            }
         }
         return false
+    }
+
+    private static func matchesASCIIDomain(
+        _ host: Substring.UTF8View,
+        hostCount: Int,
+        domain: Substring.UTF8View,
+        domainCount: Int
+    ) -> Bool {
+        guard domainCount > 0, hostCount >= domainCount else { return false }
+        let offset = hostCount - domainCount
+        var hostIndex = host.index(host.startIndex, offsetBy: offset)
+        if offset > 0 {
+            let dotIndex = host.index(before: hostIndex)
+            guard host[dotIndex] == UInt8(ascii: ".") else { return false }
+        }
+        var domainIndex = domain.startIndex
+        while domainIndex < domain.endIndex {
+            let h = lowercaseASCII(host[hostIndex])
+            let d = lowercaseASCII(domain[domainIndex])
+            if h != d { return false }
+            host.formIndex(after: &hostIndex)
+            domain.formIndex(after: &domainIndex)
+        }
+        return true
+    }
+
+    private static func lowercaseASCII(_ byte: UInt8) -> UInt8 {
+        (byte >= 0x41 && byte <= 0x5A) ? byte &+ 0x20 : byte
+    }
+
+    private static func matchesUnicodeDomain(_ normalizedHost: String, domain normalizedDomain: String) -> Bool {
+        normalizedHost == normalizedDomain || normalizedHost.hasSuffix("." + normalizedDomain)
     }
 
     /// The per-site override for `host` from the closest matching entry. An entry
@@ -849,7 +957,7 @@ public enum HostMatcher {
         guard let host = DisabledSitesNormalizer.normalizedDomain(host) else { return nil }
         let closest: ([String]) -> Int? = { sites in
             DisabledSitesNormalizer.normalizedDomains(from: sites)
-                .compactMap { isHostDisabled(host: host, disabledSites: [$0]) ? $0.count : nil }.max()
+                .compactMap { matches(host: host, domain: $0) ? $0.count : nil }.max()
         }
         switch (closest(allowedSites), closest(blockedSites)) {
         case (nil, nil): return nil

@@ -149,6 +149,8 @@ public class UserScriptManager: ObservableObject {
             dataManagerSyncTask?.cancel()
             dataManagerSyncTask = nil
             dataManagerSyncGeneration &+= 1
+            userScriptsChangeGeneration &+= 1
+            lastExecutionRefreshState = nil
             cachedPayloadRevision = nil
             cachedPayloadManifestToken = nil
         }
@@ -181,6 +183,8 @@ public class UserScriptManager: ObservableObject {
     private var userScriptIndexByID: [UUID: Int] = [:]
     private var dataManagerSyncGeneration: UInt64 = 0
     private var dataManagerSyncTask: Task<Void, Never>?
+    private var userScriptsChangeGeneration: UInt64 = 0
+    private var lastExecutionRefreshState: ExecutionRefreshState?
     private var activePersistCount: Int = 0
     private var needsSyncAfterPersist = false
     private var nextUserScriptIntentRevision: UInt64 = 0
@@ -199,17 +203,7 @@ public class UserScriptManager: ObservableObject {
         if let cachedPayloadRevision, cachedPayloadManifestToken == manifestToken {
             return cachedPayloadRevision
         }
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = .sortedKeys
-        var payload = (try? encoder.encode(userScripts)) ?? Data()
-        if let manifestToken {
-            payload.append(0)
-            payload.append(Data(manifestToken.utf8))
-        }
-        // Scripts are plain Codable values; a failure here leaves revision 0.
-        let digest = SHA256.hash(data: payload)
-        // 53 bits: the injector and JSON carry it as a safe integer.
-        let revision = digest.prefix(8).reduce(UInt64(0)) { $0 << 8 | UInt64($1) } >> 11
+        let revision = UserScript.payloadRevision(for: userScripts, manifestToken: manifestToken)
         cachedPayloadRevision = revision
         cachedPayloadManifestToken = manifestToken
         return revision
@@ -908,20 +902,81 @@ public class UserScriptManager: ObservableObject {
         }
     }
 
+    private struct ExecutionRefreshState {
+        let dataRevision: UInt64
+        let directoryPaths: [String]
+        let stampedPaths: [String]
+        let stamps: [FileStamp?]
+
+        func matches(dataRevision: UInt64, directoryPaths: [String]) -> Bool {
+            guard self.dataRevision == dataRevision,
+                  self.directoryPaths == directoryPaths
+            else { return false }
+            for index in stampedPaths.indices {
+                if stamps[index] != FileStamp.capture(atPath: stampedPaths[index]) {
+                    return false
+                }
+            }
+            return true
+        }
+    }
+
+    private static func executionStampedPaths(
+        directoryPaths: [String],
+        scripts: [UserScript]
+    ) -> [String] {
+        var paths = directoryPaths
+        paths.reserveCapacity(directoryPaths.count + scripts.count * directoryPaths.count * 2)
+        for script in scripts where script.isEnabled {
+            let id = script.id.uuidString
+            let isStyle = script.isUserStyle || UserScript.detectsUserStyle(in: script.content)
+            for directory in directoryPaths {
+                paths.append("\(directory)/\(id).user.js")
+                paths.append("\(directory)/\(id).resources.json")
+                if isStyle {
+                    paths.append("\(directory)/\(id)\(compiledStyleSidecarSuffix)")
+                }
+            }
+        }
+        return paths
+    }
+
     /// Reloads the authoritative userscript records after another process may have
     /// changed the shared container. Execution authorization must use this boundary,
     /// rather than relying on this process's cached array or revision counter.
     public func refreshFromDiskForExecution() async {
         await waitUntilReady()
-        _ = await dataManager.refreshFromDiskIfModified()
+        let didRefreshData = await dataManager.refreshFromDiskIfModified()
+        let dataRevision = dataManager.appDataRevision
+        let directoryPaths = Self.scriptsDirectoryPaths()
+        if !didRefreshData,
+           let lastExecutionRefreshState,
+           lastExecutionRefreshState.matches(dataRevision: dataRevision, directoryPaths: directoryPaths) {
+            return
+        }
+        lastExecutionRefreshState = nil
+        let generationBeforeHydrate = userScriptsChangeGeneration
         let diskScripts = dataManager.getUserScripts(includePersistedContent: true)
+        let stampedPaths = Self.executionStampedPaths(directoryPaths: directoryPaths, scripts: diskScripts)
+        let refreshState = ExecutionRefreshState(
+            dataRevision: dataRevision,
+            directoryPaths: directoryPaths,
+            stampedPaths: stampedPaths,
+            stamps: stampedPaths.map(FileStamp.capture(atPath:))
+        )
         let hydratedScripts = await hydrateUserScriptsFromDisk(
             diskScripts,
             includeResources: true,
             hydrateDisabled: false
         )
-        guard areUserScriptsEqual(userScripts, hydratedScripts) == false else { return }
-        userScripts = hydratedScripts
+        let generationAfterAwait = userScriptsChangeGeneration
+        if areUserScriptsEqual(userScripts, hydratedScripts) == false {
+            userScripts = hydratedScripts
+        }
+        if generationAfterAwait == generationBeforeHydrate,
+           dataManager.appDataRevision == refreshState.dataRevision {
+            lastExecutionRefreshState = refreshState
+        }
     }
 
     private func scheduleSyncFromDataManager() {
@@ -1128,10 +1183,7 @@ public class UserScriptManager: ObservableObject {
 
     nonisolated private static let compiledStyleSidecarSuffix = ".user.css.compiled.v1.json"
 
-    nonisolated private static func scriptsDirectoryURLs() -> [URL] {
-        #if DEBUG
-        if let scriptsDirectoryOverrideForTesting { return [scriptsDirectoryOverrideForTesting] }
-        #endif
+    nonisolated private static let defaultScriptsDirectoryURLs: [URL] = {
         var urls: [URL] = []
         if let group = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: GroupIdentifier.shared.value)?.appendingPathComponent("userscripts") {
             urls.append(group)
@@ -1140,6 +1192,22 @@ public class UserScriptManager: ObservableObject {
             urls.append(fallback)
         }
         return urls
+    }()
+
+    nonisolated private static let defaultScriptsDirectoryPaths: [String] = defaultScriptsDirectoryURLs.map(\.path)
+
+    nonisolated private static func scriptsDirectoryURLs() -> [URL] {
+        #if DEBUG
+        if let scriptsDirectoryOverrideForTesting { return [scriptsDirectoryOverrideForTesting] }
+        #endif
+        return defaultScriptsDirectoryURLs
+    }
+
+    nonisolated private static func scriptsDirectoryPaths() -> [String] {
+        #if DEBUG
+        if let scriptsDirectoryOverrideForTesting { return [scriptsDirectoryOverrideForTesting.path] }
+        #endif
+        return defaultScriptsDirectoryPaths
     }
 
     nonisolated private static func compiledStyleURL(scriptID: UUID, directory: URL) -> URL {

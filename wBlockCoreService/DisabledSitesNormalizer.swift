@@ -50,6 +50,38 @@ public enum DisabledSitesNormalizer {
         pattern: #"^(?:[a-z0-9](?:[a-z0-9\-]{0,61}[a-z0-9])?\.)*(?=[a-z0-9\-]*[a-z])[a-z0-9](?:[a-z0-9\-]{0,61}[a-z0-9])?$"#
     )
 
+    /// Zero-allocation fast path matching `hostnameRegex` for already-normalized lowercase ASCII hosts.
+    /// Excludes `www.` prefixes so `normalizedDomain` can apply registrable-domain stripping.
+    static func isNormalizedASCIIHostname(_ utf8: Substring.UTF8View) -> Bool {
+        guard !utf8.isEmpty, !utf8.starts(with: "www.".utf8) else { return false }
+        var labelLength = 0
+        var lastByte: UInt8 = 0
+        var lastLabelHasAlpha = false
+
+        for byte in utf8 {
+            if byte == UInt8(ascii: ".") {
+                guard labelLength >= 1, lastByte != UInt8(ascii: "-") else { return false }
+                labelLength = 0
+                lastByte = 0
+                lastLabelHasAlpha = false
+                continue
+            }
+
+            let isLowerAlpha = byte >= UInt8(ascii: "a") && byte <= UInt8(ascii: "z")
+            let isDigit = byte >= UInt8(ascii: "0") && byte <= UInt8(ascii: "9")
+            let isHyphen = byte == UInt8(ascii: "-")
+            guard isLowerAlpha || isDigit || isHyphen else { return false }
+            if labelLength == 0 && isHyphen { return false }
+
+            labelLength += 1
+            guard labelLength <= 63 else { return false }
+            if isLowerAlpha { lastLabelHasAlpha = true }
+            lastByte = byte
+        }
+
+        return labelLength >= 1 && lastByte != UInt8(ascii: "-") && lastLabelHasAlpha
+    }
+
     private static func isIPv4Address(_ candidate: String) -> Bool {
         let octets = candidate.split(separator: ".", omittingEmptySubsequences: false)
         return octets.count == 4 && octets.allSatisfy { octet in

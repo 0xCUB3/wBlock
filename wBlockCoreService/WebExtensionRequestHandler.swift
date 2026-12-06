@@ -113,6 +113,8 @@ public enum WebExtensionRequestHandler {
     private static let sharedWebExtensionLogFilename = "web_extension.log"
     private static let userScriptPayloadDataCache = UserScriptPayloadDataCache()
     @MainActor private static let userScriptPreparedPayloadCache = UserScriptPreparedPayloadCache()
+    @MainActor private static var cachedNamespacesRevision: UInt64?
+    @MainActor private static var cachedNamespaces: [UUID: String] = [:]
     #if DEBUG
     @MainActor static var userScriptManagerOverrideForTesting: UserScriptManager?
     @MainActor static var dataManagerOverrideForTesting: ProtobufDataManager?
@@ -1600,6 +1602,7 @@ public enum WebExtensionRequestHandler {
 
             var descriptor = userScriptDescriptor(
                 script,
+                payloadRevision: payloadMutationRevision,
                 contentDigest: runtimePrefix != nil ? prepared?.contentDigest(from: script.content) : nil
             )
             descriptor["disabledHosts"] = userScriptManager.disabledHosts(forScriptID: script.id)
@@ -1704,8 +1707,26 @@ public enum WebExtensionRequestHandler {
         return nil
     }
 
+    @MainActor
+    private static func cachedNamespace(for script: UserScript, payloadRevision: UInt64) -> String {
+        if cachedNamespacesRevision != payloadRevision {
+            cachedNamespaces.removeAll(keepingCapacity: true)
+            cachedNamespacesRevision = payloadRevision
+        }
+        if let cached = cachedNamespaces[script.id] {
+            return cached
+        }
+        let namespace = UserScriptMetadataParser.extractValue(
+            for: "namespace", from: script.content
+        ) ?? ""
+        cachedNamespaces[script.id] = namespace
+        return namespace
+    }
+
+    @MainActor
     private static func userScriptDescriptor(
         _ script: UserScript,
+        payloadRevision: UInt64,
         contentDigest: String? = nil
     ) -> [String: Any] {
         let resourceNames = !script.resourceContents.isEmpty
@@ -1719,9 +1740,7 @@ public enum WebExtensionRequestHandler {
         var descriptor: [String: Any] = [
             "id": script.id.uuidString,
             "name": script.name,
-            "namespace": UserScriptMetadataParser.extractValue(
-                for: "namespace", from: script.content
-            ) ?? "",
+            "namespace": cachedNamespace(for: script, payloadRevision: payloadRevision),
             "version": script.version,
             "description": script.description,
             "sourceURL": script.url?.absoluteString ?? "",
