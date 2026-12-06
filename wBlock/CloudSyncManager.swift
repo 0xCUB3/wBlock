@@ -56,20 +56,7 @@ private enum CloudSyncErrorPolicy {
 
 @MainActor
 final class CloudSyncManager: ObservableObject {
-    enum SyncStatus: String {
-        case off = "Sync: Off"
-        case on = "Sync: On"
-        case working = "Sync: Working…"
-        case downloading = "Sync: Downloading…"
-        case error = "Sync: Error"
-        case uploading = "Sync: Uploading…"
-        case upToDate = "Sync: Up to date"
-        case checking = "Sync: Checking…"
-
-        var localizedTitle: String {
-            LocalizedStrings.text(rawValue, comment: "iCloud sync status")
-        }
-    }
+    typealias SyncStatus = CloudSyncStatus
 
     static let shared = CloudSyncManager()
 
@@ -88,12 +75,15 @@ final class CloudSyncManager: ObservableObject {
     @Published private(set) var isCloudKitAvailable: Bool
     @Published private(set) var isEnabled = false
     @Published private(set) var syncUserScriptEnabledStates = true
+    @Published private(set) var syncRegexRedirects = true
     @Published private(set) var isSyncing: Bool = false
     @Published private(set) var status: SyncStatus = .off
     @Published private(set) var statusLine: String = String(localized: "Sync: Off")
     @Published private(set) var lastSyncDate: Date?
     var lastSyncLine: String { CloudSyncTimestampFormatter.lastSyncLine(for: lastSyncDate) }
     @Published private(set) var lastErrorMessage: String?
+
+    private var statusState = CloudSyncStatusState()
 
     private weak var filterManager: AppFilterManager?
 
@@ -178,6 +168,7 @@ final class CloudSyncManager: ObservableObject {
     func reloadFromDefaults() {
         isEnabled = defaults.bool(forKey: Keys.enabled)
         syncUserScriptEnabledStates = CloudSyncUserScriptEnabledStatePolicy.syncEnabled(in: defaults)
+        syncRegexRedirects = CloudSyncRegexRedirectPolicy.syncEnabled(in: defaults)
         if !isEnabled { deferredSyncTrigger = nil }
         refreshStatusFromDefaults()
     }
@@ -195,6 +186,8 @@ final class CloudSyncManager: ObservableObject {
         _ = uploadCoordinator.takeDeferredTrigger()
         saveSyncBase(nil)
         defaults.removeObject(forKey: Keys.lastAccountRecordID)
+        defaults.removeObject(forKey: Keys.needsRegexRedirectMerge)
+        defaults.removeObject(forKey: Keys.sharedRegexRedirectRules)
         reloadFromDefaults()
     }
 
@@ -358,6 +351,21 @@ final class CloudSyncManager: ObservableObject {
         Task { await syncNow(trigger: "UserScriptEnabledStates") }
     }
 
+    /// Local-only policy for syncing regex redirect rules through iCloud.
+    func setSyncRegexRedirects(_ enabled: Bool) {
+        guard !isSyncing, enabled != syncRegexRedirects else { return }
+        syncRegexRedirects = enabled
+        CloudSyncRegexRedirectPolicy.setSyncEnabled(enabled, in: defaults)
+        if !enabled {
+            freezeCurrentRegexRedirectRules()
+            setNeedsRegexRedirectMerge(false)
+            return
+        }
+        setNeedsRegexRedirectMerge(true)
+        defaults.removeObject(forKey: Keys.lastUploadedHash)
+        Task { await syncNow(trigger: "RegexRedirects") }
+    }
+
     func syncNow(trigger: String) async {
         guard isCloudKitAvailable else { return }
         guard isEnabled else { return }
@@ -451,10 +459,7 @@ final class CloudSyncManager: ObservableObject {
             guard let payload = try await decodePayload(from: record) else { return false }
             try ensureRemotePayloadSchemaCompatible(payload)
 
-            if isSyncing { return false }
-            isSyncing = true
-            setStatus(.downloading)
-            lastErrorMessage = nil
+            guard beginSyncCycle(phase: .downloading) else { return false }
             defer { finishSyncCycle() }
 
             let baseBeforeDownload = await loadSyncBaseAsync()
@@ -468,8 +473,7 @@ final class CloudSyncManager: ObservableObject {
             logger.info("✅ Applied remote sync payload (\(trigger, privacy: .public))")
             return true
         } catch {
-            setLastSyncError(error)
-            setStatus(.error)
+            markSyncFailed(error)
             logger.error("❌ Download/apply failed: \(error.localizedDescription, privacy: .public)")
             return false
         }
@@ -488,6 +492,20 @@ final class CloudSyncManager: ObservableObject {
             .debounce(for: .seconds(1.5), scheduler: RunLoop.main)
             .sink { [weak self] in
                 guard let self else { return }
+                self.handleLocalSave()
+            }
+            .store(in: &cancellables)
+
+        NotificationCenter.default.publisher(for: .regexRedirectRulesDidChange)
+            .filter { ($0.object as? String).map { $0 == GroupIdentifier.shared.value } ?? true }
+            .receive(on: RunLoop.main)
+            .handleEvents(receiveOutput: { [weak self] _ in
+                guard let self, self.isCloudKitAvailable, self.isEnabled, self.syncRegexRedirects, !self.isApplyingRemoteChanges else { return }
+                self.hasPendingLocalSave = true
+            })
+            .debounce(for: .milliseconds(500), scheduler: RunLoop.main)
+            .sink { [weak self] _ in
+                guard let self, self.syncRegexRedirects else { return }
                 self.handleLocalSave()
             }
             .store(in: &cancellables)
@@ -634,6 +652,14 @@ final class CloudSyncManager: ObservableObject {
 
         let cosmeticSites = CosmeticFilteringPreference.sites()
         let disabledZapper = Set(dataManager.getDisabledZapperDomains())
+        let projectedRedirects = CloudSyncRegexRedirectPolicy.projectedRules(
+            syncEnabled: syncRegexRedirects,
+            local: RegexRedirectPreference.rules(),
+            shared: loadSharedRegexRedirectRules()
+        )
+        let redirectsSummary = projectedRedirects
+            .flatMap { try? sortedJSONEncoder.encode($0) }
+            .map { $0.base64EncodedString() } ?? "nil"
         let parts: [String] = [
             dataManager.selectedBlockingLevel,
             String(dataManager.isBadgeCounterEnabled),
@@ -660,6 +686,7 @@ final class CloudSyncManager: ObservableObject {
             String(describing: PlayerCleanerPreference.features()),
             ListDisplayOrder.saved(ListDisplayOrder.filtersKey).base64EncodedString(),
             ListDisplayOrder.saved(ListDisplayOrder.scriptsKey).base64EncodedString(),
+            redirectsSummary,
             filterSummary
         ]
         return DigestSupport.sha256Hex(Data(parts.joined(separator: "\n").utf8))
@@ -765,8 +792,7 @@ final class CloudSyncManager: ObservableObject {
                 logger.info("Skipping overlapping upload, queued for later (\(trigger, privacy: .public))")
                 return
             case .startNow:
-                isSyncing = true
-                setStatus(.uploading)
+                guard beginSyncCycle(phase: .uploading) else { return }
             @unknown default:
                 logger.error("Unknown CloudSync upload action; skipping upload")
                 return
@@ -793,7 +819,7 @@ final class CloudSyncManager: ObservableObject {
             } else {
                 preCheckPayload = try await stableLocalPayloadAndMutationBaseline().payload
             }
-            if !replacingRemote, pendingRemoteScriptAdditions().isEmpty,
+            if !replacingRemote, !needsRegexRedirectMerge, pendingRemoteScriptAdditions().isEmpty,
                preCheckPayload.contentHash == defaults.string(forKey: Keys.lastUploadedHash) {
                 markUpToDate(from: preCheckPayload)
                 return
@@ -810,14 +836,14 @@ final class CloudSyncManager: ObservableObject {
                 if let metadata { try ensureRemoteSchemaCompatible(metadata) }
                 let base = await loadSyncBaseAsync()
                 let remoteHash = metadata?["contentHash"] as? String
-                if !replacingRemote, let metadata, base == nil || remoteHash != base?.contentHash {
+                if !replacingRemote, let metadata, base == nil || remoteHash != base?.contentHash || needsRegexRedirectMerge {
                     let fullRecord = try await fetchRecord() ?? metadata
                     try ensureRemoteSchemaCompatible(fullRecord)
                     record = fullRecord
                     if let remotePayload = try? await decodePayload(from: fullRecord) {
                         try ensureRemotePayloadSchemaCompatible(remotePayload)
-                        if let base, remotePayload.contentHash != base.contentHash {
-                            setStatus(.downloading)
+                        if let base, remotePayload.contentHash != base.contentHash || needsRegexRedirectMerge {
+                            setSyncPhase(.downloading)
                             try await applyRemotePayload(
                                 remotePayload,
                                 trigger: "\(trigger)-RemoteChanged",
@@ -827,6 +853,7 @@ final class CloudSyncManager: ObservableObject {
                             return
                         }
                         refreshSharedUserScriptEnabledStates(from: remotePayload)
+                        refreshSharedRegexRedirectRules(from: remotePayload)
                         await reconcileMissingDefinitionsIfNeeded(from: remotePayload)
                     }
                 } else {
@@ -851,6 +878,7 @@ final class CloudSyncManager: ObservableObject {
             markDisplayOrdersSynced(savedPayload)
 
             saveSyncBase(savedPayload, preencodedData: saved.encodedData)
+            setNeedsRegexRedirectMerge(false)
             lastSyncedTriggerFingerprint = localSyncTriggerFingerprint()
             defaults.set(savedPayload.contentHash, forKey: Keys.lastUploadedHash)
             defaults.set(Date().timeIntervalSince1970, forKey: Keys.lastUploadedAt)
@@ -858,14 +886,12 @@ final class CloudSyncManager: ObservableObject {
             // The uploaded payload's local script identities/names are now known-synced.
             setLastSyncedLocalUserScriptNames(localUserScriptNames(in: savedPayload))
             setLastSyncedLocalUserScriptIdentities(localUserScriptIdentities(in: savedPayload))
-            lastErrorMessage = nil
-            refreshStatusFromDefaults()
+            markSyncCompleted()
 
             await ConcurrentLogManager.shared.operation("icloud-upload", fields: ["result": "succeeded", "trigger": trigger])
             logger.info("✅ Uploaded sync payload (\(trigger, privacy: .public))")
         } catch {
-            setLastSyncError(error)
-            setStatus(.error)
+            markSyncFailed(error)
             logger.error("❌ Upload failed: \(error.localizedDescription, privacy: .public)")
         }
     }
@@ -878,10 +904,7 @@ final class CloudSyncManager: ObservableObject {
         await dataManager.waitUntilLoaded()
         await userScriptManager.waitUntilReady()
 
-        if isSyncing { return }
-        isSyncing = true
-        setStatus(.checking)
-        lastErrorMessage = nil
+        guard beginSyncCycle(phase: .checking) else { return }
         defer {
             if trigger == "Manual" {
                 Haptics.play(lastErrorMessage == nil ? .success : .failure)
@@ -896,7 +919,7 @@ final class CloudSyncManager: ObservableObject {
             let localMutationBaseline = stableLocal.baseline
 
             guard let remoteMetadata = try await fetchRecord(desiredKeys: ["contentHash", "updatedAt", "schemaVersion", "minReaderSchema"]) else {
-                setStatus(.uploading)
+                setSyncPhase(.uploading)
                 await uploadLatestPayload(
                     trigger: "\(trigger)-NoRemote",
                     withinSyncSession: true,
@@ -919,12 +942,12 @@ final class CloudSyncManager: ObservableObject {
             // an app update) stamps its stale snapshot as newest (#995). Without a base there
             // is no telling a local edit from staleness, so iCloud wins.
             let base = await loadSyncBaseAsync()
-            if let base, let remoteContentHash, remoteContentHash == base.contentHash {
+            if !needsRegexRedirectMerge, let base, let remoteContentHash, remoteContentHash == base.contentHash {
                 if hasPendingAdGuardHandover() {
                     logger.info("⏳ Deferring pre-handover LocalNewer sync upload until AdGuard → uBO handover settles")
                     return
                 }
-                setStatus(.uploading)
+                setSyncPhase(.uploading)
                 await uploadLatestPayload(
                     trigger: "\(trigger)-LocalNewer",
                     withinSyncSession: true,
@@ -936,7 +959,7 @@ final class CloudSyncManager: ObservableObject {
             }
 
             guard let remoteRecord = try await fetchRecord() else {
-                setStatus(.uploading)
+                setSyncPhase(.uploading)
                 await uploadLatestPayload(
                     trigger: "\(trigger)-BadRemote",
                     withinSyncSession: true,
@@ -948,7 +971,7 @@ final class CloudSyncManager: ObservableObject {
             }
             try ensureRemoteSchemaCompatible(remoteRecord)
             guard let remotePayload = try await decodePayload(from: remoteRecord) else {
-                setStatus(.uploading)
+                setSyncPhase(.uploading)
                 await uploadLatestPayload(
                     trigger: "\(trigger)-BadRemote",
                     withinSyncSession: true,
@@ -963,12 +986,12 @@ final class CloudSyncManager: ObservableObject {
                 markUpToDate(from: localPayload, acknowledging: additionsAtStart)
                 return
             }
-            if let base, remotePayload.contentHash == base.contentHash {
+            if !needsRegexRedirectMerge, let base, remotePayload.contentHash == base.contentHash {
                 if hasPendingAdGuardHandover() {
                     logger.info("⏳ Deferring pre-handover LocalNewer sync upload until AdGuard → uBO handover settles")
                     return
                 }
-                setStatus(.uploading)
+                setSyncPhase(.uploading)
                 await uploadLatestPayload(
                     trigger: "\(trigger)-LocalNewer",
                     withinSyncSession: true,
@@ -978,7 +1001,7 @@ final class CloudSyncManager: ObservableObject {
                 )
                 return
             }
-            setStatus(.downloading)
+            setSyncPhase(.downloading)
             try await applyRemotePayload(
                 remotePayload,
                 trigger: trigger,
@@ -987,8 +1010,7 @@ final class CloudSyncManager: ObservableObject {
                 adoptingLegacyPayload: base == nil && (remotePayload.writerGeneration ?? 0) < 4
             )
         } catch {
-            setLastSyncError(error)
-            setStatus(.error)
+            markSyncFailed(error)
             logger.error("❌ Sync failed: \(error.localizedDescription, privacy: .public)")
         }
     }
@@ -1002,10 +1024,12 @@ final class CloudSyncManager: ObservableObject {
     ) async throws {
         let isLegacyRemotePayload = (payload.writerGeneration ?? 0) < 4
         var didMutateBlockingState = false
+        var didMutateRegexRedirects = false
         let currentContent = try await buildPayloadContent()
         logger.info("⬇️ Applying remote payload (\(trigger, privacy: .public))")
         let additionsAtStart = pendingRemoteScriptAdditions()
         refreshSharedUserScriptEnabledStates(from: payload)
+        refreshSharedRegexRedirectRules(from: payload)
         let filterSelectionRevisionAtStart = localMutationBaseline.filterSelection
         let userScriptMutationRevisionAtStart = localMutationBaseline.userScripts
         let settingsBaseline = localPayloadBaseline.settings
@@ -1080,6 +1104,24 @@ final class CloudSyncManager: ObservableObject {
         let cosmeticBefore = CosmeticFilteringPreference.sites()
         applyRemoteCosmeticSites(payload, current: currentContent, baseline: localPayloadBaseline)
         if CosmeticFilteringPreference.sites() != cosmeticBefore { didMutateBlockingState = true }
+        if syncRegexRedirects, let remoteRedirects = payload.regexRedirectRules {
+            let redirectBaseline = needsRegexRedirectMerge ? [] : (localPayloadBaseline.regexRedirectRules ?? [])
+            let currentRedirects = RegexRedirectPreference.rules()
+            let mergedRedirects = CloudSyncRegexRedirectReconciler.merge(
+                local: currentRedirects,
+                baseline: redirectBaseline,
+                remote: remoteRedirects
+            )
+            if mergedRedirects != currentRedirects {
+                RegexRedirectPreference.setRules(mergedRedirects)
+                didMutateRegexRedirects = true
+            }
+            if needsRegexRedirectMerge {
+                setNeedsRegexRedirectMerge(false)
+            }
+        } else if syncRegexRedirects && needsRegexRedirectMerge {
+            setNeedsRegexRedirectMerge(false)
+        }
         if currentSettings.isBlockedRequestCountEnabled == settingsBaseline.isBlockedRequestCountEnabled,
            let remote = payload.settings.isBlockedRequestCountEnabled,
            currentSettings.isBlockedRequestCountEnabled != remote {
@@ -1155,6 +1197,8 @@ final class CloudSyncManager: ObservableObject {
         // full rebuilds on every sync cycle.
         if let filterManager, (didMutateBlockingState || filterManager.hasUnappliedChanges) {
             await filterManager.applyChanges(allowUserInteraction: true)
+        } else if let filterManager, didMutateRegexRedirects {
+            await filterManager.refreshDNRRules()
         }
 
         // Save the sync base before building the post-apply local payload so
@@ -1179,6 +1223,7 @@ final class CloudSyncManager: ObservableObject {
         base.userScriptsDisabledSites = base.userScriptsDisabledSites ?? localPayloadBaseline.userScriptsDisabledSites
         base.cosmeticFilteringSites = base.cosmeticFilteringSites ?? localPayloadBaseline.cosmeticFilteringSites
         base.genericCosmeticFilteringEnabled = base.genericCosmeticFilteringEnabled ?? localPayloadBaseline.genericCosmeticFilteringEnabled
+        base.regexRedirectRules = base.regexRedirectRules ?? localPayloadBaseline.regexRedirectRules
         base.settings.isBlockedRequestCountEnabled = base.settings.isBlockedRequestCountEnabled ?? settingsBaseline.isBlockedRequestCountEnabled
         if isLegacyRemotePayload {
             base.settings.tubeCleanerFeatures = base.settings.tubeCleanerFeatures?.carryingForwardMissingNewKeys(
@@ -1209,7 +1254,7 @@ final class CloudSyncManager: ObservableObject {
             defaults.set(Date().timeIntervalSince1970, forKey: Keys.lastDownloadedAt)
             defaults.set(payload.contentHash, forKey: Keys.lastUploadedHash)
             defaults.set(Date().timeIntervalSince1970, forKey: Keys.lastSyncAt)
-            refreshStatusFromDefaults()
+            markSyncCompleted()
         } else if localPayloadDiffersFromRemote && isLegacyRemotePayload {
             // A 3.x peer overwrote iCloud after our earlier upload. Clear lastUploadedHash
             // so the scheduled upload re-asserts 4.0 state instead of skipping on a stale hash match.
@@ -2182,7 +2227,8 @@ final class CloudSyncManager: ObservableObject {
             noAutoplayBlockedSites: content.noAutoplayBlockedSites,
             userScriptsDisabledSites: content.userScriptsDisabledSites,
             cosmeticFilteringSites: content.cosmeticFilteringSites,
-            genericCosmeticFilteringEnabled: content.genericCosmeticFilteringEnabled
+            genericCosmeticFilteringEnabled: content.genericCosmeticFilteringEnabled,
+            regexRedirectRules: content.regexRedirectRules
         )
     }
 
@@ -2419,6 +2465,11 @@ final class CloudSyncManager: ObservableObject {
         )
         let zapperDisabledDomains = dataManager.getDisabledZapperDomains()
         let cosmetic = CosmeticFilteringPreference.sites()
+        let regexRedirectRules = CloudSyncRegexRedirectPolicy.projectedRules(
+            syncEnabled: syncRegexRedirects,
+            local: RegexRedirectPreference.rules(),
+            shared: loadSharedRegexRedirectRules()
+        )
 
         return SyncPayload.Content(
             settings: settings,
@@ -2438,7 +2489,8 @@ final class CloudSyncManager: ObservableObject {
                 excludedSites: cosmetic.excludedSites,
                 onlySelectedSites: cosmetic.onlySelectedSites
             ),
-            genericCosmeticFilteringEnabled: cosmetic.includesGeneric
+            genericCosmeticFilteringEnabled: cosmetic.includesGeneric,
+            regexRedirectRules: regexRedirectRules
         )
     }
 
@@ -2567,6 +2619,7 @@ final class CloudSyncManager: ObservableObject {
                 if let serverPayload = try? await decodePayload(from: serverRecord) {
                     try ensureRemotePayloadSchemaCompatible(serverPayload)
                     refreshSharedUserScriptEnabledStates(from: serverPayload)
+                    refreshSharedRegexRedirectRules(from: serverPayload)
                     await reconcileMissingDefinitionsIfNeeded(from: serverPayload)
                 }
                 currentPayload = try await buildPayloadRefreshingSnapshot()
@@ -2611,53 +2664,88 @@ final class CloudSyncManager: ObservableObject {
 
     // MARK: - Status
 
-    private func refreshStatusFromDefaults() {
-        if !isCloudKitAvailable {
-            lastErrorMessage = nil
-            setStatus(.off)
-            lastSyncDate = nil
-            return
+    private func applyStatusState() {
+        let nextStatus = statusState.status
+        if status != nextStatus {
+            let state = String(describing: nextStatus)
+            Task { await ConcurrentLogManager.shared.operation("icloud-state", fields: ["state": state]) }
         }
+        isSyncing = statusState.isSyncing
+        status = nextStatus
+        statusLine = LocalizedStrings.text(nextStatus.rawValue, comment: "iCloud sync status")
+    }
 
-        if !isEnabled {
-            setStatus(.off)
-            lastSyncDate = nil
-            return
-        }
-
-        setStatus(isSyncing ? .working : .on)
-
+    private func refreshLastSyncDateFromDefaults() {
         let lastSyncAt = defaults.double(forKey: Keys.lastSyncAt)
         lastSyncDate = lastSyncAt > 0 ? Date(timeIntervalSince1970: lastSyncAt) : nil
     }
 
-    private func setStatus(_ status: SyncStatus) {
-        if self.status != status {
-            let state = String(describing: status)
-            Task { await ConcurrentLogManager.shared.operation("icloud-state", fields: ["state": state]) }
+    private func beginSyncCycle(phase: CloudSyncStatus) -> Bool {
+        guard statusState.beginSync(phase: phase) else { return false }
+        lastErrorMessage = nil
+        applyStatusState()
+        return true
+    }
+
+    private func setSyncPhase(_ phase: CloudSyncStatus) {
+        statusState.setPhase(phase)
+        applyStatusState()
+    }
+
+    private func markSyncCompleted() {
+        lastErrorMessage = nil
+        statusState.markUpToDate()
+        if statusState.isActive {
+            refreshLastSyncDateFromDefaults()
+        } else {
+            lastSyncDate = nil
         }
-        self.status = status
-        statusLine = status.localizedTitle
+        applyStatusState()
+    }
+
+    private func markSyncFailed(_ error: Error) {
+        setLastSyncError(error)
+        statusState.markError()
+        applyStatusState()
+    }
+
+    private func refreshStatusFromDefaults() {
+        statusState.refreshFromDefaults(isCloudKitAvailable: isCloudKitAvailable, isEnabled: isEnabled)
+        if !isCloudKitAvailable {
+            lastErrorMessage = nil
+            lastSyncDate = nil
+        } else if !isEnabled {
+            lastSyncDate = nil
+        } else {
+            refreshLastSyncDateFromDefaults()
+        }
+        applyStatusState()
     }
 
     /// Records that local and remote match: stamps lastSyncAt, marks every current local
     /// userscript name as known-synced, and surfaces the up-to-date status.
     private func markUpToDate(from localPayload: SyncPayload, acknowledging additions: [String: String] = [:]) {
         saveSyncBase(localPayload)
+        setNeedsRegexRedirectMerge(false)
         lastSyncedTriggerFingerprint = localSyncTriggerFingerprint()
         acknowledgeRemoteScriptAdditions(additions, syncedPayload: localPayload)
         markDisplayOrdersSynced(localPayload)
         setLastSyncedLocalUserScriptNames(localUserScriptNames(in: localPayload))
         setLastSyncedLocalUserScriptIdentities(localUserScriptIdentities(in: localPayload))
         defaults.set(Date().timeIntervalSince1970, forKey: Keys.lastSyncAt)
-        refreshStatusFromDefaults()
-        setStatus(.upToDate)
+        markSyncCompleted()
     }
 
     // MARK: - Helpers
 
     private func finishSyncCycle() {
-        isSyncing = false
+        statusState.finishSyncCycle()
+        if statusState.isActive {
+            refreshLastSyncDateFromDefaults()
+        } else {
+            lastSyncDate = nil
+        }
+        applyStatusState()
 
         if let syncTrigger = deferredInFlightSyncTrigger {
             deferredInFlightSyncTrigger = nil
@@ -2683,6 +2771,8 @@ final class CloudSyncManager: ObservableObject {
     private enum Keys {
         static let enabled = "cloudSyncEnabled"
         static let sharedUserScriptEnabledStates = "cloudSyncSharedUserScriptEnabledStates"
+        static let sharedRegexRedirectRules = "cloudSyncSharedRegexRedirectRules"
+        static let needsRegexRedirectMerge = "cloudSyncNeedsRegexRedirectMerge"
         static let lastLocalHash = "cloudSyncLastLocalHash"
         static let lastLocalUpdatedAt = "cloudSyncLastLocalUpdatedAt"
         static let lastUploadedHash = "cloudSyncLastUploadedHash"
@@ -2774,6 +2864,38 @@ final class CloudSyncManager: ObservableObject {
             states[CloudSyncUserScriptEnabledStatePolicy.localKey(identity: script.localImportIdentity, name: script.name)] = script.isEnabled
         }
         saveSharedUserScriptEnabledStates(states)
+    }
+    private var needsRegexRedirectMerge: Bool {
+        defaults.bool(forKey: Keys.needsRegexRedirectMerge)
+    }
+    private func setNeedsRegexRedirectMerge(_ needed: Bool) {
+        if needed { defaults.set(true, forKey: Keys.needsRegexRedirectMerge) }
+        else { defaults.removeObject(forKey: Keys.needsRegexRedirectMerge) }
+    }
+    private func loadSharedRegexRedirectRules() -> [RegexRedirectPreference.Rule]? {
+        guard let data = defaults.data(forKey: Keys.sharedRegexRedirectRules) else { return nil }
+        return try? JSONDecoder().decode([RegexRedirectPreference.Rule].self, from: data)
+    }
+    private func saveSharedRegexRedirectRules(_ rules: [RegexRedirectPreference.Rule]?) {
+        guard let rules else {
+            defaults.removeObject(forKey: Keys.sharedRegexRedirectRules)
+            return
+        }
+        if let data = try? JSONEncoder().encode(rules) {
+            defaults.set(data, forKey: Keys.sharedRegexRedirectRules)
+        }
+    }
+    private func freezeCurrentRegexRedirectRules() {
+        if let synced = loadSyncBase()?.regexRedirectRules {
+            saveSharedRegexRedirectRules(synced)
+        } else if loadSharedRegexRedirectRules() == nil {
+            saveSharedRegexRedirectRules(RegexRedirectPreference.rules())
+        }
+    }
+    private func refreshSharedRegexRedirectRules(from payload: SyncPayload) {
+        if let remote = payload.regexRedirectRules {
+            saveSharedRegexRedirectRules(remote)
+        }
     }
     private func pendingRemoteScriptAdditions() -> [String: String] {
         defaults.dictionary(forKey: Keys.pendingRemoteScriptAdditions) as? [String: String] ?? [:]
@@ -3029,6 +3151,7 @@ private struct SyncPayload: Codable, Sendable {
         var userScriptsDisabledSites: [String]? = nil
         var cosmeticFilteringSites: CosmeticSites? = nil
         var genericCosmeticFilteringEnabled: Bool? = nil
+        var regexRedirectRules: [RegexRedirectPreference.Rule]? = nil
     }
 
     let schemaVersion: Int
@@ -3051,6 +3174,7 @@ private struct SyncPayload: Codable, Sendable {
     var userScriptsDisabledSites: [String]? = nil
     var cosmeticFilteringSites: CosmeticSites? = nil
     var genericCosmeticFilteringEnabled: Bool? = nil
+    var regexRedirectRules: [RegexRedirectPreference.Rule]? = nil
 }
 
 private extension SyncPayload.CustomFilterList {

@@ -5,7 +5,7 @@ import { mkdtempSync, readFileSync, writeFileSync, rmSync, readdirSync, existsSy
 import { tmpdir, homedir } from "node:os";
 import { join, resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { decisions, uploadRule, revisionRule, railRule, gateRule, infoRule, headlessGateRule, headlessOps, pauseRule, popupRule, swipeRule, sidecarRule, appModeSwitchRule, onboardingFlowRule, verifyProofs } from "./policies.mjs";
+import { decisions, uploadRule, revisionRule, railRule, gateRule, infoRule, headlessGateRule, headlessOps, pauseRule, popupRule, swipeRule, sidecarRule, appModeSwitchRule, onboardingFlowRule, cloudSyncStatusRule, verifyProofs } from "./policies.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url)),
   root = resolve(here, "../..");
@@ -530,6 +530,66 @@ machine(
   },
 );
 
+const syncStatusInput = (op, o = {}) => ({
+  op,
+  phase: "checking",
+  availIn: true,
+  enabledIn: true,
+  ...o,
+});
+const syncStatusAlphabet = [
+  syncStatusInput("refresh", { availIn: true, enabledIn: true }),
+  syncStatusInput("refresh", { availIn: true, enabledIn: false }),
+  syncStatusInput("begin", { phase: "checking" }),
+  syncStatusInput("begin", { phase: "uploading" }),
+  syncStatusInput("phase", { phase: "downloading" }),
+  syncStatusInput("upToDate"),
+  syncStatusInput("error"),
+  syncStatusInput("finish"),
+];
+const syncStatusDirected = [
+  // Exact reproduction of the historical stuck "Syncing..." bug:
+  // upload starts -> refreshFromDefaults runs while syncing -> finishSyncCycle runs.
+  [
+    syncStatusInput("refresh", { availIn: true, enabledIn: true }),
+    syncStatusInput("begin", { phase: "uploading" }),
+    syncStatusInput("refresh", { availIn: true, enabledIn: true }),
+    syncStatusInput("finish"),
+    syncStatusInput("begin", { phase: "checking" }),
+    syncStatusInput("phase", { phase: "downloading" }),
+    syncStatusInput("upToDate"),
+    syncStatusInput("finish"),
+    syncStatusInput("begin", { phase: "checking" }),
+    syncStatusInput("finish"),
+    syncStatusInput("begin", { phase: "uploading" }),
+    syncStatusInput("refresh", { availIn: true, enabledIn: false }),
+    syncStatusInput("error"),
+    syncStatusInput("finish"),
+  ],
+];
+machine(
+  "cloudSyncStatus",
+  cloudSyncStatusRule,
+  [...traces(syncStatusAlphabet, 3), ...syncStatusDirected],
+  (s) => {
+    const d = cloudSyncStatusRule.decode(s);
+    return [d.available ? 1 : 0, d.enabled ? 1 : 0, d.syncing ? 1 : 0, d.status];
+  },
+);
+
+const redirectVers = ["absent", "v1", "v2", "v3"];
+const redirectMergeCases = [];
+for (const local of redirectVers) {
+  for (const baseline of redirectVers) {
+    for (const remote of redirectVers) {
+      for (const remoteHasSameDef of [false, true]) {
+        redirectMergeCases.push({ local, baseline, remote, remoteHasSameDef });
+      }
+    }
+  }
+}
+decision("regexRedirectMerge", redirectMergeCases);
+
 const temp = mkdtempSync(join(tmpdir(), "wblock-policy-proofs-"));
 try {
   let products = process.env.WBLOCK_CORE_PRODUCTS;
@@ -550,6 +610,8 @@ try {
     "wBlock/CloudSyncCustomFilterSync.swift",
     "wBlock/CloudSyncRemoteUserScriptSync.swift",
     "wBlock/CloudSyncUserScriptSync.swift",
+    "wBlock/CloudSyncStatusPolicy.swift",
+    "wBlock/CloudSyncRegexRedirectSync.swift",
     "wBlock/ApplyChangesViewModel.swift",
     "wBlock/Haptics.swift",
     "wBlock/InfoPresentation.swift",

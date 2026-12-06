@@ -719,6 +719,85 @@ final class ResumeCount: @unchecked Sendable { var count = 0 }
             state.cloudKitAvailable ? 1 : 0,
           ]
         }
+      case "cloudSyncStatus":
+        var state = CloudSyncStatusState()
+        func parsePhase(_ s: String) -> CloudSyncStatus {
+          switch s {
+          case "working": return .working
+          case "downloading": return .downloading
+          case "uploading": return .uploading
+          case "checking": return .checking
+          default: preconditionFailure("unknown cloudSyncStatus phase \(s)")
+          }
+        }
+        func statusName(_ s: CloudSyncStatus) -> String {
+          switch s {
+          case .off: return "off"
+          case .on: return "on"
+          case .working: return "working"
+          case .downloading: return "downloading"
+          case .error: return "error"
+          case .uploading: return "uploading"
+          case .upToDate: return "upToDate"
+          case .checking: return "checking"
+          }
+        }
+        return values.map { e -> [Any] in
+          let op = e["op"] as! String
+          switch op {
+          case "begin":
+            _ = state.beginSync(phase: parsePhase(e["phase"] as! String))
+          case "phase":
+            state.setPhase(parsePhase(e["phase"] as! String))
+          case "upToDate":
+            state.markUpToDate()
+          case "error":
+            state.markError()
+          case "refresh":
+            state.refreshFromDefaults(isCloudKitAvailable: e.b("availIn"), isEnabled: e.b("enabledIn"))
+          case "finish":
+            state.finishSyncCycle()
+          default:
+            preconditionFailure("unknown cloudSyncStatus op \(op)")
+          }
+          return [
+            state.isCloudKitAvailable ? 1 : 0,
+            state.isEnabled ? 1 : 0,
+            state.isSyncing ? 1 : 0,
+            statusName(state.status),
+          ]
+        }
+      case "regexRedirectMerge":
+        let targetID = UUID(uuidString: "11111111-1111-1111-1111-111111111111")!
+        let peerID = UUID(uuidString: "22222222-2222-2222-2222-222222222222")!
+        func ruleFor(_ ver: String, id: UUID) -> RegexRedirectPreference.Rule? {
+          switch ver {
+          case "absent": return nil
+          case "v1": return RegexRedirectPreference.Rule(id: id, pattern: "^https://v1\\.test/(.*)$", replacement: "https://dst1.test/$1")
+          case "v2": return RegexRedirectPreference.Rule(id: id, pattern: "^https://v2\\.test/(.*)$", replacement: "https://dst2.test/$1")
+          case "v3": return RegexRedirectPreference.Rule(id: id, pattern: "^https://v3\\.test/(.*)$", replacement: "https://dst3.test/$1")
+          default: preconditionFailure("unknown redirect ver \(ver)")
+          }
+        }
+        func verOf(_ rule: RegexRedirectPreference.Rule?) -> String {
+          guard let rule else { return "absent" }
+          if rule.pattern.contains("v1") { return "v1" }
+          if rule.pattern.contains("v2") { return "v2" }
+          if rule.pattern.contains("v3") { return "v3" }
+          preconditionFailure("unexpected rule pattern \(rule.pattern)")
+        }
+        return values.map { e -> [String: String] in
+          let localVer = e["local"] as! String
+          let local = ruleFor(localVer, id: targetID).map { [$0] } ?? []
+          let baseline = ruleFor(e["baseline"] as! String, id: targetID).map { [$0] } ?? []
+          var remote = ruleFor(e["remote"] as! String, id: targetID).map { [$0] } ?? []
+          if e.b("remoteHasSameDef"), let dup = ruleFor(localVer, id: peerID) {
+            remote.append(dup)
+          }
+          let merged = CloudSyncRegexRedirectReconciler.merge(local: local, baseline: baseline, remote: remote)
+          let outRule = merged.first { $0.id == targetID }
+          return ["out": verOf(outRule)]
+        }
       default: preconditionFailure("unknown policy suite \(suite)")
       }
     }

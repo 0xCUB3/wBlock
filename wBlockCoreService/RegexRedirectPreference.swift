@@ -284,6 +284,7 @@ public enum RegexRedirectPreference {
         } else if let data = try? JSONEncoder().encode(rules) {
             defaults.set(data, forKey: storageKey)
         }
+        NotificationCenter.default.post(name: .regexRedirectRulesDidChange, object: groupIdentifier)
     }
 
     static func rewriteDollarCaptureGroups(_ text: String) -> String {
@@ -743,4 +744,8 @@ public enum RegexRedirectPreference {
             }
         }
     }
+}
+
+public extension Notification.Name {
+    static let regexRedirectRulesDidChange = Notification.Name("wBlock.regexRedirectRulesDidChange")
 }

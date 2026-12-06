@@ -107,6 +107,24 @@ struct RegexRedirectsView: View {
                 }
             }
         }
+        .onAppear {
+            reloadRulesIfChanged()
+        }
+        .onReceive(
+            NotificationCenter.default.publisher(for: .regexRedirectRulesDidChange)
+                .filter { ($0.object as? String).map { $0 == GroupIdentifier.shared.value } ?? true }
+                .receive(on: RunLoop.main)
+        ) { _ in
+            reloadRulesIfChanged()
+        }
+    }
+
+    private func reloadRulesIfChanged() {
+        let latest = RegexRedirectPreference.rules()
+        guard latest != rules else { return }
+        rules = latest
+        undoStack = []
+        redoStack = []
     }
 
     private func ruleRow(_ rule: RegexRedirectPreference.Rule) -> some View {

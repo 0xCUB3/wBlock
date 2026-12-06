@@ -1038,8 +1038,155 @@ const onboardingFlowSteps = [
     e => e.op.is('advance').and(e.step.is('setup').not())),
 ];
 
+// CloudSyncStatusState (wBlock/CloudSyncStatusPolicy.swift): finishing a sync cycle
+// must never leave an idle sync manager stuck in an in-flight status (.working, .checking,
+// .uploading, .downloading), and disabled/unavailable sync must always read .off.
+const syncStatusKind = oneOf('off', 'on', 'working', 'downloading', 'error', 'uploading', 'upToDate', 'checking');
+const syncPhaseKind = oneOf('working', 'downloading', 'uploading', 'checking');
+const syncStatusOp = oneOf('begin', 'phase', 'upToDate', 'error', 'refresh', 'finish');
+const syncIsInFlight = s => s.is('working').or(s.is('downloading'), s.is('uploading'), s.is('checking'));
+const phaseAsStatus = (s, p) => when(
+  p.is('working'), s.of('working'),
+  when(
+    p.is('downloading'), s.of('downloading'),
+    when(p.is('uploading'), s.of('uploading'), s.of('checking')),
+  ),
+);
+const cloudSyncStatusBase = rule('cloudSyncStatus')
+  .inputs({ op: syncStatusOp, phase: syncPhaseKind, availIn: bool, enabledIn: bool })
+  .state({
+    available: bool.from(false),
+    enabled: bool.from(false),
+    syncing: bool.from(false),
+    status: syncStatusKind.from('off'),
+  });
+function cloudSyncStatusStep(e, broken = null) {
+  const isBegin = e.op.is('begin');
+  const isPhase = e.op.is('phase');
+  const isUpToDate = e.op.is('upToDate');
+  const isError = e.op.is('error');
+  const isRefresh = e.op.is('refresh');
+  const isFinish = e.op.is('finish');
+
+  const available = when(isRefresh, e.availIn, e.available);
+  const enabled = when(isRefresh, e.enabledIn, e.enabled);
+  const activeBefore = e.available.and(e.enabled);
+  const activeAfterRefresh = available.and(enabled);
+
+  const canBegin = isBegin.and(activeBefore, e.syncing.not());
+  const syncing = when(canBegin, yes, when(isFinish, no, e.syncing));
+
+  const refreshStatus = when(
+    activeAfterRefresh.not(),
+    e.status.of('off'),
+    when(
+      broken === 'clobberOnRefresh' ? yes : e.syncing,
+      when(syncIsInFlight(e.status), e.status, e.status.of('working')),
+      e.status.of('on'),
+    ),
+  );
+  const finishStatus = when(
+    activeBefore.not(),
+    e.status.of('off'),
+    when(
+      broken === 'stuckWorking' ? no : syncIsInFlight(e.status),
+      e.status.of('on'),
+      e.status,
+    ),
+  );
+  const errorStatus = when(
+    broken === 'errorWhileDisabled' ? yes : activeBefore,
+    e.status.of('error'),
+    e.status.of('off'),
+  );
+  const upToDateStatus = when(activeBefore, e.status.of('upToDate'), e.status.of('off'));
+  const phaseStatus = when(activeBefore.and(e.syncing), phaseAsStatus(e.status, e.phase), e.status);
+
+  const status = when(
+    canBegin, phaseAsStatus(e.status, e.phase),
+    when(
+      isPhase, phaseStatus,
+      when(
+        isUpToDate, upToDateStatus,
+        when(
+          isError, errorStatus,
+          when(isRefresh, refreshStatus, when(isFinish, finishStatus, e.status)),
+        ),
+      ),
+    ),
+  );
+  return { available, enabled, syncing, status };
+}
+export const cloudSyncStatusRule = cloudSyncStatusBase.step(e => cloudSyncStatusStep(e));
+const cloudSyncStatusInvariants = [
+  cloudSyncStatusRule.law('idle sync never stays in an in-flight status', ({ syncing, status }) =>
+    syncing.not().implies(syncIsInFlight(status).not())),
+  cloudSyncStatusRule.law('disabled or unavailable sync always reads off', ({ available, enabled, status }) =>
+    available.and(enabled).not().implies(status.is('off'))),
+];
+const cloudSyncStatusSteps = [
+  cloudSyncStatusRule.stepLaw('finishing a sync cycle always clears syncing and settles status', (_, a) =>
+    a.syncing.not().and(syncIsInFlight(a.status).not()),
+    e => e.op.is('finish')),
+  cloudSyncStatusRule.stepLaw('marking an active sync up to date moves status to upToDate', (_, a) =>
+    a.status.is('upToDate'),
+    e => e.op.is('upToDate').and(e.available, e.enabled)),
+  cloudSyncStatusRule.stepLaw('refreshing while active and syncing keeps an in-flight status', (_, a) =>
+    syncIsInFlight(a.status),
+    e => e.op.is('refresh').and(e.availIn, e.enabledIn, e.syncing)),
+];
+
+// CloudSyncRegexRedirectReconciler (wBlock/CloudSyncRegexRedirectSync.swift): three-way
+// per-ID merge for RegexRedirectPreference.Rule plus preset definition deduplication.
+const redirectVer = oneOf('absent', 'v1', 'v2', 'v3');
+const sameVer = (a, b) => a.is('absent').and(b.is('absent'))
+  .or(a.is('v1').and(b.is('v1')), a.is('v2').and(b.is('v2')), a.is('v3').and(b.is('v3')));
+decision('regexRedirectMerge',
+  { local: redirectVer, baseline: redirectVer, remote: redirectVer, remoteHasSameDef: bool },
+  ({ local, baseline, remote, remoteHasSameDef }) => {
+    const isNewLocal = baseline.is('absent').and(remote.is('absent'), local.is('absent').not());
+    const resolved = when(
+      sameVer(local, remote), remote,
+      when(
+        sameVer(local, baseline), remote,
+        when(
+          sameVer(remote, baseline), local,
+          when(local.is('absent').not(), local, remote),
+        ),
+      ),
+    );
+    return {
+      out: when(isNewLocal.and(remoteHasSameDef), local.of('absent'), resolved),
+    };
+  },
+  m => [
+    m.law('unchanged local adopts remote changes and deletes',
+      e => sameVer(e.local, e.baseline),
+      (o, e) => sameVer(o.out, e.remote)),
+    m.law('unchanged remote keeps unique local edits and additions',
+      e => sameVer(e.remote, e.baseline).and(e.baseline.is('absent').and(e.remote.is('absent'), e.local.is('absent').not(), e.remoteHasSameDef).not()),
+      (o, e) => sameVer(o.out, e.local)),
+    m.law('local edit beats concurrent remote delete',
+      e => e.baseline.is('absent').not().and(e.local.is('absent').not(), sameVer(e.local, e.baseline).not(), e.remote.is('absent')),
+      (o, e) => sameVer(o.out, e.local)),
+    m.law('remote edit beats concurrent local delete',
+      e => e.baseline.is('absent').not().and(e.local.is('absent'), e.remote.is('absent').not(), sameVer(e.remote, e.baseline).not()),
+      (o, e) => sameVer(o.out, e.remote)),
+    m.law('brand-new duplicate preset addition is deduplicated',
+      e => e.baseline.is('absent').and(e.remote.is('absent'), e.local.is('absent').not(), e.remoteHasSameDef),
+      o => o.out.is('absent')),
+  ],
+  [
+    e => ({ out: e.local }),
+    e => ({ out: e.remote }),
+    e => ({ out: e.remote }),
+    e => ({ out: e.local }),
+    e => ({ out: e.local }),
+  ],
+);
+
 export function verifyProofs() {
-  for (const [r, invariants, steps] of [[uploadRule,[],uploadLaws],[revisionRule,[],revisionLaws],[railRule,railLaws,railSteps],[gateRule,gateLaws,gateSteps],[infoRule,infoInvariants,infoSteps],[headlessGateRule,headlessInvariants,headlessSteps],[pauseRule,pauseLaws,pauseSteps],[popupRule,popupInvariants,popupSteps],[swipeRule,swipeInvariants,swipeSteps],[sidecarRule,sidecarInvariants,sidecarSteps],[appModeSwitchRule,appModeSwitchInvariants,appModeSwitchSteps],[onboardingFlowRule,onboardingFlowInvariants,onboardingFlowSteps]]) {
+  for (const [r, invariants, steps] of [[uploadRule,[],uploadLaws],[revisionRule,[],revisionLaws],[railRule,railLaws,railSteps],[gateRule,gateLaws,gateSteps],[infoRule,infoInvariants,infoSteps],[headlessGateRule,headlessInvariants,headlessSteps],[pauseRule,pauseLaws,pauseSteps],[popupRule,popupInvariants,popupSteps],[swipeRule,swipeInvariants,swipeSteps],[sidecarRule,sidecarInvariants,sidecarSteps],[appModeSwitchRule,appModeSwitchInvariants,appModeSwitchSteps],[onboardingFlowRule,onboardingFlowInvariants,onboardingFlowSteps],[cloudSyncStatusRule,cloudSyncStatusInvariants,cloudSyncStatusSteps]]) {
     verdict(proveSteps(r,invariants,steps,{search:false}), invariants.length + steps.length); checked(r.crossCheck(invariants,steps,{rand:draw}));
   }
   for (const [r,invariants,steps] of [
@@ -1103,6 +1250,12 @@ export function verifyProofs() {
     assert.equal(v.proven, false, `onboardingFlow ${b} mutation escaped`);
     assert.equal(v.stuck, 'sat', JSON.stringify(v));
     assert.ok(v.witness || v.run, 'onboardingFlow mutation must have counterexample evidence'); mutations++;
+  }
+  for (const b of ['stuckWorking', 'errorWhileDisabled', 'clobberOnRefresh']) {
+    const v = proveSteps(cloudSyncStatusBase.step(e => cloudSyncStatusStep(e, b)), cloudSyncStatusInvariants, cloudSyncStatusSteps, { search: false });
+    assert.equal(v.proven, false, `cloudSyncStatus ${b} mutation escaped`);
+    assert.equal(v.stuck, 'sat', JSON.stringify(v));
+    assert.ok(v.witness || v.run, 'cloudSyncStatus mutation must have counterexample evidence'); mutations++;
   }
   return {proven,mutations,concrete};
 }

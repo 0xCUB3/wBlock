@@ -190,6 +190,9 @@ compile_core_test cloud-local-user-scripts scripts/test_cloud_sync_local_user_sc
   wBlock/CloudSyncRemoteUserScriptSync.swift
 compile_core_test cloud-remote-user-scripts scripts/test_cloud_sync_remote_user_scripts.swift \
   wBlock/CloudSyncRemoteUserScriptSync.swift
+compile_core_test cloud-regex-redirects scripts/test_cloud_sync_regex_redirects.swift \
+  wBlock/CloudSyncStatusPolicy.swift \
+  wBlock/CloudSyncRegexRedirectSync.swift
 compile_core_test dark-reader-appearance scripts/test_dark_reader_appearance_preference.swift
 compile_core_test tube-cleaner-dearrow scripts/test_tube_cleaner_dearrow_preference.swift
 compile_core_test sponsorblock-settings-transfer scripts/test_sponsorblock_settings_transfer.swift
