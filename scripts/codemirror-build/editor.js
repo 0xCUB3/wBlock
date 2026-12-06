@@ -10,6 +10,7 @@ import {
   Decoration,
   keymap,
   drawSelection,
+  gutters,
   lineNumbers,
   highlightActiveLine,
   highlightActiveLineGutter,
@@ -195,6 +196,9 @@ function selectLine(view, line, event) {
 function baseExtensions() {
   return [
     history(),
+    // The gutter shares the transparent sheet background, so pinning it with
+    // position: sticky lets horizontally scrolled lines slide underneath it.
+    gutters({ fixed: false }),
     lineNumbers({ domEventHandlers: { mousedown: selectLine } }),
     isTouch ? [] : drawSelection(),
     highlightActiveLine(),
@@ -407,6 +411,7 @@ window.wblockEditor = {
   setLineWrapping(enabled) {
     reconfigure(lineWrappingCompartment, enabled ? EditorView.lineWrapping : []);
     document.body.classList.toggle("cm-wrap-lines", !!enabled);
+    if (enabled && view) view.scrollDOM.scrollLeft = 0;
   },
   setDocument(text, markClean = false, lineKinds = {}) {
     if (!view) return;

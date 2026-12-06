@@ -251,6 +251,14 @@ function check(name, cond, detail = '') {
     'Use Apple system label colors and @media (hover: hover) in codemirror.html',
   );
 
+  const cmSource = read('scripts/codemirror-build/editor.js');
+  const cmBundle = read('wBlock/Resources/CodeMirror/codemirror.bundle.js');
+  check(
+    'CodeMirror uses non-sticky gutters so transparent line numbers do not overlap scrolled text',
+    cmSource.includes('gutters({ fixed: false })') && cmBundle.includes('fixed:!1'),
+    'Keep gutters({ fixed: false }) in scripts/codemirror-build/editor.js and rebuild codemirror.bundle.js',
+  );
+
   const zapperVC = read('wBlock Zapper (iOS)/ZapperViewController.swift');
   check(
     'ZapperViewController guards duplicate alerts and avoids dark-mode white flash',
