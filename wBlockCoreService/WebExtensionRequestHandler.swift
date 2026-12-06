@@ -2264,20 +2264,49 @@ public enum WebExtensionRequestHandler {
     private static func handleGetDynamicScriptsState(context: NSExtensionContext) {
         Task { @MainActor in
             let manager = await freshDataManager()
-            let hasEnabledUserScripts: Bool
-            if BlockingPauseStore.isPaused(.userScripts) {
-                hasEnabledUserScripts = false
+            let userScriptsPaused = BlockingPauseStore.isPaused(.userScripts)
+            let userScripts: [UserScript]
+            if userScriptsPaused {
+                userScripts = []
             } else {
                 #if DEBUG
                 if let override = userScriptManagerOverrideForTesting {
-                    hasEnabledUserScripts = override.userScripts.contains(where: \.isEnabled)
+                    userScripts = override.userScripts
                 } else {
-                    hasEnabledUserScripts = manager.getUserScripts(includePersistedContent: false).contains(where: \.isEnabled)
+                    userScripts = manager.getUserScripts(includePersistedContent: false)
                 }
                 #else
-                hasEnabledUserScripts = manager.getUserScripts(includePersistedContent: false).contains(where: \.isEnabled)
+                userScripts = manager.getUserScripts(includePersistedContent: false)
                 #endif
             }
+            let hasEnabledUserScripts = userScripts.contains(where: \.isEnabled)
+
+            var redirectGuardActive = false
+            var redirectGuardOnlySelected = false
+            var redirectGuardAllowedHosts: [String] = []
+            var redirectGuardExcludedHosts: [String] = []
+            if BuiltInUserScripts.supportsNavigationAPI,
+               let redirectGuardScript = userScripts.first(where: {
+                   $0.isEnabled && !$0.isLocal && $0.url?.absoluteString == BuiltInUserScripts.redirectGuardURL
+               }) {
+                let siteAccess = manager.userScriptSiteAccess(forScriptID: redirectGuardScript.id.uuidString)
+                let disabledHosts = manager.getUserScriptDisabledHosts()[redirectGuardScript.id.uuidString] ?? []
+                let combinedExcluded = Set(
+                    (disabledHosts + manager.userScriptsDisabledSites + manager.disabledSites)
+                        .compactMap { DisabledSitesNormalizer.normalizedDomain($0) }
+                )
+                redirectGuardExcludedHosts = Array(combinedExcluded).sorted()
+                redirectGuardOnlySelected = siteAccess.onlySelectedSites
+                if siteAccess.onlySelectedSites {
+                    redirectGuardAllowedHosts = Array(Set(
+                        siteAccess.hosts.compactMap { DisabledSitesNormalizer.normalizedDomain($0) }
+                    )).sorted()
+                    redirectGuardActive = !redirectGuardAllowedHosts.isEmpty
+                } else {
+                    redirectGuardActive = true
+                }
+            }
+
             let zapperPaused = BlockingPauseStore.isPaused(.elementZapper)
             let activeZapperHosts: [String]
             if zapperPaused {
@@ -2293,6 +2322,10 @@ public enum WebExtensionRequestHandler {
             reply(context, [
                 "ok": true,
                 "userScriptsActive": hasEnabledUserScripts,
+                "redirectGuardActive": redirectGuardActive,
+                "redirectGuardOnlySelected": redirectGuardOnlySelected,
+                "redirectGuardAllowedHosts": redirectGuardAllowedHosts,
+                "redirectGuardExcludedHosts": redirectGuardExcludedHosts,
                 "zapperActive": !activeZapperHosts.isEmpty,
                 "zapperHosts": activeZapperHosts,
                 "zapperPaused": zapperPaused,

@@ -350,6 +350,7 @@
 				"Resources/no-autoplay.js",
 				Resources/pages,
 				Resources/procedural.js,
+				"Resources/redirect-guard.js",
 				Resources/redirects,
 				Resources/rules/csp_strip_rules.json,
 				Resources/scriptlets,

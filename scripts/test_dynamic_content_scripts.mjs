@@ -398,6 +398,65 @@ for (const [label, bgPath] of [
     check(`[${label}] Zap Element context menu skips iframes inside Cloudflare challenge tabs`,
       h.executed.length === 0 && h.sentTabMessages.length === 0);
   }
+
+  // 5b. Cross-Site Redirect Protection registers synchronously in MAIN world at document_start
+  {
+    const h = loadBackgroundHarness({
+      source: bgSource,
+      dynamicState: {
+        userScriptsActive: true,
+        redirectGuardActive: true,
+        redirectGuardOnlySelected: false,
+        redirectGuardAllowedHosts: [],
+        redirectGuardExcludedHosts: ["trusted.example"],
+        zapperActive: false,
+        zapperHosts: [],
+        hasAnyZapperHostState: false,
+      },
+    });
+    await flush();
+    const rg = h.getRegistered().find(s => s.id === "wblock-redirect-guard");
+    check(`[${label}] redirect guard registers synchronously at document_start in MAIN world (top frame only)`,
+      !!rg
+      && JSON.stringify(rg.js) === '["redirect-guard.js"]'
+      && JSON.stringify(rg.matches) === '["http://*/*","https://*/*"]'
+      && rg.world === "MAIN"
+      && rg.runAt === "document_start"
+      && rg.allFrames === false
+      && rg.excludeMatches.includes("*://*.trusted.example/*")
+      && rg.excludeMatches.includes("*://challenges.cloudflare.com/*"));
+
+    h.setDynamicState({
+      userScriptsActive: true,
+      redirectGuardActive: true,
+      redirectGuardOnlySelected: true,
+      redirectGuardAllowedHosts: ["only-here.example"],
+      redirectGuardExcludedHosts: [],
+      zapperActive: false,
+      zapperHosts: [],
+      hasAnyZapperHostState: false,
+    });
+    h.pushNativePort({ action: "wblock:userscriptsChanged" });
+    await flush();
+    const rgOnly = h.getRegistered().find(s => s.id === "wblock-redirect-guard");
+    check(`[${label}] redirect guard honors onlySelectedSites host scoping`,
+      !!rgOnly && JSON.stringify(rgOnly.matches) === '["*://*.only-here.example/*"]');
+
+    h.setDynamicState({
+      userScriptsActive: false,
+      redirectGuardActive: false,
+      redirectGuardOnlySelected: false,
+      redirectGuardAllowedHosts: [],
+      redirectGuardExcludedHosts: [],
+      zapperActive: false,
+      zapperHosts: [],
+      hasAnyZapperHostState: false,
+    });
+    h.pushNativePort({ action: "wblock:userscriptsChanged" });
+    await flush();
+    check(`[${label}] disabling redirect guard unregisters wblock-redirect-guard`,
+      !h.getRegistered().some(s => s.id === "wblock-redirect-guard"));
+  }
 }
 
 // 6. content.js handles wblock:pageSupportProbe, contextmenu target, and missing wbeProcedural

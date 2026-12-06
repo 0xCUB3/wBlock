@@ -115,6 +115,7 @@ check_absent() {
 minify_one "${SRC_DIR}/background.js" "background"
 minify_one "${SRC_DIR}/content.js" "content"
 minify_one "${SRC_DIR}/no-autoplay-gate.js" "no-autoplay-gate"
+minify_one "${SRC_DIR}/redirect-guard.js" "redirect-guard"
 minify_one "${SRC_DIR}/userscript-injector.js" "userscript-injector"
 minify_one "${SRC_DIR}/zapper-content.js" "zapper-content"
 minify_one "${SRC_DIR}/zapper-picker.js" "zapper-picker"
@@ -160,6 +161,7 @@ check_grep "zapper core bridge" "__wblockZapperCore" "${RES_DIR}/zapper-content.
 check_grep "zapper picker bridge" "__wblockZapperCore" "${RES_DIR}/zapper-picker.js"
 check_absent "picker UI in lightweight zapper-content" "wblock-zapper-root|wblock-zapper-highlight|wblock-overflow" "${RES_DIR}/zapper-content.js"
 check_grep "pageSupportProbe in content.js" "wblock:pageSupportProbe" "${RES_DIR}/content.js"
+check_grep "redirect guard" "__wblockRedirectGuardInstalled" "${RES_DIR}/redirect-guard.js"
 
 if [[ "${FAIL}" -ne 0 ]]; then
   error "Minification verification failed."

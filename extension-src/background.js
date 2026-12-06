@@ -1341,6 +1341,8 @@
     runAt: "document_start"
   };
   const ZAPPER_SCRIPT_ID = "wblock-zapper";
+  const REDIRECT_GUARD_SCRIPT_ID = "wblock-redirect-guard";
+  const REDIRECT_GUARD_DEFAULT_MATCHES = ["http://*/*", "https://*/*"];
   const ZAPPER_HAS_RULES_CACHE_KEY = "wblock.zapperHasRules.v1";
   const ZAPPER_MAX_EXPLICIT_HOSTS = 128;
   const normalizeZapperScope = host => typeof host === "string"
@@ -1421,6 +1423,25 @@
       }
       if (epoch !== dynamicScriptsSyncEpoch) return;
       const userScriptsActive = response.userScriptsActive;
+      const redirectGuardOnlySelected = response.redirectGuardOnlySelected === true;
+      const redirectGuardAllowedHosts = Array.isArray(response.redirectGuardAllowedHosts)
+        ? response.redirectGuardAllowedHosts.map(normalizeZapperScope).filter(Boolean)
+        : [];
+      const redirectGuardExcludedHosts = Array.isArray(response.redirectGuardExcludedHosts)
+        ? response.redirectGuardExcludedHosts.map(normalizeZapperScope).filter(Boolean)
+        : [];
+      const redirectGuardExcludedPatterns = [...new Set(
+        redirectGuardExcludedHosts.map(zapperMatchPatternForHost).filter(Boolean)
+      )].sort();
+      const redirectGuardMatches = redirectGuardOnlySelected
+        ? zapperMatchesForHosts(redirectGuardAllowedHosts)
+        : REDIRECT_GUARD_DEFAULT_MATCHES;
+      // Fall back to userscript-injector when an explicit allow/exclude list exceeds
+      // Safari's safe match-pattern budget.
+      const redirectGuardActive = response.redirectGuardActive === true
+        && redirectGuardMatches.length > 0
+        && redirectGuardExcludedHosts.length <= ZAPPER_MAX_EXPLICIT_HOSTS;
+      const redirectGuardExcludeMatches = [...CLOUDFLARE_CHALLENGE_EXCLUDES, ...redirectGuardExcludedPatterns];
       const nativeHosts = Array.isArray(response.zapperHosts)
         ? response.zapperHosts.map(normalizeZapperScope).filter(Boolean)
         : [];
@@ -1452,10 +1473,17 @@
           lastPersistedZapperHasRules = null;
         });
       }
-      const initialSignature = JSON.stringify({ userScriptsActive, zapperActive, zapperMatches: effectiveZapperMatches });
+      const initialSignature = JSON.stringify({
+        userScriptsActive,
+        redirectGuardActive,
+        redirectGuardMatches,
+        redirectGuardExcludeMatches,
+        zapperActive,
+        zapperMatches: effectiveZapperMatches
+      });
       if (!force && lastSyncedDynamicScriptsSignature === initialSignature) return;
       if (canRegisterNoAutoplay) {
-        const ids = [USERSCRIPTS_SCRIPT.id, ZAPPER_SCRIPT_ID];
+        const ids = [USERSCRIPTS_SCRIPT.id, REDIRECT_GUARD_SCRIPT_ID, ZAPPER_SCRIPT_ID];
         const installedScripts = await browser.scripting.getRegisteredContentScripts({ ids }).catch(() => []);
         const byId = new Map((installedScripts || []).filter(s => s && typeof s.id === "string").map(s => [s.id, s]));
         const existingUS = byId.get(USERSCRIPTS_SCRIPT.id);
@@ -1468,6 +1496,30 @@
         if (!usCurrent) {
           if (existingUS) await browser.scripting.unregisterContentScripts({ ids: [USERSCRIPTS_SCRIPT.id] }).catch(() => {});
           if (userScriptsActive) await browser.scripting.registerContentScripts([USERSCRIPTS_SCRIPT]);
+        }
+        const existingRG = byId.get(REDIRECT_GUARD_SCRIPT_ID);
+        const rgCurrent = redirectGuardActive
+          ? (!!existingRG
+            && sameStringList(existingRG.js, ["redirect-guard.js"])
+            && sameStringList(existingRG.matches, redirectGuardMatches)
+            && sameStringList(existingRG.excludeMatches, redirectGuardExcludeMatches)
+            && existingRG.world === "MAIN"
+            && existingRG.allFrames === false
+            && existingRG.runAt === "document_start")
+          : !existingRG;
+        if (!rgCurrent) {
+          if (existingRG) await browser.scripting.unregisterContentScripts({ ids: [REDIRECT_GUARD_SCRIPT_ID] }).catch(() => {});
+          if (redirectGuardActive) {
+            await browser.scripting.registerContentScripts([{
+              id: REDIRECT_GUARD_SCRIPT_ID,
+              js: ["redirect-guard.js"],
+              matches: redirectGuardMatches,
+              excludeMatches: redirectGuardExcludeMatches,
+              allFrames: false,
+              runAt: "document_start",
+              world: "MAIN"
+            }]).catch(err => console.warn("[wBlock] Redirect guard registration failed:", err));
+          }
         }
         const existingZapper = byId.get(ZAPPER_SCRIPT_ID);
         const zapperCurrent = zapperActive
@@ -1500,7 +1552,14 @@
           }
         }
         const prevSignature = lastSyncedDynamicScriptsSignature;
-        const finalSignature = JSON.stringify({ userScriptsActive, zapperActive, zapperMatches: effectiveZapperMatches });
+        const finalSignature = JSON.stringify({
+          userScriptsActive,
+          redirectGuardActive,
+          redirectGuardMatches,
+          redirectGuardExcludeMatches,
+          zapperActive,
+          zapperMatches: effectiveZapperMatches
+        });
         if (epoch === dynamicScriptsSyncEpoch) {
           lastSyncedDynamicScriptsSignature = finalSignature;
         }
@@ -1706,7 +1765,8 @@
           sawPausedBlocking = false;
         }
         if (resumeCompleted || ["syncZapperRules", "setSiteZapperDisabled", "pauseBlocking",
-          "resumeBlocking", "setAllSiteComponentsDisabled"].includes(nativeRequest.action)) {
+          "resumeBlocking", "setAllSiteComponentsDisabled", "setSiteDisabledState",
+          "setUserScriptsSiteDisabled", "setUserScriptSiteDisabledState"].includes(nativeRequest.action)) {
           await syncDynamicContentScripts(true);
         }
         return { ok: true, response };
