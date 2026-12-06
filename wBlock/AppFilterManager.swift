@@ -404,15 +404,21 @@ class AppFilterManager: ObservableObject {
     }
 
     /// `delay` is in seconds; a list handover applies at once so its new lists
-    /// do not sit undownloaded behind the edit debounce.
+    /// do not sit undownloaded behind the edit debounce. Passing `checkForUpdates: true`
+    /// refreshes due lists (such as URL-migrated lists whose source moved) during the rebuild.
     func scheduleAutoApplyDebounce(
         delay: UInt64 = 60,
         showProgress: Bool = true,
-        announcesOutcome: Bool = false
+        announcesOutcome: Bool = false,
+        checkForUpdates: Bool = false,
+        beforeApply: Task<Void, Never>? = nil
     ) {
         autoApplyTask?.cancel()
         autoApplyTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(nanoseconds: delay * 1_000_000_000)
+            if delay > 0 {
+                try? await Task.sleep(nanoseconds: delay * 1_000_000_000)
+            }
+            await beforeApply?.value
             guard !Task.isCancelled else { return }
             guard let self else { return }
             self.hasQueuedBasicAutoApply = false
@@ -427,10 +433,10 @@ class AppFilterManager: ObservableObject {
                   !self.pausedComponents.contains(.filters)
             else { return }
             // Applying pending edits must not double as an update check; only explicit
-            // updates and the auto-update scheduler refresh lists already on disk.
+            // updates, URL migrations, and the auto-update scheduler refresh lists on disk.
             await self.performFilterUpdate(
                 showProgress: showProgress,
-                checkForUpdates: false,
+                checkForUpdates: checkForUpdates,
                 downloadMissing: true,
                 announcesOutcome: announcesOutcome
             )
@@ -1141,7 +1147,11 @@ class AppFilterManager: ObservableObject {
                 handoverPending: handedOverSelections,
                 hasPublishedEngine: ContentBlockerService.hasPublishedFilterEngine(groupIdentifier: GroupIdentifier.shared.value)
             ) {
-                scheduleAutoApplyDebounce(delay: delay)
+                scheduleAutoApplyDebounce(
+                    delay: delay,
+                    checkForUpdates: hasURLMigrations,
+                    beforeApply: migrationSaveTask
+                )
             }
         } else {
             markCurrentStateApplied()

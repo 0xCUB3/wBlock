@@ -54,15 +54,39 @@ decision('menus', booleans('remote', 'inline', 'custom', 'downloaded', 'builtIn'
 
 const recent = (has, timestamp, {now, interval}) => has.and(interval.gt(0), now.lt(timestamp.plus(interval)));
 decision('refresh', {...booleans('remote', 'exists', 'automatic', 'hasGlobal', 'hasDownload', 'hasCheck'), now:nat, interval:nat, global:nat, download:nat, check:nat},
-  e => ({fetch: e.remote.and(e.exists.not().or(e.automatic.and(
-    recent(e.hasGlobal,e.global,e).not(), recent(e.hasDownload,e.download,e).not(), recent(e.hasCheck,e.check,e).not())))}), m => [
+  e => {
+    const freshDownload = recent(e.hasDownload, e.download, e);
+    const freshCheck = recent(e.hasCheck, e.check, e);
+    // Global freshness only covers legacy lists that were downloaded from their
+    // current source but have no per-filter check timestamp yet; URL-migrated
+    // lists (no download and no check) and lists with a stale per-filter check
+    // (e.g. re-enabled after being disabled) are never hidden behind it.
+    const freshLegacyGlobal = e.hasDownload.and(e.hasCheck.not(), recent(e.hasGlobal, e.global, e));
+    return {fetch: e.remote.and(e.exists.not().or(e.automatic.and(
+      freshDownload.not(), freshCheck.not(), freshLegacyGlobal.not())))};
+  }, m => [
     m.law('local lists never fetch', ({remote}) => remote.not(), o => o.fetch.not()),
     m.law('missing remote content always fetches', ({remote,exists}) => remote.and(exists.not()), o => o.fetch),
     m.law('opt-out preserves cached content', ({exists,automatic}) => exists.and(automatic.not()), o => o.fetch.not()),
     m.law('recent verification preserves cached content', e => e.exists.and(recent(e.hasCheck,e.check,e)), o => o.fetch.not()),
-    m.law('recent global checks preserve cached content', e => e.exists.and(recent(e.hasGlobal,e.global,e)), o => o.fetch.not()),
+    m.law('recent global checks preserve legacy cached content without per-list check timestamps',
+      e => e.exists.and(e.hasDownload, e.hasCheck.not(), recent(e.hasGlobal,e.global,e)), o => o.fetch.not()),
     m.law('fresh downloads preserve cached content', e => e.exists.and(recent(e.hasDownload,e.download,e)), o => o.fetch.not()),
-  ], e => ({fetch:e.remote.or(e.remote.not())}));
+    m.law('never-verified migrated lists always refresh even inside a global window',
+      e => e.remote.and(e.exists, e.automatic, e.hasDownload.not(), e.hasCheck.not()), o => o.fetch),
+    m.law('stale per-list checks always refresh even inside a global window',
+      e => e.remote.and(e.exists, e.automatic, e.hasCheck, recent(e.hasCheck,e.check,e).not(), recent(e.hasDownload,e.download,e).not()), o => o.fetch),
+  ], [
+    e => ({fetch: e.remote.or(e.remote.not())}),
+    e => ({fetch: e.remote.and(e.remote.not())}),
+    e => ({fetch: e.remote}),
+    e => ({fetch: e.remote}),
+    e => ({fetch: e.remote}),
+    e => ({fetch: e.remote}),
+    // Broken variants matching the historical bug where global skipExisting overrode cleared/stale per-list timestamps.
+    e => ({fetch: e.remote.and(e.exists.not().or(e.automatic.and(recent(e.hasGlobal,e.global,e).not(), recent(e.hasDownload,e.download,e).not(), recent(e.hasCheck,e.check,e).not())))}),
+    e => ({fetch: e.remote.and(e.exists.not().or(e.automatic.and(recent(e.hasGlobal,e.global,e).not(), recent(e.hasDownload,e.download,e).not(), recent(e.hasCheck,e.check,e).not())))}),
+  ]);
 
 decision('custom', {...booleans('tomb', 'local', 'remote', 'existed'), deletedAt:nat, remoteAt:nat},
   ({tomb,local,remote,existed,deletedAt,remoteAt}) => ({

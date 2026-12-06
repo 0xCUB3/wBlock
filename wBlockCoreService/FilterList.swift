@@ -390,18 +390,23 @@ public enum FilterRefreshPlanner {
         return missing + refreshes
 
         func needsRefresh(_ filter: FilterList) -> Bool {
-            if skipExisting { return false }
             if let lastUpdated = filter.lastUpdated,
                interval > 0,
                now.timeIntervalSince(lastUpdated) < interval {
                 return false
             }
-            if let checked = lastChecked(filter),
-               interval > 0,
-               now.timeIntervalSince(checked) < interval {
-                return false
+            if let checked = lastChecked(filter) {
+                if interval > 0, now.timeIntervalSince(checked) < interval {
+                    return false
+                }
+                return true
             }
-            return true
+            // A URL-migrated or never-downloaded list has neither timestamp and must
+            // refresh even when the global auto-update window is still fresh.
+            if filter.lastUpdated == nil {
+                return true
+            }
+            return !skipExisting
         }
     }
 }

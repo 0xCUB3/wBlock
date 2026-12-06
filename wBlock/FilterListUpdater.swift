@@ -194,9 +194,11 @@ final class FilterListUpdater: @unchecked Sendable {
         // Keep preflight update checks bounded so Apply Changes doesn't burst
         // one URLSession task per selected filter on iOS.
         var filtersWithUpdates: [FilterList] = []
+        var verifiedTimes: [String: Int64] = [:]
         var failedChecks: [(name: String, error: String)] = []
         var checkedCount = 0
         let totalCount = eligibleFilters.count
+        let now = Int64(Date().timeIntervalSince1970)
         let patches = FilterPatchCache()
         await progressCallback?(FilterRefreshProgress(completed: 0, total: totalCount))
         await boundedConcurrentForEach(eligibleFilters, operation: { filter in
@@ -213,7 +215,7 @@ final class FilterListUpdater: @unchecked Sendable {
             case .updateAvailable:
                 filtersWithUpdates.append(result.0)
             case .upToDate:
-                break
+                verifiedTimes[result.0.id.uuidString] = now
             case .failed(let error):
                 failedChecks.append((name: result.0.name, error: error))
             }
@@ -233,10 +235,14 @@ final class FilterListUpdater: @unchecked Sendable {
             )
         }
 
-        // Apply deferred validator updates now that we're back on the caller's context
+        // Apply deferred validator and per-filter check-time updates now that
+        // we're back on the caller's context.
         let updates = await pendingValidatorUpdates.drain()
-        if !updates.isEmpty {
-            await ProtobufDataManager.shared.setFilterValidators(updates)
+        if !updates.isEmpty || !verifiedTimes.isEmpty {
+            await ProtobufDataManager.shared.recordFilterCheckProgress(
+                validators: updates,
+                checkedTimes: verifiedTimes
+            )
         }
 
         let pendingAppliedIDs = PendingFilterUpdateRevisions.pendingFilterIDs(
@@ -733,9 +739,19 @@ final class FilterListUpdater: @unchecked Sendable {
         _ selectedFilters: [FilterList],
         progressCallback: @escaping (FilterRefreshProgress) async -> Void
     ) async -> [FilterList] {
-        await refreshFilters(selectedFilters, progressCallback: progressCallback).compactMap {
-            $0.1.succeeded ? $0.0 : nil
+        let now = Int64(Date().timeIntervalSince1970)
+        var verifiedTimes: [String: Int64] = [:]
+        var succeeded: [FilterList] = []
+        for (filter, result) in await refreshFilters(selectedFilters, progressCallback: progressCallback) {
+            if result.succeeded {
+                succeeded.append(filter)
+                verifiedTimes[filter.id.uuidString] = now
+            }
         }
+        if !verifiedTimes.isEmpty {
+            await ProtobufDataManager.shared.setFilterLastChecked(verifiedTimes)
+        }
+        return succeeded
     }
 
     /// Checks for updates to userscripts and returns those with available updates.
