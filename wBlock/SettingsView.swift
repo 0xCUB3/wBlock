@@ -453,6 +453,7 @@ struct SettingsView: View {
             .disabled(filterManager.isReloadBusy)
 
             cosmeticFilteringRow
+                .disabled(filterManager.isReloadBusy)
 
             if cosmeticFilteringEnabled && isCosmeticFilteringExpanded {
                 Toggle(isOn: cosmeticGenericRulesBinding) {
@@ -461,6 +462,7 @@ struct SettingsView: View {
                         detail: Text("Hides elements on every site with rules that don't name one. Turning this off keeps site-specific hiding and makes pages lighter.")
                     )
                 }
+                .disabled(filterManager.isReloadBusy)
             }
 
             Toggle(isOn: componentEnabledBinding(.userScripts)) {
