@@ -234,7 +234,7 @@ compile_core_test filter-catalog-migrations scripts/test_filter_catalog_migratio
   wBlock/AnnoyanceTopic.swift wBlock/FilterListLoader.swift wBlock/FilterListSetup.swift wBlock/LocalizationHelpers.swift \
   wBlock/ConcurrentLogManager.swift wBlock/LogTimeZone.swift
 compile_core_test basic-mode scripts/test_basic_mode.swift \
-  wBlock/AppMode.swift wBlock/BasicBundle.swift wBlock/SafariHealth.swift \
+  wBlock/AppMode.swift wBlock/BasicBundle.swift wBlock/FilterCategorySupport.swift wBlock/SafariHealth.swift \
   wBlock/SafariExtensionSetupSupport.swift wBlock/AnnoyanceTopic.swift wBlock/FilterListLoader.swift \
   wBlock/LocalizationHelpers.swift wBlock/ConcurrentLogManager.swift wBlock/LogTimeZone.swift
 compile_core_test filter-list-fetch-chain scripts/test_filter_list_fetch_chain.swift

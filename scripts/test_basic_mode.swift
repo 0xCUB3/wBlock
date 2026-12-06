@@ -8,6 +8,7 @@ struct BasicModeTests {
         testAppModeDefaultsAndSeeding()
         testAnnoyanceChoiceOrdering()
         testBasicBundleDerivationAndStates()
+        testCategoricalDefaultsSupport()
         testBasicBundlePartlyOnSnapshotIdentityAndReset()
         testBasicBundleUnownedActiveAndDirty()
         testRegionalLanguageMultiLanguageGroupToggle()
@@ -143,6 +144,82 @@ struct BasicModeTests {
         if let uboAds = lists.first(where: { $0.name == "uBlock filters – Ads" }) {
             precondition(BasicBundle.concisePeekNote(for: uboAds) != nil, "uBlock Ads should keep its Works alongside EasyList note")
         }
+    }
+
+    private static func testCategoricalDefaultsSupport() {
+        let lists = FilterListLoader().getDefaultFilterLists()
+
+        // Categories with defaults expose a description; categories without defaults stay nil.
+        for category in [FilterListCategory.ads, .privacy, .security, .annoyances, .foreign] {
+            precondition(
+                FilterCategorySupport.description(for: category) != nil,
+                "Category \(category.rawValue) must expose a category info description"
+            )
+        }
+        for category in [FilterListCategory.multipurpose, .experimental, .custom, .all] {
+            precondition(
+                FilterCategorySupport.description(for: category) == nil,
+                "Category \(category.rawValue) has no defaults and must not expose category info"
+            )
+        }
+
+        // Core category info defaults stay 1:1 with BasicBundle core members.
+        for core in CoreProtectionBundle.allCases {
+            let fromSupport = FilterCategorySupport.recommendedFilters(for: core.category, in: lists).map(\.id)
+            let fromBundle = BasicBundle.core(core).memberFilters(in: lists).map(\.id)
+            precondition(!fromSupport.isEmpty, "Core category \(core.rawValue) must have recommended defaults")
+            precondition(fromSupport == fromBundle, "FilterCategorySupport and BasicBundle must agree for \(core.rawValue)")
+        }
+
+        // Non-core categories return empty static core defaults.
+        precondition(FilterCategorySupport.recommendedFilters(for: .multipurpose, in: lists).isEmpty)
+        precondition(FilterCategorySupport.recommendedFilters(for: .experimental, in: lists).isEmpty)
+
+        // Basic mode Customize Lists marks recommended lists whenever a bundle has multiple choices,
+        // and omits redundant badges on single-list opt-in bundles.
+        for core in CoreProtectionBundle.allCases {
+            let bundle = BasicBundle.core(core)
+            let scoped = bundle.scopedFilters(in: lists)
+            precondition(bundle.showsRecommendedBadges(in: scoped), "Core bundle \(core.rawValue) must show recommended badges")
+            for filter in scoped {
+                let expected = !filter.isCustom && FilterListLoader.recommendedFilterNames.contains(filter.name)
+                precondition(
+                    bundle.isRecommendedMember(filter) == expected,
+                    "Unexpected recommended membership for \(filter.name) in \(core.rawValue)"
+                )
+            }
+        }
+
+        let multiListAnnoyances: [AnnoyanceChoice] = [.cookies, .popups, .social, .chat, .general]
+        for choice in multiListAnnoyances {
+            let bundle = BasicBundle.annoyance(choice)
+            let scoped = bundle.scopedFilters(in: lists)
+            precondition(bundle.showsRecommendedBadges(in: scoped), "Multi-list annoyance \(choice.rawValue) must show recommended badges")
+            for filter in scoped {
+                precondition(
+                    bundle.isRecommendedMember(filter) == choice.filterNames.contains(filter.name),
+                    "Unexpected recommended membership for \(filter.name) in \(choice.rawValue)"
+                )
+            }
+        }
+
+        for singleChoice in [AnnoyanceChoice.banners, .ai] {
+            let bundle = BasicBundle.annoyance(singleChoice)
+            let scoped = bundle.scopedFilters(in: lists)
+            precondition(scoped.count == 1, "Expected single scoped list for \(singleChoice.rawValue)")
+            precondition(!bundle.showsRecommendedBadges(in: scoped), "Single-list opt-in bundle \(singleChoice.rawValue) must not show Recommended badge")
+        }
+
+        // Custom lists inside a core category are never marked recommended.
+        var customAds = FilterList(
+            id: UUID(),
+            name: "uBlock filters – Ads",
+            url: URL(string: "https://example.com/custom-ads.txt")!,
+            category: .ads,
+            isSelected: true
+        )
+        customAds.isCustom = true
+        precondition(!BasicBundle.core(.ads).isRecommendedMember(customAds), "Custom list must never be marked recommended")
     }
 
     private static func testBasicBundlePartlyOnSnapshotIdentityAndReset() {

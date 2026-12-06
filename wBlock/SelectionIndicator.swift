@@ -24,6 +24,7 @@ struct SelectableRow: View {
     var caption: String = ""
     var subtitle: String = ""
     var badge: String? = nil
+    var badgeColor: Color = .orange
     let isSelected: Bool
     let action: () -> Void
 
@@ -36,7 +37,7 @@ struct SelectableRow: View {
                         .foregroundStyle(.primary)
                         .multilineTextAlignment(.leading)
                     if let badge {
-                        Badge(text: badge, color: .orange)
+                        Badge(text: badge, color: badgeColor)
                     }
                 }
                 if !caption.isEmpty {

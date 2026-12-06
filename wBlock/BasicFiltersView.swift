@@ -1117,9 +1117,10 @@ struct BasicBundlePeekView: View {
     @ViewBuilder
     private var inlineScopedLists: some View {
         let lists = scopedFilters
+        let showsRecommendedBadges = bundle.showsRecommendedBadges(in: lists)
         let rows = VStack(spacing: 0) {
             ForEach(Array(lists.enumerated()), id: \.element.id) { index, filter in
-                inlineScopedRow(filter)
+                inlineScopedRow(filter, showsRecommendedBadges: showsRecommendedBadges)
                 if index < lists.count - 1 {
                     Divider()
                 }
@@ -1140,24 +1141,18 @@ struct BasicBundlePeekView: View {
         #endif
     }
 
-    private func inlineScopedRow(_ filter: FilterList) -> some View {
+    private func inlineScopedRow(_ filter: FilterList, showsRecommendedBadges: Bool) -> some View {
         let note = BasicBundle.concisePeekNote(for: filter)
+        let badge: (text: LocalizedStringKey, foreground: Color, background: Color)? = if filter.isCustom {
+            ("Custom", .secondary, Color.primary.opacity(0.08))
+        } else if showsRecommendedBadges && bundle.isRecommendedMember(filter) {
+            ("Recommended", Color.accentColor, Color.accentColor.opacity(0.14))
+        } else {
+            nil
+        }
         return HStack(alignment: .center, spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 6) {
-                    Text(filter.localizedDisplayName)
-                        .font(.subheadline.weight(.medium))
-                        .foregroundStyle(.primary)
-                        .fixedSize(horizontal: false, vertical: true)
-                    if filter.isCustom {
-                        Text("Custom")
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(Color.primary.opacity(0.08), in: Capsule())
-                    }
-                }
+                inlineScopedTitle(filter.localizedDisplayName, badge: badge)
                 if let note {
                     Text(note)
                         .font(.caption)
@@ -1183,6 +1178,56 @@ struct BasicBundlePeekView: View {
             .fixedSize()
         }
         .padding(.vertical, 7)
+    }
+
+    @ViewBuilder
+    private func inlineScopedTitle(
+        _ title: String,
+        badge: (text: LocalizedStringKey, foreground: Color, background: Color)?
+    ) -> some View {
+        if let badge {
+            let pill = Text(badge.text)
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(badge.foreground)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .background(badge.background, in: Capsule())
+                .lineLimit(1)
+                .fixedSize()
+
+            if #available(iOS 16.0, macOS 13.0, *) {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 6) {
+                        Text(title)
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                        pill
+                    }
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(title)
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(.primary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        pill
+                    }
+                }
+            } else {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(title)
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(.primary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    pill
+                }
+            }
+        } else {
+            Text(title)
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(.primary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
     }
 }
 

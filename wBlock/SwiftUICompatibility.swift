@@ -301,11 +301,12 @@ extension View {
     }
 
     /// Sub-sheets (Settings, Fallbacks, Match Patterns, Category Info) open
-    /// expanded so forms and lists have full height.
+    /// expanded so forms and lists have full height; compact category sheets
+    /// (Ads, Privacy, Security) start at medium height with large available.
     @ViewBuilder
-    func infoSheetPresentationCompat() -> some View {
+    func infoSheetPresentationCompat(compactDetent: Bool = false) -> some View {
         if #available(iOS 16.0, macOS 13.0, *) {
-            presentationDetents([.large])
+            presentationDetents(compactDetent ? [.medium, .large] : [.large])
                 .presentationDragIndicator(.visible)
         } else {
             self

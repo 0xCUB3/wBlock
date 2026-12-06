@@ -978,7 +978,7 @@ struct ContentView: View {
 
     private func categoryHeader(_ category: FilterListCategory) -> some View {
         ListCategoryHeader(title: LocalizedStringKey(category.localizedName),
-                           info: FilterCategorySupport.descriptionKey(for: category) == nil
+                           info: FilterCategorySupport.description(for: category) == nil
                                ? nil : { selectedCategoryInfo = category },
                            anchorID: category.id,
                            isExpanded: foreignExpansion(for: category))
@@ -1162,7 +1162,7 @@ struct ContentView: View {
         FilterCategoryInfoView(
             category: category, filterLists: filterManager.filterLists,
             onEnableRecommended: { enableRecommended($0, in: category) }
-        ).infoSheetPresentationCompat()
+        ).infoSheetPresentationCompat(compactDetent: FilterCategorySupport.coreBundle(for: category) != nil)
     }
 
     #if os(macOS)

@@ -293,20 +293,35 @@ enum BasicBundle: Hashable, Identifiable, Sendable {
         }
     }
 
+    /// True when `filter` belongs to this bundle's recommended default set.
+    func isRecommendedMember(
+        _ filter: FilterList,
+        recommendedNames: Set<String> = FilterListLoader.recommendedFilterNames
+    ) -> Bool {
+        guard !filter.isCustom else { return false }
+        switch self {
+        case .core(let core):
+            return filter.category == core.category && recommendedNames.contains(filter.name)
+        case .annoyance(let choice):
+            return filter.category == .annoyances && choice.filterNames.contains(filter.name)
+        }
+    }
+
     /// Built-in lists that turning this bundle ON (fresh / reset) enables.
     func memberFilters(
         in filters: [FilterList],
         recommendedNames: Set<String> = FilterListLoader.recommendedFilterNames
     ) -> [FilterList] {
-        switch self {
-        case .core(let core):
-            return filters.filter {
-                !$0.isCustom && $0.category == core.category && recommendedNames.contains($0.name)
-            }
-        case .annoyance(let choice):
-            let names = Set(choice.filterNames)
-            return filters.filter { !$0.isCustom && $0.category == .annoyances && names.contains($0.name) }
-        }
+        filters.filter { isRecommendedMember($0, recommendedNames: recommendedNames) }
+    }
+
+    /// Show per-list "Recommended" badges in Customize Lists whenever a bundle
+    /// has more than one list to choose between (recommended vs optional/legacy).
+    func showsRecommendedBadges(
+        in scopedFilters: [FilterList],
+        recommendedNames: Set<String> = FilterListLoader.recommendedFilterNames
+    ) -> Bool {
+        scopedFilters.count > 1 && scopedFilters.contains { isRecommendedMember($0, recommendedNames: recommendedNames) }
     }
 
     /// Derives `.off`, `.on`, or `.partlyOn` directly from `filters`.
