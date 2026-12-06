@@ -111,6 +111,12 @@ struct CosmeticFilteringPreferenceTests {
                 "IPv4 entries must still match via fallback normalization")
         require(!CosmeticFilteringPreference.matchesHost("example.com", entries: ["bad host", ".*"]),
                 "invalid entries must be ignored")
+        require(CosmeticFilteringPreference.matchesHost("example.com", entries: ["www.example.com"]),
+                "www.-prefixed entries must still normalize via fallback")
+        require(CosmeticFilteringPreference.matchesHost("sub.example.com", entries: ["www.example.com"]),
+                "www.-prefixed entries must match sibling subdomains after normalization")
+        require(!CosmeticFilteringPreference.matchesHost("www.example.com", entries: ["www.*"]),
+                "www.-prefixed host must still normalize before wildcard matching")
         require(HostMatcher.matches(host: "sub.example.com", domain: "example.com"),
                 "HostMatcher.matches must match subdomains")
         require(HostMatcher.matches(host: "  WWW.Example.COM ", domain: " example.com "),

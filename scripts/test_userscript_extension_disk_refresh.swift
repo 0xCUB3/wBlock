@@ -165,6 +165,32 @@ struct UserScriptExtensionDiskRefreshTests {
         expect(refreshedA?["namespace"] as? String == "https://probe-a.example/v3", "disk edit invalidates cached @namespace")
         expect((refreshedA?["content"] as? String ?? "").contains("window.__scriptA = 'v3'"), "disk edit invalidates short-circuited script cache")
 
+        // In-place (non-atomic) edits leave the parent directory stamp unchanged,
+        // so refreshFromDiskForExecution must check script file stamps too.
+        let inPlaceSourceA = """
+        // ==UserScript==
+        // @name Local Refresh Probe A
+        // @namespace https://probe-a.example/v4
+        // @match *://*/*
+        // ==/UserScript==
+        window.__scriptA = 'v4';
+        """
+        let scriptAFile = scripts.appendingPathComponent("\(scriptA.id.uuidString).user.js")
+        let handle = try FileHandle(forWritingTo: scriptAFile)
+        try handle.truncate(atOffset: 0)
+        try handle.write(contentsOf: Data(inPlaceSourceA.utf8))
+        try handle.close()
+        let refreshedAfterInPlaceEdit = await send([
+            "action": "getUserScripts",
+            "url": "https://example.com/",
+            "isTopFrame": true,
+            "includeContent": true
+        ])
+        let inPlaceA = (refreshedAfterInPlaceEdit["userScripts"] as? [[String: Any]] ?? [])
+            .first(where: { $0["id"] as? String == scriptA.id.uuidString })
+        expect(inPlaceA?["namespace"] as? String == "https://probe-a.example/v4", "in-place script edit invalidates cached @namespace")
+        expect((inPlaceA?["content"] as? String ?? "").contains("window.__scriptA = 'v4'"), "in-place script edit invalidates short-circuited script cache")
+
         let excludedResponse = await send([
             "action": "getUserScripts",
             "url": "https://other.example/",

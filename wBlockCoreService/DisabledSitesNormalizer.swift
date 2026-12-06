@@ -51,8 +51,9 @@ public enum DisabledSitesNormalizer {
     )
 
     /// Zero-allocation fast path matching `hostnameRegex` for already-normalized lowercase ASCII hosts.
+    /// Excludes `www.` prefixes so `normalizedDomain` can apply registrable-domain stripping.
     static func isNormalizedASCIIHostname(_ utf8: Substring.UTF8View) -> Bool {
-        guard !utf8.isEmpty else { return false }
+        guard !utf8.isEmpty, !utf8.starts(with: "www.".utf8) else { return false }
         var labelLength = 0
         var lastByte: UInt8 = 0
         var lastLabelHasAlpha = false

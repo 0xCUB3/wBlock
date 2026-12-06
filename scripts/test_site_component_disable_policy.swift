@@ -21,6 +21,7 @@ struct SiteComponentDisablePolicyTest {
         check(!HostMatcher.isHostDisabled(host: "   ", disabledSites: master), "empty host is never disabled")
         check(HostMatcher.isHostDisabled(host: "sub.bücher.example", disabledSites: ["BÜCHER.example"]), "unicode host matching preserves casefolding and dot boundary")
         check(!HostMatcher.isHostDisabled(host: "notbücher.example", disabledSites: ["bücher.example"]), "unicode host requires dot boundary")
+        check(HostMatcher.isHostDisabled(host: "sub.cafe\u{0301}.example", disabledSites: ["caf\u{00E9}.example"]), "unicode host matching preserves canonical equivalence")
 
         // #870: an autoplay exception covers subdomains; the closest entry wins.
         let override = { (host: String) in

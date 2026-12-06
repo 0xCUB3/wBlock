@@ -98,7 +98,10 @@ enum FilterEngineStore {
                 return nil
             }
             if cached?.groupIdentifier != groupIdentifier || cached?.stamp != stamp {
-                guard let snapshot = readSnapshot(in: paths.directory) else { return nil }
+                guard let snapshot = readSnapshot(in: paths.directory) else {
+                    cached = nil
+                    return nil
+                }
                 cached = (
                     groupIdentifier,
                     stamp,

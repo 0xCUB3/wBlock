@@ -905,19 +905,40 @@ public class UserScriptManager: ObservableObject {
     private struct ExecutionRefreshState {
         let dataRevision: UInt64
         let directoryPaths: [String]
-        let directoryStamps: [FileStamp?]
+        let stampedPaths: [String]
+        let stamps: [FileStamp?]
 
         func matches(dataRevision: UInt64, directoryPaths: [String]) -> Bool {
             guard self.dataRevision == dataRevision,
                   self.directoryPaths == directoryPaths
             else { return false }
-            for index in directoryPaths.indices {
-                if directoryStamps[index] != FileStamp.capture(atPath: directoryPaths[index]) {
+            for index in stampedPaths.indices {
+                if stamps[index] != FileStamp.capture(atPath: stampedPaths[index]) {
                     return false
                 }
             }
             return true
         }
+    }
+
+    private static func executionStampedPaths(
+        directoryPaths: [String],
+        scripts: [UserScript]
+    ) -> [String] {
+        var paths = directoryPaths
+        paths.reserveCapacity(directoryPaths.count + scripts.count * directoryPaths.count * 2)
+        for script in scripts where script.isEnabled {
+            let id = script.id.uuidString
+            let isStyle = script.isUserStyle || UserScript.detectsUserStyle(in: script.content)
+            for directory in directoryPaths {
+                paths.append("\(directory)/\(id).user.js")
+                paths.append("\(directory)/\(id).resources.json")
+                if isStyle {
+                    paths.append("\(directory)/\(id)\(compiledStyleSidecarSuffix)")
+                }
+            }
+        }
+        return paths
     }
 
     /// Reloads the authoritative userscript records after another process may have
@@ -933,13 +954,16 @@ public class UserScriptManager: ObservableObject {
            lastExecutionRefreshState.matches(dataRevision: dataRevision, directoryPaths: directoryPaths) {
             return
         }
+        lastExecutionRefreshState = nil
+        let generationBeforeHydrate = userScriptsChangeGeneration
+        let diskScripts = dataManager.getUserScripts(includePersistedContent: true)
+        let stampedPaths = Self.executionStampedPaths(directoryPaths: directoryPaths, scripts: diskScripts)
         let refreshState = ExecutionRefreshState(
             dataRevision: dataRevision,
             directoryPaths: directoryPaths,
-            directoryStamps: directoryPaths.map(FileStamp.capture(atPath:))
+            stampedPaths: stampedPaths,
+            stamps: stampedPaths.map(FileStamp.capture(atPath:))
         )
-        let generationBeforeHydrate = userScriptsChangeGeneration
-        let diskScripts = dataManager.getUserScripts(includePersistedContent: true)
         let hydratedScripts = await hydrateUserScriptsFromDisk(
             diskScripts,
             includeResources: true,

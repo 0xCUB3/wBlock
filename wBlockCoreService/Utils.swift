@@ -924,7 +924,7 @@ public enum HostMatcher {
         domain: Substring.UTF8View,
         domainCount: Int
     ) -> Bool {
-        guard hostCount >= domainCount else { return false }
+        guard domainCount > 0, hostCount >= domainCount else { return false }
         let offset = hostCount - domainCount
         var hostIndex = host.index(host.startIndex, offsetBy: offset)
         if offset > 0 {
@@ -947,17 +947,7 @@ public enum HostMatcher {
     }
 
     private static func matchesUnicodeDomain(_ normalizedHost: String, domain normalizedDomain: String) -> Bool {
-        let hostUTF8 = normalizedHost.utf8
-        let domainUTF8 = normalizedDomain.utf8
-        let hostCount = hostUTF8.count
-        let domainCount = domainUTF8.count
-        guard hostCount >= domainCount else { return false }
-        let offset = hostCount - domainCount
-        let suffixStart = hostUTF8.index(hostUTF8.startIndex, offsetBy: offset)
-        if offset > 0, hostUTF8[hostUTF8.index(before: suffixStart)] != UInt8(ascii: ".") {
-            return false
-        }
-        return hostUTF8[suffixStart...].elementsEqual(domainUTF8)
+        normalizedHost == normalizedDomain || normalizedHost.hasSuffix("." + normalizedDomain)
     }
 
     /// The per-site override for `host` from the closest matching entry. An entry
