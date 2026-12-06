@@ -152,7 +152,7 @@ extension AppFilterManager {
                 target.displayName, needed, allowed)
     }
 
-    private static func megabytes(_ bytes: Int) -> String {
+    static func megabytes(_ bytes: Int) -> String {
         (Double(bytes) / 1_000_000).formatted(.number.precision(.fractionLength(0...1)).locale(.appCurrent))
     }
 

@@ -205,20 +205,40 @@ public struct AppliedRuleCounts: Sendable, Equatable {
     public var elementHiding: Int { elementHidingByTarget.values.reduce(0, +) }
     /// `css-display-none` rules per content blocker bundle identifier.
     public let elementHidingByTarget: [String: Int]
+    /// Compiled blocker JSON size in bytes per content blocker bundle identifier.
+    public let jsonBytesByTarget: [String: Int]
     /// Scriptlets, scripts, and extended CSS that wBlock Scripts applies.
     public let scripts: Int
     /// URL parameter and redirect rules, capped at `RemoveParamDNRRuleGenerator.maxGeneratedRules`.
     public let urlParameters: Int
 
-    public static func load(targets: [ContentBlockerTargetInfo], groupIdentifier: String) -> AppliedRuleCounts {
-        let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: groupIdentifier)
+    public init(
+        elementHidingByTarget: [String: Int],
+        jsonBytesByTarget: [String: Int] = [:],
+        scripts: Int,
+        urlParameters: Int
+    ) {
+        self.elementHidingByTarget = elementHidingByTarget
+        self.jsonBytesByTarget = jsonBytesByTarget
+        self.scripts = scripts
+        self.urlParameters = urlParameters
+    }
+
+    public static func load(
+        targets: [ContentBlockerTargetInfo],
+        groupIdentifier: String,
+        containerURL: URL? = nil
+    ) -> AppliedRuleCounts {
+        let container = containerURL ?? FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: groupIdentifier)
         var elementHidingByTarget: [String: Int] = [:]
+        var jsonBytesByTarget: [String: Int] = [:]
         var scripts = 0
         for target in targets {
             if let url = container?.appendingPathComponent(target.rulesFilename),
                let data = try? Data(contentsOf: url, options: .alwaysMapped) {
                 // A quote inside a selector is escaped, so this only matches action types.
                 elementHidingByTarget[target.bundleIdentifier] = RuleText.count(of: "\"css-display-none\"", in: data)
+                jsonBytesByTarget[target.bundleIdentifier] = data.count
             }
             if let advanced = ContentBlockerIncrementalCache.loadCachedAdvancedRules(
                 targetRulesFilename: target.rulesFilename, groupIdentifier: groupIdentifier, containerURL: container
@@ -228,7 +248,12 @@ public struct AppliedRuleCounts: Sendable, Equatable {
             }
         }
         let urlParameters = RemoveParamDNRRuleGenerator.savedRulesCount(containerURL: container)
-        return AppliedRuleCounts(elementHidingByTarget: elementHidingByTarget, scripts: scripts, urlParameters: urlParameters)
+        return AppliedRuleCounts(
+            elementHidingByTarget: elementHidingByTarget,
+            jsonBytesByTarget: jsonBytesByTarget,
+            scripts: scripts,
+            urlParameters: urlParameters
+        )
     }
 }
 

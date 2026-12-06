@@ -2786,12 +2786,19 @@ struct RuleCapacityPopoverView: View {
                 Divider()
 
                 VStack(spacing: 8) {
+                    let sizeLimit = ContentBlockerService.safariContentBlockerJSONSizeLimit
                     ForEach(targets, id: \.slot) { target in
                         let count = filtersPaused ? 0 : (filterManager.ruleCountsByExtension[target.bundleIdentifier] ?? 0)
                         let slotHiding = filtersPaused ? 0 : (filterManager.appliedRuleCounts?.elementHidingByTarget[target.bundleIdentifier] ?? 0)
+                        let slotBytes = (filtersPaused || count == 0) ? 0 : (filterManager.appliedRuleCounts?.jsonBytesByTarget[target.bundleIdentifier] ?? 0)
                         let slotFraction = min(Double(count) / Double(ContentBlockerService.safariContentBlockerRuleLimit), 1.0)
-                        let isApproaching = !filtersPaused && (slotFraction >= 0.8 || filterManager.extensionsApproachingLimit.contains(target.bundleIdentifier))
-                        let slotColor: Color = slotFraction >= 0.9 ? .red : (isApproaching ? .orange : .secondary)
+                        let sizeFraction = sizeLimit > 0 ? min(Double(slotBytes) / Double(sizeLimit), 1.0) : 0
+                        let maxFraction = max(slotFraction, sizeFraction)
+                        let isRuleApproaching = !filtersPaused && (slotFraction >= 0.8 || filterManager.extensionsApproachingLimit.contains(target.bundleIdentifier))
+                        let isApproaching = !filtersPaused && (maxFraction >= 0.8 || isRuleApproaching)
+                        let ruleColor: Color = slotFraction >= 0.9 ? .red : (isRuleApproaching ? .orange : .secondary)
+                        let sizeColor: Color = sizeFraction >= 0.9 ? .red : (sizeFraction >= 0.8 ? .orange : .secondary)
+                        let warningColor: Color = maxFraction >= 0.9 ? .red : (isApproaching ? .orange : .secondary)
 
                         VStack(alignment: .leading, spacing: 3) {
                             HStack(spacing: 4) {
@@ -2800,12 +2807,12 @@ struct RuleCapacityPopoverView: View {
                                 if isApproaching {
                                     Image(systemName: "exclamationmark.triangle.fill")
                                         .font(.caption2)
-                                        .foregroundStyle(slotColor)
+                                        .foregroundStyle(warningColor)
                                 }
                                 Spacer()
                                 Text("\(count.formatted()) / \(ContentBlockerService.safariContentBlockerRuleLimit.formatted())")
                                     .font(.caption.monospacedDigit())
-                                    .foregroundStyle(slotColor)
+                                    .foregroundStyle(ruleColor)
                             }
 
                             RuleTypeCapacityBar(
@@ -2814,6 +2821,15 @@ struct RuleCapacityPopoverView: View {
                                 capacity: ContentBlockerService.safariContentBlockerRuleLimit
                             )
                             .frame(height: 4)
+
+                            if !isUnapplied {
+                                HStack {
+                                    Spacer()
+                                    Text("\(Self.formattedMegabytes(slotBytes)) / \(AppFilterManager.megabytes(sizeLimit)) MB")
+                                        .font(.caption2.monospacedDigit())
+                                        .foregroundStyle(sizeColor)
+                                }
+                            }
                         }
                     }
                 }
@@ -2919,6 +2935,13 @@ struct RuleCapacityPopoverView: View {
         Text(title)
             .font(.footnote.weight(.semibold))
             .foregroundStyle(.secondary)
+    }
+
+    private static func formattedMegabytes(_ bytes: Int) -> String {
+        if bytes > 0 && bytes < 50_000 {
+            return "<\(AppFilterManager.megabytes(100_000))"
+        }
+        return AppFilterManager.megabytes(bytes)
     }
 
     @ViewBuilder

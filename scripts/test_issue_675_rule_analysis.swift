@@ -3,7 +3,7 @@ import wBlockCoreService
 
 @main
 struct Test {
-    static func main() {
+    static func main() throws {
         func require(_ c: Bool, _ m: String) { guard c else { fputs("FAIL: \(m)\n", stderr); exit(1) } }
 
         // #675: the rules viewer classifies every line so it can highlight and
@@ -102,6 +102,22 @@ struct Test {
             scriptletParams.lines.map(\.kind) == expectedScriptletKinds,
             "scriptlet parameter classification: \(scriptletParams.lines.map(\.kind.rawValue))"
         )
+
+        // #1199: AppliedRuleCounts.load records exact compiled JSON byte sizes per blocker.
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("applied-rule-counts-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let targets = Array(ContentBlockerTargetManager.shared.allTargets(forPlatform: .macOS).prefix(2))
+        let firstPayload = Data("[{\"trigger\":{\"url-filter\":\".*\"},\"action\":{\"type\":\"css-display-none\",\"selector\":\".ad\"}}]".utf8)
+        let secondPayload = Data("[{\"trigger\":{\"url-filter\":\"ads\"},\"action\":{\"type\":\"block\"}}]".utf8)
+        try firstPayload.write(to: tempDir.appendingPathComponent(targets[0].rulesFilename))
+        try secondPayload.write(to: tempDir.appendingPathComponent(targets[1].rulesFilename))
+        let loaded = AppliedRuleCounts.load(targets: targets, groupIdentifier: "test.group", containerURL: tempDir)
+        require(loaded.jsonBytesByTarget[targets[0].bundleIdentifier] == firstPayload.count, "first blocker byte count")
+        require(loaded.jsonBytesByTarget[targets[1].bundleIdentifier] == secondPayload.count, "second blocker byte count")
+        require(loaded.elementHidingByTarget[targets[0].bundleIdentifier] == 1, "first blocker hiding count")
+        require(loaded.elementHidingByTarget[targets[1].bundleIdentifier] == 0, "second blocker hiding count")
+
         print("PASS test_issue_675_rule_analysis")
     }
 }
