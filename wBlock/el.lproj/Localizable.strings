@@ -148,7 +148,6 @@
 "Local Backup" = "Τοπικό αντίγραφο ασφαλείας";
 "Backup from %@ (app v%@, %@ filters). This will replace your current filter selections, whitelist, and element zapper rules." = "Αντίγραφο ασφαλείας από %@ (έκδοση εφαρμογής %@, %@ φίλτρα). Αυτό θα αντικαταστήσει τις τρέχουσες επιλογές φίλτρων, τη λίστα επιτρεπόμενων και τους κανόνες του εργαλείου απόκρυψης στοιχείων.";
 "Beta" = "Beta";
-"Beta userscripts are still being tested and may break pages or behave unexpectedly. You can turn them off at any time." = "Οι beta κώδικες χρήστη βρίσκονται ακόμη υπό δοκιμή και μπορεί να χαλάσουν σελίδες ή να συμπεριφερθούν απρόσμενα. Μπορείτε να τους απενεργοποιήσετε ανά πάσα στιγμή.";
 "BGAppRefresh" = "Ανανέωση εφαρμογής στο παρασκήνιο";
 "BGProcessing" = "Επεξεργασία στο παρασκήνιο";
 "Blocked requests (%d)" = "Αποκλεισμένα αιτήματα (%d)";
@@ -357,7 +356,6 @@
 "iCloud Sync doesn't have permission to write to your iCloud account." = "Ο συγχρονισμός iCloud δεν έχει άδεια εγγραφής στον λογαριασμό σας iCloud.";
 "iCloud Sync hit an iCloud server error. Try again in a moment." = "Ο συγχρονισμός iCloud παρουσίασε σφάλμα διακομιστή iCloud. Δοκιμάστε ξανά σε λίγο.";
 "iCloud Sync is temporarily unavailable. Try again in a moment." = "Ο συγχρονισμός iCloud δεν είναι διαθέσιμος προσωρινά. Δοκιμάστε ξανά σε λίγο.";
-"If you use Private Browsing, also enable Allow in Private Browsing for wBlock Scripts and the 5 content blockers. Cookie notices and other scriptlets will not run in Private windows without it." = "Αν χρησιμοποιείτε Ιδιωτική περιήγηση, ενεργοποιήστε επίσης την επιλογή Αποδοχή στην Ιδιωτική περιήγηση για το wBlock Scripts και τους 5 αποκλειστές περιεχομένου. Χωρίς αυτήν, οι ειδοποιήσεις cookie και τα άλλα scriptlets δεν θα εκτελούνται σε ιδιωτικά παράθυρα.";
 "Ignoring invalid filter response" = "Παράβλεψη μη έγκυρης απάντησης φίλτρου";
 "Import" = "Εισαγωγή";
 "Import Failed" = "Η εισαγωγή απέτυχε";
@@ -517,7 +515,6 @@
 "Search logs" = "Αναζήτηση στα αρχεία καταγραφής";
 "Search scripts" = "Αναζήτηση κωδίκων";
 "Security" = "Ασφάλεια";
-"Select any userscripts you want to enable. These add extra features or fixes. You can always add more in the settings later." = "Επιλέξτε τους κώδικες χρήστη που θέλετε να ενεργοποιήσετε. Αυτοί προσθέτουν επιπλέον λειτουργίες ή διορθώσεις. Μπορείτε πάντα να προσθέσετε περισσότερους στις ρυθμίσεις αργότερα.";
 "Select the languages you browse in. wBlock will automatically recommend matching regional filters and features." = "Επιλέξτε τις γλώσσες στις οποίες περιηγείστε. Το wBlock θα προτείνει αυτόματα τα αντίστοιχα τοπικά φίλτρα και λειτουργίες.";
 "Set up wBlock" = "Ρύθμιση wBlock";
 "Setting userscript enabled state" = "Ορισμός κατάστασης ενεργοποίησης κώδικα χρήστη";
@@ -720,7 +717,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Disable Essential Filter?" = "Απενεργοποίηση απαραίτητου φίλτρου;";
 "Replace Existing Content?" = "Αντικατάσταση υπάρχοντος περιεχομένου;";
 "Clear Element Zapper Rules?" = "Εκκαθάριση κανόνων εργαλείου απόκρυψης στοιχείων;";
-"This recommended filter is part of wBlock’s essential protection. Disabling it may reduce blocking coverage." = "Αυτό το προτεινόμενο φίλτρο αποτελεί μέρος της απαραίτητης προστασίας του wBlock. Η απενεργοποίησή του μπορεί να μειώσει την κάλυψη αποκλεισμού.";
 "Pasting will replace the existing content." = "Η επικόλληση θα αντικαταστήσει το υπάρχον περιεχόμενο.";
 "Clear Element Zapper Rules" = "Εκκαθάριση κανόνων εργαλείου απόκρυψης στοιχείων";
 "Advanced" = "Για προχωρημένους";
@@ -937,7 +933,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "This deletes every log entry." = "Αυτό διαγράφει όλες τις καταχωρίσεις καταγραφής.";
 "Settings…" = "Ρυθμίσεις…";
 "Global Privacy Control" = "Global Privacy Control";
-"Global Privacy Control asks websites not to sell or share your personal information. Some places require sites to honor it. Enabling GPC may make your browser easier to fingerprint." = "Το Global Privacy Control ζητά από τους ιστότοπους να μην πωλούν ή κοινοποιούν τα προσωπικά σας δεδομένα. Ορισμένες περιοχές υποχρεώνουν τους ιστότοπους να το σέβονται. Η ενεργοποίηση του GPC ενδέχεται να διευκολύνει την αναγνώριση του προγράμματος περιήγησής σας μέσω ψηφιακού αποτυπώματος.";
 "Learn More" = "Μάθετε περισσότερα";
 "Edit…" = "Επεξεργασία…";
 "Select All" = "Επιλογή όλων";
@@ -946,7 +941,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Shows on the toolbar icon how many requests wBlock blocked on the current page. Only some blocks are counted." = "Δείχνει στο εικονίδιο της γραμμής εργαλείων πόσα αιτήματα απέκλεισε το wBlock στην τρέχουσα σελίδα. Μετρώνται μόνο ορισμένοι αποκλεισμοί.";
 "Turn On Blocked Request Count?" = "Ενεργοποίηση πλήθους αποκλεισμένων αιτημάτων;";
 "Turn On" = "Ενεργοποίηση";
-"Safari doesn't tell extensions what content blockers block. To get a count, wBlock copies the filter rules that block one domain or a path on it (like ||example.com^ or ||example.com/ads/) into Safari's declarativeNetRequest engine, and Safari counts how often they match. Rules that can match any domain or only apply on certain sites aren't counted, and neither are hidden page elements. Safari also limits how many rules an extension can have, so with many filter lists some are left out. Blocking doesn't change, but the number will probably be a lot lower than you're used to. It counts requests, so a tracker that loads five times counts as five." = "Το Safari δεν ενημερώνει τις επεκτάσεις για το τι αποκλείουν οι αποκλειστές περιεχομένου. Για να υπάρξει μέτρηση, το wBlock αντιγράφει τους κανόνες φίλτρων που αποκλείουν έναν τομέα ή μια διαδρομή του (όπως ||example.com^ ή ||example.com/ads/) στη μηχανή declarativeNetRequest του Safari, και το Safari μετρά πόσες φορές ταιριάζουν. Οι κανόνες που μπορούν να ταιριάξουν με οποιονδήποτε τομέα ή ισχύουν μόνο σε ορισμένους ιστότοπους δεν μετρώνται, ούτε τα κρυμμένα στοιχεία σελίδας. Το Safari περιορίζει επίσης πόσους κανόνες μπορεί να έχει μια επέκταση, οπότε με πολλές λίστες φίλτρων ορισμένοι μένουν εκτός. Ο αποκλεισμός δεν αλλάζει, αλλά ο αριθμός μάλλον θα είναι πολύ χαμηλότερος από ό,τι έχετε συνηθίσει. Μετρώνται αιτήματα, οπότε ένας ιχνηλάτης που φορτώνει πέντε φορές μετρά πέντε.";
 "Export…" = "Εξαγωγή…";
 "Import…" = "Εισαγωγή…";
 "Excluded Sites" = "Εξαιρούμενοι ιστότοποι";
@@ -1019,7 +1013,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Hides live chat and support widgets." = "Κρύβει widget ζωντανής συνομιλίας και υποστήριξης.";
 "Hides overlays, promotions, and other distractions." = "Κρύβει επικαλύψεις, προωθήσεις και άλλους περισπασμούς.";
 "Hides AI features and AI-generated content." = "Κρύβει λειτουργίες ΤΝ και περιεχόμενο που δημιουργήθηκε από ΤΝ.";
-"Choose the annoyances to hide. You can change this later in Annoyances Info." = "Επιλέξτε ποιες ενοχλήσεις θα κρύβονται. Μπορείτε να το αλλάξετε αργότερα στις πληροφορίες της κατηγορίας Ενοχλήσεις.";
 "Blocks YouTube's ads and web player and plays videos in Safari's native player, with chapters, picture-in-picture, background playback, and audio-only mode. Includes SponsorBlock, which skips sponsored segments." = "Αποκλείει τις διαφημίσεις και το web player του YouTube και παίζει τα βίντεο στο εγγενές player του Safari, με κεφάλαια, εικόνα σε εικόνα, αναπαραγωγή στο παρασκήνιο και λειτουργία μόνο ήχου. Περιλαμβάνει το SponsorBlock, που παραλείπει τα χορηγούμενα τμήματα.";
 "Blocks third-party video players on other sites and plays videos with Safari's native controls, adding auto PiP, background playback, subtitles, chapters, and Now Playing info." = "Αποκλείει players βίντεο τρίτων σε άλλους ιστότοπους και παίζει τα βίντεο με τα εγγενή χειριστήρια του Safari, προσθέτοντας αυτόματη εικόνα σε εικόνα, αναπαραγωγή στο παρασκήνιο, υπότιτλους, κεφάλαια και πληροφορίες «Τώρα παίζει».";
 
@@ -1223,7 +1216,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Reading" = "Ανάγνωση";
 "Manage All Userscripts" = "Διαχείριση όλων των userscripts";
 "Enable Beta Feature?" = "Ενεργοποίηση λειτουργίας Beta;";
-"These are beta features that we're still testing. They may behave strangely on some sites. You can disable them anytime." = "Οι λειτουργίες Beta δοκιμάζονται ακόμα και μπορεί να συμπεριφερθούν απρόβλεπτα. Μπορείτε να τις απενεργοποιήσετε ανά πάσα στιγμή.";
 "Select which setup suits you." = "Επιλέξτε πώς θέλετε να ρυθμίσετε το wBlock.";
 "Set it up for me" = "Ρύθμιση για μένα";
 "Simple on/off switches, with preconfigured sets of filter lists." = "Απλοί διακόπτες. Το wBlock επιλέγει τις λίστες και εφαρμόζει αυτόματα τις αλλαγές.";
@@ -1314,3 +1306,15 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Default" = "Προεπιλογή";
 "Recommended by default" = "Συνιστάται από προεπιλογή";
 "Recommended for this category" = "Συνιστάται για αυτήν την κατηγορία";
+"Try a different search." = "Δοκιμάστε μια διαφορετική αναζήτηση.";
+"Log Options" = "Επιλογές αρχείου καταγραφής";
+"Details & Actions" = "Λεπτομέρειες και ενέργειες";
+"Choose extra features. You can change these later." = "Επιλέξτε επιπλέον λειτουργίες. Μπορείτε να τις αλλάξετε αργότερα.";
+"Choose the annoyances to hide. You can change this later." = "Επιλέξτε τις ενοχλήσεις που θα αποκρύπτονται. Μπορείτε να το αλλάξετε αργότερα.";
+"Select userscripts to enable. You can add more later." = "Επιλέξτε userscripts για ενεργοποίηση. Μπορείτε να προσθέσετε περισσότερα αργότερα.";
+"Beta features may not work on every site. Turn them off anytime." = "Οι λειτουργίες beta ενδέχεται να μη λειτουργούν σε κάθε ιστότοπο. Απενεργοποιήστε τες ανά πάσα στιγμή.";
+"Beta userscripts may break pages. Turn them off anytime." = "Τα beta userscripts ενδέχεται να προκαλέσουν προβλήματα σε σελίδες. Απενεργοποιήστε τα ανά πάσα στιγμή.";
+"This filter is essential protection. Disabling it may reduce blocking." = "Αυτό το φίλτρο αποτελεί βασική προστασία. Η απενεργοποίησή του ενδέχεται να μειώσει τον αποκλεισμό.";
+"Safari counts matching rules, not individual blocked elements. Counts include repeated requests and may be much lower than expected. wBlock applies the same blocking rules regardless of this count." = "Το Safari μετρά τους κανόνες που ταιριάζουν, όχι τα μεμονωμένα αποκλεισμένα στοιχεία. Οι μετρήσεις περιλαμβάνουν επαναλαμβανόμενα αιτήματα και ενδέχεται να είναι πολύ χαμηλότερες από το αναμενόμενο. Το wBlock εφαρμόζει τους ίδιους κανόνες αποκλεισμού ανεξάρτητα από αυτή τη μέτρηση.";
+"To use wBlock in Private Browsing, enable Allow in Private Browsing for wBlock Scripts and all 5 content blockers." = "Για να χρησιμοποιήσετε το wBlock στην Ιδιωτική περιήγηση, ενεργοποιήστε την επιλογή Αποδοχή στην Ιδιωτική περιήγηση για το wBlock Scripts και όλους τους 5 αποκλειστές περιεχομένου.";
+"Global Privacy Control asks websites not to sell or share personal data. Only some places require sites to honor it. It may make your browser easier to fingerprint." = "Το Global Privacy Control ζητά από τους ιστότοπους να μην πωλούν ή κοινοποιούν προσωπικά δεδομένα. Μόνο ορισμένες περιοχές απαιτούν τη συμμόρφωσή τους. Μπορεί να κάνει πιο εύκολο το fingerprinting του προγράμματος περιήγησής σας.";

@@ -148,7 +148,6 @@
 "Local Backup" = "Локальная резервная копия";
 "Backup from %@ (app v%@, %@ filters). This will replace your current filter selections, whitelist, and element zapper rules." = "Резервная копия от %@ (версия приложения %@, фильтров: %@). Это заменит текущие выбранные фильтры, список разрешённых и правила скрытия элементов.";
 "Beta" = "Beta";
-"Beta userscripts are still being tested and may break pages or behave unexpectedly. You can turn them off at any time." = "Бета-версии пользовательских скриптов ещё тестируются и могут ломать страницы или работать непредсказуемо. Вы можете отключить их в любой момент.";
 "BGAppRefresh" = "Фоновое обновление приложения";
 "BGProcessing" = "Фоновая обработка";
 "Blocked requests (%d)" = "Заблокированные запросы (%d)";
@@ -357,7 +356,6 @@
 "iCloud Sync doesn't have permission to write to your iCloud account." = "У синхронизации iCloud нет разрешения на запись в вашу учётную запись iCloud.";
 "iCloud Sync hit an iCloud server error. Try again in a moment." = "При синхронизации iCloud произошла ошибка сервера iCloud. Повторите попытку через минуту.";
 "iCloud Sync is temporarily unavailable. Try again in a moment." = "Синхронизация iCloud временно недоступна. Повторите попытку через минуту.";
-"If you use Private Browsing, also enable Allow in Private Browsing for wBlock Scripts and the 5 content blockers. Cookie notices and other scriptlets will not run in Private windows without it." = "Если вы используете частный доступ, включите также «Разрешить в частном доступе» для wBlock Scripts и всех 5 блокировщиков контента. Иначе уведомления о cookie и другие скриптлеты не будут работать в частных окнах.";
 "Ignoring invalid filter response" = "Игнорирование некорректного ответа фильтра";
 "Import" = "Импорт";
 "Import Failed" = "Импорт не удался";
@@ -517,7 +515,6 @@
 "Search logs" = "Поиск по журналам";
 "Search scripts" = "Поиск скриптов";
 "Security" = "Безопасность";
-"Select any userscripts you want to enable. These add extra features or fixes. You can always add more in the settings later." = "Выберите пользовательские скрипты, которые хотите включить. Они добавляют дополнительные функции или исправления. Позже в настройках можно добавить еще.";
 "Select the languages you browse in. wBlock will automatically recommend matching regional filters and features." = "Выберите языки, на которых вы просматриваете сайты. wBlock автоматически порекомендует подходящие региональные фильтры и функции.";
 "Set up wBlock" = "Настройка wBlock";
 "Setting userscript enabled state" = "Установка состояния включения пользовательского скрипта";
@@ -720,7 +717,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Disable Essential Filter?" = "Отключить основной фильтр?";
 "Replace Existing Content?" = "Заменить существующее содержимое?";
 "Clear Element Zapper Rules?" = "Удалить правила скрытия элементов?";
-"This recommended filter is part of wBlock’s essential protection. Disabling it may reduce blocking coverage." = "Этот рекомендуемый фильтр входит в основную защиту wBlock. Его отключение может снизить эффективность блокировки.";
 "Pasting will replace the existing content." = "Вставка заменит текущее содержимое.";
 "Clear Element Zapper Rules" = "Удалить правила скрытия элементов";
 "Advanced" = "Расширенные";
@@ -937,7 +933,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "This deletes every log entry." = "Все записи журнала будут удалены.";
 "Settings…" = "Настройки…";
 "Global Privacy Control" = "Global Privacy Control";
-"Global Privacy Control asks websites not to sell or share your personal information. Some places require sites to honor it. Enabling GPC may make your browser easier to fingerprint." = "Global Privacy Control просит сайты не продавать и не передавать ваши личные данные. В некоторых регионах сайты обязаны его соблюдать. Включение GPC может упростить идентификацию вашего браузера по цифровому отпечатку.";
 "Learn More" = "Подробнее";
 "Edit…" = "Изменить…";
 "Select All" = "Выбрать все";
@@ -946,7 +941,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Shows on the toolbar icon how many requests wBlock blocked on the current page. Only some blocks are counted." = "Показывает на значке панели инструментов, сколько запросов wBlock заблокировал на текущей странице. Учитывается только часть блокировок.";
 "Turn On Blocked Request Count?" = "Включить счётчик заблокированных запросов?";
 "Turn On" = "Включить";
-"Safari doesn't tell extensions what content blockers block. To get a count, wBlock copies the filter rules that block one domain or a path on it (like ||example.com^ or ||example.com/ads/) into Safari's declarativeNetRequest engine, and Safari counts how often they match. Rules that can match any domain or only apply on certain sites aren't counted, and neither are hidden page elements. Safari also limits how many rules an extension can have, so with many filter lists some are left out. Blocking doesn't change, but the number will probably be a lot lower than you're used to. It counts requests, so a tracker that loads five times counts as five." = "Safari не сообщает расширениям, что блокируют блокировщики контента. Чтобы получить число, wBlock копирует правила фильтров, блокирующие один домен или путь на нём (например, ||example.com^ или ||example.com/ads/), в движок declarativeNetRequest Safari, а Safari считает их срабатывания. Правила, которые могут совпасть с любым доменом или действуют только на определённых сайтах, не учитываются, как и скрытые элементы страницы. Safari также ограничивает число правил расширения, поэтому при большом количестве списков фильтров часть правил не попадает в подсчёт. Блокировка не меняется, но число, скорее всего, будет намного ниже привычного. Считаются запросы, поэтому трекер, загрузившийся пять раз, засчитывается пять раз.";
 "Export…" = "Экспорт…";
 "Import…" = "Импорт…";
 "Excluded Sites" = "Исключённые сайты";
@@ -1019,7 +1013,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Hides live chat and support widgets." = "Скрывает виджеты онлайн-чата и поддержки.";
 "Hides overlays, promotions, and other distractions." = "Скрывает оверлеи, промоакции и прочие отвлекающие элементы.";
 "Hides AI features and AI-generated content." = "Скрывает функции ИИ и созданный ИИ контент.";
-"Choose the annoyances to hide. You can change this later in Annoyances Info." = "Выберите, какие раздражители скрывать. Это можно изменить позже в сведениях о категории «Раздражители».";
 "Blocks YouTube's ads and web player and plays videos in Safari's native player, with chapters, picture-in-picture, background playback, and audio-only mode. Includes SponsorBlock, which skips sponsored segments." = "Блокирует рекламу и веб-плеер YouTube и воспроизводит видео во встроенном плеере Safari с главами, картинкой в картинке, фоновым воспроизведением и режимом «только звук». Включает SponsorBlock, который пропускает спонсорские фрагменты.";
 "Blocks third-party video players on other sites and plays videos with Safari's native controls, adding auto PiP, background playback, subtitles, chapters, and Now Playing info." = "Блокирует сторонние видеоплееры на других сайтах и воспроизводит видео со встроенными элементами управления Safari, добавляя автоматическую картинку в картинке, фоновое воспроизведение, субтитры, главы и сведения «Исполняется».";
 
@@ -1223,7 +1216,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Reading" = "Чтение";
 "Manage All Userscripts" = "Все пользовательские скрипты";
 "Enable Beta Feature?" = "Включить бета-функцию?";
-"These are beta features that we're still testing. They may behave strangely on some sites. You can disable them anytime." = "Бета-функции ещё тестируются и могут работать нестабильно на некоторых сайтах. Вы можете выключить их в любой момент.";
 "Select which setup suits you." = "Выберите способ настройки wBlock.";
 "Set it up for me" = "Настроить за меня";
 "Simple on/off switches, with preconfigured sets of filter lists." = "Простые переключатели. wBlock сам подбирает списки и применяет изменения.";
@@ -1314,3 +1306,15 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Default" = "По умолчанию";
 "Recommended by default" = "Рекомендуется по умолчанию";
 "Recommended for this category" = "Рекомендуется для этой категории";
+"Try a different search." = "Попробуйте другой запрос.";
+"Log Options" = "Параметры журнала";
+"Details & Actions" = "Подробности и действия";
+"Choose extra features. You can change these later." = "Выберите дополнительные функции. Их можно изменить позже.";
+"Choose the annoyances to hide. You can change this later." = "Выберите раздражающие элементы для скрытия. Это можно изменить позже.";
+"Select userscripts to enable. You can add more later." = "Выберите пользовательские скрипты для включения. Вы сможете добавить ещё позже.";
+"Beta features may not work on every site. Turn them off anytime." = "Бета-функции могут работать не на каждом сайте. Их можно отключить в любой момент.";
+"Beta userscripts may break pages. Turn them off anytime." = "Бета-скрипты могут нарушать работу страниц. Их можно отключить в любой момент.";
+"This filter is essential protection. Disabling it may reduce blocking." = "Этот фильтр обеспечивает базовую защиту. Его отключение может снизить качество блокировки.";
+"Safari counts matching rules, not individual blocked elements. Counts include repeated requests and may be much lower than expected. wBlock applies the same blocking rules regardless of this count." = "Safari считает сработавшие правила, а не отдельные заблокированные элементы. В счётчик попадают повторные запросы, и число может быть заметно ниже ожидаемого. wBlock применяет те же правила блокировки независимо от этого счётчика.";
+"To use wBlock in Private Browsing, enable Allow in Private Browsing for wBlock Scripts and all 5 content blockers." = "Чтобы использовать wBlock в частном доступе, включите «Разрешить в частном доступе» для wBlock Scripts и всех 5 блокировщиков контента.";
+"Global Privacy Control asks websites not to sell or share personal data. Only some places require sites to honor it. It may make your browser easier to fingerprint." = "Global Privacy Control просит сайты не продавать и не передавать персональные данные. Соблюдение требуется лишь в некоторых регионах, а браузер может стать проще отслеживать по цифровому отпечатку.";

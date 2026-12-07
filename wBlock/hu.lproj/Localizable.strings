@@ -148,7 +148,6 @@
 "Local Backup" = "Helyi biztonsági mentés";
 "Backup from %@ (app v%@, %@ filters). This will replace your current filter selections, whitelist, and element zapper rules." = "Biztonsági mentés innen: %@ (app v%@, %@ szűrő). Ez lecseréli a jelenlegi szűrőválasztásaidat, az engedélyezőlistádat és az elemeltávolító szabályaidat.";
 "Beta" = "Beta";
-"Beta userscripts are still being tested and may break pages or behave unexpectedly. You can turn them off at any time." = "A beta userscriptek még tesztelés alatt állnak, ezért elronthatnak oldalakat vagy váratlanul viselkedhetnek. Bármikor kikapcsolhatod őket.";
 "BGAppRefresh" = "Háttér alkalmazás frissítése";
 "BGProcessing" = "Háttérfeldolgozás";
 "Blocked requests (%d)" = "Blokkolt kérések (%d)";
@@ -357,7 +356,6 @@
 "iCloud Sync doesn't have permission to write to your iCloud account." = "Az iCloud Sync nem jogosult arra, hogy az Ön iCloud-fiókjába írjon.";
 "iCloud Sync hit an iCloud server error. Try again in a moment." = "Az iCloud Sync iCloud szerverhibába ütközött. Próbálja újra egy pillanat múlva.";
 "iCloud Sync is temporarily unavailable. Try again in a moment." = "Az iCloud Sync átmenetileg nem érhető el. Próbálja újra egy pillanat múlva.";
-"If you use Private Browsing, also enable Allow in Private Browsing for wBlock Scripts and the 5 content blockers. Cookie notices and other scriptlets will not run in Private windows without it." = "Ha Privát böngészést használsz, kapcsold be a Privát böngészésben engedélyezést a wBlock Scripts és az 5 tartalomblokkoló számára is. Cookie-figyelmeztetések és más scriptletek e nélkül nem futnak a privát ablakokban.";
 "Ignoring invalid filter response" = "Érvénytelen szűroválasz figyelmen kívül hagyása";
 "Import" = "Importálás";
 "Import Failed" = "Importálás sikertelen";
@@ -517,7 +515,6 @@
 "Search logs" = "Naplók keresése";
 "Search scripts" = "Szkriptek keresése";
 "Security" = "Biztonság";
-"Select any userscripts you want to enable. These add extra features or fixes. You can always add more in the settings later." = "Válaszd ki az engedélyezni kívánt felhasználói szkripteket. Ezek extra funkciókat vagy javításokat adnak. Később bármikor hozzáadhatsz többet a beállításokban.";
 "Select the languages you browse in. wBlock will automatically recommend matching regional filters and features." = "Válassza ki a böngészési nyelveket. A wBlock automatikusan ajánlja a megfelelő regionális szűrőket és funkciókat.";
 "Set up wBlock" = "wBlock beállítása";
 "Setting userscript enabled state" = "A felhasználói szkript engedélyezési állapotának beállítása";
@@ -720,7 +717,6 @@ Az újbóli engedélyezésükhöz tilts le más nagy szűrőket, majd alkalmazd 
 "Disable Essential Filter?" = "Letiltja az alapvető szűrőt?";
 "Replace Existing Content?" = "Lecseréli a meglévő tartalmat?";
 "Clear Element Zapper Rules?" = "Törli az Element Zapper szabályait?";
-"This recommended filter is part of wBlock’s essential protection. Disabling it may reduce blocking coverage." = "Ez az ajánlott szűrő a wBlock alapvető védelmének része. Kikapcsolása csökkentheti a blokkolás lefedettségét.";
 "Pasting will replace the existing content." = "A beillesztés lecseréli a meglévő tartalmat.";
 "Clear Element Zapper Rules" = "Element Zapper-szabályok törlése";
 "Advanced" = "Speciális";
@@ -937,7 +933,6 @@ Az újbóli engedélyezésükhöz tilts le más nagy szűrőket, majd alkalmazd 
 "This deletes every log entry." = "Ez minden naplóbejegyzést töröl.";
 "Settings…" = "Beállítások…";
 "Global Privacy Control" = "Global Privacy Control";
-"Global Privacy Control asks websites not to sell or share your personal information. Some places require sites to honor it. Enabling GPC may make your browser easier to fingerprint." = "A Global Privacy Control arra kéri a webhelyeket, hogy ne adják el és ne osszák meg a személyes adataidat. Egyes helyeken a webhelyek kötelesek ezt betartani. A GPC bekapcsolása megkönnyítheti a böngésződ azonosítását digitális ujjlenyomat alapján.";
 "Learn More" = "További információ";
 "Edit…" = "Szerkesztés…";
 "Select All" = "Az összes kijelölése";
@@ -946,7 +941,6 @@ Az újbóli engedélyezésükhöz tilts le más nagy szűrőket, majd alkalmazd 
 "Shows on the toolbar icon how many requests wBlock blocked on the current page. Only some blocks are counted." = "Az eszközsor ikonján mutatja, hány kérést blokkolt a wBlock az aktuális oldalon. Csak a blokkolások egy része számít bele.";
 "Turn On Blocked Request Count?" = "Bekapcsolod a blokkolt kérések számát?";
 "Turn On" = "Bekapcsolás";
-"Safari doesn't tell extensions what content blockers block. To get a count, wBlock copies the filter rules that block one domain or a path on it (like ||example.com^ or ||example.com/ads/) into Safari's declarativeNetRequest engine, and Safari counts how often they match. Rules that can match any domain or only apply on certain sites aren't counted, and neither are hidden page elements. Safari also limits how many rules an extension can have, so with many filter lists some are left out. Blocking doesn't change, but the number will probably be a lot lower than you're used to. It counts requests, so a tracker that loads five times counts as five." = "A Safari nem árulja el a bővítményeknek, mit blokkolnak a tartalomblokkolók. A számláláshoz a wBlock az egy domaint vagy azon egy útvonalat blokkoló szűrőszabályokat (például ||example.com^ vagy ||example.com/ads/) bemásolja a Safari declarativeNetRequest motorjába, a Safari pedig számolja, hányszor egyeznek. A bármely domainre illeszkedő, illetve csak bizonyos oldalakon érvényes szabályok nem számítanak bele, ahogy a rejtett oldalelemek sem. A Safari azt is korlátozza, hány szabálya lehet egy bővítménynek, így sok szűrőlistánál néhány kimarad. A blokkolás nem változik, de a szám valószínűleg jóval alacsonyabb lesz, mint amit megszoktál. Kéréseket számol, így egy ötször betöltődő követő ötnek számít.";
 "Export…" = "Exportálás…";
 "Import…" = "Importálás…";
 "Excluded Sites" = "Kizárt webhelyek";
@@ -1019,7 +1013,6 @@ Az újbóli engedélyezésükhöz tilts le más nagy szűrőket, majd alkalmazd 
 "Hides live chat and support widgets." = "Elrejti az élő csevegő- és ügyfélszolgálati widgeteket.";
 "Hides overlays, promotions, and other distractions." = "Elrejti a rátett rétegeket, promóciókat és más zavaró elemeket.";
 "Hides AI features and AI-generated content." = "Elrejti az MI-funkciókat és az MI által készített tartalmat.";
-"Choose the annoyances to hide. You can change this later in Annoyances Info." = "Válaszd ki, mely zavaró elemek legyenek elrejtve. Ezt később a Zavaró elemek információinál módosíthatod.";
 "Blocks YouTube's ads and web player and plays videos in Safari's native player, with chapters, picture-in-picture, background playback, and audio-only mode. Includes SponsorBlock, which skips sponsored segments." = "Letiltja a YouTube hirdetéseit és webes lejátszóját, és a Safari natív lejátszójában játssza le a videókat fejezetekkel, kép a képben módban, háttérlejátszással és csak hang móddal. Tartalmazza a SponsorBlockot, amely átugorja a szponzorált részeket.";
 "Blocks third-party video players on other sites and plays videos with Safari's native controls, adding auto PiP, background playback, subtitles, chapters, and Now Playing info." = "Letiltja a külső videólejátszókat más webhelyeken, és a Safari natív vezérlőivel játssza le a videókat, automatikus kép a képben móddal, háttérlejátszással, feliratokkal, fejezetekkel és Most játszott adatokkal.";
 
@@ -1223,7 +1216,6 @@ Az újbóli engedélyezésükhöz tilts le más nagy szűrőket, majd alkalmazd 
 "Reading" = "Olvasás";
 "Manage All Userscripts" = "Összes userscript kezelése";
 "Enable Beta Feature?" = "Bekapcsolod a béta funkciót?";
-"These are beta features that we're still testing. They may behave strangely on some sites. You can disable them anytime." = "A béta funkciók még tesztelés alatt állnak, és egyes oldalakon váratlanul működhetnek. Bármikor kikapcsolhatod őket.";
 "Select which setup suits you." = "Válaszd ki, hogyan szeretnéd beállítani a wBlockot.";
 "Set it up for me" = "Állítsd be nekem";
 "Simple on/off switches, with preconfigured sets of filter lists." = "Egyszerű kapcsolók. A wBlock kiválasztja a listákat és alkalmazza a módosításokat.";
@@ -1314,3 +1306,15 @@ Az újbóli engedélyezésükhöz tilts le más nagy szűrőket, majd alkalmazd 
 "Default" = "Alapértelmezett";
 "Recommended by default" = "Alapértelmezés szerint ajánlott";
 "Recommended for this category" = "Ehhez a kategóriához ajánlott";
+"Try a different search." = "Próbálj meg egy másik keresést.";
+"Log Options" = "Naplóbeállítások";
+"Details & Actions" = "Részletek és műveletek";
+"Choose extra features. You can change these later." = "Válassz kiegészítő funkciókat. Később bármikor módosíthatod őket.";
+"Choose the annoyances to hide. You can change this later." = "Válaszd ki az elrejtendő zavaró elemeket. Később ezt módosíthatod.";
+"Select userscripts to enable. You can add more later." = "Válaszd ki az engedélyezendő userscripteket. Később továbbiakat is hozzáadhatsz.";
+"Beta features may not work on every site. Turn them off anytime." = "A béta funkciók nem feltétlenül működnek minden oldalon. Bármikor kikapcsolhatod őket.";
+"Beta userscripts may break pages. Turn them off anytime." = "A béta userscriptek hibás megjelenítést okozhatnak. Bármikor kikapcsolhatod őket.";
+"This filter is essential protection. Disabling it may reduce blocking." = "Ez a szűrő alapvető védelem. A kikapcsolása csökkentheti a blokkolást.";
+"Safari counts matching rules, not individual blocked elements. Counts include repeated requests and may be much lower than expected. wBlock applies the same blocking rules regardless of this count." = "A Safari az egyező szabályokat számolja, nem az egyes blokkolt elemeket. A szám az ismétlődő kéréseket is tartalmazza, és jóval alacsonyabb lehet a vártnál. A wBlock ettől a számtól függetlenül ugyanazokat a blokkolási szabályokat alkalmazza.";
+"To use wBlock in Private Browsing, enable Allow in Private Browsing for wBlock Scripts and all 5 content blockers." = "A wBlock Privát böngészésben való használatához engedélyezd a Privát böngészésben opciót a wBlock Scripts és mind az 5 tartalomblokkoló számára.";
+"Global Privacy Control asks websites not to sell or share personal data. Only some places require sites to honor it. It may make your browser easier to fingerprint." = "A Global Privacy Control arra kéri a webhelyeket, hogy ne adják el és ne osszák meg a személyes adatokat. Csak néhány helyen kötelező a betartása, és megkönnyítheti a böngésződ ujjlenyomat-azonosítását.";

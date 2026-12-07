@@ -148,7 +148,6 @@
 "Local Backup" = "نسخهٔ پشتیبان محلی";
 "Backup from %@ (app v%@, %@ filters). This will replace your current filter selections, whitelist, and element zapper rules." = "نسخهٔ پشتیبان از %@ (نسخهٔ برنامه %@، %@ فیلتر). این کار انتخاب‌های فعلی فیلتر، فهرست مجاز و قوانین حذف‌کنندهٔ عنصر شما را جایگزین خواهد کرد.";
 "Beta" = "Beta";
-"Beta userscripts are still being tested and may break pages or behave unexpectedly. You can turn them off at any time." = "اسکریپت‌های کاربر بتا هنوز در حال آزمایش هستند و ممکن است صفحات را با مشکل مواجه کنند یا رفتار غیرمنتظره‌ای داشته باشند. می‌توانید در هر زمان آن‌ها را غیرفعال کنید.";
 "BGAppRefresh" = "BGAppRefresh";
 "BGProcessing" = "BGProcessing";
 "Blocked requests (%d)" = "درخواست‌های مسدودشده (%d)";
@@ -357,7 +356,6 @@
 "iCloud Sync doesn't have permission to write to your iCloud account." = "همگام‌سازی iCloud اجازهٔ نوشتن در حساب iCloud شما را ندارد.";
 "iCloud Sync hit an iCloud server error. Try again in a moment." = "همگام‌سازی iCloud با خطای سرور iCloud مواجه شد. چند لحظهٔ دیگر دوباره امتحان کنید.";
 "iCloud Sync is temporarily unavailable. Try again in a moment." = "همگام‌سازی iCloud موقتاً در دسترس نیست. چند لحظهٔ دیگر دوباره امتحان کنید.";
-"If you use Private Browsing, also enable Allow in Private Browsing for wBlock Scripts and the 5 content blockers. Cookie notices and other scriptlets will not run in Private windows without it." = "اگر از Private Browsing استفاده می‌کنید، گزینهٔ Allow in Private Browsing را نیز برای wBlock Scripts و ۵ مسدودکنندهٔ محتوا فعال کنید. اعلان‌های کوکی و سایر اسکریپت‌لت‌ها بدون آن در پنجره‌های Private اجرا نخواهند شد.";
 "Ignoring invalid filter response" = "نادیده گرفتن پاسخ نامعتبر فیلتر";
 "Import" = "درون‌ریزی";
 "Import Failed" = "درون‌ریزی ناموفق بود";
@@ -515,7 +513,6 @@
 "Search logs" = "جستجوی گزارش‌ها";
 "Search scripts" = "جستجوی اسکریپت‌ها";
 "Security" = "امنیت";
-"Select any userscripts you want to enable. These add extra features or fixes. You can always add more in the settings later." = "هر اسکریپت کاربری را که مایل به فعال‌سازی آن هستید انتخاب کنید. این موارد ویژگی‌ها یا اصلاحات بیشتری را اضافه می‌کنند. همیشه می‌توانید بعداً موارد بیشتری را در تنظیمات اضافه کنید.";
 "Select the languages you browse in. wBlock will automatically recommend matching regional filters and features." = "زبان‌هایی را که با آن‌ها وب‌گردی می‌کنید انتخاب کنید. wBlock به‌طور خودکار فیلترها و ویژگی‌های منطقه‌ای منطبق را پیشنهاد خواهد کرد.";
 "Set up wBlock" = "راه‌اندازی wBlock";
 "Setting userscript enabled state" = "تنظیم وضعیت فعال بودن اسکریپت کاربر";
@@ -718,7 +715,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Disable Essential Filter?" = "غیرفعال کردن فیلتر ضروری؟";
 "Replace Existing Content?" = "جایگزینی محتوای موجود؟";
 "Clear Element Zapper Rules?" = "پاک کردن قوانین حذف‌کنندهٔ عنصر؟";
-"This recommended filter is part of wBlock’s essential protection. Disabling it may reduce blocking coverage." = "این فیلتر توصیه‌شده بخشی از حفاظت ضروری wBlock است. غیرفعال کردن آن ممکن است پوشش مسدودسازی را کاهش دهد.";
 "Pasting will replace the existing content." = "جای‌گذاری، محتوای موجود را جایگزین خواهد کرد.";
 "Clear Element Zapper Rules" = "پاک کردن قوانین حذف‌کنندهٔ عنصر";
 "Advanced" = "پیشرفته";
@@ -946,7 +942,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "This deletes every log entry." = "این کار همهٔ ورودی‌های گزارش را حذف می‌کند.";
 "Settings…" = "تنظیمات…";
 "Global Privacy Control" = "کنترل جهانی حریم خصوصی";
-"Global Privacy Control asks websites not to sell or share your personal information. Some places require sites to honor it. Enabling GPC may make your browser easier to fingerprint." = "کنترل جهانی حریم خصوصی از وب‌سایت‌ها می‌خواهد اطلاعات شخصی شما را نفروشند یا به اشتراک نگذارند. در برخی مناطق، وب‌سایت‌ها موظف به رعایت آن هستند. فعال کردن GPC ممکن است شناسایی مرورگر شما از طریق اثر انگشت دیجیتال را آسان‌تر کند.";
 "Learn More" = "بیشتر بدانید";
 "Edit…" = "ویرایش…";
 "Select All" = "انتخاب همه";
@@ -955,7 +950,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Shows on the toolbar icon how many requests wBlock blocked on the current page. Only some blocks are counted." = "روی نماد نوار ابزار نشان می‌دهد wBlock چند درخواست را در صفحهٔ فعلی مسدود کرده است. فقط بخشی از مسدودسازی‌ها شمرده می‌شود.";
 "Turn On Blocked Request Count?" = "شمار درخواست‌های مسدودشده روشن شود؟";
 "Turn On" = "روشن کردن";
-"Safari doesn't tell extensions what content blockers block. To get a count, wBlock copies the filter rules that block one domain or a path on it (like ||example.com^ or ||example.com/ads/) into Safari's declarativeNetRequest engine, and Safari counts how often they match. Rules that can match any domain or only apply on certain sites aren't counted, and neither are hidden page elements. Safari also limits how many rules an extension can have, so with many filter lists some are left out. Blocking doesn't change, but the number will probably be a lot lower than you're used to. It counts requests, so a tracker that loads five times counts as five." = "Safari به افزونه‌ها نمی‌گوید مسدودکننده‌های محتوا چه چیزی را مسدود می‌کنند. برای شمارش، wBlock قوانین فیلتری را که یک دامنه یا مسیری روی آن را مسدود می‌کنند (مانند ||example.com^ یا ||example.com/ads/) در موتور declarativeNetRequest سافاری کپی می‌کند و Safari دفعات تطابق آن‌ها را می‌شمارد. قوانینی که می‌توانند با هر دامنه‌ای مطابقت داشته باشند یا فقط روی سایت‌های خاصی اعمال می‌شوند شمرده نمی‌شوند، عناصر پنهان‌شدهٔ صفحه هم شمرده نمی‌شوند. Safari تعداد قوانین هر افزونه را هم محدود می‌کند، پس با فهرست‌های فیلتر زیاد برخی کنار گذاشته می‌شوند. مسدودسازی تغییری نمی‌کند، اما احتمالاً عدد بسیار کمتر از چیزی خواهد بود که به آن عادت دارید. درخواست‌ها شمرده می‌شوند، پس ردیابی که پنج بار بارگیری شود پنج بار شمرده می‌شود.";
 "Export…" = "برون‌بری…";
 "Import…" = "درون‌ریزی…";
 "Excluded Sites" = "سایت‌های مستثنا";
@@ -1028,7 +1022,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Hides live chat and support widgets." = "ابزارک‌های گفت‌وگوی زنده و پشتیبانی را پنهان می‌کند.";
 "Hides overlays, promotions, and other distractions." = "لایه‌های روی صفحه، تبلیغات ویژه و دیگر مزاحمت‌ها را پنهان می‌کند.";
 "Hides AI features and AI-generated content." = "قابلیت‌های هوش مصنوعی و محتوای ساخته‌شده با آن را پنهان می‌کند.";
-"Choose the annoyances to hide. You can change this later in Annoyances Info." = "عناصر آزاردهنده‌ای را که باید پنهان شوند انتخاب کنید. بعداً می‌توانید این را در اطلاعات عناصر آزاردهنده تغییر دهید.";
 "Blocks YouTube's ads and web player and plays videos in Safari's native player, with chapters, picture-in-picture, background playback, and audio-only mode. Includes SponsorBlock, which skips sponsored segments." = "تبلیغات و پخش‌کنندهٔ وب YouTube را مسدود می‌کند و ویدیوها را در پخش‌کنندهٔ بومی Safari پخش می‌کند، همراه با فصل‌ها، تصویر در تصویر، پخش در پس‌زمینه و حالت فقط صدا. شامل SponsorBlock است که بخش‌های اسپانسری را رد می‌کند.";
 "Blocks third-party video players on other sites and plays videos with Safari's native controls, adding auto PiP, background playback, subtitles, chapters, and Now Playing info." = "پخش‌کننده‌های ویدیوی شخص ثالث را در سایت‌های دیگر مسدود می‌کند و ویدیوها را با کنترل‌های بومی Safari پخش می‌کند، همراه با تصویر در تصویر خودکار، پخش در پس‌زمینه، زیرنویس، فصل‌ها و اطلاعات «در حال پخش».";
 
@@ -1232,7 +1225,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Reading" = "مطالعه";
 "Manage All Userscripts" = "مدیریت همه اسکریپت‌ها";
 "Enable Beta Feature?" = "ویژگی آزمایشی فعال شود؟";
-"These are beta features that we're still testing. They may behave strangely on some sites. You can disable them anytime." = "ویژگی‌های آزمایشی هنوز در حال آزمایش هستند و ممکن است در برخی سایت‌ها رفتار غیرمنتظره‌ای داشته باشند. هر زمان می‌توانید آن‌ها را خاموش کنید.";
 "Select which setup suits you." = "نحوه راه‌اندازی wBlock را انتخاب کنید.";
 "Set it up for me" = "خودکار برایم تنظیم کن";
 "Simple on/off switches, with preconfigured sets of filter lists." = "کلیدهای ساده. wBlock فهرست‌ها را انتخاب کرده و تغییرات را برایتان اعمال می‌کند.";
@@ -1323,3 +1315,15 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Default" = "پیش‌فرض";
 "Recommended by default" = "توصیه‌شده به صورت پیش‌فرض";
 "Recommended for this category" = "توصیه‌شده برای این دسته";
+"Try a different search." = "جستجوی دیگری را امتحان کنید.";
+"Log Options" = "گزینه‌های گزارش";
+"Details & Actions" = "جزئیات و اقدام‌ها";
+"Choose extra features. You can change these later." = "قابلیت‌های اضافی را انتخاب کنید. بعداً می‌توانید آن‌ها را تغییر دهید.";
+"Choose the annoyances to hide. You can change this later." = "موارد آزاردهنده‌ای را که می‌خواهید پنهان شوند انتخاب کنید. بعداً می‌توانید این را تغییر دهید.";
+"Select userscripts to enable. You can add more later." = "اسکریپت‌های کاربری را برای فعال‌سازی انتخاب کنید. بعداً می‌توانید موارد بیشتری اضافه کنید.";
+"Beta features may not work on every site. Turn them off anytime." = "قابلیت‌های بتا ممکن است در همهٔ سایت‌ها کار نکنند. هر زمان می‌توانید آن‌ها را خاموش کنید.";
+"Beta userscripts may break pages. Turn them off anytime." = "اسکریپت‌های کاربری بتا ممکن است صفحات را خراب کنند. هر زمان می‌توانید آن‌ها را خاموش کنید.";
+"This filter is essential protection. Disabling it may reduce blocking." = "این فیلتر محافظت ضروری است. غیرفعال کردن آن ممکن است مسدودسازی را کاهش دهد.";
+"Safari counts matching rules, not individual blocked elements. Counts include repeated requests and may be much lower than expected. wBlock applies the same blocking rules regardless of this count." = "Safari قوانین منطبق را می‌شمارد، نه تک‌تک عناصر مسدودشده را. شمارش شامل درخواست‌های تکراری است و ممکن است بسیار کمتر از انتظار باشد. wBlock صرف‌نظر از این عدد همان قوانین مسدودسازی را اعمال می‌کند.";
+"To use wBlock in Private Browsing, enable Allow in Private Browsing for wBlock Scripts and all 5 content blockers." = "برای استفاده از wBlock در Private Browsing، گزینهٔ Allow in Private Browsing را برای wBlock Scripts و هر ۵ مسدودکنندهٔ محتوا فعال کنید.";
+"Global Privacy Control asks websites not to sell or share personal data. Only some places require sites to honor it. It may make your browser easier to fingerprint." = "Global Privacy Control از وب‌سایت‌ها می‌خواهد داده‌های شخصی شما را نفروشند یا به اشتراک نگذارند. تنها برخی مناطق سایت‌ها را ملزم به رعایت آن می‌کنند. این کار ممکن است انگشت‌نگاری مرورگر شما را ساده‌تر کند.";

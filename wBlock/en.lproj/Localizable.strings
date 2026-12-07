@@ -160,7 +160,6 @@
 "Local Backup" = "Local Backup";
 "Backup from %@ (app v%@, %@ filters). This will replace your current filter selections, whitelist, and element zapper rules." = "Backup from %@ (wBlock %@, %@ filters). Restoring replaces your current filter choices, allowed sites, and Element Zapper rules.";
 "Beta" = "Beta";
-"Beta userscripts are still being tested and may break pages or behave unexpectedly. You can turn them off at any time." = "Beta userscripts are still being tested and may break pages. You can turn them off anytime.";
 "BGAppRefresh" = "BGAppRefresh";
 "BGProcessing" = "BGProcessing";
 "Blocked requests (%d)" = "Blocked requests (%d)";
@@ -369,7 +368,6 @@
 "iCloud Sync doesn't have permission to write to your iCloud account." = "iCloud Sync doesn't have permission to write to your iCloud account.";
 "iCloud Sync hit an iCloud server error. Try again in a moment." = "iCloud Sync hit an iCloud server error. Try again in a moment.";
 "iCloud Sync is temporarily unavailable. Try again in a moment." = "iCloud Sync is temporarily unavailable. Try again in a moment.";
-"If you use Private Browsing, also enable Allow in Private Browsing for wBlock Scripts and the 5 content blockers. Cookie notices and other scriptlets will not run in Private windows without it." = "If you use Private Browsing, also turn on Allow in Private Browsing for wBlock Scripts and all 5 content blockers. Without it, cookie notices and other scriptlets aren't handled in private windows.";
 "Ignoring invalid filter response" = "Ignoring invalid filter response";
 "Import" = "Import";
 "Import Failed" = "Import Failed";
@@ -527,7 +525,6 @@
 "Search logs" = "Search logs";
 "Search scripts" = "Search scripts";
 "Security" = "Security";
-"Select any userscripts you want to enable. These add extra features or fixes. You can always add more in the settings later." = "Choose userscripts to turn on. They add features or fix websites. You can add more later in Userscripts.";
 "Select the languages you browse in. wBlock will automatically recommend matching regional filters and features." = "Choose the languages you browse in. wBlock recommends regional lists and features to match.";
 "Set up wBlock" = "Set up wBlock";
 "Setting userscript enabled state" = "Setting userscript enabled state";
@@ -730,7 +727,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Disable Essential Filter?" = "Turn Off Essential List?";
 "Replace Existing Content?" = "Replace Existing Content?";
 "Clear Element Zapper Rules?" = "Clear Element Zapper Rules?";
-"This recommended filter is part of wBlock’s essential protection. Disabling it may reduce blocking coverage." = "This list is part of wBlock's essential protection. Turning it off may let more ads through.";
 "Pasting will replace the existing content." = "Pasting will replace the existing content.";
 "Clear Element Zapper Rules" = "Clear Element Zapper Rules";
 "Advanced" = "Advanced";
@@ -958,7 +954,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "This deletes every log entry." = "This deletes every log entry.";
 "Settings…" = "Settings…";
 "Global Privacy Control" = "Global Privacy Control";
-"Global Privacy Control asks websites not to sell or share your personal information. Some places require sites to honor it. Enabling GPC may make your browser easier to fingerprint." = "Global Privacy Control asks websites not to sell or share your personal information. Some places require sites to honor it. Enabling GPC may make your browser easier to fingerprint.";
 "Learn More" = "Learn More";
 "Edit…" = "Edit…";
 "Select All" = "Select All";
@@ -967,7 +962,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Shows on the toolbar icon how many requests wBlock blocked on the current page. Only some blocks are counted." = "Shows on the toolbar icon how many requests wBlock blocked on the current page. Only some blocks are counted.";
 "Turn On Blocked Request Count?" = "Turn On Blocked Request Count?";
 "Turn On" = "Turn On";
-"Safari doesn't tell extensions what content blockers block. To get a count, wBlock copies the filter rules that block one domain or a path on it (like ||example.com^ or ||example.com/ads/) into Safari's declarativeNetRequest engine, and Safari counts how often they match. Rules that can match any domain or only apply on certain sites aren't counted, and neither are hidden page elements. Safari also limits how many rules an extension can have, so with many filter lists some are left out. Blocking doesn't change, but the number will probably be a lot lower than you're used to. It counts requests, so a tracker that loads five times counts as five." = "Safari doesn't tell extensions what content blockers block. To get a count, wBlock copies the filter rules that block one domain or a path on it (like ||example.com^ or ||example.com/ads/) into Safari's declarativeNetRequest engine, and Safari counts how often they match. Rules that can match any domain or only apply on certain sites aren't counted, and neither are hidden page elements. Safari also limits how many rules an extension can have, so with many filter lists some are left out. Blocking doesn't change, but the number will probably be a lot lower than you're used to. It counts requests, so a tracker that loads five times counts as five.";
 "Export…" = "Export…";
 "Import…" = "Import…";
 "Excluded Sites" = "Excluded Sites";
@@ -1040,7 +1034,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Hides live chat and support widgets." = "Hides live chat and support widgets.";
 "Hides overlays, promotions, and other distractions." = "Hides overlays, promotions, and other distractions.";
 "Hides AI features and AI-generated content." = "Hides AI features and AI-generated content.";
-"Choose the annoyances to hide. You can change this later in Annoyances Info." = "Choose the annoyances to hide. You can change this later in Annoyances Info.";
 "Blocks YouTube's ads and web player and plays videos in Safari's native player, with chapters, picture-in-picture, background playback, and audio-only mode. Includes SponsorBlock, which skips sponsored segments." = "Blocks YouTube's ads and web player and plays videos in Safari's native player, with chapters, picture-in-picture, background playback, and audio-only mode. Includes SponsorBlock, which skips sponsored segments.";
 "Blocks third-party video players on other sites and plays videos with Safari's native controls, adding auto PiP, background playback, subtitles, chapters, and Now Playing info." = "Blocks third-party video players on other sites and plays videos with Safari's native controls, adding auto PiP, background playback, subtitles, chapters, and Now Playing info.";
 
@@ -1244,7 +1237,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Reading" = "Reading";
 "Manage All Userscripts" = "Manage All Userscripts";
 "Enable Beta Feature?" = "Enable Beta Feature?";
-"These are beta features that we're still testing. They may behave strangely on some sites. You can disable them anytime." = "These are beta features that we're still testing. They may behave strangely on some sites. You can disable them anytime.";
 "Select which setup suits you." = "Select which setup suits you.";
 "Set it up for me" = "Set it up for me";
 "Simple on/off switches, with preconfigured sets of filter lists." = "Simple on/off switches, with preconfigured sets of filter lists.";
@@ -1319,7 +1311,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Use View > Pause Blocking to pause specific components." = "Use View > Pause Blocking to pause specific components.";
 "Turn on Show All Lists in Settings, then hold the Pause button to pause specific components." = "Turn on Show All Lists in Settings, then hold the Pause button to pause specific components.";
 "Hold the Pause button to pause specific components." = "Hold the Pause button to pause specific components.";
-"More Details & Actions" = "More Details & Actions";
 "Block Ads" = "Block Ads";
 "Block Trackers" = "Block Trackers";
 "Block Malware & Scams" = "Block Malware & Scams";
@@ -1330,7 +1321,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Block Chat Widgets" = "Block Chat Widgets";
 "Block General Annoyances" = "Block General Annoyances";
 "Block AI Content" = "Block AI Content";
-"Choose any extra features you want to enable. You can change these later in Extras." = "Choose any extra features you want to enable. You can change these later in Extras.";
 "Remove Userscript?" = "Remove Userscript?";
 "Remove \"%@\"? This deletes the script and removes it from your synced devices." = "Remove \"%@\"? This deletes the script and removes it from your synced devices.";
 "Paused" = "Paused";
