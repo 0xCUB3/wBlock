@@ -540,7 +540,7 @@ struct ContentView: View {
                 pendingEssentialFilter = nil
             }
         } message: { _ in
-            Text("This recommended filter is part of wBlock’s essential protection. Disabling it may reduce blocking coverage.")
+            Text("This filter is essential protection. Disabling it may reduce blocking.")
         }
         // The info sheet shows its own copy; presenting this one too would
         // dismiss the sheet and then the alert with it.

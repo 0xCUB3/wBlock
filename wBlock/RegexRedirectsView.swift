@@ -69,6 +69,9 @@ struct RegexRedirectsView: View {
                         Text("No Matching Redirects")
                             .font(.headline)
                             .foregroundStyle(.secondary)
+                        Text("Try a different search.")
+                            .font(.body)
+                            .foregroundStyle(.secondary)
                     }
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 32)

@@ -177,7 +177,7 @@ struct BasicExtrasView: View {
                     setScriptEnabled(script, enabled: true)
                 }
             } message: { _ in
-                Text("These are beta features that we're still testing. They may behave strangely on some sites. You can disable them anytime.")
+                Text("Beta features may not work on every site. Turn them off anytime.")
             }
             .onAppear {
                 syncRememberedAlsoOnScriptIDs()

@@ -686,7 +686,7 @@ struct OnboardingView: View {
         return VStack(alignment: .leading, spacing: 12) {
             Text("Extras")
                 .font(.title2.bold())
-            Text("Choose any extra features you want to enable. You can change these later in Extras.")
+            Text("Choose extra features. You can change these later.")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -837,7 +837,7 @@ struct OnboardingView: View {
 
     private var annoyancesStep: some View {
         VStack(alignment: .leading, spacing: 18) {
-            Text("Choose the annoyances to hide. You can change this later in Annoyances Info.")
+            Text("Choose the annoyances to hide. You can change this later.")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
             AnnoyanceChoicePicker(selection: $selectedAnnoyances)
@@ -848,7 +848,7 @@ struct OnboardingView: View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Userscripts")
                 .font(.title2.bold())
-            Text("Select any userscripts you want to enable. These add extra features or fixes. You can always add more in the settings later.")
+            Text("Select userscripts to enable. You can add more later.")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
 
@@ -1064,7 +1064,7 @@ struct OnboardingView: View {
                                     ? .red : .secondary
                             )
 
-                            Text("If you use Private Browsing, also enable Allow in Private Browsing for wBlock Scripts and the 5 content blockers. Cookie notices and other scriptlets will not run in Private windows without it.")
+                            Text("To use wBlock in Private Browsing, enable Allow in Private Browsing for wBlock Scripts and all 5 content blockers.")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
