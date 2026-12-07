@@ -111,6 +111,162 @@ public enum RegexRedirectPreference {
         ),
     ]
 
+    /// Built-in Safari default search engines that can be redirected from the
+    /// address bar via Safari's engine-specific query parameters while leaving
+    /// direct visits to the engine's website untouched.
+    public enum SafariSearchEngine: String, CaseIterable, Identifiable, Sendable {
+        case google
+        case duckduckgo
+        case bing
+        case yahoo
+        case ecosia
+
+        public var id: String { rawValue }
+
+        public var displayName: String {
+            switch self {
+            case .google: return "Google"
+            case .duckduckgo: return "DuckDuckGo"
+            case .bing: return "Bing"
+            case .yahoo: return "Yahoo"
+            case .ecosia: return "Ecosia"
+            }
+        }
+
+        /// Regex matching Safari address-bar searches on macOS, iOS, and iPadOS
+        /// without matching direct visits or on-site searches. Capture group 1
+        /// (`$1`) holds the URL-encoded query.
+        public var addressBarPattern: String {
+            switch self {
+            case .google:
+                return Self.addressBarQueryPattern(
+                    prefix: #"^https?://www\.google\.(?:com|cn|com\.hk)/search\?"#,
+                    queryParam: "q",
+                    marker: "client=safari"
+                )
+            case .duckduckgo:
+                return Self.addressBarQueryPattern(
+                    prefix: #"^https?://duckduckgo\.com/\?"#,
+                    queryParam: "q",
+                    marker: #"t=(?:iphone|ipad|osx)"#
+                )
+            case .bing:
+                return Self.addressBarQueryPattern(
+                    prefix: #"^https?://www\.bing\.com/search\?"#,
+                    queryParam: "q",
+                    marker: #"form=(?:APIPH1|APIPA1|APMCS1)"#
+                )
+            case .yahoo:
+                return Self.addressBarQueryPattern(
+                    prefix: #"^https?://(?:[a-z0-9-]+\.)?search\.yahoo\.(?:com|co\.jp)/search\?"#,
+                    queryParam: "p",
+                    marker: #"fr=(?:iphone|ipad|aaplw|applep1|applpd|appsfch2)"#
+                )
+            case .ecosia:
+                return Self.addressBarQueryPattern(
+                    prefix: #"^https?://www\.ecosia\.org/search\?"#,
+                    queryParam: "q",
+                    marker: #"tts=st_asaf_(?:iphone|ipad|macos)"#
+                )
+            }
+        }
+
+        private static func addressBarQueryPattern(prefix: String, queryParam: String, marker: String) -> String {
+            "\(prefix)(?:.*&)?\(marker)&(?:.*&)?\(queryParam)=([^&]+)(?:&.*)?$|\(prefix)(?:.*&)?\(queryParam)=([^&]+)&(?:.*&)?\(marker)(?:&.*)?$"
+        }
+    }
+
+    public struct SearchEngineTemplate: Equatable, Identifiable, Sendable {
+        public let id: String
+        public let title: String
+        public let urlTemplate: String
+
+        public init(id: String, title: String, urlTemplate: String) {
+            self.id = id
+            self.title = title
+            self.urlTemplate = urlTemplate
+        }
+    }
+
+    public static let searchEngineTemplates: [SearchEngineTemplate] = [
+        SearchEngineTemplate(id: "kagi", title: "Kagi", urlTemplate: "https://kagi.com/search?q=%s"),
+        SearchEngineTemplate(id: "brave", title: "Brave Search", urlTemplate: "https://search.brave.com/search?q=%s"),
+        SearchEngineTemplate(id: "startpage", title: "Startpage", urlTemplate: "https://www.startpage.com/sp/search?query=%s"),
+        SearchEngineTemplate(id: "qwant", title: "Qwant", urlTemplate: "https://www.qwant.com/?q=%s"),
+        SearchEngineTemplate(id: "duckduckgo", title: "DuckDuckGo", urlTemplate: "https://duckduckgo.com/?q=%s"),
+    ]
+
+    /// Rewrites a custom search engine URL template containing `%s`, `{searchTerms}`,
+    /// or `$1` into a `RegexRedirectPreference.Rule` replacement string.
+    public static func searchEngineReplacement(from destinationTemplate: String) -> String? {
+        let trimmed = destinationTemplate.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              trimmed.contains("%s") || trimmed.contains("{searchTerms}") || trimmed.contains("$1")
+        else { return nil }
+        return trimmed
+            .replacingOccurrences(of: "%s", with: "$1")
+            .replacingOccurrences(of: "{searchTerms}", with: "$1")
+    }
+
+    /// Validates a custom search engine destination URL template for the chosen
+    /// Safari default engine, returning a user-facing error message or nil when valid.
+    public static func searchEngineValidationError(
+        engine: SafariSearchEngine,
+        destinationTemplate: String
+    ) -> String? {
+        let trimmed = destinationTemplate.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "Enter a search URL." }
+        guard trimmed.rangeOfCharacter(from: .whitespacesAndNewlines) == nil else {
+            return "Enter a valid search URL."
+        }
+        guard let replacement = searchEngineReplacement(from: trimmed) else {
+            return "Include %s where the search query goes (for example, https://example.com/search?q=%s)."
+        }
+        let sampleURL = replacement.replacingOccurrences(of: "$1", with: "test")
+        guard sampleURL.allSatisfy(\.isASCII),
+              let components = URLComponents(string: sampleURL),
+              let scheme = components.scheme?.lowercased()
+        else {
+            return "Enter a valid search URL."
+        }
+        guard scheme == "http" || scheme == "https" else {
+            return "Enter an http:// or https:// search URL."
+        }
+        guard let host = components.host, !host.isEmpty else {
+            return "Enter a valid search URL."
+        }
+        if let parsed = parsedRegexFilters(from: engine.addressBarPattern) {
+            let options: NSRegularExpression.Options = parsed.isCaseSensitive ? [] : [.caseInsensitive]
+            let range = NSRange(sampleURL.startIndex..., in: sampleURL)
+            let loops = parsed.filters.contains { filter in
+                guard let regex = try? NSRegularExpression(pattern: filter, options: options) else { return false }
+                return regex.firstMatch(in: sampleURL, range: range) != nil
+            }
+            if loops {
+                return "Destination URL matches the same Safari search rule and would loop."
+            }
+        }
+        return validationError(pattern: engine.addressBarPattern, replacement: replacement)
+    }
+
+    /// Builds a document-only `Rule` that redirects Safari address-bar searches
+    /// for `engine` to `destinationTemplate` before the request leaves Safari.
+    public static func makeSearchEngineRule(
+        engine: SafariSearchEngine,
+        destinationTemplate: String
+    ) -> Rule? {
+        guard searchEngineValidationError(engine: engine, destinationTemplate: destinationTemplate) == nil,
+              let replacement = searchEngineReplacement(from: destinationTemplate)
+        else { return nil }
+        return Rule(
+            pattern: engine.addressBarPattern,
+            replacement: replacement,
+            excludePattern: nil,
+            isEnabled: true,
+            isDocumentOnly: true
+        )
+    }
+
     /// Parses a raw regex or slash-delimited `/pattern/flags` literal into one or more
     /// Safari WebKit `URLFilterParser`-compatible DNR `regexFilter` strings and a
     /// case-sensitivity flag. Expands shorthand classes (`\d`, `\w`, `\s`), bounded

@@ -239,6 +239,7 @@ struct RegexRedirectsView: View {
 private struct AddRegexRedirectSheet: View {
     enum Mode: String, AddContentMode {
         case custom
+        case searchEngine
         case presets
 
         var id: String { rawValue }
@@ -246,6 +247,7 @@ private struct AddRegexRedirectSheet: View {
         var localizedTitle: LocalizedStringKey {
             switch self {
             case .custom: return "Custom"
+            case .searchEngine: return "Search Engine"
             case .presets: return "Presets"
             }
         }
@@ -253,6 +255,7 @@ private struct AddRegexRedirectSheet: View {
         var systemImage: String {
             switch self {
             case .custom: return "slider.horizontal.3"
+            case .searchEngine: return "magnifyingglass"
             case .presets: return "sparkles"
             }
         }
@@ -267,6 +270,8 @@ private struct AddRegexRedirectSheet: View {
     @State private var replacementInput = ""
     @State private var excludePatternInput = ""
     @State private var isDocumentOnly = true
+    @State private var selectedSearchEngine: RegexRedirectPreference.SafariSearchEngine = .google
+    @State private var searchURLInput = ""
     @State private var selectedPresetIDs: Set<String> = []
 
     private var customValidationError: String? {
@@ -289,9 +294,41 @@ private struct AddRegexRedirectSheet: View {
         ) == nil
     }
 
+    private var searchEngineCandidateRule: RegexRedirectPreference.Rule? {
+        RegexRedirectPreference.makeSearchEngineRule(
+            engine: selectedSearchEngine,
+            destinationTemplate: searchURLInput
+        )
+    }
+
+    private var isDuplicateSearchEngineRule: Bool {
+        guard let candidate = searchEngineCandidateRule else { return false }
+        return existingRules.contains { $0.matchesDefinition(of: candidate) }
+    }
+
+    private var searchEngineValidationError: String? {
+        let trimmed = searchURLInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty { return nil }
+        if let error = RegexRedirectPreference.searchEngineValidationError(
+            engine: selectedSearchEngine,
+            destinationTemplate: trimmed
+        ) {
+            return error
+        }
+        if isDuplicateSearchEngineRule {
+            return "This search engine redirect is already added."
+        }
+        return nil
+    }
+
+    private var canSubmitSearchEngine: Bool {
+        searchEngineCandidateRule != nil && !isDuplicateSearchEngineRule
+    }
+
     private var isSubmitDisabled: Bool {
         switch mode {
         case .custom: return !canSubmitCustom
+        case .searchEngine: return !canSubmitSearchEngine
         case .presets: return selectedPresetIDs.isEmpty
         }
     }
@@ -309,6 +346,8 @@ private struct AddRegexRedirectSheet: View {
             switch activeMode {
             case .custom:
                 customForm
+            case .searchEngine:
+                searchEngineForm
             case .presets:
                 presetsForm
             }
@@ -386,6 +425,75 @@ private struct AddRegexRedirectSheet: View {
     }
 
     @ViewBuilder
+    private var searchEngineForm: some View {
+        Section {
+            Picker(selection: $selectedSearchEngine) {
+                ForEach(RegexRedirectPreference.SafariSearchEngine.allCases) { engine in
+                    Text(engine.displayName).tag(engine)
+                }
+            } label: {
+                Text("Safari default")
+            }
+            .pickerStyle(.menu)
+
+            TextField(
+                "Search URL",
+                text: $searchURLInput,
+                prompt: Text("https://searx.example/search?q=%s")
+            )
+            .labelsHidden()
+            .font(.system(.body, design: .monospaced))
+            .siteEntryField()
+            .onSubmit {
+                if canSubmitSearchEngine { submit() }
+            }
+        } header: {
+            Text("Safari Address Bar")
+        } footer: {
+            AddContentNote(
+                text: "Redirects Safari address-bar searches before they reach the default engine while still letting you visit the site directly. Use %s for the query, and turn off Search Engine Suggestions in Safari settings to stop typed queries from reaching the default engine.",
+                error: searchEngineValidationError
+            )
+        }
+
+        Section {
+            ForEach(RegexRedirectPreference.searchEngineTemplates) { template in
+                let isSelected = searchURLInput.trimmingCharacters(in: .whitespacesAndNewlines) == template.urlTemplate
+                Button {
+                    Haptics.play(.toggle)
+                    searchURLInput = template.urlTemplate
+                } label: {
+                    HStack(spacing: 12) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(template.title)
+                                .font(.body)
+                                .foregroundStyle(.primary)
+                            Text(verbatim: template.urlTemplate)
+                                .font(.system(.caption, design: .monospaced))
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                        }
+                        Spacer(minLength: 8)
+                        if isSelected {
+                            Image(systemName: "checkmark")
+                                .font(.body.weight(.semibold))
+                                .foregroundStyle(Color.accentColor)
+                                .accessibilityHidden(true)
+                        }
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        } header: {
+            Text("Quick Fill")
+        } footer: {
+            Text("Pick an engine to fill the URL, or enter your own instance such as SearXNG.")
+        }
+    }
+
+    @ViewBuilder
     private var presetsForm: some View {
         Section {
             ForEach(RegexRedirectPreference.presets) { preset in
@@ -449,6 +557,10 @@ private struct AddRegexRedirectSheet: View {
                 isEnabled: true,
                 isDocumentOnly: isDocumentOnly
             )
+            onAdd([newRule])
+            dismiss()
+        case .searchEngine:
+            guard canSubmitSearchEngine, let newRule = searchEngineCandidateRule else { return }
             onAdd([newRule])
             dismiss()
         case .presets:

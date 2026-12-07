@@ -646,6 +646,169 @@ struct RedirectDNRRuleTests {
             "repeating alternation (?:a|b)+ is rejected by validation"
         )
 
+        // Custom Search Engine builder: every Safari default engine compiles cleanly in WebKit,
+        // redirects macOS + iOS/iPadOS address-bar searches with captured query, and leaves direct
+        // site visits and on-site searches untouched.
+        expect(
+            RegexRedirectPreference.searchEngineValidationError(
+                engine: .google,
+                destinationTemplate: "https://searx.example/search?q="
+            ) != nil,
+            "search engine URL missing %s placeholder is rejected"
+        )
+        expect(
+            RegexRedirectPreference.searchEngineValidationError(
+                engine: .google,
+                destinationTemplate: "ftp://searx.example/search?q=%s"
+            ) != nil,
+            "non-http(s) search engine URL is rejected"
+        )
+        expect(
+            RegexRedirectPreference.searchEngineValidationError(
+                engine: .google,
+                destinationTemplate: "https://www.google.com/search?client=safari&q=%s"
+            ) != nil,
+            "self-looping Google client=safari destination URL is rejected"
+        )
+        expect(
+            RegexRedirectPreference.searchEngineValidationError(
+                engine: .google,
+                destinationTemplate: "https://searx.example/search?q={searchTerms}"
+            ) == nil,
+            "{searchTerms} placeholder is accepted"
+        )
+        for template in RegexRedirectPreference.searchEngineTemplates {
+            expect(
+                RegexRedirectPreference.searchEngineValidationError(
+                    engine: .google,
+                    destinationTemplate: template.urlTemplate
+                ) == nil,
+                "quick-fill template \(template.id) validates cleanly"
+            )
+        }
+
+        let searchEngineCases: [(
+            engine: RegexRedirectPreference.SafariSearchEngine,
+            shouldMatch: [String],
+            shouldSkip: [String],
+            expectedQuery: String
+        )] = [
+            (
+                .google,
+                [
+                    "https://www.google.com/search?client=safari&rls=en&q=hello+world&ie=UTF-8&oe=UTF-8",
+                    "https://www.google.com/search?q=hello+world&ie=UTF-8&oe=UTF-8&hl=en-us&client=safari",
+                    "https://www.google.com.hk/search?client=safari&q=hello+world",
+                ],
+                [
+                    "https://www.google.com/",
+                    "https://www.google.com/search?q=hello+world&source=hp",
+                    "https://www.google.com/search?q=client=safari",
+                    "https://www.google.com/search?q=hello+world&client=safari-custom",
+                ],
+                "hello+world"
+            ),
+            (
+                .duckduckgo,
+                [
+                    "https://duckduckgo.com/?q=hello+world&t=osx",
+                    "https://duckduckgo.com/?t=iphone&q=hello+world&ia=web",
+                    "https://duckduckgo.com/?q=hello+world&t=ipad",
+                ],
+                [
+                    "https://duckduckgo.com/",
+                    "https://duckduckgo.com/?q=hello+world&t=h_&ia=web",
+                ],
+                "hello+world"
+            ),
+            (
+                .bing,
+                [
+                    "https://www.bing.com/search?q=hello+world&form=APMCS1&PC=APPL",
+                    "https://www.bing.com/search?form=APIPH1&q=hello+world",
+                    "https://www.bing.com/search?q=hello+world&form=APIPA1",
+                ],
+                [
+                    "https://www.bing.com/",
+                    "https://www.bing.com/search?q=hello+world&form=QBLH",
+                ],
+                "hello+world"
+            ),
+            (
+                .yahoo,
+                [
+                    "https://search.yahoo.com/search?p=hello+world&fr=aaplw",
+                    "https://fr.search.yahoo.com/search?fr=iphone&p=hello+world",
+                    "https://search.yahoo.co.jp/search?p=hello+world&fr=applep1",
+                ],
+                [
+                    "https://www.yahoo.com/",
+                    "https://search.yahoo.com/search?p=hello+world&fr=yfp-t",
+                ],
+                "hello+world"
+            ),
+            (
+                .ecosia,
+                [
+                    "https://www.ecosia.org/search?method=index&q=hello+world&tts=st_asaf_macos",
+                    "https://www.ecosia.org/search?tts=st_asaf_iphone&q=hello+world",
+                ],
+                [
+                    "https://www.ecosia.org/",
+                    "https://www.ecosia.org/search?q=hello+world",
+                ],
+                "hello+world"
+            ),
+        ]
+
+        let searxTemplate = "https://searx.example/search?q=%s"
+        for testCase in searchEngineCases {
+            guard let rule = RegexRedirectPreference.makeSearchEngineRule(
+                engine: testCase.engine,
+                destinationTemplate: searxTemplate
+            ) else {
+                fatalError("FAIL: failed to construct search engine rule for \(testCase.engine.rawValue)")
+            }
+            expect(rule.isDocumentOnly, "\(testCase.engine.rawValue) search rule is document-only")
+            expectEqual(rule.replacement, "https://searx.example/search?q=$1", "\(testCase.engine.rawValue) rewrites %s to $1")
+            let generated = RemoveParamDNRRuleGenerator.generateRules(from: "", regexRedirects: [rule])
+            expect(generated.rules.count >= 2, "\(testCase.engine.rawValue) emits DNR rules for both parameter orders")
+            expect(
+                generated.rules.allSatisfy { $0.action.redirect?.regexSubstitution == #"https://searx.example/search?q=\1"# },
+                "\(testCase.engine.rawValue) DNR rules use \\1 substitution"
+            )
+            expect(
+                generated.rules.allSatisfy { $0.condition.resourceTypes == ["main_frame"] },
+                "\(testCase.engine.rawValue) DNR rules scope to main_frame"
+            )
+            for url in testCase.shouldMatch {
+                let matched = generated.rules.first { emitted in
+                    let rx = try! NSRegularExpression(pattern: emitted.condition.regexFilter!, options: [.caseInsensitive])
+                    return matches(rx, url)
+                }
+                expect(matched != nil, "\(testCase.engine.rawValue) matches address-bar URL \(url)")
+                let rx = try! NSRegularExpression(pattern: matched!.condition.regexFilter!, options: [.caseInsensitive])
+                let rewritten = rx.stringByReplacingMatches(
+                    in: url,
+                    range: NSRange(url.startIndex..., in: url),
+                    withTemplate: rule.replacement
+                )
+                expectEqual(
+                    rewritten,
+                    "https://searx.example/search?q=\(testCase.expectedQuery)",
+                    "\(testCase.engine.rawValue) extracts query cleanly from \(url)"
+                )
+            }
+            for url in testCase.shouldSkip {
+                let matched = generated.rules.contains { emitted in
+                    let rx = try! NSRegularExpression(pattern: emitted.condition.regexFilter!, options: [.caseInsensitive])
+                    return matches(rx, url)
+                }
+                expect(!matched, "\(testCase.engine.rawValue) does not match direct/on-site URL \(url)")
+            }
+            webkitCheckRules.append(contentsOf: generated.rules)
+        }
+
         verifyWebKitCompilesRegexFilters(webkitCheckRules)
 
         // Regression test: host-less `$redirect` directives with `.com` domains must NOT
