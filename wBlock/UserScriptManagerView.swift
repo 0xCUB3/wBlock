@@ -317,7 +317,7 @@ struct UserScriptManagerView: View {
                 applyEnabledState(for: script, newValue: true)
             }
         } message: { _ in
-            Text("Beta userscripts are still being tested and may break pages or behave unexpectedly. You can turn them off at any time.")
+            Text("Beta userscripts may break pages. Turn them off anytime.")
         }
     }
 

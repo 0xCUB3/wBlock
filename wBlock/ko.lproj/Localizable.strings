@@ -148,7 +148,6 @@
 "Local Backup" = "로컬 백업";
 "Backup from %@ (app v%@, %@ filters). This will replace your current filter selections, whitelist, and element zapper rules." = "%@의 백업입니다(앱 v%@, 필터 %@개). 현재 필터 선택, 허용 목록, 요소 제거기 규칙이 이 백업으로 대체됩니다.";
 "Beta" = "Beta";
-"Beta userscripts are still being tested and may break pages or behave unexpectedly. You can turn them off at any time." = "베타 유저스크립트는 아직 테스트 중이라 페이지가 깨지거나 예기치 않게 동작할 수 있습니다. 언제든지 끌 수 있습니다.";
 "BGAppRefresh" = "백그라운드 앱 새로 고침";
 "BGProcessing" = "백그라운드 처리";
 "Blocked requests (%d)" = "차단된 요청 (%d)";
@@ -357,7 +356,6 @@
 "iCloud Sync doesn't have permission to write to your iCloud account." = "iCloud 동기화에는 iCloud 계정에 쓸 수 있는 권한이 없습니다.";
 "iCloud Sync hit an iCloud server error. Try again in a moment." = "iCloud 동기화에 iCloud 서버 오류가 발생했습니다. 잠시 후에 다시 시도해 보세요.";
 "iCloud Sync is temporarily unavailable. Try again in a moment." = "iCloud 동기화를 일시적으로 사용할 수 없습니다. 잠시 후에 다시 시도해 보세요.";
-"If you use Private Browsing, also enable Allow in Private Browsing for wBlock Scripts and the 5 content blockers. Cookie notices and other scriptlets will not run in Private windows without it." = "개인정보 보호 브라우징을 사용한다면 wBlock Scripts와 콘텐츠 차단기 5개에 '개인정보 보호 브라우징에서 허용'도 켜세요. 이 설정이 없으면 쿠키 배너와 다른 스크립틀릿이 개인정보 보호 윈도우에서 실행되지 않습니다.";
 "Ignoring invalid filter response" = "잘못된 필터 응답을 무시합니다";
 "Import" = "가져오기";
 "Import Failed" = "가져오기 실패";
@@ -517,7 +515,6 @@
 "Search logs" = "로그 검색";
 "Search scripts" = "스크립트 검색";
 "Security" = "보안";
-"Select any userscripts you want to enable. These add extra features or fixes. You can always add more in the settings later." = "활성화할 유저스크립트를 선택하세요. 기능 추가나 수정사항을 제공합니다. 나중에 설정에서 언제든지 추가할 수 있습니다.";
 "Select the languages you browse in. wBlock will automatically recommend matching regional filters and features." = "탐색하는 언어를 선택하세요. wBlock이 알맞은 지역 필터 및 기능을 자동으로 추천합니다.";
 "Set up wBlock" = "wBlock 설정";
 "Setting userscript enabled state" = "유저스크립트 활성화 상태를 설정합니다";
@@ -720,7 +717,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Disable Essential Filter?" = "필수 필터를 비활성화할까요?";
 "Replace Existing Content?" = "기존 콘텐츠를 바꿀까요?";
 "Clear Element Zapper Rules?" = "요소 제거기 규칙을 지울까요?";
-"This recommended filter is part of wBlock’s essential protection. Disabling it may reduce blocking coverage." = "이 추천 필터는 wBlock의 필수 보호 기능입니다. 비활성화하면 차단 범위가 줄어들 수 있습니다.";
 "Pasting will replace the existing content." = "붙여넣으면 기존 내용이 바뀝니다.";
 "Clear Element Zapper Rules" = "요소 제거기 규칙 지우기";
 "Advanced" = "고급";
@@ -937,7 +933,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "This deletes every log entry." = "모든 로그 항목이 삭제됩니다.";
 "Settings…" = "설정…";
 "Global Privacy Control" = "글로벌 개인정보 보호 제어";
-"Global Privacy Control asks websites not to sell or share your personal information. Some places require sites to honor it. Enabling GPC may make your browser easier to fingerprint." = "글로벌 개인정보 보호 제어(GPC)는 웹사이트에 개인 정보를 판매하거나 공유하지 말라고 요청합니다. 일부 지역에서는 사이트가 이를 따라야 합니다. GPC를 활성화하면 브라우저 핑거프린팅을 통한 식별이 더 쉬워질 수 있습니다.";
 "Learn More" = "자세히 알아보기";
 "Edit…" = "편집…";
 "Select All" = "모두 선택";
@@ -946,7 +941,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Shows on the toolbar icon how many requests wBlock blocked on the current page. Only some blocks are counted." = "현재 페이지에서 wBlock이 차단한 요청 수를 도구 막대 아이콘에 표시합니다. 차단 중 일부만 집계됩니다.";
 "Turn On Blocked Request Count?" = "차단된 요청 수를 켜시겠습니까?";
 "Turn On" = "켜기";
-"Safari doesn't tell extensions what content blockers block. To get a count, wBlock copies the filter rules that block one domain or a path on it (like ||example.com^ or ||example.com/ads/) into Safari's declarativeNetRequest engine, and Safari counts how often they match. Rules that can match any domain or only apply on certain sites aren't counted, and neither are hidden page elements. Safari also limits how many rules an extension can have, so with many filter lists some are left out. Blocking doesn't change, but the number will probably be a lot lower than you're used to. It counts requests, so a tracker that loads five times counts as five." = "Safari는 콘텐츠 차단기가 무엇을 차단하는지 확장 프로그램에 알려 주지 않습니다. 수를 집계하기 위해 wBlock은 하나의 도메인이나 그 도메인의 경로를 차단하는 필터 규칙(예: ||example.com^ 또는 ||example.com/ads/)을 Safari의 declarativeNetRequest 엔진에 복사하고, Safari가 일치 횟수를 셉니다. 아무 도메인에나 일치할 수 있거나 특정 사이트에서만 적용되는 규칙은 집계되지 않으며, 숨겨진 페이지 요소도 집계되지 않습니다. Safari는 확장 프로그램이 가질 수 있는 규칙 수도 제한하므로, 필터 목록이 많으면 일부가 빠집니다. 차단 방식은 바뀌지 않지만 숫자는 익숙한 것보다 훨씬 낮을 가능성이 큽니다. 요청 단위로 세므로 다섯 번 로드된 추적기는 5로 집계됩니다.";
 "Export…" = "내보내기…";
 "Import…" = "가져오기…";
 "Excluded Sites" = "제외한 사이트";
@@ -1019,7 +1013,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Hides live chat and support widgets." = "실시간 채팅과 고객 지원 위젯을 숨깁니다.";
 "Hides overlays, promotions, and other distractions." = "오버레이, 프로모션 및 기타 방해 요소를 숨깁니다.";
 "Hides AI features and AI-generated content." = "AI 기능과 AI 생성 콘텐츠를 숨깁니다.";
-"Choose the annoyances to hide. You can change this later in Annoyances Info." = "숨길 방해 요소를 선택하세요. 나중에 방해 요소 정보에서 바꿀 수 있습니다.";
 "Blocks YouTube's ads and web player and plays videos in Safari's native player, with chapters, picture-in-picture, background playback, and audio-only mode. Includes SponsorBlock, which skips sponsored segments." = "YouTube 광고와 웹 플레이어를 차단하고 Safari 기본 플레이어로 동영상을 재생하며, 챕터, PIP, 백그라운드 재생, 오디오 전용 모드를 지원합니다. 스폰서 구간을 건너뛰는 SponsorBlock이 포함되어 있습니다.";
 "Blocks third-party video players on other sites and plays videos with Safari's native controls, adding auto PiP, background playback, subtitles, chapters, and Now Playing info." = "다른 사이트의 타사 동영상 플레이어를 차단하고 Safari 기본 컨트롤로 동영상을 재생하며, 자동 PIP, 백그라운드 재생, 자막, 챕터, 지금 재생 중 정보를 더합니다.";
 
@@ -1223,7 +1216,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Reading" = "읽기";
 "Manage All Userscripts" = "모든 유저스크립트 관리";
 "Enable Beta Feature?" = "베타 기능을 켜시겠습니까?";
-"These are beta features that we're still testing. They may behave strangely on some sites. You can disable them anytime." = "베타 기능은 아직 테스트 중이며 일부 사이트에서 예상치 못한 동작이 발생할 수 있습니다. 언제든지 끌 수 있습니다.";
 "Select which setup suits you." = "wBlock 설정 방법을 선택하세요.";
 "Set it up for me" = "자동으로 설정";
 "Simple on/off switches, with preconfigured sets of filter lists." = "간단한 스위치. wBlock이 목록을 선택하고 변경 사항을 자동으로 적용합니다.";
@@ -1314,3 +1306,15 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Default" = "기본값";
 "Recommended by default" = "기본 권장 항목";
 "Recommended for this category" = "이 카테고리의 권장 항목";
+"Try a different search." = "다른 검색어를 입력해 보세요.";
+"Log Options" = "로그 옵션";
+"Details & Actions" = "세부 정보 및 동작";
+"Choose extra features. You can change these later." = "추가 기능을 선택하세요. 나중에 변경할 수 있습니다.";
+"Choose the annoyances to hide. You can change this later." = "숨길 방해 요소를 선택하세요. 나중에 변경할 수 있습니다.";
+"Select userscripts to enable. You can add more later." = "활성화할 유저스크립트를 선택하세요. 나중에 더 추가할 수 있습니다.";
+"Beta features may not work on every site. Turn them off anytime." = "베타 기능은 모든 사이트에서 작동하지 않을 수 있습니다. 언제든 끌 수 있습니다.";
+"Beta userscripts may break pages. Turn them off anytime." = "베타 유저스크립트는 페이지가 깨질 수 있습니다. 언제든 끌 수 있습니다.";
+"This filter is essential protection. Disabling it may reduce blocking." = "이 필터는 필수 보호 기능입니다. 끄면 차단 효과가 줄어들 수 있습니다.";
+"Safari counts matching rules, not individual blocked elements. Counts include repeated requests and may be much lower than expected. wBlock applies the same blocking rules regardless of this count." = "Safari는 개별 차단 요소가 아니라 일치한 규칙 수를 셉니다. 수치에는 반복 요청도 포함되며 예상보다 훨씬 적을 수 있습니다. wBlock은 이 수치와 관계없이 동일한 차단 규칙을 적용합니다.";
+"To use wBlock in Private Browsing, enable Allow in Private Browsing for wBlock Scripts and all 5 content blockers." = "개인정보 보호 브라우징에서 wBlock을 사용하려면 wBlock Scripts와 콘텐츠 차단기 5개 모두에 '개인정보 보호 브라우징에서 허용'을 켜세요.";
+"Global Privacy Control asks websites not to sell or share personal data. Only some places require sites to honor it. It may make your browser easier to fingerprint." = "Global Privacy Control은 웹사이트에 개인 데이터를 판매하거나 공유하지 않도록 요청합니다. 일부 지역에서만 준수가 의무이며, 브라우저 지문 추적이 더 쉬워질 수 있습니다.";

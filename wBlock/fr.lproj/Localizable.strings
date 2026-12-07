@@ -148,7 +148,6 @@
 "Local Backup" = "Sauvegarde locale";
 "Backup from %@ (app v%@, %@ filters). This will replace your current filter selections, whitelist, and element zapper rules." = "Sauvegarde du %@ (app v%@, %@ filtres). Cela remplacera vos sélections de filtres actuelles, la liste des sites autorisés et les règles du zappeur d’éléments.";
 "Beta" = "Bêta";
-"Beta userscripts are still being tested and may break pages or behave unexpectedly. You can turn them off at any time." = "Les scripts utilisateur bêta sont encore en cours de test et peuvent casser des pages ou se comporter de façon inattendue. Vous pouvez les désactiver à tout moment.";
 "BGAppRefresh" = "Actualisation de l'application en arrière-plan";
 "BGProcessing" = "Traitement en arrière-plan";
 "Blocked requests (%d)" = "Requêtes bloquées (%d)";
@@ -357,7 +356,6 @@
 "iCloud Sync doesn't have permission to write to your iCloud account." = "iCloud Sync n'est pas autorisé à écrire sur votre compte iCloud.";
 "iCloud Sync hit an iCloud server error. Try again in a moment." = "iCloud Sync a rencontré une erreur du serveur iCloud. Réessayez dans un instant.";
 "iCloud Sync is temporarily unavailable. Try again in a moment." = "iCloud Sync est temporairement indisponible. Réessayez dans un instant.";
-"If you use Private Browsing, also enable Allow in Private Browsing for wBlock Scripts and the 5 content blockers. Cookie notices and other scriptlets will not run in Private windows without it." = "Si vous utilisez la navigation privée, activez aussi Autoriser en navigation privée pour wBlock Scripts et les 5 bloqueurs de contenu. Les bandeaux de cookies et les autres scriptlets ne s’exécuteront pas dans les fenêtres privées sans cela.";
 "Ignoring invalid filter response" = "Réponse de filtre invalide ignorée";
 "Import" = "Importer";
 "Import Failed" = "Échec de l'importation";
@@ -515,7 +513,6 @@
 "Search logs" = "Rechercher dans les journaux";
 "Search scripts" = "Rechercher des scripts";
 "Security" = "Sécurité";
-"Select any userscripts you want to enable. These add extra features or fixes. You can always add more in the settings later." = "Sélectionnez les scripts utilisateur que vous voulez activer. Ils ajoutent des fonctions ou correctifs supplémentaires. Vous pourrez toujours en ajouter plus tard dans les réglages.";
 "Select the languages you browse in. wBlock will automatically recommend matching regional filters and features." = "Sélectionnez les langues que vous utilisez pour naviguer. wBlock vous recommandera automatiquement les filtres régionaux et fonctionnalités correspondants.";
 "Set up wBlock" = "Configurer wBlock";
 "Setting userscript enabled state" = "Définition de l'état d'activation du script utilisateur";
@@ -718,7 +715,6 @@ Pour les réactiver, désactivez d’autres gros filtres puis appliquez à nouve
 "Disable Essential Filter?" = "Désactiver le filtre essentiel ?";
 "Replace Existing Content?" = "Remplacer le contenu existant ?";
 "Clear Element Zapper Rules?" = "Effacer les règles du zappeur d’éléments ?";
-"This recommended filter is part of wBlock’s essential protection. Disabling it may reduce blocking coverage." = "Ce filtre recommandé fait partie de la protection essentielle de wBlock. Le désactiver peut réduire la couverture du blocage.";
 "Pasting will replace the existing content." = "Le collage remplacera le contenu actuel.";
 "Clear Element Zapper Rules" = "Effacer les règles du zappeur d’éléments";
 "Advanced" = "Avancé";
@@ -937,7 +933,6 @@ Pour les réactiver, désactivez d’autres gros filtres puis appliquez à nouve
 "This deletes every log entry." = "Cela supprime toutes les entrées du journal.";
 "Settings…" = "Réglages…";
 "Global Privacy Control" = "Global Privacy Control";
-"Global Privacy Control asks websites not to sell or share your personal information. Some places require sites to honor it. Enabling GPC may make your browser easier to fingerprint." = "Global Privacy Control demande aux sites web de ne pas vendre ni partager vos informations personnelles. Certaines juridictions obligent les sites à le respecter. Activer GPC peut faciliter l’identification de votre navigateur par son empreinte numérique.";
 "Learn More" = "En savoir plus";
 "Edit…" = "Modifier…";
 "Select All" = "Tout sélectionner";
@@ -946,7 +941,6 @@ Pour les réactiver, désactivez d’autres gros filtres puis appliquez à nouve
 "Shows on the toolbar icon how many requests wBlock blocked on the current page. Only some blocks are counted." = "Affiche sur l’icône de la barre d’outils le nombre de requêtes bloquées par wBlock sur la page actuelle. Seule une partie des blocages est comptée.";
 "Turn On Blocked Request Count?" = "Activer le nombre de requêtes bloquées ?";
 "Turn On" = "Activer";
-"Safari doesn't tell extensions what content blockers block. To get a count, wBlock copies the filter rules that block one domain or a path on it (like ||example.com^ or ||example.com/ads/) into Safari's declarativeNetRequest engine, and Safari counts how often they match. Rules that can match any domain or only apply on certain sites aren't counted, and neither are hidden page elements. Safari also limits how many rules an extension can have, so with many filter lists some are left out. Blocking doesn't change, but the number will probably be a lot lower than you're used to. It counts requests, so a tracker that loads five times counts as five." = "Safari n’indique pas aux extensions ce que bloquent les bloqueurs de contenu. Pour obtenir un nombre, wBlock copie les règles de filtrage qui bloquent un domaine ou un chemin sur celui-ci (comme ||example.com^ ou ||example.com/ads/) dans le moteur declarativeNetRequest de Safari, et Safari compte leurs correspondances. Les règles pouvant viser n’importe quel domaine ou ne s’appliquant qu’à certains sites ne sont pas comptées, pas plus que les éléments de page masqués. Safari limite aussi le nombre de règles d’une extension : avec beaucoup de listes de filtres, certaines sont laissées de côté. Le blocage ne change pas, mais le nombre sera probablement bien plus bas que ce à quoi vous êtes habitué. Ce sont les requêtes qui sont comptées : un traceur chargé cinq fois compte cinq fois.";
 "Export…" = "Exporter…";
 "Import…" = "Importer…";
 "Excluded Sites" = "Sites exclus";
@@ -1019,7 +1013,6 @@ Pour les réactiver, désactivez d’autres gros filtres puis appliquez à nouve
 "Hides live chat and support widgets." = "Masque les widgets de chat en direct et d’assistance.";
 "Hides overlays, promotions, and other distractions." = "Masque les superpositions, promotions et autres distractions.";
 "Hides AI features and AI-generated content." = "Masque les fonctions d’IA et le contenu généré par IA.";
-"Choose the annoyances to hide. You can change this later in Annoyances Info." = "Choisissez les nuisances à masquer. Vous pourrez changer cela plus tard dans les infos Nuisances.";
 "Blocks YouTube's ads and web player and plays videos in Safari's native player, with chapters, picture-in-picture, background playback, and audio-only mode. Includes SponsorBlock, which skips sponsored segments." = "Bloque les publicités et le lecteur web de YouTube et lit les vidéos dans le lecteur natif de Safari, avec chapitres, image dans l’image, lecture en arrière-plan et mode audio seul. Inclut SponsorBlock, qui saute les segments sponsorisés.";
 "Blocks third-party video players on other sites and plays videos with Safari's native controls, adding auto PiP, background playback, subtitles, chapters, and Now Playing info." = "Bloque les lecteurs vidéo tiers sur les autres sites et lit les vidéos avec les commandes natives de Safari, avec image dans l’image automatique, lecture en arrière-plan, sous-titres, chapitres et infos À l’écoute.";
 
@@ -1223,7 +1216,6 @@ Pour les réactiver, désactivez d’autres gros filtres puis appliquez à nouve
 "Reading" = "Lecture";
 "Manage All Userscripts" = "Gérer tous les userscripts";
 "Enable Beta Feature?" = "Activer la fonction bêta ?";
-"These are beta features that we're still testing. They may behave strangely on some sites. You can disable them anytime." = "Les fonctions bêta sont encore en test et peuvent se comporter de manière inattendue sur certains sites. Vous pouvez les désactiver à tout moment.";
 "Select which setup suits you." = "Choisissez comment vous souhaitez configurer wBlock.";
 "Set it up for me" = "Configurer pour moi";
 "Simple on/off switches, with preconfigured sets of filter lists." = "Des interrupteurs simples. wBlock choisit les listes et applique les changements pour vous.";
@@ -1314,3 +1306,15 @@ Pour les réactiver, désactivez d’autres gros filtres puis appliquez à nouve
 "Default" = "Par défaut";
 "Recommended by default" = "Recommandé par défaut";
 "Recommended for this category" = "Recommandé pour cette catégorie";
+"Try a different search." = "Essayez une autre recherche.";
+"Log Options" = "Options du journal";
+"Details & Actions" = "Détails et actions";
+"Choose extra features. You can change these later." = "Choisissez des fonctionnalités supplémentaires. Vous pourrez les modifier plus tard.";
+"Choose the annoyances to hide. You can change this later." = "Choisissez les éléments gênants à masquer. Vous pourrez modifier cela plus tard.";
+"Select userscripts to enable. You can add more later." = "Sélectionnez les userscripts à activer. Vous pourrez en ajouter d’autres plus tard.";
+"Beta features may not work on every site. Turn them off anytime." = "Les fonctionnalités bêta peuvent ne pas fonctionner sur tous les sites. Vous pouvez les désactiver à tout moment.";
+"Beta userscripts may break pages. Turn them off anytime." = "Les userscripts bêta peuvent perturber certaines pages. Vous pouvez les désactiver à tout moment.";
+"This filter is essential protection. Disabling it may reduce blocking." = "Ce filtre assure une protection essentielle. Le désactiver peut réduire le blocage.";
+"Safari counts matching rules, not individual blocked elements. Counts include repeated requests and may be much lower than expected. wBlock applies the same blocking rules regardless of this count." = "Safari compte les règles déclenchées, pas chaque élément bloqué individuellement. Le total inclut les requêtes répétées et peut être bien inférieur à ce que vous attendez. wBlock applique les mêmes règles de blocage quel que soit ce compteur.";
+"To use wBlock in Private Browsing, enable Allow in Private Browsing for wBlock Scripts and all 5 content blockers." = "Pour utiliser wBlock en navigation privée, activez Autoriser en navigation privée pour wBlock Scripts et les 5 bloqueurs de contenu.";
+"Global Privacy Control asks websites not to sell or share personal data. Only some places require sites to honor it. It may make your browser easier to fingerprint." = "Global Privacy Control demande aux sites web de ne pas vendre ni partager vos données personnelles. Seules certaines régions obligent les sites à le respecter. Cela peut rendre votre navigateur plus facile à identifier.";

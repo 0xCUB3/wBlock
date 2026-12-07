@@ -148,7 +148,6 @@
 "Local Backup" = "Copie de rezervă locală";
 "Backup from %@ (app v%@, %@ filters). This will replace your current filter selections, whitelist, and element zapper rules." = "Copie de rezervă din %@ (app v%@, %@ filtre). Aceasta va înlocui selecțiile actuale de filtre, lista de permisiuni și regulile Eliminatorului de elemente.";
 "Beta" = "Beta";
-"Beta userscripts are still being tested and may break pages or behave unexpectedly. You can turn them off at any time." = "Scripturile de utilizator beta sunt încă în testare și pot strica pagini sau se pot comporta neașteptat. Le poți dezactiva oricând.";
 "BGAppRefresh" = "Actualizează aplicația de fundal";
 "BGProcessing" = "Procesare în fundal";
 "Blocked requests (%d)" = "Solicitări blocate (%d)";
@@ -357,7 +356,6 @@
 "iCloud Sync doesn't have permission to write to your iCloud account." = "Sincronizarea iCloud nu are permisiunea de a scrie în contul tău iCloud.";
 "iCloud Sync hit an iCloud server error. Try again in a moment." = "Sincronizarea iCloud a întâmpinat o eroare de server iCloud. Încearcă din nou peste un moment.";
 "iCloud Sync is temporarily unavailable. Try again in a moment." = "Sincronizarea iCloud este temporar indisponibilă. Încearcă din nou peste un moment.";
-"If you use Private Browsing, also enable Allow in Private Browsing for wBlock Scripts and the 5 content blockers. Cookie notices and other scriptlets will not run in Private windows without it." = "Dacă folosești Navigarea privată, activează și Permite în Navigarea privată pentru wBlock Scripts și cele 5 blocante de conținut. Altfel, notificările cookie și celelalte scriptleturi nu vor rula în ferestrele private.";
 "Ignoring invalid filter response" = "Se ignoră răspunsul de filtru nevalid";
 "Import" = "Importă";
 "Import Failed" = "Importul a eșuat";
@@ -515,7 +513,6 @@
 "Search logs" = "Caută în jurnale";
 "Search scripts" = "Caută scripturi";
 "Security" = "Securitate";
-"Select any userscripts you want to enable. These add extra features or fixes. You can always add more in the settings later." = "Selectează scripturile de utilizator pe care vrei să le activezi. Acestea adaugă funcții sau remedieri suplimentare. Poți adăuga oricând altele mai târziu din setări.";
 "Select the languages you browse in. wBlock will automatically recommend matching regional filters and features." = "Selectează limbile în care navighezi. wBlock va recomanda automat filtrele regionale și funcțiile potrivite.";
 "Set up wBlock" = "Configurează wBlock";
 "Setting userscript enabled state" = "Se setează starea de activare a scriptului de utilizator";
@@ -718,7 +715,6 @@ Pentru a le reactiva, dezactivează alte filtre mari și aplică din nou modific
 "Disable Essential Filter?" = "Dezactivezi filtrul esențial?";
 "Replace Existing Content?" = "Înlocuiești conținutul existent?";
 "Clear Element Zapper Rules?" = "Ștergi regulile Eliminatorului de elemente?";
-"This recommended filter is part of wBlock’s essential protection. Disabling it may reduce blocking coverage." = "Acest filtru recomandat face parte din protecția esențială a wBlock. Dezactivarea lui poate reduce acoperirea blocării.";
 "Pasting will replace the existing content." = "Lipirea va înlocui conținutul existent.";
 "Clear Element Zapper Rules" = "Șterge regulile Eliminatorului de elemente";
 "Advanced" = "Avansat";
@@ -937,7 +933,6 @@ Pentru a le reactiva, dezactivează alte filtre mari și aplică din nou modific
 "This deletes every log entry." = "Aceasta șterge toate intrările din jurnal.";
 "Settings…" = "Setări…";
 "Global Privacy Control" = "Global Privacy Control";
-"Global Privacy Control asks websites not to sell or share your personal information. Some places require sites to honor it. Enabling GPC may make your browser easier to fingerprint." = "Global Privacy Control le cere site-urilor să nu vândă și să nu partajeze informațiile tale personale. În unele locuri, site-urile sunt obligate să îl respecte. Activarea GPC poate face browserul mai ușor de identificat prin amprenta sa digitală.";
 "Learn More" = "Află mai multe";
 "Edit…" = "Editează…";
 "Select All" = "Selectează tot";
@@ -946,7 +941,6 @@ Pentru a le reactiva, dezactivează alte filtre mari și aplică din nou modific
 "Shows on the toolbar icon how many requests wBlock blocked on the current page. Only some blocks are counted." = "Afișează pe pictograma din bara de instrumente câte cereri a blocat wBlock pe pagina curentă. Sunt numărate doar unele blocări.";
 "Turn On Blocked Request Count?" = "Activezi numărul de cereri blocate?";
 "Turn On" = "Activează";
-"Safari doesn't tell extensions what content blockers block. To get a count, wBlock copies the filter rules that block one domain or a path on it (like ||example.com^ or ||example.com/ads/) into Safari's declarativeNetRequest engine, and Safari counts how often they match. Rules that can match any domain or only apply on certain sites aren't counted, and neither are hidden page elements. Safari also limits how many rules an extension can have, so with many filter lists some are left out. Blocking doesn't change, but the number will probably be a lot lower than you're used to. It counts requests, so a tracker that loads five times counts as five." = "Safari nu le spune extensiilor ce blochează blocantele de conținut. Pentru a obține un număr, wBlock copiază regulile de filtrare care blochează un domeniu sau o cale de pe el (cum ar fi ||example.com^ sau ||example.com/ads/) în motorul declarativeNetRequest al Safari, iar Safari numără de câte ori se potrivesc. Regulile care se pot potrivi cu orice domeniu sau se aplică doar pe anumite site-uri nu sunt numărate, la fel ca elementele ascunse din pagină. Safari limitează și câte reguli poate avea o extensie, așa că la multe liste de filtre unele sunt lăsate deoparte. Blocarea nu se schimbă, dar numărul va fi probabil mult mai mic decât te-ai obișnuit. Se numără cererile, deci un tracker care se încarcă de cinci ori contează de cinci ori.";
 "Export…" = "Exportă…";
 "Import…" = "Importă…";
 "Excluded Sites" = "Site-uri excluse";
@@ -1019,7 +1013,6 @@ Pentru a le reactiva, dezactivează alte filtre mari și aplică din nou modific
 "Hides live chat and support widgets." = "Ascunde widgeturile de chat live și asistență.";
 "Hides overlays, promotions, and other distractions." = "Ascunde suprapunerile, promoțiile și alte distrageri.";
 "Hides AI features and AI-generated content." = "Ascunde funcțiile IA și conținutul generat de IA.";
-"Choose the annoyances to hide. You can change this later in Annoyances Info." = "Alege ce elemente enervante să fie ascunse. Poți schimba asta mai târziu în informațiile despre Elemente enervante.";
 "Blocks YouTube's ads and web player and plays videos in Safari's native player, with chapters, picture-in-picture, background playback, and audio-only mode. Includes SponsorBlock, which skips sponsored segments." = "Blochează reclamele și playerul web YouTube și redă videoclipurile în playerul nativ Safari, cu capitole, imagine în imagine, redare în fundal și mod doar audio. Include SponsorBlock, care sare peste segmentele sponsorizate.";
 "Blocks third-party video players on other sites and plays videos with Safari's native controls, adding auto PiP, background playback, subtitles, chapters, and Now Playing info." = "Blochează playerele video terțe de pe alte site-uri și redă videoclipurile cu comenzile native Safari, adăugând imagine în imagine automată, redare în fundal, subtitrări, capitole și informații În redare.";
 
@@ -1223,7 +1216,6 @@ Pentru a le reactiva, dezactivează alte filtre mari și aplică din nou modific
 "Reading" = "Lectură";
 "Manage All Userscripts" = "Gestionează toate scripturile";
 "Enable Beta Feature?" = "Activezi funcția beta?";
-"These are beta features that we're still testing. They may behave strangely on some sites. You can disable them anytime." = "Funcțiile beta sunt încă în testare și se pot comporta neașteptat pe unele site-uri. Le poți opri oricând.";
 "Select which setup suits you." = "Alege cum dorești să configurezi wBlock.";
 "Set it up for me" = "Configurează pentru mine";
 "Simple on/off switches, with preconfigured sets of filter lists." = "Comutatoare simple. wBlock alege listele și aplică automat modificările.";
@@ -1314,3 +1306,15 @@ Pentru a le reactiva, dezactivează alte filtre mari și aplică din nou modific
 "Default" = "Implicit";
 "Recommended by default" = "Recomandat implicit";
 "Recommended for this category" = "Recomandat pentru această categorie";
+"Try a different search." = "Încearcă o altă căutare.";
+"Log Options" = "Opțiuni jurnal";
+"Details & Actions" = "Detalii și acțiuni";
+"Choose extra features. You can change these later." = "Alege funcții suplimentare. Le poți schimba mai târziu.";
+"Choose the annoyances to hide. You can change this later." = "Alege elementele deranjante de ascuns. Poți schimba asta mai târziu.";
+"Select userscripts to enable. You can add more later." = "Selectează scripturile de utilizator de activat. Poți adăuga mai multe mai târziu.";
+"Beta features may not work on every site. Turn them off anytime." = "Funcțiile beta s-ar putea să nu funcționeze pe fiecare site. Le poți dezactiva oricând.";
+"Beta userscripts may break pages. Turn them off anytime." = "Scripturile de utilizator beta pot strica paginile. Le poți dezactiva oricând.";
+"This filter is essential protection. Disabling it may reduce blocking." = "Acest filtru oferă protecție esențială. Dezactivarea lui poate reduce blocarea.";
+"Safari counts matching rules, not individual blocked elements. Counts include repeated requests and may be much lower than expected. wBlock applies the same blocking rules regardless of this count." = "Safari numără regulile potrivite, nu elementele individuale blocate. Numărul include cereri repetate și poate fi mult mai mic decât te aștepți. wBlock aplică aceleași reguli de blocare indiferent de acest număr.";
+"To use wBlock in Private Browsing, enable Allow in Private Browsing for wBlock Scripts and all 5 content blockers." = "Pentru a folosi wBlock în Navigarea privată, activează Permite în Navigarea privată pentru wBlock Scripts și toate cele 5 blocante de conținut.";
+"Global Privacy Control asks websites not to sell or share personal data. Only some places require sites to honor it. It may make your browser easier to fingerprint." = "Global Privacy Control solicită site-urilor să nu vândă și să nu partajeze date personale. Doar în unele regiuni respectarea este obligatorie. Poate face browserul mai ușor de identificat prin amprentare.";

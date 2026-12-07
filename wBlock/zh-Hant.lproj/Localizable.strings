@@ -148,7 +148,6 @@
 "Local Backup" = "本機備份";
 "Backup from %@ (app v%@, %@ filters). This will replace your current filter selections, whitelist, and element zapper rules." = "來自 %@ 的備份（app v%@，%@ 個過濾器）。這會取代你目前的過濾器選擇、允許清單與元素清除器規則。";
 "Beta" = "Beta";
-"Beta userscripts are still being tested and may break pages or behave unexpectedly. You can turn them off at any time." = "Beta 使用者腳本仍在測試中，可能會破壞頁面或出現異常行為。你可以隨時將其關閉。";
 "BGAppRefresh" = "背景 App 重新整理";
 "BGProcessing" = "背景處理";
 "Blocked requests (%d)" = "已封鎖的請求 (%d)";
@@ -357,7 +356,6 @@
 "iCloud Sync doesn't have permission to write to your iCloud account." = "iCloud 同步 無權寫入你的 iCloud 帳戶。";
 "iCloud Sync hit an iCloud server error. Try again in a moment." = "iCloud 同步遇到 iCloud 伺服器錯誤。請稍後再試一次。";
 "iCloud Sync is temporarily unavailable. Try again in a moment." = "iCloud 同步暫時無法使用。請稍後再試一次。";
-"If you use Private Browsing, also enable Allow in Private Browsing for wBlock Scripts and the 5 content blockers. Cookie notices and other scriptlets will not run in Private windows without it." = "如果使用私人瀏覽，請同時為 wBlock Scripts 和全部 5 個內容封鎖器啟用「在私人瀏覽中允許」。否則 Cookie 提示和其他 scriptlet 不會在私人視窗中執行。";
 "Ignoring invalid filter response" = "正在忽略無效的過濾器回應";
 "Import" = "匯入";
 "Import Failed" = "匯入失敗";
@@ -517,7 +515,6 @@
 "Search logs" = "搜尋日誌";
 "Search scripts" = "搜尋腳本";
 "Security" = "安全性";
-"Select any userscripts you want to enable. These add extra features or fixes. You can always add more in the settings later." = "選取你想啟用的使用者腳本。這些會新增額外功能或修正。你之後也可在設定中再新增。";
 "Select the languages you browse in. wBlock will automatically recommend matching regional filters and features." = "選擇你瀏覽網頁所用的語言。wBlock 會自動推薦相符的區域過濾器和功能。";
 "Set up wBlock" = "設定 wBlock";
 "Setting userscript enabled state" = "正在設定使用者腳本的啟用狀態";
@@ -720,7 +717,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Disable Essential Filter?" = "要停用必要過濾器嗎？";
 "Replace Existing Content?" = "要替換現有內容嗎？";
 "Clear Element Zapper Rules?" = "要清除 元素清除器 規則嗎？";
-"This recommended filter is part of wBlock’s essential protection. Disabling it may reduce blocking coverage." = "此推薦過濾器是 wBlock 基本保護的一部分。停用後可能會降低封鎖涵蓋範圍。";
 "Pasting will replace the existing content." = "貼上會取代現有內容。";
 "Clear Element Zapper Rules" = "清除 元素清除器 規則";
 "Advanced" = "進階";
@@ -937,7 +933,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "This deletes every log entry." = "這會刪除所有記錄項目。";
 "Settings…" = "設定⋯";
 "Global Privacy Control" = "全球隱私控制";
-"Global Privacy Control asks websites not to sell or share your personal information. Some places require sites to honor it. Enabling GPC may make your browser easier to fingerprint." = "全球隱私控制（GPC）會要求網站不要出售或分享你的個人資訊。部分地區要求網站遵守此訊號。啟用 GPC 可能會讓網站更容易透過瀏覽器指紋識別你的瀏覽器。";
 "Learn More" = "了解更多";
 "Edit…" = "編輯…";
 "Select All" = "全選";
@@ -946,7 +941,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Shows on the toolbar icon how many requests wBlock blocked on the current page. Only some blocks are counted." = "在工具列圖示上顯示 wBlock 在目前頁面阻擋了多少請求。只會計算部分阻擋。";
 "Turn On Blocked Request Count?" = "要開啟已阻擋請求數嗎？";
 "Turn On" = "開啟";
-"Safari doesn't tell extensions what content blockers block. To get a count, wBlock copies the filter rules that block one domain or a path on it (like ||example.com^ or ||example.com/ads/) into Safari's declarativeNetRequest engine, and Safari counts how often they match. Rules that can match any domain or only apply on certain sites aren't counted, and neither are hidden page elements. Safari also limits how many rules an extension can have, so with many filter lists some are left out. Blocking doesn't change, but the number will probably be a lot lower than you're used to. It counts requests, so a tracker that loads five times counts as five." = "Safari 不會告訴延伸功能內容阻擋器阻擋了什麼。為了取得數量，wBlock 會將阻擋某個網域或其上某個路徑的過濾規則（例如 ||example.com^ 或 ||example.com/ads/）複製到 Safari 的 declarativeNetRequest 引擎中，由 Safari 計算它們的符合次數。可能符合任何網域、或只在特定網站生效的規則不會計入，隱藏的頁面元素也不會。Safari 也限制了一個延伸功能能擁有的規則數量，所以過濾列表較多時會有一部分被捨棄。阻擋效果不變，但這個數字很可能比你習慣的低很多。計算的是請求次數，所以一個載入五次的追蹤器會計為五次。";
 "Export…" = "匯出…";
 "Import…" = "匯入…";
 "Excluded Sites" = "排除的網站";
@@ -1019,7 +1013,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Hides live chat and support widgets." = "隱藏即時聊天和客服小工具。";
 "Hides overlays, promotions, and other distractions." = "隱藏覆蓋層、推廣內容和其他干擾。";
 "Hides AI features and AI-generated content." = "隱藏 AI 功能和 AI 生成的內容。";
-"Choose the annoyances to hide. You can change this later in Annoyances Info." = "選擇要隱藏的惱人內容。之後可在「惱人內容」資訊中更改。";
 "Blocks YouTube's ads and web player and plays videos in Safari's native player, with chapters, picture-in-picture, background playback, and audio-only mode. Includes SponsorBlock, which skips sponsored segments." = "封鎖 YouTube 的廣告和網頁播放器，改用 Safari 原生播放器播放影片，支援章節、子母畫面、背景播放和純音訊模式。內含 SponsorBlock，可略過贊助片段。";
 "Blocks third-party video players on other sites and plays videos with Safari's native controls, adding auto PiP, background playback, subtitles, chapters, and Now Playing info." = "封鎖其他網站上的第三方影片播放器，改用 Safari 原生控制項播放影片，並加入自動子母畫面、背景播放、字幕、章節和「正在播放」資訊。";
 
@@ -1223,7 +1216,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Reading" = "閱讀";
 "Manage All Userscripts" = "管理所有使用者指令碼";
 "Enable Beta Feature?" = "啟用測試功能？";
-"These are beta features that we're still testing. They may behave strangely on some sites. You can disable them anytime." = "測試功能仍在測試階段，在部分網站上可能出現異常行為。您隨時可以關閉。";
 "Select which setup suits you." = "選擇您想要設定 wBlock 的方式。";
 "Set it up for me" = "幫我自動設定";
 "Simple on/off switches, with preconfigured sets of filter lists." = "簡單開關。wBlock 會為您挑選清單並自動套用變更。";
@@ -1314,3 +1306,15 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Default" = "預設";
 "Recommended by default" = "預設推薦";
 "Recommended for this category" = "此分類推薦";
+"Try a different search." = "請嘗試其他搜尋關鍵字。";
+"Log Options" = "記錄選項";
+"Details & Actions" = "詳細資訊與操作";
+"Choose extra features. You can change these later." = "選擇附加功能，之後隨時可以更改。";
+"Choose the annoyances to hide. You can change this later." = "選擇要隱藏的干擾項目，之後隨時可以更改。";
+"Select userscripts to enable. You can add more later." = "選擇要啟用的使用者腳本，之後可以再新增。";
+"Beta features may not work on every site. Turn them off anytime." = "測試版功能可能無法在每個網站上正常運作，你可以隨時關閉。";
+"Beta userscripts may break pages. Turn them off anytime." = "測試版使用者腳本可能會導致頁面異常，你可以隨時關閉。";
+"This filter is essential protection. Disabling it may reduce blocking." = "此過濾清單屬於核心保護，停用後可能會降低封鎖效果。";
+"Safari counts matching rules, not individual blocked elements. Counts include repeated requests and may be much lower than expected. wBlock applies the same blocking rules regardless of this count." = "Safari 統計的是符合的規則數，而非個別被封鎖的元素。計數包含重複請求，可能會比預期低很多。無論此計數為何，wBlock 都會套用相同的封鎖規則。";
+"To use wBlock in Private Browsing, enable Allow in Private Browsing for wBlock Scripts and all 5 content blockers." = "要在私人瀏覽中使用 wBlock，請為 wBlock Scripts 和全部 5 個內容封鎖器啟用「在私人瀏覽中允許」。";
+"Global Privacy Control asks websites not to sell or share personal data. Only some places require sites to honor it. It may make your browser easier to fingerprint." = "Global Privacy Control 會要求網站不要出售或分享個人資料。僅部分地區要求網站遵守，且可能讓你的瀏覽器更容易被指紋追蹤。";
