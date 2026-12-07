@@ -112,7 +112,7 @@ private struct SponsorBlockTransferView: View {
             if case .failure(let error) = result, (error as NSError).code != NSUserCancelledError { transferFailed() }
             document = nil
         }
-        .confirmationDialog("Replace SponsorBlock settings?", isPresented: $confirming, titleVisibility: .visible) {
+        .alert("Replace SponsorBlock settings?", isPresented: $confirming) {
             Button("Import", role: .destructive) {
                 guard let settings = pending else { return }
                 pending = nil

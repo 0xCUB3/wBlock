@@ -171,10 +171,9 @@ struct SettingsView: View {
             }
         }
         #endif
-        .confirmationDialog(
+        .alert(
             "Use existing iCloud setup?",
-            isPresented: $showingSyncAdoptPrompt,
-            titleVisibility: .visible
+            isPresented: $showingSyncAdoptPrompt
         ) {
             Button("Use iCloud Setup") {
                 Task {

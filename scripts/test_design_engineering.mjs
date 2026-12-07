@@ -460,6 +460,17 @@ function check(name, cond, detail = '') {
       && userScripts.includes('InfoSheetTabPicker('),
     'Use InfoSheetTabPicker in FilterInfoView and UserScriptManagerView for full-width Liquid Glass segmented pages on macOS',
   );
+
+  // Full-screen/sheet-level .confirmationDialog anchors its iPadOS popover to the entire container,
+  // collapsing the dialog into an untappable sliver behind the top tab bar.
+  for (const rel of ['wBlock/SettingsView.swift', 'wBlock/BasicExtrasView.swift', 'wBlock/SponsorBlockTransferView.swift']) {
+    const src = read(rel);
+    check(
+      `${rel} uses .alert instead of container-level .confirmationDialog`,
+      !src.includes('.confirmationDialog('),
+      `Replace container-level .confirmationDialog in ${rel} with .alert so iPadOS does not collapse the popover into the top bar`,
+    );
+  }
 }
 
 if (failures.length > 0) {

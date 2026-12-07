@@ -123,7 +123,7 @@ struct BasicExtrasView: View {
 
     var body: some View {
         extrasContainer
-            .confirmationDialog(
+            .alert(
                 scriptPendingDeletion?.isUserStyle == true ? "Remove Style?" : "Remove Userscript?",
                 isPresented: Binding(
                     get: { scriptPendingDeletion != nil },
