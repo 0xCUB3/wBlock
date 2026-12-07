@@ -274,11 +274,17 @@ class FilterListLoader {
     /// uBlock Origin's copy of an AdGuard list. AdGuard Base uses the copy
     /// without EasyList, as uBO does. URL Tracking Protection (17) is uBO's
     /// own fork, which scopes per-site rules to the link's destination (`to=`).
+    /// Cookie Notices (18) uses AdGuard's Safari build because AdGuard's uBO
+    /// build strips `trusted-*` scriptlets and their paired hide rules while
+    /// keeping `#@#` un-hide exceptions (e.g. `cnn.com#@##onetrust-consent-sdk`).
     private static func adGuardUBlockURL(_ id: Int) -> URL {
         if id == 17 { return urlTrackingURL }
+        if id == 18 { return adGuardCookieNoticesURL }
         let file = id == 2 ? "2_without_easylist.txt" : "\(id).txt"
         return URL(string: "https://filters.adtidy.org/extension/ublock/filters/\(file)")!
     }
+
+    private static let adGuardCookieNoticesURL = URL(string: "https://filters.adtidy.org/extension/safari/filters/18.txt")!
 
     private static let ruAdListURL = URL(string: "https://cdn.jsdelivr.net/gh/dimisa-RUAdList/RUAdListCDN@main/lists/ruadlist.ubo.min.txt")!
     private static let ruAdListCountersURL = URL(string: "https://raw.githubusercontent.com/easylist/ruadlist/master/cntblock.txt")!

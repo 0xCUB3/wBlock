@@ -100,19 +100,54 @@ fn is_remove_true(style: &str) -> bool {
 /// quoted, and the name must resolve to a uBO scriptlet.
 fn adg_scriptlet(inner: &str) -> Option<String> {
     let (token, mut args) = split_args(inner, true)?;
-    if matches!(token.as_str(), "json-prune-fetch-response" | "json-prune-xhr-response") && args.len() > 2 {
-        // AdGuard passes the URL and stack filters by position; uBO names them.
-        // AdGuard's further syntax-mode argument has no uBO equivalent.
-        if args.len() > 4 {
-            return None;
-        }
-        let positional = args.split_off(2);
-        for (key, value) in ["propsToMatch", "stackToMatch"].into_iter().zip(positional) {
-            if !value.is_empty() {
-                args.push(key.to_string());
-                args.push(value);
+    match token.as_str() {
+        "json-prune-fetch-response" | "json-prune-xhr-response" if args.len() > 2 => {
+            // AdGuard passes the URL and stack filters by position; uBO names them.
+            // AdGuard's further syntax-mode argument has no uBO equivalent.
+            if args.len() > 4 {
+                return None;
+            }
+            let positional = args.split_off(2);
+            for (key, value) in ["propsToMatch", "stackToMatch"].into_iter().zip(positional) {
+                if !value.is_empty() {
+                    args.push(key.to_string());
+                    args.push(value);
+                }
             }
         }
+        "trusted-set-cookie" | "trusted-set-cookie-reload" if args.len() > 4 => {
+            // AdGuard passes `domain` positionally as the 5th arg; uBO expects `domain, <value>`.
+            // A 6th arg (`ignoreCase`) has no uBO equivalent and runs through AdGuard's library.
+            if args.len() > 5 {
+                return None;
+            }
+            let domain = args.pop().unwrap_or_default();
+            if !domain.is_empty() {
+                args.push("domain".to_string());
+                args.push(domain);
+            }
+        }
+        "set-cookie" | "set-cookie-reload" if args.len() > 3 => {
+            // uBO's untrusted set-cookie ignores `domain`; keep AdGuard's 4-arg form on `adg:`.
+            return None;
+        }
+        "trusted-click-element" => {
+            // AdGuard's 4th arg (`reloadAfterClick`) and non-cookie/localStorage extraMatch
+            // directives (e.g. `containsText:`) are handled by AdGuard's own scriptlet library.
+            if args.len() > 3 {
+                return None;
+            }
+            if let Some(extra) = args.get(1) {
+                let supported = extra.split(',').map(str::trim).filter(|s| !s.is_empty()).all(|clause| {
+                    let clause = clause.strip_prefix('!').unwrap_or(clause);
+                    clause.starts_with("cookie:") || clause.starts_with("localStorage:")
+                });
+                if !supported {
+                    return None;
+                }
+            }
+        }
+        _ => {}
     }
     let renamed = ADG_RENAMES
         .iter()
@@ -299,6 +334,38 @@ mod tests {
             (
                 "example.com#%#//scriptlet('trusted-click-element', 'div > button')",
                 "example.com##+js(trusted-click-element, div > button)",
+            ),
+            (
+                "example.com#%#//scriptlet('trusted-click-element', '#btn', '!cookie:consent', '500')",
+                "example.com##+js(trusted-click-element, #btn, !cookie:consent, 500)",
+            ),
+            (
+                "example.com#%#//scriptlet('trusted-click-element', '#btn', 'containsText:Reject')",
+                "example.com#%#//scriptlet('trusted-click-element', '#btn', 'containsText:Reject')",
+            ),
+            (
+                "example.com#%#//scriptlet('trusted-click-element', '#btn', '', '', 'reloadAfterClick:200')",
+                "example.com#%#//scriptlet('trusted-click-element', '#btn', '', '', 'reloadAfterClick:200')",
+            ),
+            (
+                "example.com#%#//scriptlet('trusted-set-cookie', 'consent', '1', '', '/', 'example.com')",
+                "example.com##+js(trusted-set-cookie, consent, 1, '', /, domain, example.com)",
+            ),
+            (
+                "example.com#%#//scriptlet('trusted-set-cookie-reload', 'consent', '1', '1day', '/', 'example.com')",
+                "example.com##+js(trusted-set-cookie-reload, consent, 1, 1day, /, domain, example.com)",
+            ),
+            (
+                "example.com#%#//scriptlet('trusted-set-cookie', 'consent', '1', '', '/', 'example.com', 'true')",
+                "example.com#%#//scriptlet('trusted-set-cookie', 'consent', '1', '', '/', 'example.com', 'true')",
+            ),
+            (
+                "example.com#%#//scriptlet('set-cookie', 'consent', '1', '/', 'example.com')",
+                "example.com#%#//scriptlet('set-cookie', 'consent', '1', '/', 'example.com')",
+            ),
+            (
+                "example.com#%#//scriptlet('set-cookie-reload', 'consent', '1', '/', 'example.com')",
+                "example.com#%#//scriptlet('set-cookie-reload', 'consent', '1', '/', 'example.com')",
             ),
             (
                 "example.com#%#//scriptlet('remove-attr.js', 'x')",

@@ -359,13 +359,22 @@ private final class TestLoader: FilterListLoader {
         precondition(FilterListLoader.migratedURL(for: "https://filters.adtidy.org/extension/ublock/filters/3.txt")?.absoluteString
                      == trackingSafari, "Tracking Protection's uBO copy must move back to the Safari build")
         let urlTracking = URL(string: "https://ublockorigin.github.io/uAssetsCDN/filters/privacy-removeparam.txt")!
-        for list in defaults where list.name.hasPrefix("AdGuard ") && list.name != "AdGuard URL Tracking Protection Filter" {
+        let cookieNotices = URL(string: "https://filters.adtidy.org/extension/safari/filters/18.txt")!
+        for list in defaults where list.name.hasPrefix("AdGuard ")
+            && list.name != "AdGuard URL Tracking Protection Filter"
+            && list.name != "AdGuard Cookie Notices" {
             precondition(list.url.host == "filters.adtidy.org" && list.url.path.contains("/extension/ublock/filters/"),
                          "\(list.name) should load uBlock Origin's copy")
         }
         // URL Tracking Protection is uBO's own fork, and the AdGuard copy moves to it.
         precondition(byName["AdGuard URL Tracking Protection Filter"]?.url == urlTracking)
         precondition(FilterListLoader.migratedURL(for: "https://filters.adtidy.org/extension/ublock/filters/17.txt") == urlTracking)
+        // Cookie Notices uses AdGuard's Safari build so trusted cookie scriptlets and paired hide rules stay intact.
+        precondition(byName["AdGuard Cookie Notices"]?.url == cookieNotices)
+        precondition(byName["AdGuard Cookie Notices"]?.isTrustedSource == true)
+        precondition(FilterListLoader.migratedURL(for: "https://filters.adtidy.org/extension/ublock/filters/18.txt") == cookieNotices)
+        precondition(FilterListLoader.migratedURL(for: "\(registry)/extension/safari/filters/18_optimized.txt") == cookieNotices)
+        precondition(FilterListLoader.migratedURL(for: cookieNotices.absoluteString) == nil)
         // Payloads name the lists 3.x maps back by 3.x's address, and read it back as the catalog list.
         let catalogAddresses = Set(defaults.map(\.url.absoluteString))
         for (current, old) in FilterListLoader.threeXAddresses {
