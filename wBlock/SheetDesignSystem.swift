@@ -230,105 +230,46 @@ extension View {
 private struct ExpandableInfoSheetDetentsModifier: ViewModifier {
     @Binding var isExpanded: Bool
     var allowsCompactScroll: Bool = false
-    @State private var selectedDetent: PresentationDetent = .medium
     @State private var allowsDetentGestureExpand = false
-    @State private var detentSyncNonce = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var detentBinding: Binding<PresentationDetent> {
+        Binding(
+            get: { isExpanded ? .large : .medium },
+            set: { detent in
+                if detent == .large, !isExpanded {
+                    guard allowsDetentGestureExpand else { return }
+                    withMotion(.layout, reduceMotion: reduceMotion) {
+                        isExpanded = true
+                    }
+                } else if detent == .medium, isExpanded {
+                    withMotion(.layout, reduceMotion: reduceMotion) {
+                        isExpanded = false
+                    }
+                }
+            }
+        )
+    }
 
     func body(content: Content) -> some View {
         Group {
             if #available(iOS 16.4, *) {
+                // Keep `.resizes` constant across `.medium` <-> `.large` when
+                // compact scrolling isn't needed: at `.large` the sheet already
+                // scrolls normally, and flipping `presentationContentInteraction`
+                // mid-transition interferes with SwiftUI's detent animation.
                 content
-                    .presentationContentInteraction(isExpanded || allowsCompactScroll ? .scrolls : .resizes)
+                    .presentationContentInteraction(allowsCompactScroll ? .scrolls : .resizes)
             } else {
                 content
             }
         }
-        .background(SheetDetentSynchronizer(isExpanded: isExpanded, syncNonce: detentSyncNonce))
-        .presentationDetents([.medium, .large], selection: $selectedDetent)
+        .presentationDetents([.medium, .large], selection: detentBinding)
         .presentationDragIndicator(.visible)
         .onAppear {
             allowsDetentGestureExpand = false
-            let initial: PresentationDetent = isExpanded ? .large : .medium
-            if selectedDetent != initial {
-                selectedDetent = initial
-            }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
                 allowsDetentGestureExpand = true
-            }
-        }
-        .onChangeCompat(of: isExpanded) { _, expanded in
-            let target: PresentationDetent = expanded ? .large : .medium
-            if selectedDetent != target {
-                selectedDetent = target
-            }
-        }
-        .onChangeCompat(of: selectedDetent) { _, detent in
-            if detent == .large, !isExpanded {
-                guard allowsDetentGestureExpand else {
-                    selectedDetent = .medium
-                    detentSyncNonce += 1
-                    return
-                }
-                withMotion(.layout, reduceMotion: reduceMotion) {
-                    isExpanded = true
-                }
-            } else if detent == .medium, isExpanded {
-                withMotion(.layout, reduceMotion: reduceMotion) {
-                    isExpanded = false
-                }
-            }
-        }
-    }
-}
-
-/// Ensures programmatic `isExpanded` transitions animate the hosting
-/// `UISheetPresentationController` to the matching detent even when SwiftUI
-/// drops a `presentationDetents(selection:)` update alongside a
-/// `presentationContentInteraction` change.
-@available(iOS 16.0, *)
-private struct SheetDetentSynchronizer: UIViewControllerRepresentable {
-    let isExpanded: Bool
-    let syncNonce: Int
-
-    final class Coordinator {
-        var lastRequestedExpanded: Bool
-        var lastSyncNonce: Int
-        init(isExpanded: Bool, syncNonce: Int) {
-            lastRequestedExpanded = isExpanded
-            lastSyncNonce = syncNonce
-        }
-    }
-
-    func makeCoordinator() -> Coordinator {
-        Coordinator(isExpanded: isExpanded, syncNonce: syncNonce)
-    }
-
-    func makeUIViewController(context: Context) -> UIViewController {
-        let controller = UIViewController()
-        controller.view.isUserInteractionEnabled = false
-        controller.view.backgroundColor = .clear
-        return controller
-    }
-
-    func updateUIViewController(_ uiViewController: UIViewController, context: Context) {
-        guard context.coordinator.lastRequestedExpanded != isExpanded
-            || context.coordinator.lastSyncNonce != syncNonce else { return }
-        context.coordinator.lastRequestedExpanded = isExpanded
-        context.coordinator.lastSyncNonce = syncNonce
-        let target: UISheetPresentationController.Detent.Identifier = isExpanded ? .large : .medium
-        DispatchQueue.main.async {
-            var current: UIViewController? = uiViewController
-            while let vc = current {
-                if let sheet = vc.sheetPresentationController {
-                    if sheet.selectedDetentIdentifier != target {
-                        sheet.animateChanges {
-                            sheet.selectedDetentIdentifier = target
-                        }
-                    }
-                    break
-                }
-                current = vc.parent
             }
         }
     }

@@ -977,6 +977,7 @@ struct BasicBundlePeekView: View {
         #else
         ScrollView {
             peekBody
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(SheetDesign.contentHorizontalPadding)
         }
         .scrollBounceBasedOnSizeCompat()
@@ -1099,17 +1100,12 @@ struct BasicBundlePeekView: View {
                 .buttonStyle(.plain)
                 .noFocusRingCompat()
 
-                VStack(spacing: 0) {
-                    if showAllLists {
-                        inlineScopedLists
-                            .padding(.horizontal, 6)
-                            .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .top)))
-                    }
+                if showAllLists {
+                    inlineScopedLists
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .transition(.opacity)
                 }
-                .clipped()
-                .padding(.horizontal, -6)
             }
-            .motion(.layout, value: showAllLists)
         }
     }
 
