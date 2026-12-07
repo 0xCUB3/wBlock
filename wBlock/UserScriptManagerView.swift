@@ -886,6 +886,9 @@ struct UserScriptManagerView: View {
             Text("No Userscripts")
                 .font(.headline)
                 .foregroundStyle(.secondary)
+            Text("Add userscripts and userstyles to customize your browsing experience")
+                .font(.body)
+                .foregroundStyle(.secondary)
             addMenu
                 .buttonStyle(.borderedProminent)
         }
