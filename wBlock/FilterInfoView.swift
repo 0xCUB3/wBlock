@@ -11,6 +11,7 @@ struct FilterInfoView: View {
 
     let filter: FilterList
     @ObservedObject var filterManager: AppFilterManager
+    @ObservedObject private var dataManager = ProtobufDataManager.shared
     var initialTab: Tab = .info
     /// Presents an action's sheet from the window instead of this view. A
     /// macOS popover would otherwise anchor the sheet to itself (#923).
@@ -174,7 +175,7 @@ struct FilterInfoView: View {
                     )
                 }
                 if isDownloaded || isRemote { InfoMetadataRow.downloadStatus(isDownloaded) }
-                if liveFilter.isRemoteURL && isDownloaded {
+                if dataManager.autoUpdateEnabled && liveFilter.isRemoteURL && isDownloaded {
                     InfoAutomaticUpdatesRow(
                         isOn: liveFilter.updatesAutomatically,
                         disabledDescription: "When off, wBlock leaves this list at its current version."

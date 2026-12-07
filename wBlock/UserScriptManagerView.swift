@@ -974,6 +974,7 @@ struct UserScriptInfoView: View {
 
     let scriptId: UUID
     @ObservedObject var userScriptManager: UserScriptManager
+    @ObservedObject private var dataManager = ProtobufDataManager.shared
     var initialTab: Tab = .info
     /// Presents an action's sheet from the window instead of this view. A
     /// macOS popover would otherwise anchor the sheet to itself (#923).
@@ -1177,7 +1178,7 @@ struct UserScriptInfoView: View {
                     }
                 }
                 if !script.isLocal { InfoMetadataRow.downloadStatus(isDownloaded) }
-                if !script.isLocal && script.resolvedDownloadURL != nil && isDownloaded {
+                if dataManager.autoUpdateEnabled && !script.isLocal && script.resolvedDownloadURL != nil && isDownloaded {
                     InfoAutomaticUpdatesRow(
                         isOn: updatesAutomatically,
                         disabledDescription: "When off, wBlock leaves this script at its current version."
