@@ -344,7 +344,7 @@ struct InfoSheetExpandButton: View {
             action()
         } label: {
             HStack {
-                Text("More Details & Actions")
+                Text("Details & Actions")
                     .font(.subheadline.weight(.medium))
                     .foregroundStyle(.primary)
                 Spacer()

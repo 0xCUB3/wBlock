@@ -42,10 +42,6 @@ struct RegexRedirectsView: View {
                         Text("No Regex Redirects")
                             .font(.headline)
                             .foregroundStyle(.secondary)
-                        Text("Redirect matching URLs automatically using regular expressions or built-in presets.")
-                            .font(.body)
-                            .foregroundStyle(.secondary)
-                            .multilineTextAlignment(.center)
                         Button {
                             showingAddSheet = true
                         } label: {
@@ -68,6 +64,9 @@ struct RegexRedirectsView: View {
                             .foregroundStyle(.secondary.opacity(0.6))
                         Text("No Matching Redirects")
                             .font(.headline)
+                            .foregroundStyle(.secondary)
+                        Text("Try a different search.")
+                            .font(.body)
                             .foregroundStyle(.secondary)
                     }
                     .frame(maxWidth: .infinity)

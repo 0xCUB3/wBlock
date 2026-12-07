@@ -317,7 +317,7 @@ struct UserScriptManagerView: View {
                 applyEnabledState(for: script, newValue: true)
             }
         } message: { _ in
-            Text("Beta userscripts are still being tested and may break pages or behave unexpectedly. You can turn them off at any time.")
+            Text("Beta userscripts may break pages. Turn them off anytime.")
         }
     }
 
@@ -885,9 +885,6 @@ struct UserScriptManagerView: View {
                 .foregroundStyle(.secondary.opacity(0.6))
             Text("No Userscripts")
                 .font(.headline)
-                .foregroundStyle(.secondary)
-            Text("Add userscripts and userstyles to customize your browsing experience")
-                .font(.body)
                 .foregroundStyle(.secondary)
             addMenu
                 .buttonStyle(.borderedProminent)

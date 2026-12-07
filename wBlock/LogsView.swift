@@ -288,12 +288,12 @@ struct LogsView: View {
             }
         } label: {
             #if os(macOS)
-            Label("More Options", systemImage: "ellipsis")
+            Label("Log Options", systemImage: "ellipsis")
             #else
-            Label("More Options", systemImage: "ellipsis.circle")
+            Label("Log Options", systemImage: "ellipsis.circle")
             #endif
         }
-        .help("More Options")
+        .help("Log Options")
     }
 
     private var retentionBinding: Binding<LogRetentionPeriod> {

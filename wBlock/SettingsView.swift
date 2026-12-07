@@ -120,7 +120,7 @@ struct SettingsView: View {
                 }
             }
         } message: {
-            Text("Safari doesn't tell extensions what content blockers block. To get a count, wBlock copies the filter rules that block one domain or a path on it (like ||example.com^ or ||example.com/ads/) into Safari's declarativeNetRequest engine, and Safari counts how often they match. Rules that can match any domain or only apply on certain sites aren't counted, and neither are hidden page elements. Safari also limits how many rules an extension can have, so with many filter lists some are left out. Blocking doesn't change, but the number will probably be a lot lower than you're used to. It counts requests, so a tracker that loads five times counts as five.")
+            Text("Safari counts matching rules, not individual blocked elements. Counts include repeated requests and may be much lower than expected. wBlock applies the same blocking rules regardless of this count.")
         }
         .alert("iCloud Sync", isPresented: Binding(
             get: { syncProbeError != nil },
@@ -541,7 +541,7 @@ struct SettingsView: View {
                 Toggle(isOn: globalPrivacyControlBinding) {
                     rowLabel(
                         "Global Privacy Control",
-                        detail: Text("Global Privacy Control asks websites not to sell or share your personal information. Some places require sites to honor it. Enabling GPC may make your browser easier to fingerprint.")
+                        detail: Text("Global Privacy Control asks websites not to sell or share personal data. It may make your browser easier to fingerprint.")
                             + Text(" ") + Text(gpcLearnMore)
                     )
                 }
