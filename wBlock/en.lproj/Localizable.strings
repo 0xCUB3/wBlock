@@ -1302,7 +1302,7 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Checking for updates…" = "Checking for updates…";
 "Looking for newer filter lists and extras." = "Looking for newer filter lists and extras.";
 "Userscripts & Userstyles" = "Userscripts & Userstyles";
-"All blocking is paused (%@)." = "All blocking is paused (%@).";
+"All blocking features are paused." = "All blocking features are paused.";
 "Paused: %@." = "Paused: %@.";
 "Use View > Pause Blocking to pause specific components." = "Use View > Pause Blocking to pause specific components.";
 "Turn on Show All Lists in Settings, then hold the Pause button to pause specific components." = "Turn on Show All Lists in Settings, then hold the Pause button to pause specific components.";

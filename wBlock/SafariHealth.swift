@@ -119,17 +119,14 @@ enum PauseBlockingCopy {
 
     static func pausedSummary(for components: BlockingPauseComponents) -> String {
         let normalized = components.intersection(.all)
-        let names = componentNames(for: normalized)
-        let joined = ListFormatter.localizedString(byJoining: names)
         if normalized == .all {
-            return String.localizedStringWithFormat(
-                NSLocalizedString(
-                    "All blocking is paused (%@).",
-                    comment: "Pause blocking status when every component is paused"
-                ),
-                joined
+            return NSLocalizedString(
+                "All blocking features are paused.",
+                comment: "Pause blocking status when every component is paused"
             )
         }
+        let names = componentNames(for: normalized)
+        let joined = ListFormatter.localizedString(byJoining: names)
         let isPlural = names.count > 1 || normalized == .userScripts
         let format = isPlural
             ? NSLocalizedString(
@@ -155,7 +152,9 @@ enum PauseBlockingCopy {
         appMode: AppMode,
         isMacOS: Bool = defaultIsMacOS
     ) -> String {
-        "\(pausedSummary(for: components)) \(componentPickerHint(appMode: appMode, isMacOS: isMacOS))"
+        let summary = pausedSummary(for: components)
+        guard components.intersection(.all) == .all else { return summary }
+        return "\(summary) \(componentPickerHint(appMode: appMode, isMacOS: isMacOS))"
     }
 }
 

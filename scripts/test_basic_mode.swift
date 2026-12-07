@@ -565,16 +565,28 @@ struct BasicModeTests {
         ))
         precondition(s4Partial == .paused(components: [.filters]) && s4Partial.isPaused)
 
-        // Pause copy reflects paused parts and mode/platform picker instructions (#1162, #1190)
+        // Pause copy reflects paused parts and keeps the Settings hint for full pauses only (#1162, #1190, #1201)
         let fullSummary = PauseBlockingCopy.pausedSummary(for: .all)
-        precondition(fullSummary.contains("All blocking is paused"), "Full pause summary must state everything is paused: \(fullSummary)")
-        precondition(fullSummary.contains("Content Filtering") && fullSummary.contains("Userscripts & Userstyles") && fullSummary.contains("Element Zapper"))
+        precondition(fullSummary == "All blocking features are paused.", "Unexpected full pause summary: \(fullSummary)")
+        let fullMessage = PauseBlockingCopy.message(for: .all, appMode: .basic, isMacOS: true)
+        precondition(
+            fullMessage == "All blocking features are paused. Adjust individual components in Settings.",
+            "Unexpected full pause message: \(fullMessage)"
+        )
         let singleFilterSummary = PauseBlockingCopy.pausedSummary(for: [.filters])
         precondition(singleFilterSummary == "Content Filtering is paused.", "Unexpected single filter summary: \(singleFilterSummary)")
+        precondition(
+            PauseBlockingCopy.message(for: [.filters], appMode: .basic, isMacOS: false) == "Content Filtering is paused.",
+            "Component-specific pause message must omit the Settings hint"
+        )
         let singleScriptsSummary = PauseBlockingCopy.pausedSummary(for: [.userScripts])
         precondition(singleScriptsSummary == "Userscripts & Userstyles are paused.", "Unexpected scripts summary: \(singleScriptsSummary)")
         let partialSummary = PauseBlockingCopy.pausedSummary(for: [.filters, .elementZapper])
         precondition(partialSummary.contains("Content Filtering") && partialSummary.contains("Element Zapper") && partialSummary.hasSuffix("are paused.") && !partialSummary.contains("Userscripts"), "Unexpected partial summary: \(partialSummary)")
+        precondition(
+            PauseBlockingCopy.message(for: [.filters, .elementZapper], appMode: .advanced, isMacOS: true) == partialSummary,
+            "Partial pause message must omit the Settings hint"
+        )
         precondition(PauseBlockingCopy.componentPickerHint(appMode: .basic, isMacOS: false).contains("Settings"))
         precondition(PauseBlockingCopy.componentPickerHint(appMode: .advanced, isMacOS: false).contains("Settings"))
         precondition(PauseBlockingCopy.componentPickerHint(appMode: .basic, isMacOS: true).contains("Settings"))
