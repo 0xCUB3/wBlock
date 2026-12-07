@@ -33,6 +33,11 @@
 // documented behaviour against these tricky inputs so future refactors cannot
 // drift silently — *not* to reproduce AdGuard's per-token boundaries exactly.
 
+#if canImport(AppKit)
+import AppKit
+#elseif canImport(UIKit)
+import UIKit
+#endif
 import Foundation
 
 @main
@@ -241,6 +246,64 @@ struct AdGuardSyntaxHighlighterTests {
             "bare dollar run matches the $$ html-filtering pattern (wBlock divergence from AdGuard's null)"
         )
 
+        // MARK: highlight(_:) parity with tokenize(_:) across multi-line & Unicode inputs
+
+        expectEqual(highlighter.tokenize(""), [], "empty input tokenizes to empty")
+        let emptyAttr = highlighter.highlight("")
+        if emptyAttr.length != 0 {
+            fail("empty input should highlight to zero-length attributed string")
+        }
+
+        let multiline = """
+        ! Comment with emoji 😀
+        # hosts comment
+        [Section Header]
+
+        @@||example.com^$script,third-party
+        ||ads.example.com/banner.js$image
+        example.com##.ad-box
+        example.com#?#.card:has(> .ad)
+        example.com#%#//scriptlet('set-constant', 'a', '1')
+        example.com$$div[id="ad"]
+        /ads\\/banner/
+        emoji.example##.😀-ad:has(.child)
+        plain.example
+        """ + "\n"
+
+        verifyHighlightMatchesTokenize(highlighter, text: multiline)
+        verifyHighlightMatchesTokenize(highlighter, text: "\n")
+        verifyHighlightMatchesTokenize(highlighter, text: "a\n\nb")
+
+        let crlf = "! comment\r\n[Section]\r\n||ads.example.com^$script\r\nexample.com##.ad\r\n/ads\\/banner/\r\n//\r\n/\r\n"
+        expectEqual(
+            highlighter.tokenize(crlf),
+            [
+                (.comment, "! comment\r"),
+                (.plain, "\n"),
+                (.sectionHeader, "[Section]\r"),
+                (.plain, "\n"),
+                (.urlBlocking, "||"),
+                (.plain, "ads.example.com^"),
+                (.modifier, "$script"),
+                (.plain, "\r"),
+                (.plain, "\n"),
+                (.plain, "example.com"),
+                (.elementHiding, "##"),
+                (.plain, ".ad\r"),
+                (.plain, "\n"),
+                (.regexPattern, "/ads\\/banner/"),
+                (.plain, "\r"),
+                (.plain, "\n"),
+                (.regexPattern, "//"),
+                (.plain, "\r"),
+                (.plain, "\n"),
+                (.plain, "/\r"),
+                (.plain, "\n"),
+            ],
+            "CRLF lines split on LF, preserve regex/section matching before CR, and match highlight(_:)"
+        )
+        verifyHighlightMatchesTokenize(highlighter, text: crlf)
+
         print("PASS")
     }
 
@@ -272,6 +335,41 @@ struct AdGuardSyntaxHighlighterTests {
 
     private static func dump(_ tokens: [(AdGuardSyntaxHighlighter.TokenType, String)]) -> String {
         tokens.map { "\($0.0.rawValue)(`\($0.1)`)" }.joined(separator: ", ")
+    }
+
+    private static func verifyHighlightMatchesTokenize(
+        _ highlighter: AdGuardSyntaxHighlighter,
+        text: String
+    ) {
+        let tokens = highlighter.tokenize(text)
+        let attributed = highlighter.highlight(text)
+        if attributed.string != text {
+            fail("highlighted string mismatch")
+        }
+
+        var cursor = 0
+        for (token, str) in tokens {
+            let len = (str as NSString).length
+            guard len > 0 else { continue }
+            var effectiveRange = NSRange()
+            for offset in 0..<len {
+                let attrs = attributed.attributes(at: cursor + offset, effectiveRange: &effectiveRange)
+                let color = attrs[.foregroundColor] as? AdGuardSyntaxHighlighter.PlatformColor
+                let font = attrs[.font] as? AdGuardSyntaxHighlighter.PlatformFont
+                let wantColor = highlighter.color(for: token)
+                let wantFont = token == .sectionHeader ? highlighter.italicFont : highlighter.baseFont
+                if color != wantColor {
+                    fail("color mismatch for token \(token.rawValue) (\(str.debugDescription)) at UTF-16 offset \(cursor + offset)")
+                }
+                if font != wantFont {
+                    fail("font mismatch for token \(token.rawValue) (\(str.debugDescription)) at UTF-16 offset \(cursor + offset)")
+                }
+            }
+            cursor += len
+        }
+        if cursor != attributed.length {
+            fail("token coverage length \(cursor) != attributed length \(attributed.length)")
+        }
     }
 
     private static func fail(_ message: String) -> Never {
