@@ -43,6 +43,25 @@ const proxyApply = byName.get('proxy-apply.fn');
 if (!proxyApply) throw new Error('missing proxy-apply.fn');
 proxyApply.content = readFileSync(path.join(here, 'proxy-apply.js'), 'utf8');
 const source = r => (/^[A-Za-z0-9+/=\s]+$/.test(r.content) ? Buffer.from(r.content, 'base64').toString('utf8') : r.content);
+// uBO's remove-attr observes { attributes: true } but omits attribute records in mutationHandler.
+const removeAttr = byName.get('remove-attr.js');
+if (!removeAttr) throw new Error('missing remove-attr.js');
+const removeAttrSrc = source(removeAttr);
+const attrLoop = 'for ( const { addedNodes, removedNodes } of mutations ) {';
+if (removeAttrSrc.includes(attrLoop)) {
+  removeAttr.content = removeAttrSrc.replace(
+    attrLoop,
+    `for ( const { type, target, addedNodes, removedNodes } of mutations ) {
+            if ( type === 'attributes' ) {
+                if ( lazily ) { return rmAttrLazily(); }
+                if ( target.nodeType === 1 && target.isConnected ) {
+                    if ( target.matches(selector) ) { rmattrFromNode(target); }
+                    if ( target.childElementCount ) { rmattr(target.querySelectorAll(selector)); }
+                }
+                continue;
+            }`
+  );
+}
 
 // Dependencies first, each once.
 function withDependencies(name, seen = new Set(), parts = []) {

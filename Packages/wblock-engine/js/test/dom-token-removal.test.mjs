@@ -105,3 +105,39 @@ test('compound selectors follow id changes and preserve other attributes', async
     assert.equal(element.hasAttribute('data-lock'), false);
   } finally { env.dom.window.close(); }
 });
+
+test('asap stay and empty selectors remove asynchronously added attributes and classes', async () => {
+  for (const args of [
+    ['inert', '.wrapper', 'asap stay'],
+    ['inert', '', 'asap stay'],
+    ['inert', 'body > .wrapper', 'stay'],
+    ['inert', 'body > .wrapper', 'asap stay'],
+  ]) {
+    const env = setup('remove-attr', args);
+    try {
+      const wrapper = env.document.createElement('div');
+      wrapper.className = 'wrapper';
+      env.document.body.append(wrapper);
+      await tick();
+      wrapper.setAttribute('inert', 'inert');
+      await tick();
+      assert.equal(wrapper.hasAttribute('inert'), false, `expected inert removed for ${JSON.stringify(args)}`);
+    } finally { env.dom.window.close(); }
+  }
+
+  const attrSelEnv = setup('remove-attr', ['style', 'body[style^="overflow:"]', 'asap stay']);
+  try {
+    await tick();
+    attrSelEnv.document.body.setAttribute('style', 'overflow: hidden');
+    await tick();
+    assert.equal(attrSelEnv.document.body.hasAttribute('style'), false);
+  } finally { attrSelEnv.dom.window.close(); }
+
+  const classEnv = setup('remove-class', ['cp-banner-visible', '', 'asap stay']);
+  try {
+    await tick();
+    classEnv.document.body.classList.add('cp-banner-visible');
+    await tick();
+    assert.equal(classEnv.document.body.classList.contains('cp-banner-visible'), false);
+  } finally { classEnv.dom.window.close(); }
+});

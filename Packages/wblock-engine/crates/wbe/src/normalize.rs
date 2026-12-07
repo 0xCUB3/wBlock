@@ -156,6 +156,13 @@ fn adg_scriptlet(inner: &str) -> Option<String> {
     let renamed = renamed.strip_prefix("ubo-").unwrap_or(renamed);
     let name = scriptlet_name(renamed)?;
     if name.starts_with("adg:") { return None; }
+    if matches!(name, "remove-attr" | "remove-class") && !args.is_empty() && args.len() < 3 {
+        // AdGuard defaults `applying` to `asap stay`; uBO's default does not persist.
+        if args.len() == 1 {
+            args.push(String::new());
+        }
+        args.push("asap stay".to_string());
+    }
     let mut out = format!("+js({name}");
     for arg in &args {
         out.push_str(", ");
@@ -369,7 +376,27 @@ mod tests {
             ),
             (
                 "example.com#%#//scriptlet('remove-attr.js', 'x')",
-                "example.com##+js(remove-attr, x)",
+                "example.com##+js(remove-attr, x, '', asap stay)",
+            ),
+            (
+                "vodafone.de#%#//scriptlet('remove-attr', 'inert', '.wrapper')",
+                "vodafone.de##+js(remove-attr, inert, .wrapper, asap stay)",
+            ),
+            (
+                "example.com#%#//scriptlet('remove-attr', 'inert', '.wrapper', 'complete')",
+                "example.com##+js(remove-attr, inert, .wrapper, complete)",
+            ),
+            (
+                "example.com#%#//scriptlet('remove-class', 'locked')",
+                "example.com##+js(remove-class, locked, '', asap stay)",
+            ),
+            (
+                "focus.it#%#//scriptlet('remove-class', 'cp-banner-visible', 'body')",
+                "focus.it##+js(remove-class, cp-banner-visible, body, asap stay)",
+            ),
+            (
+                "focus.it#%#//scriptlet('remove-class', 'cp-banner-visible', 'body', 'stay')",
+                "focus.it##+js(remove-class, cp-banner-visible, body, stay)",
             ),
             (
                 "example.com#%#//scriptlet('abort-on-property-read.js')",
@@ -543,6 +570,9 @@ mod tests {
     fn rewritten_lines_parse_as_ubo_rules() {
         let cases = [
             "example.com#%#//scriptlet('abort-current-inline-script', 'document.getElementsByTagName', '$$$')",
+            "vodafone.de#%#//scriptlet('remove-attr', 'inert', '.wrapper')",
+            "example.com#%#//scriptlet('remove-attr', 'inert')",
+            "focus.it#%#//scriptlet('remove-class', 'cp-banner-visible', 'body')",
             "example.com#$#.ad { display: none !important; }",
             "example.com#?#div:-abp-contains(x)",
             "example.com#@$#.ad { display: none !important; }",
