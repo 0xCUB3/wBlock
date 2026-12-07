@@ -391,7 +391,8 @@ struct BasicFiltersView: View {
                 safariHealth: safariHealth,
                 status: healthStatus,
                 lastUpdatedDate: lastUpdatedDate,
-                onCheckForUpdates: onCheckForUpdates
+                onCheckForUpdates: onCheckForUpdates,
+                showsStatusHeader: false
             )
         }
         #endif

@@ -10,6 +10,9 @@ struct SafariHealthDetailView: View {
     let status: SafariHealthStatus
     let lastUpdatedDate: Date?
     let onCheckForUpdates: () -> Void
+    /// False when anchored directly under `ProtectionHero`, which already displays
+    /// the status title and last-updated subtitle.
+    var showsStatusHeader: Bool = true
 
     @Environment(\.dismiss) private var dismiss
 
@@ -54,28 +57,40 @@ struct SafariHealthDetailView: View {
     private var detailContent: some View {
         VStack(alignment: .leading, spacing: 14) {
             // Header
-            HStack(spacing: 10) {
-                Image(systemName: status.symbolName)
-                    .font(.title3.weight(.semibold))
-                    .foregroundStyle(status.tone.color)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(status.title)
-                        .font(.headline)
-                    Text(status.subtitle())
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
+            if showsStatusHeader {
+                HStack(spacing: 10) {
+                    Image(systemName: status.symbolName)
+                        .font(.title3.weight(.semibold))
+                        .foregroundStyle(status.tone.color)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(status.title)
+                            .font(.headline)
+                        Text(status.subtitle())
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 4)
+                    SheetDoneButton { dismiss() }
                 }
-                Spacer(minLength: 4)
-                SheetDoneButton { dismiss() }
+            } else {
+                HStack {
+                    Label("Safari Extensions", systemImage: status.symbolName)
+                        .font(.headline)
+                        .foregroundStyle(status.tone.color)
+                    Spacer(minLength: 4)
+                    SheetDoneButton { dismiss() }
+                }
             }
 
             // Extensions list in exact Safari order: 5 content blockers + wBlock Scripts
             VStack(alignment: .leading, spacing: 8) {
-                Text("Safari Extensions")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                    .textCase(.uppercase)
+                if showsStatusHeader {
+                    Text("Safari Extensions")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .textCase(.uppercase)
+                }
 
                 VStack(spacing: 0) {
                     ForEach(Array(orderedSlots.enumerated()), id: \.element.id) { index, slot in

@@ -1,6 +1,9 @@
 import Foundation
 import SwiftUI
 import wBlockCoreService
+#if os(macOS)
+import AppKit
+#endif
 
 /// Whether this OS can query Safari's Web Extension enabled state.
 /// Always `true` on macOS, and `#available(iOS 26.2, *)` on iOS.
@@ -377,13 +380,35 @@ final class SafariHealthMonitor: ObservableObject {
     private var isSceneActive = true
     private var isQuerying = false
     private var pollTask: Task<Void, Never>?
+    #if os(macOS)
+    private var appActiveObserver: NSObjectProtocol?
+    #endif
 
     init(isScriptsStateKnowable: Bool = SafariExtensionCapability.isScriptsStateKnowable) {
         self.isScriptsStateKnowable = isScriptsStateKnowable
+        #if os(macOS)
+        // On macOS, switching to Safari Settings and back leaves SwiftUI's
+        // scenePhase `.active` when wBlock's window stays visible, so observe
+        // app activation directly to re-check extension states on return.
+        appActiveObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didBecomeActiveNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                await self?.refreshNow()
+            }
+        }
+        #endif
     }
 
     deinit {
         pollTask?.cancel()
+        #if os(macOS)
+        if let appActiveObserver {
+            NotificationCenter.default.removeObserver(appActiveObserver)
+        }
+        #endif
     }
 
     var arcStates: [Bool] {
@@ -489,7 +514,13 @@ final class SafariHealthMonitor: ObservableObject {
         pollTask = Task { [weak self] in
             defer { self?.pollTask = nil }
             while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                // Confirm a first off read quickly (~250ms) so disabling an
+                // extension flips status right away without flickering on a
+                // single transient XPC glitch.
+                let intervalNs: UInt64 = (self?.hysteresis.isAwaitingOffConfirmation == true)
+                    ? 250_000_000
+                    : 1_000_000_000
+                try? await Task.sleep(nanoseconds: intervalNs)
                 guard !Task.isCancelled, let self else { break }
                 guard self.isSceneActive, self.needsActivePolling else { break }
                 await self.refreshNow()
