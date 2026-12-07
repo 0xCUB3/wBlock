@@ -1324,9 +1324,12 @@ for (const source of [canonicalSource, bundleSource]) {
   await sleep(20);
   check("runtime listener delivers one callback response", callbackReplies.length === 1 && callbackReplies[0].ok === true);
   const popupSender = { url: "safari-web-extension://test/pages/popup/popup.html" };
+  const popupQuerySender = { url: "safari-web-extension://test/pages/popup/popup.html?tabId=42" };
   const request = { action: "wblock:popup:nativeMessage", message: { action: "setSiteZapperDisabled", hostname: "example.com", disabled: true } };
   const result = await state.onMessage(request, popupSender);
   check("popup relay preserves native mutation responses", result.ok && result.response.disabled === true);
+  const queryResult = await state.onMessage(request, popupQuerySender);
+  check("popup relay accepts tabId-bound popup URLs", queryResult.ok && queryResult.response.disabled === true);
   const combined = { ...request, message: { action: "setAllSiteComponentsDisabled", host: "example.com", disabled: true } };
   const combinedResult = await state.onMessage(combined, popupSender);
   check("popup relay forwards combined site mutations", combinedResult.ok && state.nativeMessages.some(m => m.action === "setAllSiteComponentsDisabled" && m.disabled === true));

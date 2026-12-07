@@ -591,10 +591,32 @@ function hasUsableHttpUrl(tab) {
     }
 }
 
-// Wider queries are only for when the popup's own window reports no active tab
-// (iPad popovers). A tab that hasn't reported its URL yet is still the right tab:
-// another window's tab would point the popup and the zapper at the wrong page.
+function parsePopupTabId() {
+    try {
+        const raw = new URLSearchParams((typeof window !== 'undefined' && window.location && window.location.search) || '').get('tabId');
+        if (!raw || !/^\d+$/.test(raw)) return null;
+        const parsed = Number(raw);
+        return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null;
+    } catch {
+        return null;
+    }
+}
+
+let boundTabId = parsePopupTabId();
+
+// Prefer the tabId bound to this popup's action URL (#1113) so Safari's
+// frontmost-window/profile desync cannot point the popup at another window's
+// tab. Wider queries remain only for popups opened without a tabId or when the
+// popup's own window reports no active tab (iPad popovers).
 async function getActiveTab() {
+    if (boundTabId !== null && browser.tabs && typeof browser.tabs.get === 'function') {
+        try {
+            const boundTab = await browser.tabs.get(boundTabId);
+            if (hasTabId(boundTab)) return boundTab;
+        } catch {
+            boundTabId = null;
+        }
+    }
     const queries = [
         { active: true, currentWindow: true },
         { active: true, lastFocusedWindow: true },
@@ -664,11 +686,12 @@ function isZapperCommandResponse(response) {
     );
 }
 
-async function sendTabMessageWithRetry(tabId, message, { timeoutMs = null, validateResponse = isSuccessfulTabMessageResponse, frameId = TOP_FRAME_ID } = {}) {
+async function sendTabMessageWithRetry(tabId, message, { attempts = SUPPORT_PROBE_ATTEMPTS, timeoutMs = null, validateResponse = isSuccessfulTabMessageResponse, frameId = TOP_FRAME_ID } = {}) {
     if (!tabId) throw new Error('Missing tab');
     let lastError = null;
+    const maxAttempts = Math.max(1, attempts);
 
-    for (let attempt = 0; attempt < SUPPORT_PROBE_ATTEMPTS; attempt += 1) {
+    for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
         try {
             const messageOptions = typeof frameId === 'number' ? { frameId } : undefined;
             const messagePromise = messageOptions
@@ -687,7 +710,7 @@ async function sendTabMessageWithRetry(tabId, message, { timeoutMs = null, valid
             lastError = error;
         }
 
-        if (attempt + 1 < SUPPORT_PROBE_ATTEMPTS) {
+        if (attempt + 1 < maxAttempts) {
             await sleep(SUPPORT_PROBE_RETRY_DELAY_MS);
         }
     }
@@ -758,22 +781,52 @@ async function activateZapperInTab(tabId) {
     }
 }
 
-async function probeTabSupport(tabId) {
+async function probeTabSupport(tabId, { attempts = SUPPORT_PROBE_ATTEMPTS, timeoutMs = SUPPORT_PROBE_TIMEOUT_MS } = {}) {
     if (!tabId) return null;
 
     try {
         const response = await sendTabMessageWithRetry(tabId, { type: 'wblock:pageSupportProbe' }, {
-            timeoutMs: SUPPORT_PROBE_TIMEOUT_MS,
+            attempts,
+            timeoutMs,
             validateResponse: isSupportedProbeResponse,
         });
         return {
             ok: true,
             host: response.host,
             protocol: response.protocol,
+            visible: typeof response.visible === 'boolean' ? response.visible : undefined,
+            hasFocus: typeof response.hasFocus === 'boolean' ? response.hasFocus : undefined,
         };
     } catch {
         return null;
     }
+}
+
+// If Safari handed the popup a tab from a hidden window (such as a Private
+// Browsing tab behind a regular/profile tab on iOS), check whether another
+// active tab is actually visible on screen (#1113).
+async function findVisibleActiveTab(excludeTabId) {
+    let activeTabs = [];
+    try {
+        activeTabs = (await browser.tabs.query({ active: true })) || [];
+    } catch {
+        return null;
+    }
+    const candidates = activeTabs.filter((candidate) => (
+        hasTabId(candidate) &&
+        candidate.id !== excludeTabId &&
+        (hasUsableHttpUrl(candidate) || typeof candidate.url !== 'string' || candidate.url.length === 0)
+    ));
+    if (candidates.length === 0) return null;
+
+    const probed = await Promise.all(candidates.map(async (candidate) => ({
+        tab: candidate,
+        probe: await probeTabSupport(candidate.id, { attempts: 1, timeoutMs: 300 }),
+    })));
+    const visibleMatches = probed.filter(({ probe }) => probe && probe.visible === true);
+    if (visibleMatches.length === 0) return null;
+    const focusedMatch = visibleMatches.find(({ probe }) => probe.hasFocus === true);
+    return (focusedMatch || visibleMatches[0]).tab;
 }
 
 function zapperStorageKey(host) {
@@ -2845,6 +2898,15 @@ async function refreshUi(options = {}) {
     updateSiteOverridesFooter(host, siteState, zapperState);
     const contentScriptReachable = await contentScriptReachablePromise;
     if (stale()) return;
+    if (!options.visibilityCorrected && contentScriptReachable && contentScriptReachable.visible === false) {
+        const visibleTab = await findVisibleActiveTab(tab.id);
+        if (stale()) return;
+        if (visibleTab) {
+            boundTabId = visibleTab.id;
+            await refreshUi({ ...options, visibilityCorrected: true });
+            return;
+        }
+    }
     const commands = contentScriptReachable ? await fetchUserscriptCommands(tab.id) : [];
     if (stale()) return;
     renderUserscriptCommands(commands);
@@ -2878,7 +2940,12 @@ function scheduleTabReload() {
 
 function followActiveTab() {
     browser.tabs.onActivated.addListener((info) => {
-        if (!tab || tab.windowId === undefined || info.windowId === tab.windowId) scheduleTabReload();
+        if (!tab || tab.windowId === undefined || info.windowId === tab.windowId) {
+            if (typeof info.tabId === 'number' && info.tabId > 0) {
+                boundTabId = info.tabId;
+            }
+            scheduleTabReload();
+        }
     });
     browser.tabs.onUpdated.addListener((tabId, changeInfo, updatedTab) => {
         const followed = tab ? tabId === tab.id : Boolean(updatedTab && updatedTab.active);

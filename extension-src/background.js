@@ -1715,7 +1715,9 @@
       const nativeRequest = message.message;
       // A content script must not gain the popup's native mutation privileges.
       // Safari 17 sends popup messages as { origin: "null" } with no URL (#896).
-      const isPopupSender = sender && !sender.tab && (sender.url === browser.runtime.getURL("pages/popup/popup.html")
+      const popupBaseUrl = browser.runtime.getURL("pages/popup/popup.html");
+      const isPopupSender = sender && !sender.tab && (sender.url === popupBaseUrl
+          || (typeof sender.url === "string" && sender.url.startsWith(`${popupBaseUrl}?`))
           || (sender.url === undefined && sender.origin === "null" && sender.frameId === undefined));
       if (!isPopupSender) {
         // Echo the sender's shape so a popup error screenshot shows what Safari sent.
@@ -2578,6 +2580,49 @@
     }
   };
   const actionUiStateByTab = new Map();
+  const popupPathByTab = new Map();
+  let supportsTabIdPopupQuery = true;
+  const popupPathForTab = (tabId, supported) => {
+    if (!supported) return "";
+    return supportsTabIdPopupQuery ? `${POPUP_PATH}?tabId=${tabId}` : POPUP_PATH;
+  };
+  // Per-tab popup URLs bind each tab's action to its own tabId so Safari does
+  // not fall back to defaultAction() / frontmostWindow() across profiles or
+  // private windows (#1113).
+  const setTabPopup = async (tabId, supported) => {
+    if (!canSetActionPopup || typeof tabId !== "number") return;
+    const desired = popupPathForTab(tabId, supported);
+    if (popupPathByTab.get(tabId) === desired) return;
+    popupPathByTab.set(tabId, desired);
+    try {
+      await browser.action.setPopup({ tabId, popup: desired });
+    } catch (error) {
+      if (supported && desired !== POPUP_PATH) {
+        try {
+          await browser.action.setPopup({ tabId, popup: POPUP_PATH });
+          supportsTabIdPopupQuery = false;
+          popupPathByTab.set(tabId, POPUP_PATH);
+          return;
+        } catch (fallbackError) {
+          console.warn("[wBlock] Failed to update action popup:", fallbackError);
+        }
+      } else {
+        console.warn("[wBlock] Failed to update action popup:", error);
+      }
+      if (popupPathByTab.get(tabId) === desired) {
+        popupPathByTab.delete(tabId);
+      }
+    }
+  };
+  const bindBackgroundTabPopup = tab => {
+    if (!tab || tab.active || typeof tab.id !== "number") return;
+    const urlSupport = isSupportedActionUrl(tab.url);
+    if (urlSupport.supported) {
+      void setTabPopup(tab.id, true);
+    } else if (urlSupport.reason !== "missing_url" && popupPathByTab.has(tab.id)) {
+      void setTabPopup(tab.id, false);
+    }
+  };
   // Only the active tab shows the action; the rest sync through onActivated.
   // Each sync costs native lookups, and Safari refuses every native message
   // for about 5 s after roughly 150 inside that window (#1040).
@@ -2591,6 +2636,10 @@
     actionSyncGenerationByTab.set(tab.id, generation);
     const support = await resolveTabSupport(tab);
     const supported = support.supported;
+    if (actionSyncGenerationByTab.get(tab.id) !== generation) {
+      return;
+    }
+    const popupUpdate = setTabPopup(tab.id, supported);
     const blockingState = supported
       ? await getBlockingStateForAction(support.host || "")
       : { paused: false, disabled: false };
@@ -2601,18 +2650,10 @@
     }
     const uiKey = `${supported ? 1 : 0}|${blockingPaused ? 1 : 0}|${siteDisabled ? 1 : 0}`;
     if (actionUiStateByTab.get(tab.id) !== uiKey) {
-      const updates = [];
+      const updates = [popupUpdate];
       if (canControlActionState) {
         updates.push((supported ? browser.action.enable(tab.id) : browser.action.disable(tab.id)).catch(error => {
           console.warn("[wBlock] Failed to update action enabled state:", error);
-        }));
-      }
-      if (canSetActionPopup) {
-        updates.push(browser.action.setPopup({
-          tabId: tab.id,
-          popup: supported ? POPUP_PATH : ""
-        }).catch(error => {
-          console.warn("[wBlock] Failed to update action popup:", error);
         }));
       }
       if (canSetActionIcon) {
@@ -2793,6 +2834,7 @@
           return;
         }
         syncActionStateForTab(tab);
+        bindBackgroundTabPopup(tab);
         if (changeInfo && changeInfo.status === "complete") {
           void replaceShutOutTab(tab).catch(error => console.warn("[wBlock] Failed to replace a tab Safari shut wBlock out of:", error));
           maybeRefreshUserScripts().then(maybeStageFilterUpdates);
@@ -2801,6 +2843,9 @@
     }
     if (browser.tabs.onActivated && browser.tabs.get) {
       browser.tabs.onActivated.addListener(async activeInfo => {
+        if (!popupPathByTab.has(activeInfo.tabId)) {
+          void setTabPopup(activeInfo.tabId, true);
+        }
         try {
           // Safari's tabs.get can still report the tab inactive here; the
           // activation event is the proof.
@@ -2814,6 +2859,7 @@
     if (browser.tabs.onCreated) {
       browser.tabs.onCreated.addListener(tab => {
         syncActionStateForTab(tab);
+        bindBackgroundTabPopup(tab);
       });
     }
     if (browser.tabs.onRemoved) {
@@ -2821,6 +2867,7 @@
         supportStateByTab.delete(tabId);
         actionUiStateByTab.delete(tabId);
         actionSyncGenerationByTab.delete(tabId);
+        popupPathByTab.delete(tabId);
         contentScriptSeenByTab.delete(tabId);
         menuCommandsByTab.delete(tabId);
       });

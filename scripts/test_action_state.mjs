@@ -69,7 +69,7 @@ for (const file of ['extension-src/background.js', 'wBlock Scripts (iOS)/Resourc
   const check = (id, disabled, supported = true, title = '') => {
     const actual = state(id);
     assert.equal(actual.enabled, supported, 'site disable must leave the popup accessible');
-    assert.equal(actual.popup, supported ? 'pages/popup/popup.html' : '');
+    assert.equal(actual.popup, supported ? `pages/popup/popup.html?tabId=${id}` : '');
     assert.equal(actual.title, `wBlock Scripts${title ? ` — ${title}` : ''}`);
     for (const size of [48, 96, 128, 256, 512]) {
       const expected = `assets/images/icon-${disabled ? 'disabled-' : ''}${size}.png`;
@@ -85,7 +85,7 @@ for (const file of ['extension-src/background.js', 'wBlock Scripts (iOS)/Resourc
   check(2, false);
   for (const listener of browser.tabs.onUpdated.listeners) listener(3, { status: 'complete' }, tabs[2]);
   await settle();
-  assert.deepEqual(state(3), {}, 'background tabs must not sync');
+  assert.deepEqual(state(3), { popup: 'pages/popup/popup.html?tabId=3' }, 'background tabs only bind their tabId popup URL without full sync');
   assert.equal(actionLookups, 2, 'only active tabs cost one native lookup each');
   // Safari's tabs.get can report the tab inactive inside onActivated.
   for (const listener of browser.tabs.onActivated.listeners) await listener({ tabId: 3 });
@@ -123,5 +123,44 @@ for (const file of ['extension-src/background.js', 'wBlock Scripts (iOS)/Resourc
   await new Promise(resolve => setTimeout(resolve, 100));
   check(1, true, false, 'Unsupported');
   nativeDelayMs = 0;
-  console.log(`PASS: ${file}: startup, per-site disable/re-enable, tab isolation, pause/resume, unsupported navigation, activation`);
+
+  // Older Safari builds that reject query strings in action.setPopup fall back to plain POPUP_PATH.
+  {
+    const fallbackStates = new Map();
+    const fallbackState = id => {
+      if (!fallbackStates.has(id)) fallbackStates.set(id, {});
+      return fallbackStates.get(id);
+    };
+    let rejectedQueries = 0;
+    const fallbackBrowser = {
+      ...browser,
+      runtime: { ...browser.runtime, onMessage: event(), onInstalled: event(), onStartup: event() },
+      tabs: {
+        query: async () => [{ id: 10, active: true, url: 'https://example.com/' }],
+        get: async () => ({ id: 10, active: true, url: 'https://example.com/' }),
+        onUpdated: event(), onActivated: event(), onCreated: event(), onRemoved: event()
+      },
+      action: {
+        enable: async id => { fallbackState(id).enabled = true; },
+        disable: async id => { fallbackState(id).enabled = false; },
+        setIcon: async ({ tabId, path }) => { fallbackState(tabId).icon = path; },
+        setPopup: async ({ tabId, popup }) => {
+          if (popup.includes('?')) {
+            rejectedQueries++;
+            throw new Error('popup resource not found');
+          }
+          fallbackState(tabId).popup = popup;
+        },
+        setTitle: async ({ tabId, title }) => { fallbackState(tabId).title = title; },
+        setBadgeText: async ({ tabId, text }) => { fallbackState(tabId).badge = text; },
+        setBadgeBackgroundColor: async () => {}
+      }
+    };
+    new Function('browser', 'window', 'self', readFileSync(new URL(file, root), 'utf8'))(fallbackBrowser, globalThis, globalThis);
+    await settle();
+    assert.equal(rejectedQueries, 1);
+    assert.equal(fallbackState(10).popup, 'pages/popup/popup.html');
+  }
+
+  console.log(`PASS: ${file}: startup, per-site disable/re-enable, tab isolation, pause/resume, unsupported navigation, activation, query fallback`);
 }

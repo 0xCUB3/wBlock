@@ -1162,6 +1162,8 @@ if (window.wBlockUserscriptInjectorHasRun) {
                             ok: true,
                             host: typeof location !== 'undefined' ? location.hostname : '',
                             protocol: typeof location !== 'undefined' ? location.protocol : '',
+                            visible: typeof document !== 'undefined' ? document.visibilityState === 'visible' : undefined,
+                            hasFocus: typeof document !== 'undefined' && typeof document.hasFocus === 'function' ? document.hasFocus() : undefined,
                         });
                     }
 

@@ -276,7 +276,9 @@
         const payload = {
           ok: true,
           host: typeof location !== 'undefined' && typeof location.hostname === 'string' ? location.hostname : '',
-          protocol: typeof location !== 'undefined' && typeof location.protocol === 'string' ? location.protocol : ''
+          protocol: typeof location !== 'undefined' && typeof location.protocol === 'string' ? location.protocol : '',
+          visible: typeof document !== 'undefined' ? document.visibilityState === 'visible' : undefined,
+          hasFocus: typeof document !== 'undefined' && typeof document.hasFocus === 'function' ? document.hasFocus() : undefined
         };
         if (typeof sendResponse === 'function') {
           sendResponse(payload);
