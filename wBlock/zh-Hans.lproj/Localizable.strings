@@ -664,8 +664,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "We found an existing wBlock configuration in iCloud (\\(remoteConfigUpdatedAtText)). You can skip onboarding and use that instead." = "我们在 iCloud (\\(remoteConfigUpdatedAtText)) 中找到现有的 wBlock 配置。你可以跳过引导并直接使用它。";
 "Web extension %@" = "网页扩展 %@";
 "Get Started" = "开始使用";
-"Removes cookie notices, pop-ups, banners, and other distracting elements." = "移除 Cookie 提示、弹窗、横幅及其他干扰元素。";
-"Lists for websites and languages of specific regions." = "适用于特定地区网站和语言的列表。";
 "The end of Safari ad-blocking B.S." = "告别 Safari 广告拦截的糟心事";
 "Welcome to wBlock!" = "欢迎使用 wBlock！";
 "Whitelist" = "允许列表";
@@ -896,7 +894,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Bahasa Indonesia" = "Bahasa Indonesia";
 
 /* Regional category info heading for the lists that match the chosen languages */
-"Lists for Your Languages" = "适用于你的语言的列表";
 
 /* Regional category info placeholder before any language is chosen */
 "Choose a language to see its lists." = "选择一种语言以查看其列表。";
@@ -1000,7 +997,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Cookie Notices" = "Cookie 通知";
 "Pop-ups & Banners" = "弹出窗口和横幅";
 "Social & Chat" = "社交与聊天";
-"Enable Recommended" = "启用推荐项";
 "Pop-ups" = "弹窗";
 "Mobile App Banners" = "移动应用横幅";
 "Social" = "社交";
@@ -1072,7 +1068,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Hides newsletter prompts, in-page pop-ups, app banners, and other annoyances, from the EasyList project." = "隐藏新闻通讯订阅提示、页内弹窗、应用横幅和其他烦人元素，来自 EasyList 项目。";
 "Hides overlays, promotional banners, and other annoyances, from the uBlock Origin project. Works alongside AdGuard or EasyList annoyance filters." = "隐藏遮罩层、推广横幅和其他烦人元素，来自 uBlock Origin 项目。可与 AdGuard 或 EasyList 烦人元素过滤器配合使用。";
 "Hides pop-ups that sites don't need to work, from the AdGuard project." = "隐藏网站正常运行并不需要的弹出窗口，来自 AdGuard 项目。";
-"Hides promotions, copy restrictions, and other annoyances, from the AdGuard project." = "隐藏促销内容、复制限制和其他烦人元素，来自 AdGuard 项目。";
 "Hides prompts that ask to show notifications, from the EasyList project." = "隐藏请求显示通知的提示，来自 EasyList 项目。";
 "Hides social media buttons and widgets, from the EasyList project." = "隐藏社交媒体按钮和小组件，来自 EasyList 项目。";
 "Hides social media buttons and widgets, such as Like and Share, from the AdGuard project." = "隐藏社交媒体按钮和小组件，例如“赞”和“分享”，来自 AdGuard 项目。";
@@ -1318,3 +1313,11 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Safari counts matching rules, not individual blocked elements. Counts include repeated requests and may be much lower than expected. wBlock applies the same blocking rules regardless of this count." = "Safari 统计的是命中的规则数，而不是单个被拦截的元素。计数包含重复请求，可能远低于预期。无论该计数如何，wBlock 都会应用相同的拦截规则。";
 "To use wBlock in Private Browsing, enable Allow in Private Browsing for wBlock Scripts and all 5 content blockers." = "要在私人浏览中使用 wBlock，请为 wBlock Scripts 和全部 5 个内容拦截器启用“在私人浏览中允许”。";
 "Global Privacy Control asks websites not to sell or share personal data. Only some places require sites to honor it. It may make your browser easier to fingerprint." = "Global Privacy Control 会请求网站不要出售或共享个人数据。仅部分地区要求网站遵守，且可能使你的浏览器更容易被指纹识别。";
+"Choose Annoyances" = "选择干扰项";
+"Choose Languages" = "选择语言";
+"Select languages you browse in:" = "选择你浏览网页时使用的语言：";
+"Recommended Lists" = "推荐列表";
+"Choose what to block:" = "选择要拦截的内容：";
+"Apply Recommendations" = "应用推荐";
+"Hides Google AI Overviews and other distractions." = "隐藏 Google AI Overviews 和其他干扰元素。";
+"Hides Google AI Overviews, promotions, copy restrictions, and other annoyances, from the AdGuard project." = "来自 AdGuard 项目，隐藏 Google AI Overviews、推广内容、复制限制和其他干扰元素。";

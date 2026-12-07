@@ -45,11 +45,10 @@ struct ListTopicHeader: View {
 
 struct ListCategoryHeader: View {
     let title: LocalizedStringKey
-    let info: (() -> Void)?
-    var anchorID: AnyHashable? = nil
     var isExpanded: Binding<Bool>? = nil
     var trailingActionTitle: LocalizedStringKey? = nil
     var trailingAction: (() -> Void)? = nil
+    var trailingAnchorID: AnyHashable? = nil
 
     var body: some View {
         HStack(spacing: 6) {
@@ -71,14 +70,10 @@ struct ListCategoryHeader: View {
             }
             #endif
             Text(title).foregroundStyle(.primary).textCase(.none)
-            if let info {
-                Button(action: info) { Image(systemName: "info.circle") }
-                    .buttonStyle(.plain).noFocusRingCompat()
-                    .foregroundStyle(.secondary).accessibilityLabel("Info").help("Info")
-                    .infoPopoverAnchor(anchorID)
+            if trailingActionTitle != nil || isExpanded != nil {
+                Spacer(minLength: 8)
             }
             if let trailingActionTitle, let trailingAction {
-                Spacer(minLength: 8)
                 Button {
                     Haptics.play(.tap)
                     trailingAction()
@@ -90,10 +85,10 @@ struct ListCategoryHeader: View {
                 }
                 .buttonStyle(.plain)
                 .noFocusRingCompat()
+                .infoPopoverAnchor(trailingAnchorID)
             }
             #if os(iOS)
             if let isExpanded {
-                Spacer(minLength: 0)
                 Image(systemName: "chevron.down")
                     .font(.footnote.weight(.semibold))
                     .foregroundStyle(.secondary)

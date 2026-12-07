@@ -666,8 +666,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "We found an existing wBlock configuration in iCloud (\\(remoteConfigUpdatedAtText)). You can skip onboarding and use that instead." = "Βρήκαμε μια υπάρχουσα διαμόρφωση wBlock στο iCloud (\\(remoteConfigUpdatedAtText)). Μπορείτε να παραλείψετε την αρχική ρύθμιση και να χρησιμοποιήσετε αυτήν.";
 "Web extension %@" = "Επέκταση web %@";
 "Get Started" = "Έναρξη";
-"Removes cookie notices, pop-ups, banners, and other distracting elements." = "Αφαιρεί ειδοποιήσεις cookie, αναδυόμενα παράθυρα, banner και άλλα ενοχλητικά στοιχεία.";
-"Lists for websites and languages of specific regions." = "Λίστες για ιστότοπους και γλώσσες συγκεκριμένων περιοχών.";
 "The end of Safari ad-blocking B.S." = "Το τέλος της ανοησίας με τον αποκλεισμό διαφημίσεων στο Safari";
 "Welcome to wBlock!" = "Καλώς ορίσατε στο wBlock!";
 "Whitelist" = "Λίστα επιτρεπόμενων";
@@ -896,7 +894,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Bahasa Indonesia" = "Bahasa Indonesia";
 
 /* Regional category info heading for the lists that match the chosen languages */
-"Lists for Your Languages" = "Λίστες για τις γλώσσες σας";
 
 /* Regional category info placeholder before any language is chosen */
 "Choose a language to see its lists." = "Επιλέξτε μια γλώσσα για να δείτε τις λίστες της.";
@@ -1000,7 +997,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Cookie Notices" = "Ειδοποιήσεις cookie";
 "Pop-ups & Banners" = "Αναδυόμενα και banner";
 "Social & Chat" = "Κοινωνικά δίκτυα και συνομιλία";
-"Enable Recommended" = "Ενεργοποίηση προτεινόμενων";
 "Pop-ups" = "Αναδυόμενα";
 "Mobile App Banners" = "Πανό εφαρμογών κινητού";
 "Social" = "Κοινωνικά δίκτυα";
@@ -1072,7 +1068,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Hides newsletter prompts, in-page pop-ups, app banners, and other annoyances, from the EasyList project." = "Κρύβει προτροπές για newsletter, αναδυόμενα παράθυρα μέσα στη σελίδα, banner εφαρμογών και άλλες ενοχλήσεις, από το έργο EasyList.";
 "Hides overlays, promotional banners, and other annoyances, from the uBlock Origin project. Works alongside AdGuard or EasyList annoyance filters." = "Κρύβει επικαλύψεις, διαφημιστικά banner και άλλες ενοχλήσεις, από το έργο uBlock Origin. Λειτουργεί μαζί με τα φίλτρα ενοχλήσεων των AdGuard ή EasyList.";
 "Hides pop-ups that sites don't need to work, from the AdGuard project." = "Κρύβει αναδυόμενα παράθυρα που οι ιστότοποι δεν χρειάζονται για να λειτουργήσουν, από το έργο AdGuard.";
-"Hides promotions, copy restrictions, and other annoyances, from the AdGuard project." = "Κρύβει προωθήσεις, περιορισμούς αντιγραφής και άλλες ενοχλήσεις, από το έργο AdGuard.";
 "Hides prompts that ask to show notifications, from the EasyList project." = "Κρύβει προτροπές που ζητούν να εμφανιστούν ειδοποιήσεις, από το έργο EasyList.";
 "Hides social media buttons and widgets, from the EasyList project." = "Κρύβει κουμπιά και γραφικά στοιχεία κοινωνικών δικτύων, από το έργο EasyList.";
 "Hides social media buttons and widgets, such as Like and Share, from the AdGuard project." = "Κρύβει κουμπιά και γραφικά στοιχεία κοινωνικών δικτύων, όπως το Like και το Share, από το έργο AdGuard.";
@@ -1318,3 +1313,11 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Safari counts matching rules, not individual blocked elements. Counts include repeated requests and may be much lower than expected. wBlock applies the same blocking rules regardless of this count." = "Το Safari μετρά τους κανόνες που ταιριάζουν, όχι τα μεμονωμένα αποκλεισμένα στοιχεία. Οι μετρήσεις περιλαμβάνουν επαναλαμβανόμενα αιτήματα και ενδέχεται να είναι πολύ χαμηλότερες από το αναμενόμενο. Το wBlock εφαρμόζει τους ίδιους κανόνες αποκλεισμού ανεξάρτητα από αυτή τη μέτρηση.";
 "To use wBlock in Private Browsing, enable Allow in Private Browsing for wBlock Scripts and all 5 content blockers." = "Για να χρησιμοποιήσετε το wBlock στην Ιδιωτική περιήγηση, ενεργοποιήστε την επιλογή Αποδοχή στην Ιδιωτική περιήγηση για το wBlock Scripts και όλους τους 5 αποκλειστές περιεχομένου.";
 "Global Privacy Control asks websites not to sell or share personal data. Only some places require sites to honor it. It may make your browser easier to fingerprint." = "Το Global Privacy Control ζητά από τους ιστότοπους να μην πωλούν ή κοινοποιούν προσωπικά δεδομένα. Μόνο ορισμένες περιοχές απαιτούν τη συμμόρφωσή τους. Μπορεί να κάνει πιο εύκολο το fingerprinting του προγράμματος περιήγησής σας.";
+"Choose Annoyances" = "Επιλογή ενοχλήσεων";
+"Choose Languages" = "Επιλογή γλωσσών";
+"Select languages you browse in:" = "Επιλέξτε τις γλώσσες στις οποίες περιηγείστε:";
+"Recommended Lists" = "Προτεινόμενες λίστες";
+"Choose what to block:" = "Επιλέξτε τι να αποκλείεται:";
+"Apply Recommendations" = "Εφαρμογή προτάσεων";
+"Hides Google AI Overviews and other distractions." = "Αποκρύπτει τις επισκοπήσεις Google AI Overviews και άλλους περισπασμούς.";
+"Hides Google AI Overviews, promotions, copy restrictions, and other annoyances, from the AdGuard project." = "Αποκρύπτει τις επισκοπήσεις Google AI Overviews, προωθήσεις, περιορισμούς αντιγραφής και άλλες ενοχλήσεις, από το έργο AdGuard.";

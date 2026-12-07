@@ -555,7 +555,7 @@ struct UserScriptManagerView: View {
     #endif
 
     private func displaySectionHeader(_ section: UserScriptDisplaySection) -> some View {
-        ListCategoryHeader(title: section.title, info: nil)
+        ListCategoryHeader(title: section.title)
     }
 
     private func scriptInfoContent(_ selection: SelectedUserScript) -> some View {

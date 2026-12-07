@@ -666,8 +666,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "We found an existing wBlock configuration in iCloud (\\(remoteConfigUpdatedAtText)). You can skip onboarding and use that instead." = "iCloud에서 기존 wBlock 구성(\\(remoteConfigUpdatedAtText))을 찾았습니다. 온보딩을 건너뛰고 해당 구성을 사용할 수 있습니다.";
 "Web extension %@" = "웹 확장 프로그램 %@";
 "Get Started" = "시작하기";
-"Removes cookie notices, pop-ups, banners, and other distracting elements." = "쿠키 알림, 팝업, 배너 및 기타 방해 요소를 제거합니다.";
-"Lists for websites and languages of specific regions." = "특정 지역의 웹사이트와 언어를 위한 목록입니다.";
 "The end of Safari ad-blocking B.S." = "Safari 광고 차단의 말도 안 되는 문제는 이제 끝입니다.";
 "Welcome to wBlock!" = "wBlock에 오신 것을 환영합니다!";
 "Whitelist" = "허용 목록";
@@ -896,7 +894,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Bahasa Indonesia" = "Bahasa Indonesia";
 
 /* Regional category info heading for the lists that match the chosen languages */
-"Lists for Your Languages" = "선택한 언어의 목록";
 
 /* Regional category info placeholder before any language is chosen */
 "Choose a language to see its lists." = "언어를 선택하면 해당 목록이 표시됩니다.";
@@ -1000,7 +997,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Cookie Notices" = "쿠키 알림";
 "Pop-ups & Banners" = "팝업 및 배너";
 "Social & Chat" = "소셜 및 채팅";
-"Enable Recommended" = "권장 항목 켜기";
 "Pop-ups" = "팝업";
 "Mobile App Banners" = "모바일 앱 배너";
 "Social" = "소셜";
@@ -1072,7 +1068,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Hides newsletter prompts, in-page pop-ups, app banners, and other annoyances, from the EasyList project." = "뉴스레터 구독 요청, 페이지 내 팝업, 앱 배너 등 방해 요소를 숨깁니다. EasyList 프로젝트에서 제공합니다.";
 "Hides overlays, promotional banners, and other annoyances, from the uBlock Origin project. Works alongside AdGuard or EasyList annoyance filters." = "오버레이, 프로모션 배너 및 기타 방해 요소를 숨깁니다. uBlock Origin 프로젝트에서 제공하며 AdGuard 또는 EasyList 방해 요소 필터와 함께 작동합니다.";
 "Hides pop-ups that sites don't need to work, from the AdGuard project." = "사이트 작동에 필요하지 않은 팝업을 숨깁니다. AdGuard 프로젝트에서 제공합니다.";
-"Hides promotions, copy restrictions, and other annoyances, from the AdGuard project." = "프로모션, 복사 제한 및 기타 방해 요소를 숨깁니다. AdGuard 프로젝트에서 제공합니다.";
 "Hides prompts that ask to show notifications, from the EasyList project." = "알림 표시를 요청하는 안내를 숨깁니다. EasyList 프로젝트에서 제공합니다.";
 "Hides social media buttons and widgets, from the EasyList project." = "소셜 미디어 버튼과 위젯을 숨깁니다. EasyList 프로젝트에서 제공합니다.";
 "Hides social media buttons and widgets, such as Like and Share, from the AdGuard project." = "좋아요, 공유 등 소셜 미디어 버튼과 위젯을 숨깁니다. AdGuard 프로젝트에서 제공합니다.";
@@ -1318,3 +1313,11 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Safari counts matching rules, not individual blocked elements. Counts include repeated requests and may be much lower than expected. wBlock applies the same blocking rules regardless of this count." = "Safari는 개별 차단 요소가 아니라 일치한 규칙 수를 셉니다. 수치에는 반복 요청도 포함되며 예상보다 훨씬 적을 수 있습니다. wBlock은 이 수치와 관계없이 동일한 차단 규칙을 적용합니다.";
 "To use wBlock in Private Browsing, enable Allow in Private Browsing for wBlock Scripts and all 5 content blockers." = "개인정보 보호 브라우징에서 wBlock을 사용하려면 wBlock Scripts와 콘텐츠 차단기 5개 모두에 '개인정보 보호 브라우징에서 허용'을 켜세요.";
 "Global Privacy Control asks websites not to sell or share personal data. Only some places require sites to honor it. It may make your browser easier to fingerprint." = "Global Privacy Control은 웹사이트에 개인 데이터를 판매하거나 공유하지 않도록 요청합니다. 일부 지역에서만 준수가 의무이며, 브라우저 지문 추적이 더 쉬워질 수 있습니다.";
+"Choose Annoyances" = "방해 요소 선택";
+"Choose Languages" = "언어 선택";
+"Select languages you browse in:" = "탐색하는 언어를 선택하세요:";
+"Recommended Lists" = "추천 목록";
+"Choose what to block:" = "차단할 항목 선택:";
+"Apply Recommendations" = "추천 항목 적용";
+"Hides Google AI Overviews and other distractions." = "Google AI Overviews 및 기타 방해 요소를 숨깁니다.";
+"Hides Google AI Overviews, promotions, copy restrictions, and other annoyances, from the AdGuard project." = "AdGuard 프로젝트에서 제공하는 목록으로 Google AI Overviews, 프로모션, 복사 제한 및 기타 방해 요소를 숨깁니다.";

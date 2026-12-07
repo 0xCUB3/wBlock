@@ -679,7 +679,7 @@ class FilterListLoader {
                 id: UUID(), name: "AdGuard Other Annoyances",
                 url: Self.adGuardUBlockURL(21), category: FilterListCategory.annoyances,
                 description:
-                    "Hides promotions, copy restrictions, and other annoyances, from the AdGuard project."),
+                    "Hides Google AI Overviews, promotions, copy restrictions, and other annoyances, from the AdGuard project."),
             FilterList(
                 id: UUID(), name: "EasyList – Other Annoyances",
                 url: URL(string: "https://ublockorigin.github.io/uAssetsCDN/thirdparties/easylist-annoyances.txt")!,

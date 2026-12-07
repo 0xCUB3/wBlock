@@ -666,8 +666,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "We found an existing wBlock configuration in iCloud (\\(remoteConfigUpdatedAtText)). You can skip onboarding and use that instead." = "Мы нашли существующую конфигурацию wBlock в iCloud (\\(remoteConfigUpdatedAtText)). Можно пропустить начальную настройку и использовать ее.";
 "Web extension %@" = "Веб-расширение %@";
 "Get Started" = "Начать";
-"Removes cookie notices, pop-ups, banners, and other distracting elements." = "Удаляет уведомления о cookie, всплывающие окна, баннеры и другие отвлекающие элементы.";
-"Lists for websites and languages of specific regions." = "Списки для сайтов и языков отдельных регионов.";
 "The end of Safari ad-blocking B.S." = "Конец ерунде с блокировкой рекламы в Safari";
 "Welcome to wBlock!" = "Добро пожаловать в wBlock!";
 "Whitelist" = "Список разрешённых";
@@ -896,7 +894,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Bahasa Indonesia" = "Bahasa Indonesia";
 
 /* Regional category info heading for the lists that match the chosen languages */
-"Lists for Your Languages" = "Списки для ваших языков";
 
 /* Regional category info placeholder before any language is chosen */
 "Choose a language to see its lists." = "Выберите язык, чтобы увидеть его списки.";
@@ -1000,7 +997,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Cookie Notices" = "Уведомления о cookie";
 "Pop-ups & Banners" = "Всплывающие окна и баннеры";
 "Social & Chat" = "Соцсети и чаты";
-"Enable Recommended" = "Включить рекомендуемые";
 "Pop-ups" = "Всплывающие окна";
 "Mobile App Banners" = "Баннеры мобильных приложений";
 "Social" = "Соцсети";
@@ -1072,7 +1068,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Hides newsletter prompts, in-page pop-ups, app banners, and other annoyances, from the EasyList project." = "Скрывает предложения подписаться на рассылку, всплывающие окна на странице, баннеры приложений и прочие раздражители, из проекта EasyList.";
 "Hides overlays, promotional banners, and other annoyances, from the uBlock Origin project. Works alongside AdGuard or EasyList annoyance filters." = "Скрывает оверлеи, рекламные баннеры и прочие раздражители, из проекта uBlock Origin. Работает вместе с фильтрами раздражителей AdGuard или EasyList.";
 "Hides pop-ups that sites don't need to work, from the AdGuard project." = "Скрывает всплывающие окна, которые сайтам не нужны для работы, из проекта AdGuard.";
-"Hides promotions, copy restrictions, and other annoyances, from the AdGuard project." = "Скрывает промо-материалы, ограничения на копирование и прочие раздражители, из проекта AdGuard.";
 "Hides prompts that ask to show notifications, from the EasyList project." = "Скрывает запросы на показ уведомлений, из проекта EasyList.";
 "Hides social media buttons and widgets, from the EasyList project." = "Скрывает кнопки и виджеты соцсетей, из проекта EasyList.";
 "Hides social media buttons and widgets, such as Like and Share, from the AdGuard project." = "Скрывает кнопки и виджеты соцсетей, например «Нравится» и «Поделиться», из проекта AdGuard.";
@@ -1318,3 +1313,11 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Safari counts matching rules, not individual blocked elements. Counts include repeated requests and may be much lower than expected. wBlock applies the same blocking rules regardless of this count." = "Safari считает сработавшие правила, а не отдельные заблокированные элементы. В счётчик попадают повторные запросы, и число может быть заметно ниже ожидаемого. wBlock применяет те же правила блокировки независимо от этого счётчика.";
 "To use wBlock in Private Browsing, enable Allow in Private Browsing for wBlock Scripts and all 5 content blockers." = "Чтобы использовать wBlock в частном доступе, включите «Разрешить в частном доступе» для wBlock Scripts и всех 5 блокировщиков контента.";
 "Global Privacy Control asks websites not to sell or share personal data. Only some places require sites to honor it. It may make your browser easier to fingerprint." = "Global Privacy Control просит сайты не продавать и не передавать персональные данные. Соблюдение требуется лишь в некоторых регионах, а браузер может стать проще отслеживать по цифровому отпечатку.";
+"Choose Annoyances" = "Выбрать раздражители";
+"Choose Languages" = "Выбрать языки";
+"Select languages you browse in:" = "Выберите языки, на которых вы просматриваете сайты:";
+"Recommended Lists" = "Рекомендуемые списки";
+"Choose what to block:" = "Выберите, что блокировать:";
+"Apply Recommendations" = "Применить рекомендации";
+"Hides Google AI Overviews and other distractions." = "Скрывает Google AI Overviews и другие отвлекающие элементы.";
+"Hides Google AI Overviews, promotions, copy restrictions, and other annoyances, from the AdGuard project." = "Скрывает Google AI Overviews, промоакции, запреты копирования и другие раздражающие элементы, от проекта AdGuard.";

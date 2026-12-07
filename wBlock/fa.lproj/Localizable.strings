@@ -664,8 +664,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "We found an existing wBlock configuration in iCloud (\\(remoteConfigUpdatedAtText)). You can skip onboarding and use that instead." = "ما یک پیکربندی موجود wBlock در iCloud (\\(remoteConfigUpdatedAtText)) پیدا کردیم. می‌توانید از آشنایی اولیه صرف‌نظر کرده و در عوض از آن استفاده کنید.";
 "Web extension %@" = "افزونهٔ وب %@";
 "Get Started" = "شروع کنید";
-"Removes cookie notices, pop-ups, banners, and other distracting elements." = "اعلان‌های کوکی، پنجره‌های پاپ‌آپ، بنرها و سایر عناصر مزاحم را حذف می‌کند.";
-"Lists for websites and languages of specific regions." = "فهرست‌هایی برای وب‌سایت‌ها و زبان‌های مناطق خاص.";
 "The end of Safari ad-blocking B.S." = "پایان دردسرهای مسدودسازی تبلیغات در Safari.";
 "Welcome to wBlock!" = "به wBlock خوش آمدید!";
 "Whitelist" = "فهرست مجاز";
@@ -905,7 +903,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Bahasa Indonesia" = "Bahasa Indonesia";
 
 /* Regional category info heading for the lists that match the chosen languages */
-"Lists for Your Languages" = "فهرست‌ها برای زبان‌های شما";
 
 /* Regional category info placeholder before any language is chosen */
 "Choose a language to see its lists." = "یک زبان را انتخاب کنید تا فهرست‌های آن را ببینید.";
@@ -1009,7 +1006,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Cookie Notices" = "اعلان‌های کوکی";
 "Pop-ups & Banners" = "پنجره‌های بازشو و بنرها";
 "Social & Chat" = "شبکه‌های اجتماعی و گفتگو";
-"Enable Recommended" = "فعال‌سازی موارد پیشنهادی";
 "Pop-ups" = "پاپ‌آپ‌ها";
 "Mobile App Banners" = "بنرهای اپلیکیشن موبایل";
 "Social" = "شبکه‌های اجتماعی";
@@ -1081,7 +1077,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Hides newsletter prompts, in-page pop-ups, app banners, and other annoyances, from the EasyList project." = "درخواست‌های عضویت در خبرنامه، پاپ‌آپ‌های درون صفحه، بنرهای اپ و سایر عناصر آزاردهنده را پنهان می‌کند. از پروژه EasyList.";
 "Hides overlays, promotional banners, and other annoyances, from the uBlock Origin project. Works alongside AdGuard or EasyList annoyance filters." = "پوشش‌ها، بنرهای تبلیغاتی و سایر عناصر آزاردهنده را پنهان می‌کند. از پروژه uBlock Origin. در کنار فیلترهای عناصر آزاردهنده AdGuard یا EasyList کار می‌کند.";
 "Hides pop-ups that sites don't need to work, from the AdGuard project." = "پنجره‌های پاپ‌آپی را که سایت‌ها برای کار کردن به آن‌ها نیاز ندارند پنهان می‌کند. از پروژه AdGuard.";
-"Hides promotions, copy restrictions, and other annoyances, from the AdGuard project." = "تبلیغات ترویجی، محدودیت‌های کپی و سایر عناصر آزاردهنده را پنهان می‌کند. از پروژه AdGuard.";
 "Hides prompts that ask to show notifications, from the EasyList project." = "درخواست‌هایی را که برای نمایش اعلان می‌پرسند پنهان می‌کند. از پروژه EasyList.";
 "Hides social media buttons and widgets, from the EasyList project." = "دکمه‌ها و ابزارک‌های شبکه‌های اجتماعی را پنهان می‌کند. از پروژه EasyList.";
 "Hides social media buttons and widgets, such as Like and Share, from the AdGuard project." = "دکمه‌ها و ابزارک‌های شبکه‌های اجتماعی مانند «پسندیدن» و «اشتراک‌گذاری» را پنهان می‌کند. از پروژه AdGuard.";
@@ -1327,3 +1322,11 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Safari counts matching rules, not individual blocked elements. Counts include repeated requests and may be much lower than expected. wBlock applies the same blocking rules regardless of this count." = "Safari قوانین منطبق را می‌شمارد، نه تک‌تک عناصر مسدودشده را. شمارش شامل درخواست‌های تکراری است و ممکن است بسیار کمتر از انتظار باشد. wBlock صرف‌نظر از این عدد همان قوانین مسدودسازی را اعمال می‌کند.";
 "To use wBlock in Private Browsing, enable Allow in Private Browsing for wBlock Scripts and all 5 content blockers." = "برای استفاده از wBlock در Private Browsing، گزینهٔ Allow in Private Browsing را برای wBlock Scripts و هر ۵ مسدودکنندهٔ محتوا فعال کنید.";
 "Global Privacy Control asks websites not to sell or share personal data. Only some places require sites to honor it. It may make your browser easier to fingerprint." = "Global Privacy Control از وب‌سایت‌ها می‌خواهد داده‌های شخصی شما را نفروشند یا به اشتراک نگذارند. تنها برخی مناطق سایت‌ها را ملزم به رعایت آن می‌کنند. این کار ممکن است انگشت‌نگاری مرورگر شما را ساده‌تر کند.";
+"Choose Annoyances" = "انتخاب موارد آزاردهنده";
+"Choose Languages" = "انتخاب زبان‌ها";
+"Select languages you browse in:" = "زبان‌هایی را که با آن‌ها وب‌گردی می‌کنید انتخاب کنید:";
+"Recommended Lists" = "فهرست‌های پیشنهادی";
+"Choose what to block:" = "انتخاب کنید چه مواردی مسدود شوند:";
+"Apply Recommendations" = "اعمال پیشنهادها";
+"Hides Google AI Overviews and other distractions." = "خلاصه‌های Google AI Overviews و سایر عوامل حواس‌پرتی را پنهان می‌کند.";
+"Hides Google AI Overviews, promotions, copy restrictions, and other annoyances, from the AdGuard project." = "خلاصه‌های Google AI Overviews، تبلیغ‌ها، محدودیت‌های کپی و سایر موارد آزاردهنده را پنهان می‌کند، از پروژهٔ AdGuard.";

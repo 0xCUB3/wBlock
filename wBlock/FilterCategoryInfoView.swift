@@ -54,21 +54,20 @@ struct FilterCategoryInfoView: View {
                     .fixedSize(horizontal: false, vertical: true)
             } onDismiss: { dismiss() }
         } content: {
-
-            Text(LocalizedStringKey(FilterCategorySupport.descriptionKey(for: category) ?? ""))
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-
             if category == .foreign {
-                RegionalLanguagePickerView(
-                    selectedLanguages: $selectedLanguages,
-                    options: languageOptions
-                )
-                .onChangeCompat(of: selectedLanguages) { languages in
-                    Self.defaults.set(Array(languages).sorted(), forKey: OnboardingView.selectedLanguagesDefaultsKey)
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Select languages you browse in:")
+                        .font(.headline)
+                    RegionalLanguagePickerView(
+                        selectedLanguages: $selectedLanguages,
+                        options: languageOptions
+                    )
+                    .onChangeCompat(of: selectedLanguages) { languages in
+                        Self.defaults.set(Array(languages).sorted(), forKey: OnboardingView.selectedLanguagesDefaultsKey)
+                    }
                 }
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("Lists for Your Languages")
+                    Text("Recommended Lists")
                         .font(.headline)
                     if recommendedFilters.isEmpty {
                         Text("Choose a language to see its lists.")
@@ -80,10 +79,14 @@ struct FilterCategoryInfoView: View {
             }
 
             if category == .annoyances {
-                AnnoyanceChoicePicker(selection: annoyanceChoices)
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Choose what to block:")
+                        .font(.headline)
+                    AnnoyanceChoicePicker(selection: annoyanceChoices)
+                }
             }
 
-            Button("Enable Recommended") {
+            Button("Apply Recommendations") {
                 onEnableRecommended(Set(recommendedFilters.map(\.id)))
                 dismiss()
             }

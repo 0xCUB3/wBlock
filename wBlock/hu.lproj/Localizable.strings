@@ -666,8 +666,6 @@ Az újbóli engedélyezésükhöz tilts le más nagy szűrőket, majd alkalmazd 
 "We found an existing wBlock configuration in iCloud (\\(remoteConfigUpdatedAtText)). You can skip onboarding and use that instead." = "Találtunk egy meglévő wBlock konfigurációt az iCloudban (\\(remoteConfigUpdatedAtText)). Kihagyhatod a kezdő beállítást, és ezt használhatod.";
 "Web extension %@" = "Webes kiterjesztés %@";
 "Get Started" = "Kezdés";
-"Removes cookie notices, pop-ups, banners, and other distracting elements." = "Eltávolítja a cookie-értesítéseket, felugró ablakokat, bannereket és más zavaró elemeket.";
-"Lists for websites and languages of specific regions." = "Listák adott régiók webhelyeihez és nyelveihez.";
 "The end of Safari ad-blocking B.S." = "Vége a Safari reklámblokkolási ostobaságainak";
 "Welcome to wBlock!" = "Üdvözli a wBlock!";
 "Whitelist" = "Engedélyezőlista";
@@ -896,7 +894,6 @@ Az újbóli engedélyezésükhöz tilts le más nagy szűrőket, majd alkalmazd 
 "Bahasa Indonesia" = "Bahasa Indonesia";
 
 /* Regional category info heading for the lists that match the chosen languages */
-"Lists for Your Languages" = "Listák a nyelveidhez";
 
 /* Regional category info placeholder before any language is chosen */
 "Choose a language to see its lists." = "Válassz egy nyelvet a listái megtekintéséhez.";
@@ -1000,7 +997,6 @@ Az újbóli engedélyezésükhöz tilts le más nagy szűrőket, majd alkalmazd 
 "Cookie Notices" = "Sütiértesítések";
 "Pop-ups & Banners" = "Felugró ablakok és bannerek";
 "Social & Chat" = "Közösségi média és csevegés";
-"Enable Recommended" = "Ajánlottak bekapcsolása";
 "Pop-ups" = "Felugró ablakok";
 "Mobile App Banners" = "Mobilalkalmazás-sávok";
 "Social" = "Közösségi média";
@@ -1072,7 +1068,6 @@ Az újbóli engedélyezésükhöz tilts le más nagy szűrőket, majd alkalmazd 
 "Hides newsletter prompts, in-page pop-ups, app banners, and other annoyances, from the EasyList project." = "Elrejti a hírlevél-feliratkozási ablakokat, az oldalon belüli felugró elemeket, az alkalmazásbannereket és más zavaró elemeket. Az EasyList projekt listája.";
 "Hides overlays, promotional banners, and other annoyances, from the uBlock Origin project. Works alongside AdGuard or EasyList annoyance filters." = "Elrejti az átfedéseket, a promóciós bannereket és más zavaró elemeket. Az uBlock Origin projekt listája. Az AdGuard vagy az EasyList zavaró elemeket szűrő listáival együtt működik.";
 "Hides pop-ups that sites don't need to work, from the AdGuard project." = "Elrejti a felugró ablakokat, amelyekre a webhelyeknek nincs szükségük a működéshez. Az AdGuard projekt listája.";
-"Hides promotions, copy restrictions, and other annoyances, from the AdGuard project." = "Elrejti a promóciókat, a másolási korlátozásokat és más zavaró elemeket. Az AdGuard projekt listája.";
 "Hides prompts that ask to show notifications, from the EasyList project." = "Elrejti az értesítések megjelenítésére kérő üzeneteket. Az EasyList projekt listája.";
 "Hides social media buttons and widgets, from the EasyList project." = "Elrejti a közösségi média gombjait és widgeteit. Az EasyList projekt listája.";
 "Hides social media buttons and widgets, such as Like and Share, from the AdGuard project." = "Elrejti a közösségi média gombjait és widgeteit, például a Tetszik és a Megosztás gombot. Az AdGuard projekt listája.";
@@ -1318,3 +1313,11 @@ Az újbóli engedélyezésükhöz tilts le más nagy szűrőket, majd alkalmazd 
 "Safari counts matching rules, not individual blocked elements. Counts include repeated requests and may be much lower than expected. wBlock applies the same blocking rules regardless of this count." = "A Safari az egyező szabályokat számolja, nem az egyes blokkolt elemeket. A szám az ismétlődő kéréseket is tartalmazza, és jóval alacsonyabb lehet a vártnál. A wBlock ettől a számtól függetlenül ugyanazokat a blokkolási szabályokat alkalmazza.";
 "To use wBlock in Private Browsing, enable Allow in Private Browsing for wBlock Scripts and all 5 content blockers." = "A wBlock Privát böngészésben való használatához engedélyezd a Privát böngészésben opciót a wBlock Scripts és mind az 5 tartalomblokkoló számára.";
 "Global Privacy Control asks websites not to sell or share personal data. Only some places require sites to honor it. It may make your browser easier to fingerprint." = "A Global Privacy Control arra kéri a webhelyeket, hogy ne adják el és ne osszák meg a személyes adatokat. Csak néhány helyen kötelező a betartása, és megkönnyítheti a böngésződ ujjlenyomat-azonosítását.";
+"Choose Annoyances" = "Zavaró elemek választása";
+"Choose Languages" = "Nyelvek választása";
+"Select languages you browse in:" = "Válaszd ki a böngészéshez használt nyelveket:";
+"Recommended Lists" = "Ajánlott listák";
+"Choose what to block:" = "Válaszd ki, mit blokkoljon:";
+"Apply Recommendations" = "Ajánlások alkalmazása";
+"Hides Google AI Overviews and other distractions." = "Elrejti a Google AI Overviews összefoglalókat és más zavaró elemeket.";
+"Hides Google AI Overviews, promotions, copy restrictions, and other annoyances, from the AdGuard project." = "Elrejti a Google AI Overviews összefoglalókat, promóciókat, másolási korlátozásokat és más zavaró elemeket, az AdGuard projekttől.";

@@ -676,8 +676,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "We found an existing wBlock configuration in iCloud (\\(remoteConfigUpdatedAtText)). You can skip onboarding and use that instead." = "We found an existing wBlock configuration in iCloud (\\(remoteConfigUpdatedAtText)). You can skip onboarding and use that instead.";
 "Web extension %@" = "Web extension %@";
 "Get Started" = "Get Started";
-"Removes cookie notices, pop-ups, banners, and other distracting elements." = "Removes cookie notices, pop-ups, banners, and other distracting elements.";
-"Lists for websites and languages of specific regions." = "Lists for websites and languages of specific regions.";
 "The end of Safari ad-blocking B.S." = "The end of Safari ad-blocking B.S.";
 "Welcome to wBlock!" = "Welcome to wBlock!";
 "Whitelist" = "Allowlist";
@@ -917,7 +915,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Bahasa Indonesia" = "Bahasa Indonesia";
 
 /* Regional category info heading for the lists that match the chosen languages */
-"Lists for Your Languages" = "Lists for Your Languages";
 
 /* Regional category info placeholder before any language is chosen */
 "Choose a language to see its lists." = "Choose a language to see its lists.";
@@ -1021,7 +1018,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Cookie Notices" = "Cookie Notices";
 "Pop-ups & Banners" = "Pop-ups & Banners";
 "Social & Chat" = "Social & Chat";
-"Enable Recommended" = "Enable Recommended";
 "Pop-ups" = "Pop-ups";
 "Mobile App Banners" = "Mobile App Banners";
 "Social" = "Social";
@@ -1093,7 +1089,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Hides newsletter prompts, in-page pop-ups, app banners, and other annoyances, from the EasyList project." = "Hides newsletter prompts, in-page pop-ups, app banners, and other annoyances, from the EasyList project.";
 "Hides overlays, promotional banners, and other annoyances, from the uBlock Origin project. Works alongside AdGuard or EasyList annoyance filters." = "Hides overlays, promotional banners, and other annoyances, from the uBlock Origin project. Works alongside AdGuard or EasyList annoyance filters.";
 "Hides pop-ups that sites don't need to work, from the AdGuard project." = "Hides pop-ups that sites don't need to work, from the AdGuard project.";
-"Hides promotions, copy restrictions, and other annoyances, from the AdGuard project." = "Hides promotions, copy restrictions, and other annoyances, from the AdGuard project.";
 "Hides prompts that ask to show notifications, from the EasyList project." = "Hides prompts that ask to show notifications, from the EasyList project.";
 "Hides social media buttons and widgets, from the EasyList project." = "Hides social media buttons and widgets, from the EasyList project.";
 "Hides social media buttons and widgets, such as Like and Share, from the AdGuard project." = "Hides social media buttons and widgets, such as Like and Share, from the AdGuard project.";
@@ -1343,3 +1338,11 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Default" = "Default";
 "Recommended by default" = "Recommended by default";
 "Recommended for this category" = "Recommended for this category";
+"Choose Annoyances" = "Choose Annoyances";
+"Choose Languages" = "Choose Languages";
+"Select languages you browse in:" = "Select languages you browse in:";
+"Recommended Lists" = "Recommended Lists";
+"Choose what to block:" = "Choose what to block:";
+"Apply Recommendations" = "Apply Recommendations";
+"Hides Google AI Overviews and other distractions." = "Hides Google AI Overviews and other distractions.";
+"Hides Google AI Overviews, promotions, copy restrictions, and other annoyances, from the AdGuard project." = "Hides Google AI Overviews, promotions, copy restrictions, and other annoyances, from the AdGuard project.";

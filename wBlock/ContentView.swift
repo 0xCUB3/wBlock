@@ -977,17 +977,25 @@ struct ContentView: View {
     }
 
     private func categoryHeader(_ category: FilterListCategory) -> some View {
+        let pickerTitle = FilterCategorySupport.pickerButtonTitle(for: category)
         let needsReset = FilterCategorySupport.needsResetToRecommended(for: category, in: filterManager.filterLists)
+        let actionTitle: LocalizedStringKey? = pickerTitle.map { LocalizedStringKey($0) }
+            ?? (needsReset ? "Reset to Recommended" : nil)
+        let action: (() -> Void)? = if pickerTitle != nil {
+            { selectedCategoryInfo = category }
+        } else if needsReset {
+            {
+                let ids = Set(FilterCategorySupport.recommendedFilters(for: category, in: filterManager.filterLists).map(\.id))
+                enableRecommended(ids, in: category)
+            }
+        } else {
+            nil
+        }
         return ListCategoryHeader(title: LocalizedStringKey(category.localizedName),
-                           info: FilterCategorySupport.descriptionKey(for: category) == nil
-                               ? nil : { selectedCategoryInfo = category },
-                           anchorID: category.id,
                            isExpanded: foreignExpansion(for: category),
-                           trailingActionTitle: needsReset ? "Reset to Recommended" : nil,
-                           trailingAction: needsReset ? {
-                               let ids = Set(FilterCategorySupport.recommendedFilters(for: category, in: filterManager.filterLists).map(\.id))
-                               enableRecommended(ids, in: category)
-                           } : nil)
+                           trailingActionTitle: actionTitle,
+                           trailingAction: action,
+                           trailingAnchorID: pickerTitle == nil ? nil : category.id)
     }
 
     // The Foreign section is the one collapsible category; its disclosure lives

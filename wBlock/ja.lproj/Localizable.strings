@@ -664,8 +664,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "We found an existing wBlock configuration in iCloud (\\(remoteConfigUpdatedAtText)). You can skip onboarding and use that instead." = "iCloud（\\(remoteConfigUpdatedAtText)）に既存のwBlock設定が見つかりました。初期設定をスキップしてその設定を使用できます。";
 "Web extension %@" = "機能拡張%@";
 "Get Started" = "始める";
-"Removes cookie notices, pop-ups, banners, and other distracting elements." = "Cookie通知、ポップアップ、バナーなどの煩わしい要素を削除します。";
-"Lists for websites and languages of specific regions." = "特定の地域のウェブサイトと言語向けのリスト。";
 "The end of Safari ad-blocking B.S." = "Safari広告ブロックの煩わしさに終止符を";
 "Welcome to wBlock!" = "wBlockへようこそ！";
 "Whitelist" = "許可リスト";
@@ -905,7 +903,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Bahasa Indonesia" = "Bahasa Indonesia";
 
 /* Regional category info heading for the lists that match the chosen languages */
-"Lists for Your Languages" = "選択した言語のリスト";
 
 /* Regional category info placeholder before any language is chosen */
 "Choose a language to see its lists." = "言語を選ぶと、そのリストが表示されます。";
@@ -1009,7 +1006,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Cookie Notices" = "Cookieの通知";
 "Pop-ups & Banners" = "ポップアップとバナー";
 "Social & Chat" = "ソーシャルとチャット";
-"Enable Recommended" = "推奨を有効にする";
 "Pop-ups" = "ポップアップ";
 "Mobile App Banners" = "モバイルアプリバナー";
 "Social" = "ソーシャル";
@@ -1081,7 +1077,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Hides newsletter prompts, in-page pop-ups, app banners, and other annoyances, from the EasyList project." = "ニュースレターの登録案内、ページ内ポップアップ、アプリのバナーなどの迷惑要素を非表示にします。EasyListプロジェクトのリストです。";
 "Hides overlays, promotional banners, and other annoyances, from the uBlock Origin project. Works alongside AdGuard or EasyList annoyance filters." = "オーバーレイ、プロモーションバナー、その他の迷惑要素を非表示にします。uBlock Originプロジェクトのリストで、AdGuardやEasyListの迷惑要素フィルターと併用できます。";
 "Hides pop-ups that sites don't need to work, from the AdGuard project." = "サイトの動作に必要のないポップアップを非表示にします。AdGuardプロジェクトのリストです。";
-"Hides promotions, copy restrictions, and other annoyances, from the AdGuard project." = "プロモーション、コピー制限、その他の迷惑要素を非表示にします。AdGuardプロジェクトのリストです。";
 "Hides prompts that ask to show notifications, from the EasyList project." = "通知の表示を求めるプロンプトを非表示にします。EasyListプロジェクトのリストです。";
 "Hides social media buttons and widgets, from the EasyList project." = "ソーシャルメディアのボタンとウィジェットを非表示にします。EasyListプロジェクトのリストです。";
 "Hides social media buttons and widgets, such as Like and Share, from the AdGuard project." = "「いいね」や「シェア」などのソーシャルメディアのボタンとウィジェットを非表示にします。AdGuardプロジェクトのリストです。";
@@ -1343,3 +1338,11 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Safari counts matching rules, not individual blocked elements. Counts include repeated requests and may be much lower than expected. wBlock applies the same blocking rules regardless of this count." = "Safariは個別にブロックした要素ではなく一致したルール数を数えます。件数には重複リクエストも含まれ、想定より大幅に少なくなる場合があります。この数値にかかわらず、wBlockは同じブロックルールを適用します。";
 "To use wBlock in Private Browsing, enable Allow in Private Browsing for wBlock Scripts and all 5 content blockers." = "プライベートブラウズでwBlockを使うには、wBlock Scriptsと5つすべてのコンテンツブロッカーで「プライベートブラウズで許可」を有効にしてください。";
 "Global Privacy Control asks websites not to sell or share personal data. Only some places require sites to honor it. It may make your browser easier to fingerprint." = "Global Privacy ControlはWebサイトに個人データの販売や共有をしないよう求めます。遵守が義務付けられているのは一部の地域のみで、ブラウザのフィンガープリントが特定されやすくなる場合があります。";
+"Choose Annoyances" = "迷惑要素を選択";
+"Choose Languages" = "言語を選択";
+"Select languages you browse in:" = "閲覧に使う言語を選択してください:";
+"Recommended Lists" = "おすすめのリスト";
+"Choose what to block:" = "ブロックする項目を選択:";
+"Apply Recommendations" = "おすすめを適用";
+"Hides Google AI Overviews and other distractions." = "Google AI Overviewsやその他の邪魔な要素を非表示にします。";
+"Hides Google AI Overviews, promotions, copy restrictions, and other annoyances, from the AdGuard project." = "Google AI Overviews、プロモーション、コピー制限、その他の迷惑要素を非表示にします（AdGuardプロジェクト提供）。";

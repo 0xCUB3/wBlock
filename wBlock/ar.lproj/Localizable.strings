@@ -666,8 +666,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "We found an existing wBlock configuration in iCloud (\\(remoteConfigUpdatedAtText)). You can skip onboarding and use that instead." = "وجدنا إعداد wBlock موجودًا في iCloud (\\(remoteConfigUpdatedAtText)). يمكنك تخطي الإعداد الأولي واستخدامه بدلًا من ذلك.";
 "Web extension %@" = "امتداد الويب %@";
 "Get Started" = "البدء";
-"Removes cookie notices, pop-ups, banners, and other distracting elements." = "يزيل إشعارات ملفات تعريف الارتباط والنوافذ المنبثقة واللافتات والعناصر المشتتة الأخرى.";
-"Lists for websites and languages of specific regions." = "قوائم لمواقع ولغات مناطق محددة.";
 "The end of Safari ad-blocking B.S." = "نهاية هراء حظر الإعلانات في Safari.";
 "Welcome to wBlock!" = "مرحبًا بك في wBlock!";
 "Whitelist" = "قائمة السماح";
@@ -896,7 +894,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Bahasa Indonesia" = "Bahasa Indonesia";
 
 /* Regional category info heading for the lists that match the chosen languages */
-"Lists for Your Languages" = "قوائم للغاتك";
 
 /* Regional category info placeholder before any language is chosen */
 "Choose a language to see its lists." = "اختر لغة لعرض قوائمها.";
@@ -1000,7 +997,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Cookie Notices" = "إشعارات ملفات تعريف الارتباط";
 "Pop-ups & Banners" = "النوافذ المنبثقة واللافتات";
 "Social & Chat" = "التواصل الاجتماعي والدردشة";
-"Enable Recommended" = "تفعيل الموصى بها";
 "Pop-ups" = "النوافذ المنبثقة";
 "Mobile App Banners" = "لافتات تطبيقات الجوال";
 "Social" = "التواصل الاجتماعي";
@@ -1072,7 +1068,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Hides newsletter prompts, in-page pop-ups, app banners, and other annoyances, from the EasyList project." = "يخفي طلبات الاشتراك في النشرات البريدية والنوافذ المنبثقة داخل الصفحة ولافتات التطبيقات وغيرها من الإزعاجات، من مشروع EasyList.";
 "Hides overlays, promotional banners, and other annoyances, from the uBlock Origin project. Works alongside AdGuard or EasyList annoyance filters." = "يخفي الطبقات المتراكبة واللافتات الترويجية والإزعاجات الأخرى، من مشروع uBlock Origin. ويعمل مع فلاتر الإزعاجات من AdGuard أو EasyList.";
 "Hides pop-ups that sites don't need to work, from the AdGuard project." = "يخفي النوافذ المنبثقة التي لا تحتاجها المواقع للعمل، من مشروع AdGuard.";
-"Hides promotions, copy restrictions, and other annoyances, from the AdGuard project." = "يخفي العروض الترويجية وقيود النسخ والإزعاجات الأخرى، من مشروع AdGuard.";
 "Hides prompts that ask to show notifications, from the EasyList project." = "يخفي المطالبات التي تطلب عرض الإشعارات، من مشروع EasyList.";
 "Hides social media buttons and widgets, from the EasyList project." = "يخفي أزرار وأدوات وسائل التواصل الاجتماعي، من مشروع EasyList.";
 "Hides social media buttons and widgets, such as Like and Share, from the AdGuard project." = "يخفي أزرار وأدوات وسائل التواصل الاجتماعي، مثل «أعجبني» و«مشاركة»، من مشروع AdGuard.";
@@ -1318,3 +1313,11 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Safari counts matching rules, not individual blocked elements. Counts include repeated requests and may be much lower than expected. wBlock applies the same blocking rules regardless of this count." = "يحسب Safari القواعد المطابقة لا العناصر المحظورة بشكل فردي. تشمل الأعداد الطلبات المتكررة وقد تكون أقل بكثير من المتوقع. يطبّق wBlock قواعد الحظر نفسها بغض النظر عن هذا العدد.";
 "To use wBlock in Private Browsing, enable Allow in Private Browsing for wBlock Scripts and all 5 content blockers." = "لاستخدام wBlock في التصفح الخاص، فعّل السماح في التصفح الخاص لـ wBlock Scripts ولأدوات حظر المحتوى الخمس كلها.";
 "Global Privacy Control asks websites not to sell or share personal data. Only some places require sites to honor it. It may make your browser easier to fingerprint." = "يطلب Global Privacy Control من المواقع عدم بيع بياناتك الشخصية أو مشاركتها. لا تلزم المواقع بالالتزام به إلا في بعض المناطق، وقد يجعل تتبّع بصمة متصفحك أسهل.";
+"Choose Annoyances" = "اختيار العناصر المزعجة";
+"Choose Languages" = "اختيار اللغات";
+"Select languages you browse in:" = "اختر اللغات التي تتصفح بها:";
+"Recommended Lists" = "القوائم الموصى بها";
+"Choose what to block:" = "اختر ما تريد حظره:";
+"Apply Recommendations" = "تطبيق التوصيات";
+"Hides Google AI Overviews and other distractions." = "يخفي ملخصات Google AI Overviews وعوامل التشتيت الأخرى.";
+"Hides Google AI Overviews, promotions, copy restrictions, and other annoyances, from the AdGuard project." = "يخفي ملخصات Google AI Overviews والعروض الترويجية وقيود النسخ وغيرها من العناصر المزعجة، من مشروع AdGuard.";

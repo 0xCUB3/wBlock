@@ -144,23 +144,29 @@ struct BasicModeTests {
         if let uboAds = lists.first(where: { $0.name == "uBlock filters – Ads" }) {
             precondition(BasicBundle.concisePeekNote(for: uboAds) != nil, "uBlock Ads should keep its Works alongside EasyList note")
         }
+        if let adGuardOther = lists.first(where: { $0.name == "AdGuard Other Annoyances" }) {
+            let note = BasicBundle.concisePeekNote(for: adGuardOther) ?? ""
+            precondition(note.contains("Google AI Overviews"), "AdGuard Other Annoyances peek note should mention Google AI Overviews")
+        }
     }
 
     private static func testCategoricalDefaultsSupport() {
         var lists = FilterListLoader().getDefaultFilterLists()
 
-        // Only Annoyances and Regional open category info sheets; core categories
+        // Only Annoyances and Regional open category picker sheets; core categories
         // use inline recommended checkmarks + Reset to Recommended directly in the list.
-        for category in [FilterListCategory.annoyances, .foreign] {
-            precondition(
-                FilterCategorySupport.descriptionKey(for: category) != nil,
-                "Category \(category.rawValue) must expose a category info description"
-            )
-        }
+        precondition(
+            FilterCategorySupport.pickerButtonTitle(for: .annoyances) == "Choose Annoyances",
+            "Annoyances must expose Choose Annoyances picker button"
+        )
+        precondition(
+            FilterCategorySupport.pickerButtonTitle(for: .foreign) == "Choose Languages",
+            "Regional must expose Choose Languages picker button"
+        )
         for category in [FilterListCategory.ads, .privacy, .security, .multipurpose, .experimental, .custom, .all] {
             precondition(
-                FilterCategorySupport.descriptionKey(for: category) == nil,
-                "Category \(category.rawValue) must not open a category info sheet"
+                FilterCategorySupport.pickerButtonTitle(for: category) == nil,
+                "Category \(category.rawValue) must not open a category picker sheet"
             )
         }
 

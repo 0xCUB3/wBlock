@@ -664,8 +664,6 @@ Para reativá-los, desative outros filtros grandes e aplique as alterações nov
 "We found an existing wBlock configuration in iCloud (\\(remoteConfigUpdatedAtText)). You can skip onboarding and use that instead." = "Encontramos uma configuração existente do wBlock no iCloud (\\(remoteConfigUpdatedAtText)). Você pode pular a configuração inicial e usar essa configuração.";
 "Web extension %@" = "Extensão web %@";
 "Get Started" = "Começar";
-"Removes cookie notices, pop-ups, banners, and other distracting elements." = "Remove avisos de cookies, pop-ups, banners e outros elementos que distraem.";
-"Lists for websites and languages of specific regions." = "Listas para sites e idiomas de regiões específicas.";
 "The end of Safari ad-blocking B.S." = "Chega de bobagens no bloqueio de anúncios do Safari.";
 "Welcome to wBlock!" = "Bem-vindo ao wBlock!";
 "Whitelist" = "Lista de permissões";
@@ -896,7 +894,6 @@ Para reativá-los, desative outros filtros grandes e aplique as alterações nov
 "Bahasa Indonesia" = "Bahasa Indonesia";
 
 /* Regional category info heading for the lists that match the chosen languages */
-"Lists for Your Languages" = "Listas para seus idiomas";
 
 /* Regional category info placeholder before any language is chosen */
 "Choose a language to see its lists." = "Escolha um idioma para ver as listas dele.";
@@ -1000,7 +997,6 @@ Para reativá-los, desative outros filtros grandes e aplique as alterações nov
 "Cookie Notices" = "Avisos de cookies";
 "Pop-ups & Banners" = "Pop-ups e banners";
 "Social & Chat" = "Redes sociais e chat";
-"Enable Recommended" = "Ativar recomendadas";
 "Pop-ups" = "Pop-ups";
 "Mobile App Banners" = "Banners de aplicativos móveis";
 "Social" = "Redes sociais";
@@ -1072,7 +1068,6 @@ Para reativá-los, desative outros filtros grandes e aplique as alterações nov
 "Hides newsletter prompts, in-page pop-ups, app banners, and other annoyances, from the EasyList project." = "Oculta convites para newsletters, pop-ups dentro da página, banners de apps e outros incômodos. Do projeto EasyList.";
 "Hides overlays, promotional banners, and other annoyances, from the uBlock Origin project. Works alongside AdGuard or EasyList annoyance filters." = "Oculta sobreposições, banners promocionais e outros incômodos. Do projeto uBlock Origin. Funciona junto com os filtros de incômodos do AdGuard ou do EasyList.";
 "Hides pop-ups that sites don't need to work, from the AdGuard project." = "Oculta pop-ups de que os sites não precisam para funcionar. Do projeto AdGuard.";
-"Hides promotions, copy restrictions, and other annoyances, from the AdGuard project." = "Oculta promoções, restrições de cópia e outros incômodos. Do projeto AdGuard.";
 "Hides prompts that ask to show notifications, from the EasyList project." = "Oculta pedidos para mostrar notificações. Do projeto EasyList.";
 "Hides social media buttons and widgets, from the EasyList project." = "Oculta botões e widgets de redes sociais. Do projeto EasyList.";
 "Hides social media buttons and widgets, such as Like and Share, from the AdGuard project." = "Oculta botões e widgets de redes sociais, como Curtir e Compartilhar. Do projeto AdGuard.";
@@ -1318,3 +1313,11 @@ Para reativá-los, desative outros filtros grandes e aplique as alterações nov
 "Safari counts matching rules, not individual blocked elements. Counts include repeated requests and may be much lower than expected. wBlock applies the same blocking rules regardless of this count." = "O Safari conta regras correspondentes, não elementos bloqueados individualmente. Os números incluem solicitações repetidas e podem ser bem menores que o esperado. O wBlock aplica as mesmas regras de bloqueio independentemente dessa contagem.";
 "To use wBlock in Private Browsing, enable Allow in Private Browsing for wBlock Scripts and all 5 content blockers." = "Para usar o wBlock na Navegação privada, ative Permitir na Navegação privada para o wBlock Scripts e todos os 5 bloqueadores de conteúdo.";
 "Global Privacy Control asks websites not to sell or share personal data. Only some places require sites to honor it. It may make your browser easier to fingerprint." = "O Global Privacy Control pede aos sites que não vendam nem compartilhem dados pessoais. Apenas alguns lugares exigem que isso seja respeitado. Isso pode facilitar o fingerprinting do navegador.";
+"Choose Annoyances" = "Escolher incômodos";
+"Choose Languages" = "Escolher idiomas";
+"Select languages you browse in:" = "Selecione os idiomas em que você navega:";
+"Recommended Lists" = "Listas recomendadas";
+"Choose what to block:" = "Escolha o que bloquear:";
+"Apply Recommendations" = "Aplicar recomendações";
+"Hides Google AI Overviews and other distractions." = "Oculta o Google AI Overviews e outras distrações.";
+"Hides Google AI Overviews, promotions, copy restrictions, and other annoyances, from the AdGuard project." = "Oculta o Google AI Overviews, promoções, restrições de cópia e outros incômodos, do projeto AdGuard.";

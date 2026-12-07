@@ -664,8 +664,6 @@ Bu filtreleri yeniden etkinleştirmek için diğer büyük filtreleri devre dı�
 "We found an existing wBlock configuration in iCloud (\\(remoteConfigUpdatedAtText)). You can skip onboarding and use that instead." = "iCloud'da (\\(remoteConfigUpdatedAtText)) mevcut bir wBlock yapılandırması bulundu. Kurulum sürecini atlayıp bunun yerine onu kullanabilirsiniz.";
 "Web extension %@" = "Web genişletmesi %@";
 "Get Started" = "Başla";
-"Removes cookie notices, pop-ups, banners, and other distracting elements." = "Çerez bildirimlerini, açılır pencereleri, afişleri ve dikkat dağıtan diğer öğeleri kaldırır.";
-"Lists for websites and languages of specific regions." = "Belirli bölgelerin web siteleri ve dilleri için listeler.";
 "The end of Safari ad-blocking B.S." = "Safari'deki reklam engelleme dertlerine son.";
 "Welcome to wBlock!" = "wBlock'a hoş geldiniz!";
 "Whitelist" = "İzin listesi";
@@ -905,7 +903,6 @@ Bu filtreleri yeniden etkinleştirmek için diğer büyük filtreleri devre dı�
 "Bahasa Indonesia" = "Endonezce";
 
 /* Regional category info heading for the lists that match the chosen languages */
-"Lists for Your Languages" = "Dilleriniz için listeler";
 
 /* Regional category info placeholder before any language is chosen */
 "Choose a language to see its lists." = "Listeleri görmek için bir dil seçin.";
@@ -1009,7 +1006,6 @@ Bu filtreleri yeniden etkinleştirmek için diğer büyük filtreleri devre dı�
 "Cookie Notices" = "Çerez bildirimleri";
 "Pop-ups & Banners" = "Açılır pencereler ve banner'lar";
 "Social & Chat" = "Sosyal medya ve sohbet";
-"Enable Recommended" = "Önerilenleri etkinleştir";
 "Pop-ups" = "Açılır pencereler";
 "Mobile App Banners" = "Mobil Uygulama Başlıkları";
 "Social" = "Sosyal medya";
@@ -1081,7 +1077,6 @@ Bu filtreleri yeniden etkinleştirmek için diğer büyük filtreleri devre dı�
 "Hides newsletter prompts, in-page pop-ups, app banners, and other annoyances, from the EasyList project." = "Bülten abonelik istemlerini, sayfa içi açılır pencereleri, uygulama afişlerini ve diğer can sıkıcı öğeleri gizler. EasyList projesinden.";
 "Hides overlays, promotional banners, and other annoyances, from the uBlock Origin project. Works alongside AdGuard or EasyList annoyance filters." = "Kaplamaları, tanıtım afişlerini ve diğer can sıkıcı öğeleri gizler. uBlock Origin projesinden. AdGuard veya EasyList can sıkıcı öğe filtreleriyle birlikte çalışır.";
 "Hides pop-ups that sites don't need to work, from the AdGuard project." = "Sitelerin çalışması için gerekli olmayan açılır pencereleri gizler. AdGuard projesinden.";
-"Hides promotions, copy restrictions, and other annoyances, from the AdGuard project." = "Promosyonları, kopyalama kısıtlamalarını ve diğer can sıkıcı öğeleri gizler. AdGuard projesinden.";
 "Hides prompts that ask to show notifications, from the EasyList project." = "Bildirim gösterme isteyen istemleri gizler. EasyList projesinden.";
 "Hides social media buttons and widgets, from the EasyList project." = "Sosyal medya düğmelerini ve widget'larını gizler. EasyList projesinden.";
 "Hides social media buttons and widgets, such as Like and Share, from the AdGuard project." = "«Beğen» ve «Paylaş» gibi sosyal medya düğmelerini ve widget'larını gizler. AdGuard projesinden.";
@@ -1327,3 +1322,11 @@ Bu filtreleri yeniden etkinleştirmek için diğer büyük filtreleri devre dı�
 "Safari counts matching rules, not individual blocked elements. Counts include repeated requests and may be much lower than expected. wBlock applies the same blocking rules regardless of this count." = "Safari tek tek engellenen öğeleri değil, eşleşen kuralları sayar. Sayılar yinelenen istekleri içerir ve beklenenden çok daha düşük olabilir. wBlock bu sayıdan bağımsız olarak aynı engelleme kurallarını uygular.";
 "To use wBlock in Private Browsing, enable Allow in Private Browsing for wBlock Scripts and all 5 content blockers." = "wBlock'u Özel Dolaşma'da kullanmak için wBlock Scripts ve 5 içerik engelleyicinin tamamı için Özel Dolaşmada İzin Ver seçeneğini etkinleştirin.";
 "Global Privacy Control asks websites not to sell or share personal data. Only some places require sites to honor it. It may make your browser easier to fingerprint." = "Global Privacy Control web sitelerinden kişisel verileri satmamasını veya paylaşmamasını ister. Yalnızca bazı bölgelerde buna uyulması zorunludur. Tarayıcınızın parmak izinin çıkarılmasını kolaylaştırabilir.";
+"Choose Annoyances" = "Rahatsızlıkları Seç";
+"Choose Languages" = "Dilleri Seç";
+"Select languages you browse in:" = "Gezindiğiniz dilleri seçin:";
+"Recommended Lists" = "Önerilen Listeler";
+"Choose what to block:" = "Engellenecekleri seçin:";
+"Apply Recommendations" = "Önerileri Uygula";
+"Hides Google AI Overviews and other distractions." = "Google AI Overviews ve diğer dikkat dağıtıcı öğeleri gizler.";
+"Hides Google AI Overviews, promotions, copy restrictions, and other annoyances, from the AdGuard project." = "AdGuard projesinden; Google AI Overviews, promosyonlar, kopyalama kısıtlamaları ve diğer rahatsız edici öğeleri gizler.";

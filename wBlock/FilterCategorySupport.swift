@@ -12,14 +12,14 @@ enum FilterCategorySupport {
         }
     }
 
-    /// Only categories with interactive pickers open a category info sheet:
-    /// Regional picks languages, and Annoyances groups lists by topic (#1087).
+    /// Only categories with interactive pickers expose a category picker button:
+    /// Regional picks languages, and Annoyances groups lists by topic (#1087, #1203).
     /// Ads, Privacy, and Security show inline checkmarks and Reset to Recommended
     /// directly in the list instead.
-    static func descriptionKey(for category: FilterListCategory) -> String? {
+    static func pickerButtonTitle(for category: FilterListCategory) -> String? {
         switch category {
-        case .annoyances: "Removes cookie notices, pop-ups, banners, and other distracting elements."
-        case .foreign: "Lists for websites and languages of specific regions."
+        case .annoyances: "Choose Annoyances"
+        case .foreign: "Choose Languages"
         default: nil
         }
     }

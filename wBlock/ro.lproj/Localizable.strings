@@ -664,8 +664,6 @@ Pentru a le reactiva, dezactivează alte filtre mari și aplică din nou modific
 "We found an existing wBlock configuration in iCloud (\\(remoteConfigUpdatedAtText)). You can skip onboarding and use that instead." = "Am găsit o configurație wBlock existentă în iCloud (\\(remoteConfigUpdatedAtText)). Poți sări peste configurarea inițială și să o folosești pe aceea.";
 "Web extension %@" = "Extensie web %@";
 "Get Started" = "Începe";
-"Removes cookie notices, pop-ups, banners, and other distracting elements." = "Elimină notificările despre cookie-uri, ferestrele pop-up, bannerele și alte elemente deranjante.";
-"Lists for websites and languages of specific regions." = "Liste pentru site-urile și limbile anumitor regiuni.";
 "The end of Safari ad-blocking B.S." = "Sfârșitul prostiilor blocării reclamelor în Safari.";
 "Welcome to wBlock!" = "Bine ai venit în wBlock!";
 "Whitelist" = "Listă de permisiuni";
@@ -896,7 +894,6 @@ Pentru a le reactiva, dezactivează alte filtre mari și aplică din nou modific
 "Bahasa Indonesia" = "Bahasa Indonesia";
 
 /* Regional category info heading for the lists that match the chosen languages */
-"Lists for Your Languages" = "Liste pentru limbile tale";
 
 /* Regional category info placeholder before any language is chosen */
 "Choose a language to see its lists." = "Alege o limbă pentru a-i vedea listele.";
@@ -1000,7 +997,6 @@ Pentru a le reactiva, dezactivează alte filtre mari și aplică din nou modific
 "Cookie Notices" = "Notificări cookie";
 "Pop-ups & Banners" = "Ferestre pop-up și bannere";
 "Social & Chat" = "Rețele sociale și chat";
-"Enable Recommended" = "Activează recomandările";
 "Pop-ups" = "Pop-up-uri";
 "Mobile App Banners" = "Bannere pentru aplicații mobile";
 "Social" = "Rețele sociale";
@@ -1072,7 +1068,6 @@ Pentru a le reactiva, dezactivează alte filtre mari și aplică din nou modific
 "Hides newsletter prompts, in-page pop-ups, app banners, and other annoyances, from the EasyList project." = "Ascunde invitațiile la newslettere, ferestrele pop-up din pagină, bannerele aplicațiilor și alte elemente enervante. Din proiectul EasyList.";
 "Hides overlays, promotional banners, and other annoyances, from the uBlock Origin project. Works alongside AdGuard or EasyList annoyance filters." = "Ascunde suprapunerile, bannerele promoționale și alte elemente enervante. Din proiectul uBlock Origin. Funcționează alături de filtrele de elemente enervante AdGuard sau EasyList.";
 "Hides pop-ups that sites don't need to work, from the AdGuard project." = "Ascunde ferestrele pop-up de care site-urile nu au nevoie pentru a funcționa. Din proiectul AdGuard.";
-"Hides promotions, copy restrictions, and other annoyances, from the AdGuard project." = "Ascunde promoțiile, restricțiile de copiere și alte elemente enervante. Din proiectul AdGuard.";
 "Hides prompts that ask to show notifications, from the EasyList project." = "Ascunde solicitările de a afișa notificări. Din proiectul EasyList.";
 "Hides social media buttons and widgets, from the EasyList project." = "Ascunde butoanele și widgeturile rețelelor sociale. Din proiectul EasyList.";
 "Hides social media buttons and widgets, such as Like and Share, from the AdGuard project." = "Ascunde butoanele și widgeturile rețelelor sociale, precum Like și Share. Din proiectul AdGuard.";
@@ -1318,3 +1313,11 @@ Pentru a le reactiva, dezactivează alte filtre mari și aplică din nou modific
 "Safari counts matching rules, not individual blocked elements. Counts include repeated requests and may be much lower than expected. wBlock applies the same blocking rules regardless of this count." = "Safari numără regulile potrivite, nu elementele individuale blocate. Numărul include cereri repetate și poate fi mult mai mic decât te aștepți. wBlock aplică aceleași reguli de blocare indiferent de acest număr.";
 "To use wBlock in Private Browsing, enable Allow in Private Browsing for wBlock Scripts and all 5 content blockers." = "Pentru a folosi wBlock în Navigarea privată, activează Permite în Navigarea privată pentru wBlock Scripts și toate cele 5 blocante de conținut.";
 "Global Privacy Control asks websites not to sell or share personal data. Only some places require sites to honor it. It may make your browser easier to fingerprint." = "Global Privacy Control solicită site-urilor să nu vândă și să nu partajeze date personale. Doar în unele regiuni respectarea este obligatorie. Poate face browserul mai ușor de identificat prin amprentare.";
+"Choose Annoyances" = "Alege elementele deranjante";
+"Choose Languages" = "Alege limbile";
+"Select languages you browse in:" = "Selectează limbile în care navighezi:";
+"Recommended Lists" = "Liste recomandate";
+"Choose what to block:" = "Alege ce să blochezi:";
+"Apply Recommendations" = "Aplică recomandările";
+"Hides Google AI Overviews and other distractions." = "Ascunde Google AI Overviews și alte distrageri.";
+"Hides Google AI Overviews, promotions, copy restrictions, and other annoyances, from the AdGuard project." = "Ascunde Google AI Overviews, promoții, restricții de copiere și alte elemente deranjante, din proiectul AdGuard.";

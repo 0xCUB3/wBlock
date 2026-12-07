@@ -407,6 +407,8 @@ enum BasicBundle: Hashable, Identifiable, Sendable {
             return NSLocalizedString("Blocks malware redirects and scams.", comment: "Concise bundle list note")
         case "uBlock filters – Cookie Notices", "uBlock filters – Annoyances":
             return NSLocalizedString("Works alongside AdGuard or EasyList.", comment: "Concise bundle list note")
+        case "AdGuard Other Annoyances":
+            return NSLocalizedString("Hides Google AI Overviews and other distractions.", comment: "Concise bundle list note")
         case "EasyList – Newsletter Notices":
             return NSLocalizedString("Hides newsletter sign-up prompts.", comment: "Concise bundle list note")
         case "EasyList – Notifications":
