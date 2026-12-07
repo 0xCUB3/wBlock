@@ -274,11 +274,13 @@ struct AdGuardSyntaxHighlighterTests {
         verifyHighlightMatchesTokenize(highlighter, text: "\n")
         verifyHighlightMatchesTokenize(highlighter, text: "a\n\nb")
 
-        let crlf = "! comment\r\n||ads.example.com^$script\r\nexample.com##.ad\r\n"
+        let crlf = "! comment\r\n[Section]\r\n||ads.example.com^$script\r\nexample.com##.ad\r\n/ads\\/banner/\r\n//\r\n/\r\n"
         expectEqual(
             highlighter.tokenize(crlf),
             [
                 (.comment, "! comment\r"),
+                (.plain, "\n"),
+                (.sectionHeader, "[Section]\r"),
                 (.plain, "\n"),
                 (.urlBlocking, "||"),
                 (.plain, "ads.example.com^"),
@@ -289,8 +291,16 @@ struct AdGuardSyntaxHighlighterTests {
                 (.elementHiding, "##"),
                 (.plain, ".ad\r"),
                 (.plain, "\n"),
+                (.regexPattern, "/ads\\/banner/"),
+                (.plain, "\r"),
+                (.plain, "\n"),
+                (.regexPattern, "//"),
+                (.plain, "\r"),
+                (.plain, "\n"),
+                (.plain, "/\r"),
+                (.plain, "\n"),
             ],
-            "CRLF lines split on LF and match highlight(_:)"
+            "CRLF lines split on LF, preserve regex/section matching before CR, and match highlight(_:)"
         )
         verifyHighlightMatchesTokenize(highlighter, text: crlf)
 

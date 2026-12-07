@@ -162,14 +162,19 @@ struct AdGuardSyntaxHighlighter {
 
         Self.forEachLine(in: text) { bytes, start, end, lineRange, _ in
             guard lineRange.length > 0 else { return }
-            if let token = Self.fullLineToken(bytes: bytes, start: start, end: end, in: regexText, lineRange: lineRange) {
+            if let token = Self.leadingFullLineToken(bytes: bytes, start: start, end: end, in: regexText, lineRange: lineRange) {
                 result.addAttribute(.foregroundColor, value: color(for: token), range: lineRange)
                 if token == .sectionHeader {
                     result.addAttribute(.font, value: italicFont, range: lineRange)
                 }
                 return
             }
-            Self.forEachInlineMatch(bytes: bytes, start: start, end: end, in: regexText, lineRange: lineRange) { token, range in
+            let flags = Self.scanFlags(bytes, start: start, end: end)
+            if let token = Self.flaggedFullLineToken(flags: flags, in: regexText, lineRange: lineRange) {
+                result.addAttribute(.foregroundColor, value: color(for: token), range: lineRange)
+                return
+            }
+            Self.forEachInlineMatch(bytes: bytes, start: start, end: end, flags: flags, in: regexText, lineRange: lineRange) { token, range in
                 result.addAttribute(.foregroundColor, value: color(for: token), range: range)
             }
         }
@@ -215,14 +220,19 @@ struct AdGuardSyntaxHighlighter {
         lineRange: NSRange,
         to result: inout [(token: TokenType, str: String)]
     ) {
-        if let fullToken = Self.fullLineToken(bytes: bytes, start: start, end: end, in: text, lineRange: lineRange) {
+        if let fullToken = Self.leadingFullLineToken(bytes: bytes, start: start, end: end, in: text, lineRange: lineRange) {
+            result.append((fullToken, nsText.substring(with: lineRange)))
+            return
+        }
+        let flags = Self.scanFlags(bytes, start: start, end: end)
+        if let fullToken = Self.flaggedFullLineToken(flags: flags, in: text, lineRange: lineRange) {
             result.append((fullToken, nsText.substring(with: lineRange)))
             return
         }
 
         let length = lineRange.length
         var classes: [TokenType]?
-        Self.forEachInlineMatch(bytes: bytes, start: start, end: end, in: text, lineRange: lineRange) { token, range in
+        Self.forEachInlineMatch(bytes: bytes, start: start, end: end, flags: flags, in: text, lineRange: lineRange) { token, range in
             let relStart = range.location - lineRange.location
             guard relStart >= 0, relStart + range.length <= length else { return }
             if classes == nil {
@@ -325,7 +335,7 @@ struct AdGuardSyntaxHighlighter {
         return flags
     }
 
-    private static func fullLineToken(
+    private static func leadingFullLineToken(
         bytes: UnsafeBufferPointer<UInt8>,
         start: Int,
         end: Int,
@@ -339,7 +349,14 @@ struct AdGuardSyntaxHighlighter {
            sectionHeaderRegex.firstMatch(in: text, options: [], range: lineRange) != nil {
             return .sectionHeader
         }
-        let flags = scanFlags(bytes, start: start, end: end)
+        return nil
+    }
+
+    private static func flaggedFullLineToken(
+        flags: LineFlags,
+        in text: String,
+        lineRange: NSRange
+    ) -> TokenType? {
         if flags.contains(.scriptlet),
            scriptletRegex.firstMatch(in: text, options: [], range: lineRange) != nil {
             return .scriptlet
@@ -355,15 +372,15 @@ struct AdGuardSyntaxHighlighter {
         bytes: UnsafeBufferPointer<UInt8>,
         start: Int,
         end: Int,
+        flags: LineFlags,
         in text: String,
         lineRange: NSRange,
         body: (TokenType, NSRange) -> Void
     ) {
         let count = end - start
-        guard count > 0, !isCommentLine(bytes, start: start, end: end) else { return }
+        guard count > 0 else { return }
         let first = bytes[start]
         let second: UInt8 = count > 1 ? bytes[start + 1] : 0
-        let flags = scanFlags(bytes, start: start, end: end)
 
         // Inline patterns in declaration order (later patterns win on overlap).
         if first == UInt8(ascii: "@"), second == UInt8(ascii: "@") {
@@ -393,7 +410,8 @@ struct AdGuardSyntaxHighlighter {
                 }
             }
         }
-        if count >= 2, first == UInt8(ascii: "/"), bytes[end - 1] == UInt8(ascii: "/"),
+        let last = (count >= 2 && bytes[end - 1] == 0x0D) ? end - 2 : end - 1
+        if last > start, first == UInt8(ascii: "/"), bytes[last] == UInt8(ascii: "/"),
            let match = regexPatternRegex.firstMatch(in: text, options: [], range: lineRange),
            match.range.location != NSNotFound {
             body(.regexPattern, match.range)
