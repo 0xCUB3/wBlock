@@ -541,7 +541,7 @@ struct SettingsView: View {
                 Toggle(isOn: globalPrivacyControlBinding) {
                     rowLabel(
                         "Global Privacy Control",
-                        detail: Text("Global Privacy Control asks websites not to sell or share personal data. It may make your browser easier to fingerprint.")
+                        detail: Text("Global Privacy Control asks websites not to sell or share personal data. Only some places require sites to honor it. It may make your browser easier to fingerprint.")
                             + Text(" ") + Text(gpcLearnMore)
                     )
                 }
