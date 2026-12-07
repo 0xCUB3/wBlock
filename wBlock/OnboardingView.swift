@@ -686,7 +686,7 @@ struct OnboardingView: View {
         return VStack(alignment: .leading, spacing: 12) {
             Text("Extras")
                 .font(.title2.bold())
-            Text("Choose extra features.")
+            Text("Choose extra features. You can change these later.")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -837,7 +837,7 @@ struct OnboardingView: View {
 
     private var annoyancesStep: some View {
         VStack(alignment: .leading, spacing: 18) {
-            Text("Choose the annoyances to hide.")
+            Text("Choose the annoyances to hide. You can change this later.")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
             AnnoyanceChoicePicker(selection: $selectedAnnoyances)
@@ -848,7 +848,7 @@ struct OnboardingView: View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Userscripts")
                 .font(.title2.bold())
-            Text("Select userscripts to enable.")
+            Text("Select userscripts to enable. You can add more later.")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
 
