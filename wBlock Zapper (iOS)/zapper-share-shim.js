@@ -10,7 +10,21 @@
   const native = (message) => window.webkit.messageHandlers.wblock.postMessage(message);
 
   const dispatch = async (message) => {
-    const replies = await Promise.all([...listeners].map((listener) => listener(message, {})));
+    const replies = await Promise.all([...listeners].map((listener) => new Promise((resolve) => {
+      let settled = false;
+      const finish = (value) => {
+        if (settled) return;
+        settled = true;
+        resolve(value);
+      };
+      const result = listener(message, {}, finish);
+      if (result === true) return;
+      if (result && typeof result.then === 'function') {
+        result.then(finish, () => finish(undefined));
+      } else if (!settled) {
+        finish(result);
+      }
+    })));
     return replies.find((reply) => reply !== undefined);
   };
 

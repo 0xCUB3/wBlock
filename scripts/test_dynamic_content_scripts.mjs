@@ -627,21 +627,46 @@ for (const [label, dir] of [
   vm.runInContext(pickerSrc, sandbox, { filename: "zapper-picker.js" });
   await flush();
 
-  let activateReply = null;
-  for (const fn of listeners) {
-    const res = await fn({ type: "wblock:zapper:activate", fromContextMenu: true });
-    if (res !== undefined) activateReply = res;
-  }
-  check(`[${label}] split zapper-picker activates UI and returns handledBy: zapper-content`,
-    activateReply?.ok === true && activateReply.handledBy === "zapper-content" && elementsById.has("wblock-zapper-root"));
+  const dispatchCallback = (message) => new Promise((resolve) => {
+    let settled = false;
+    let syncPayload;
+    let calledSync = false;
+    for (const fn of listeners) {
+      let inCall = true;
+      const ret = fn(message, {}, (payload) => {
+        if (inCall) {
+          calledSync = true;
+          syncPayload = payload;
+        } else if (!settled) {
+          settled = true;
+          resolve({ ret: true, payload });
+        }
+      });
+      inCall = false;
+      if (calledSync) {
+        settled = true;
+        resolve({ ret, payload: syncPayload });
+        return;
+      }
+      if (ret === true) return;
+    }
+    if (!settled) resolve({ ret: undefined, payload: undefined });
+  });
 
-  let deactivateReply = null;
-  for (const fn of listeners) {
-    const res = await fn({ type: "wblock:zapper:deactivate" });
-    if (res !== undefined) deactivateReply = res;
-  }
-  check(`[${label}] split zapper-picker deactivates and tears down UI`,
-    deactivateReply?.ok === true && !elementsById.has("wblock-zapper-root"));
+  const activateRes = await dispatchCallback({ type: "wblock:zapper:activate", fromContextMenu: true });
+  check(`[${label}] split zapper-picker activates UI and replies via Safari 17 sendResponse callback`,
+    activateRes.ret === true && activateRes.payload?.ok === true && activateRes.payload.handledBy === "zapper-content" && elementsById.has("wblock-zapper-root"));
+
+  const deactivateRes = await dispatchCallback({ type: "wblock:zapper:deactivate" });
+  check(`[${label}] split zapper-picker deactivates and tears down UI via sendResponse`,
+    deactivateRes.ret === true && deactivateRes.payload?.ok === true && !elementsById.has("wblock-zapper-root"));
+
+  // #1041: when Safari 17.5 leaves the background unloaded, sendMessage returns undefined.
+  // Explicit popup activation with verifiedSiteActive: true must still activate the picker.
+  sandbox.browser.runtime.sendMessage = async () => undefined;
+  const asleepRes = await dispatchCallback({ type: "wblock:zapper:activate", verifiedSiteActive: true });
+  check(`[${label}] popup activation succeeds with verifiedSiteActive when background is asleep (#1041)`,
+    asleepRes.ret === true && asleepRes.payload?.ok === true && asleepRes.payload.handledBy === "zapper-content" && elementsById.has("wblock-zapper-root"));
 }
 
 if (failures > 0) {

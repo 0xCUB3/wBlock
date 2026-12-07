@@ -64,6 +64,9 @@
     rulesDisabled: false,
     // The global Element Zapper pause, kept apart from this site's switch.
     zapperPaused: false,
+    // Set when the popup already confirmed active state directly with native
+    // so activation works if Safari 17.5 never wakes the background (#1041).
+    verifiedSiteActive: false,
   };
 
   let ruleSyncIntervalId = null;
@@ -141,8 +144,14 @@
   async function shouldSuppressZapperRules(host) {
     if (state.rulesDisabled === true || state.zapperPaused === true) return true;
     const siteDisabled = await getSiteDisabledState(host);
-    // Unknown must not reactivate rules on a site that may be globally disabled.
-    return siteDisabled !== false;
+    if (siteDisabled === true) {
+      state.verifiedSiteActive = false;
+      return true;
+    }
+    if (siteDisabled === false) return false;
+    // Unknown must not reactivate rules on a site that may be globally disabled,
+    // unless the popup already verified this page directly with native (#1041).
+    return !state.verifiedSiteActive;
   }
 
   function normalizeRules(rules) {
@@ -480,12 +489,17 @@
     listenWhileShown,
   };
 
-  listenWhileShown(browser.runtime.onMessage, (message) => {
+  listenWhileShown(browser.runtime.onMessage, (message, _sender, sendResponse) => {
     if (!message || typeof message !== 'object') return;
     if (message.type === 'wblock:zapper:reloadRules') {
-      return reloadRulesAndApplyCoalesced({ forceNative: true })
-        .then(() => ({ ok: true, handledBy: 'zapper-content' }))
-        .catch(() => ({ ok: false, handledBy: 'zapper-content' }));
+      const reply = (payload) => {
+        if (typeof sendResponse === 'function') sendResponse(payload);
+        return payload;
+      };
+      const done = reloadRulesAndApplyCoalesced({ forceNative: true })
+        .then(() => reply({ ok: true, handledBy: 'zapper-content' }))
+        .catch(() => reply({ ok: false, handledBy: 'zapper-content' }));
+      return typeof sendResponse === 'function' ? true : done;
     }
   });
 

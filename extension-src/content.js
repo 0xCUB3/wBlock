@@ -271,13 +271,18 @@
     return frameStylesRestore;
   };
   if (window.top === window && browser.runtime.onMessage && typeof browser.runtime.onMessage.addListener === 'function') {
-    const onMessage = message => {
+    const onMessage = (message, _sender, sendResponse) => {
       if (message && message.type === 'wblock:pageSupportProbe') {
-        return Promise.resolve({
+        const payload = {
           ok: true,
           host: typeof location !== 'undefined' && typeof location.hostname === 'string' ? location.hostname : '',
           protocol: typeof location !== 'undefined' && typeof location.protocol === 'string' ? location.protocol : ''
-        });
+        };
+        if (typeof sendResponse === 'function') {
+          sendResponse(payload);
+          return true;
+        }
+        return Promise.resolve(payload);
       }
     };
     browser.runtime.onMessage.addListener(onMessage);

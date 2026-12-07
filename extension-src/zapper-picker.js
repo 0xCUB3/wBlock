@@ -830,6 +830,9 @@
   }
 
   async function activateZapper(options = {}) {
+    if (options.verifiedSiteActive === true) {
+      coreState.verifiedSiteActive = true;
+    }
     if (picker.active) {
       if (options.fromContextMenu === true) preselectContextMenuTarget();
       return true;
@@ -1019,22 +1022,33 @@
     showToast(t('zapper_toast_disabled', undefined, 'Element Zapper disabled.'));
   }
 
-  listenWhileShown(browser.runtime.onMessage, (message) => {
+  listenWhileShown(browser.runtime.onMessage, (message, _sender, sendResponse) => {
     if (!message || typeof message !== 'object') return;
     if (message.type === 'wblock:zapper:activate') {
       // Activation may reach every frame of the tab. Only the top frame builds
       // the panel; a context-menu activation targets the frame that was clicked.
       if (message.fromContextMenu !== true && window.top !== window) return;
-      return activateZapper({
+      const reply = (payload) => {
+        if (typeof sendResponse === 'function') sendResponse(payload);
+        return payload;
+      };
+      const done = activateZapper({
         fromContextMenu: message.fromContextMenu === true,
-      }).then((activated) => ({
-        ok: activated !== false,
-        handledBy: 'zapper-content'
-      }));
+        verifiedSiteActive: message.verifiedSiteActive === true,
+      }).then(
+        (activated) => reply({ ok: activated !== false, handledBy: 'zapper-content' }),
+        () => reply({ ok: false, handledBy: 'zapper-content' })
+      );
+      return typeof sendResponse === 'function' ? true : done;
     }
     if (message.type === 'wblock:zapper:deactivate') {
       deactivateZapper({ removeUi: true });
-      return Promise.resolve({ ok: true, handledBy: 'zapper-content' });
+      const payload = { ok: true, handledBy: 'zapper-content' };
+      if (typeof sendResponse === 'function') {
+        sendResponse(payload);
+        return true;
+      }
+      return Promise.resolve(payload);
     }
   });
 })();

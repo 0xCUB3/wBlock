@@ -720,7 +720,9 @@ async function injectZapperContentScript(tabId) {
 }
 
 async function activateZapperInTab(tabId) {
-    const message = { type: 'wblock:zapper:activate' };
+    // Popup only enables Activate after confirming the site and zapper are active
+    // (including direct native fallback when Safari 17.5 leaves the background asleep, #1041).
+    const message = { type: 'wblock:zapper:activate', verifiedSiteActive: true };
     const injectedUpfront = await injectZapperContentScript(tabId);
     try {
         return await sendTabMessageWithRetry(tabId, message, {
