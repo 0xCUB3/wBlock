@@ -1001,7 +1001,7 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Mobile App Banners" = "Баннеры мобильных приложений";
 "Social" = "Соцсети";
 "Chat" = "Чат";
-"Anti-AI" = "Анти-ИИ";
+"AI" = "ИИ";
 "Hides cookie consent banners and pop-ups." = "Скрывает баннеры и окна согласия на cookie.";
 "Hides pop-ups, newsletter prompts, and notification requests." = "Скрывает всплывающие окна, предложения подписки на рассылки и запросы на уведомления.";
 "Hides banners that push a site's mobile app." = "Скрывает баннеры, навязывающие мобильное приложение сайта.";

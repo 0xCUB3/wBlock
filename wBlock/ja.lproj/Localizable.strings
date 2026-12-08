@@ -1010,7 +1010,7 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Mobile App Banners" = "モバイルアプリバナー";
 "Social" = "ソーシャル";
 "Chat" = "チャット";
-"Anti-AI" = "反AI";
+"AI" = "AI";
 "Hides cookie consent banners and pop-ups." = "Cookieの同意バナーとポップアップを非表示にします。";
 "Hides pop-ups, newsletter prompts, and notification requests." = "ポップアップ、ニュースレター登録の案内、通知の許可要求を非表示にします。";
 "Hides banners that push a site's mobile app." = "サイトのモバイルアプリを勧めるバナーを非表示にします。";

@@ -1001,7 +1001,7 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Mobile App Banners" = "Πανό εφαρμογών κινητού";
 "Social" = "Κοινωνικά δίκτυα";
 "Chat" = "Συνομιλία";
-"Anti-AI" = "Κατά της ΤΝ";
+"AI" = "ΤΝ";
 "Hides cookie consent banners and pop-ups." = "Κρύβει μπάνερ και αναδυόμενα παράθυρα συναίνεσης για cookie.";
 "Hides pop-ups, newsletter prompts, and notification requests." = "Κρύβει αναδυόμενα παράθυρα, προτροπές ενημερωτικών δελτίων και αιτήματα ειδοποιήσεων.";
 "Hides banners that push a site's mobile app." = "Κρύβει μπάνερ που προωθούν την εφαρμογή ενός ιστότοπου.";

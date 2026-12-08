@@ -1022,7 +1022,7 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Mobile App Banners" = "Mobile App Banners";
 "Social" = "Social";
 "Chat" = "Chat";
-"Anti-AI" = "Anti-AI";
+"AI" = "AI";
 "Hides cookie consent banners and pop-ups." = "Hides cookie consent banners and pop-ups.";
 "Hides pop-ups, newsletter prompts, and notification requests." = "Hides pop-ups, newsletter prompts, and notification requests.";
 "Hides banners that push a site's mobile app." = "Hides banners that push a site's mobile app.";

@@ -1001,7 +1001,7 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Mobile App Banners" = "لافتات تطبيقات الجوال";
 "Social" = "التواصل الاجتماعي";
 "Chat" = "الدردشة";
-"Anti-AI" = "مكافحة الذكاء الاصطناعي";
+"AI" = "الذكاء الاصطناعي";
 "Hides cookie consent banners and pop-ups." = "يخفي لافتات ونوافذ الموافقة على ملفات تعريف الارتباط.";
 "Hides pop-ups, newsletter prompts, and notification requests." = "يخفي النوافذ المنبثقة ومطالبات النشرات وطلبات الإشعارات.";
 "Hides banners that push a site's mobile app." = "يخفي اللافتات التي تروّج لتطبيق الموقع على الجوال.";

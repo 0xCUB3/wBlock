@@ -1010,7 +1010,7 @@ Bu filtreleri yeniden etkinleştirmek için diğer büyük filtreleri devre dı�
 "Mobile App Banners" = "Mobil Uygulama Başlıkları";
 "Social" = "Sosyal medya";
 "Chat" = "Sohbet";
-"Anti-AI" = "Yapay zekâ karşıtı";
+"AI" = "Yapay zekâ";
 "Hides cookie consent banners and pop-ups." = "Çerez onayı afişlerini ve açılır pencerelerini gizler.";
 "Hides pop-ups, newsletter prompts, and notification requests." = "Açılır pencereleri, bülten istemlerini ve bildirim isteklerini gizler.";
 "Hides banners that push a site's mobile app." = "Bir sitenin mobil uygulamasını öne süren afişleri gizler.";

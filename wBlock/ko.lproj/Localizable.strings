@@ -1001,7 +1001,7 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Mobile App Banners" = "모바일 앱 배너";
 "Social" = "소셜";
 "Chat" = "채팅";
-"Anti-AI" = "AI 차단";
+"AI" = "AI";
 "Hides cookie consent banners and pop-ups." = "쿠키 동의 배너와 팝업을 숨깁니다.";
 "Hides pop-ups, newsletter prompts, and notification requests." = "팝업, 뉴스레터 가입 안내, 알림 허용 요청을 숨깁니다.";
 "Hides banners that push a site's mobile app." = "사이트 모바일 앱을 권하는 배너를 숨깁니다.";

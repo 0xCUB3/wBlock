@@ -1001,7 +1001,7 @@ Aby włączyć je ponownie, wyłącz inne duże filtry i ponownie zastosuj zmian
 "Mobile App Banners" = "Banery aplikacji mobilnych";
 "Social" = "Media społecznościowe";
 "Chat" = "Czat";
-"Anti-AI" = "Anty-AI";
+"AI" = "AI";
 "Hides cookie consent banners and pop-ups." = "Ukrywa banery i okna zgody na pliki cookie.";
 "Hides pop-ups, newsletter prompts, and notification requests." = "Ukrywa wyskakujące okienka, zachęty do newslettera i prośby o powiadomienia.";
 "Hides banners that push a site's mobile app." = "Ukrywa banery promujące aplikację mobilną strony.";

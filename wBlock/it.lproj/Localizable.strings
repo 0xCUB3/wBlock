@@ -1001,7 +1001,7 @@ Per riattivarli, disattiva altri filtri grandi e applica di nuovo le modifiche."
 "Mobile App Banners" = "Banner di app mobili";
 "Social" = "Social";
 "Chat" = "Chat";
-"Anti-AI" = "Anti-IA";
+"AI" = "IA";
 "Hides cookie consent banners and pop-ups." = "Nasconde banner e popup di consenso ai cookie.";
 "Hides pop-ups, newsletter prompts, and notification requests." = "Nasconde pop-up, inviti alle newsletter e richieste di notifiche.";
 "Hides banners that push a site's mobile app." = "Nasconde i banner che promuovono l’app di un sito.";

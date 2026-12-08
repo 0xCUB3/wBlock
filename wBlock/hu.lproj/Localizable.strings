@@ -1001,7 +1001,7 @@ Az újbóli engedélyezésükhöz tilts le más nagy szűrőket, majd alkalmazd 
 "Mobile App Banners" = "Mobilalkalmazás-sávok";
 "Social" = "Közösségi média";
 "Chat" = "Csevegés";
-"Anti-AI" = "AI-mentes";
+"AI" = "MI";
 "Hides cookie consent banners and pop-ups." = "Elrejti a cookie-hozzájárulást kérő bannereket és ablakokat.";
 "Hides pop-ups, newsletter prompts, and notification requests." = "Elrejti a felugró ablakokat, a hírlevél-feliratkozásokat és az értesítéskéréseket.";
 "Hides banners that push a site's mobile app." = "Elrejti a webhely mobilappját reklámozó bannereket.";

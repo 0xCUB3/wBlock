@@ -1001,7 +1001,7 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Mobile App Banners" = "行動應用程式橫幅";
 "Social" = "社群";
 "Chat" = "聊天";
-"Anti-AI" = "反 AI";
+"AI" = "AI";
 "Hides cookie consent banners and pop-ups." = "隱藏 Cookie 同意橫幅和彈出式視窗。";
 "Hides pop-ups, newsletter prompts, and notification requests." = "隱藏彈出視窗、電子報提示和通知要求。";
 "Hides banners that push a site's mobile app." = "隱藏推銷網站行動 App 的橫幅。";

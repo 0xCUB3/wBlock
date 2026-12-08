@@ -79,7 +79,7 @@ enum AnnoyanceChoice: String, CaseIterable, Identifiable, Sendable {
         case .social: "Social"
         case .chat: "Chat"
         case .general: "General"
-        case .ai: "Anti-AI"
+        case .ai: "AI"
         }
     }
 
