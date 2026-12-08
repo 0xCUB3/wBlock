@@ -679,7 +679,7 @@ struct SiteOverridesView: View {
                 if access.hosts.contains(domain) {
                     let remaining = access.hosts.filter { $0 != domain }
                     await userScriptManager.setUserScriptSiteAccess(
-                        UserScriptSiteAccess(onlySelectedSites: access.onlySelectedSites && !remaining.isEmpty, hosts: remaining),
+                        UserScriptSiteAccess(onlySelectedSites: access.onlySelectedSites, hosts: remaining),
                         for: scriptID
                     )
                 }
@@ -843,7 +843,7 @@ struct SiteOverridesView: View {
                 let nextHosts = shouldSelect ? others + [domain] : others
                 let nextOnlySelected = shouldSelect
                     ? shouldRestrict
-                    : (access.onlySelectedSites && !nextHosts.isEmpty)
+                    : access.onlySelectedSites
                 await userScriptManager.setUserScriptSiteAccess(
                     UserScriptSiteAccess(onlySelectedSites: nextOnlySelected, hosts: nextHosts),
                     for: uuid

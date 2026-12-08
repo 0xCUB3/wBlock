@@ -4,6 +4,7 @@ import wBlockCoreService
 struct FilterInfoView: View {
     enum Tab: String, Hashable, Identifiable {
         case info
+        case sites
         case fallbacks
 
         var id: String { rawValue }
@@ -38,7 +39,11 @@ struct FilterInfoView: View {
         self.initialTab = initialTab
         self.onAction = onAction
         let isRemote = ["http", "https"].contains(filter.url.scheme?.lowercased())
-        let resolvedTab: Tab = (initialTab == .fallbacks && isRemote) ? .fallbacks : .info
+        let resolvedTab: Tab = switch initialTab {
+        case .sites: .sites
+        case .fallbacks where isRemote: .fallbacks
+        default: .info
+        }
         _selectedTab = State(initialValue: resolvedTab)
     }
 
@@ -75,7 +80,12 @@ struct FilterInfoView: View {
 
     var body: some View {
         Group {
-            InfoSheetContainer(fixedHeight: isRemote ? 480 : nil) {
+            let tabOptions: [InfoSheetTabOption<Tab>] = [
+                InfoSheetTabOption("Info", value: .info),
+                InfoSheetTabOption("Websites", value: .sites),
+                isRemote ? InfoSheetTabOption("Fallbacks", value: .fallbacks) : nil,
+            ].compactMap { $0 }
+            InfoSheetContainer(fixedHeight: 480) {
                 VStack(alignment: .leading, spacing: 0) {
                     InfoSheetHeader {
                         Text(liveFilter.localizedDisplayName)
@@ -84,20 +94,25 @@ struct FilterInfoView: View {
                             .fixedSize(horizontal: false, vertical: true)
                     } onDismiss: { dismiss() }
 
-                    if isRemote {
-                        InfoSheetTabPicker(
-                            selection: $selectedTab,
-                            options: [
-                                InfoSheetTabOption("Info", value: .info),
-                                InfoSheetTabOption("Fallbacks", value: .fallbacks),
-                            ]
-                        )
+                    InfoSheetTabPicker(selection: $selectedTab, options: tabOptions)
                         .padding(.horizontal, SheetDesign.contentHorizontalPadding)
                         .padding(.bottom, 12)
-                    }
                 }
             } content: {
-                if selectedTab == .fallbacks && isRemote {
+                if selectedTab == .sites {
+                    SiteScopeEditor(
+                        title: "Apply on",
+                        onlySelectedSites: liveFilter.onlySelectedSites,
+                        selectedSites: liveFilter.selectedSites,
+                        excludedSites: liveFilter.onlySelectedSites ? nil : liveFilter.excludedSites,
+                        emptySelectionMessage: "No sites selected, so this list is off.",
+                        excludedMessage: "This list skips these sites.",
+                        footer: "Sites include their subdomains. Use * for any top-level domain, as in amazon.*.",
+                        updateMode: { filterManager.setOnlySelectedSites($0, for: liveFilter.id) },
+                        updateSelected: { filterManager.setSelectedSites($0, for: liveFilter.id) },
+                        updateExcluded: { filterManager.setExcludedSites($0, for: liveFilter.id) }
+                    )
+                } else if selectedTab == .fallbacks && isRemote {
                     URLFallbacksContent(
                         sourceURL: liveFilter.url,
                         urls: FilterListURLMirror.fallbackURLs(for: liveFilter.url),
@@ -118,7 +133,11 @@ struct FilterInfoView: View {
         )
         #endif
         .onChangeCompat(of: initialTab) { _, tab in
-            selectedTab = (tab == .fallbacks && isRemote) ? .fallbacks : .info
+            selectedTab = switch tab {
+            case .sites: .sites
+            case .fallbacks where isRemote: .fallbacks
+            default: .info
+            }
         }
         .sheet(isPresented: $showingMetadataEditor) {
             EditCustomFilterView(filterManager: filterManager, filter: liveFilter)

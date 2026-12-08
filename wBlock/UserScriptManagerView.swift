@@ -966,6 +966,7 @@ private extension UserScript {
 struct UserScriptInfoView: View {
     enum Tab: String, Hashable, Identifiable {
         case info
+        case sites
         case patterns
         case fallbacks
 
@@ -1009,6 +1010,7 @@ struct UserScriptInfoView: View {
         let hasPatterns = !isCompactMode && !(persisted?.matches.isEmpty ?? true)
         let hasFallbacks = !isCompactMode && (persisted.map { !Self.fallbackURLs(for: $0).isEmpty } ?? false)
         let resolvedTab: Tab = switch initialTab {
+        case .sites: .sites
         case .patterns where hasPatterns: .patterns
         case .fallbacks where hasFallbacks: .fallbacks
         default: .info
@@ -1045,6 +1047,7 @@ struct UserScriptInfoView: View {
                 let hasFallbacks = !fallbackURLs.isEmpty
                 let tabOptions: [InfoSheetTabOption<Tab>] = [
                     InfoSheetTabOption("Info", value: .info),
+                    InfoSheetTabOption("Websites", value: .sites),
                     hasPatterns ? InfoSheetTabOption(script.matchPatternsTabTitle, value: .patterns) : nil,
                     hasFallbacks ? InfoSheetTabOption("Fallbacks", value: .fallbacks) : nil,
                 ].compactMap { $0 }
@@ -1066,7 +1069,9 @@ struct UserScriptInfoView: View {
                         }
                     }
                 } content: {
-                    if selectedTab == .patterns && hasPatterns {
+                    if selectedTab == .sites {
+                        UserScriptSiteAccessEditor(scriptID: script.id, userScriptManager: userScriptManager)
+                    } else if selectedTab == .patterns && hasPatterns {
                         patternsContent(for: script)
                     } else if selectedTab == .fallbacks && hasFallbacks, let sourceURL = script.url {
                         URLFallbacksContent(
@@ -1105,9 +1110,10 @@ struct UserScriptInfoView: View {
         )
         #endif
         .onChangeCompat(of: initialTab) { _, tab in
-            let hasPatterns = !(liveScript?.matches.isEmpty ?? true)
-            let hasFallbacks = liveScript.map { !Self.fallbackURLs(for: $0).isEmpty } ?? false
+            let hasPatterns = !isCompactMode && !(liveScript?.matches.isEmpty ?? true)
+            let hasFallbacks = !isCompactMode && (liveScript.map { !Self.fallbackURLs(for: $0).isEmpty } ?? false)
             selectedTab = switch tab {
+            case .sites: .sites
             case .patterns where hasPatterns: .patterns
             case .fallbacks where hasFallbacks: .fallbacks
             default: .info
