@@ -1256,8 +1256,97 @@ decision('regexRedirectMerge',
   ],
 );
 
+// UpgradeStateStore.startupPendingAction + unappliedFilterChangesToken (wBlockCoreService/SharedAutoUpdateManager.swift):
+// Preserves unapplied filter changes across relaunches (#1213) without clearing concurrent edits.
+// Action codes: 0 = none, 1 = rebuild, 2 = keepPending, 3 = scheduleBasicAutoApply.
+decision('startupPendingAction',
+  booleans('onboarded', 'needsRebuild', 'persistedPending', 'advanced', 'headless'),
+  ({ onboarded, needsRebuild, persistedPending, advanced, headless }) => ({
+    action: when(
+      onboarded.not(),
+      0,
+      when(
+        needsRebuild,
+        1,
+        when(
+          persistedPending.not(),
+          0,
+          when(advanced.not().and(headless.not()), 3, 2),
+        ),
+      ),
+    ),
+  }),
+  m => [
+    m.law('incomplete onboarding never restores pending work', e => e.onboarded.not(), o => o.action.eq(0)),
+    m.law('migration or upgrade rebuild always wins after onboarding', e => e.onboarded.and(e.needsRebuild), o => o.action.eq(1)),
+    m.law('persisted unapplied changes are never silently dropped on relaunch',
+      e => e.onboarded.and(e.needsRebuild.not(), e.persistedPending),
+      o => o.action.eq(0).not()),
+    m.law('advanced mode waits for explicit Apply instead of auto-applying persisted edits',
+      e => e.onboarded.and(e.needsRebuild.not(), e.persistedPending, e.advanced),
+      o => o.action.eq(2)),
+    m.law('interactive basic mode schedules auto-apply for stranded persisted edits',
+      e => e.onboarded.and(e.needsRebuild.not(), e.persistedPending, e.advanced.not(), e.headless.not()),
+      o => o.action.eq(3)),
+    m.law('clean post-onboarding launch stays idle',
+      e => e.onboarded.and(e.needsRebuild.not(), e.persistedPending.not()),
+      o => o.action.eq(0)),
+  ],
+  [
+    // Restores pending work even before onboarding finishes.
+    e => ({ action: when(e.persistedPending, 2, 0) }),
+    // Drops rebuild when persistedPending is false.
+    e => ({ action: when(e.onboarded.and(e.persistedPending), 2, 0) }),
+    // Pre-fix bug: unconditionally drops persistedPending to none.
+    e => ({ action: when(e.onboarded.and(e.needsRebuild), 1, 0) }),
+    // Forces auto-apply in Advanced mode.
+    e => ({ action: when(e.onboarded.and(e.persistedPending), 3, 0) }),
+    // Leaves Basic mode stranded without auto-apply.
+    e => ({ action: when(e.onboarded.and(e.persistedPending), 2, 0) }),
+    // Marks clean launch pending.
+    e => ({ action: when(e.onboarded, 2, 0) }),
+  ],
+);
+
+const unappliedTokenBase = rule('unappliedChangesToken')
+  .inputs({ op: oneOf('mark', 'snapshot', 'clearMatch', 'clearAll'), nextTok: upTo(2) })
+  .state({ token: upTo(3).from(0), snap: upTo(3).from(0) });
+function unappliedTokenStep(e, broken = false) {
+  const isMark = e.op.is('mark');
+  const isSnap = e.op.is('snapshot');
+  const isClearMatch = e.op.is('clearMatch');
+  const isClearAll = e.op.is('clearAll');
+  const clearMatchDrops = broken === 'unconditionalClear'
+    ? yes
+    : e.snap.gt(0).and(e.token.eq(e.snap));
+  const token = when(
+    isMark, e.nextTok.plus(1),
+    when(
+      isClearAll, 0,
+      when(isClearMatch.and(clearMatchDrops), 0, e.token),
+    ),
+  );
+  const snap = when(isSnap, e.token, e.snap);
+  return { token, snap };
+}
+export const unappliedChangesTokenRule = unappliedTokenBase.step(e => unappliedTokenStep(e));
+const unappliedTokenSteps = [
+  unappliedChangesTokenRule.stepLaw('marking unapplied changes persists a non-zero token', (_, a) =>
+    a.token.gt(0),
+    e => e.op.is('mark')),
+  unappliedChangesTokenRule.stepLaw('clearing with a stale snapshot token never drops a newer concurrent edit', (b, a) =>
+    a.token.eq(b.token),
+    e => e.op.is('clearMatch').and(e.token.gt(0), e.token.eq(e.snap).not())),
+  unappliedChangesTokenRule.stepLaw('clearing with the matching snapshot token clears the persisted state', (_, a) =>
+    a.token.eq(0),
+    e => e.op.is('clearMatch').and(e.snap.gt(0), e.token.eq(e.snap))),
+  unappliedChangesTokenRule.stepLaw('unconditional clear always clears persisted state', (_, a) =>
+    a.token.eq(0),
+    e => e.op.is('clearAll')),
+];
+
 export function verifyProofs() {
-  for (const [r, invariants, steps] of [[uploadRule,[],uploadLaws],[revisionRule,[],revisionLaws],[railRule,railLaws,railSteps],[gateRule,gateLaws,gateSteps],[infoRule,infoInvariants,infoSteps],[headlessGateRule,headlessInvariants,headlessSteps],[pauseRule,pauseLaws,pauseSteps],[popupRule,popupInvariants,popupSteps],[swipeRule,swipeInvariants,swipeSteps],[sidecarRule,sidecarInvariants,sidecarSteps],[appModeSwitchRule,appModeSwitchInvariants,appModeSwitchSteps],[onboardingFlowRule,onboardingFlowInvariants,onboardingFlowSteps],[cloudSyncStatusRule,cloudSyncStatusInvariants,cloudSyncStatusSteps]]) {
+  for (const [r, invariants, steps] of [[uploadRule,[],uploadLaws],[revisionRule,[],revisionLaws],[railRule,railLaws,railSteps],[gateRule,gateLaws,gateSteps],[infoRule,infoInvariants,infoSteps],[headlessGateRule,headlessInvariants,headlessSteps],[pauseRule,pauseLaws,pauseSteps],[popupRule,popupInvariants,popupSteps],[swipeRule,swipeInvariants,swipeSteps],[sidecarRule,sidecarInvariants,sidecarSteps],[appModeSwitchRule,appModeSwitchInvariants,appModeSwitchSteps],[onboardingFlowRule,onboardingFlowInvariants,onboardingFlowSteps],[cloudSyncStatusRule,cloudSyncStatusInvariants,cloudSyncStatusSteps],[unappliedChangesTokenRule,[],unappliedTokenSteps]]) {
     verdict(proveSteps(r,invariants,steps,{search:false}), invariants.length + steps.length); checked(r.crossCheck(invariants,steps,{rand:draw}));
   }
   for (const [r,invariants,steps] of [
@@ -1327,6 +1416,12 @@ export function verifyProofs() {
     assert.equal(v.proven, false, `cloudSyncStatus ${b} mutation escaped`);
     assert.equal(v.stuck, 'sat', JSON.stringify(v));
     assert.ok(v.witness || v.run, 'cloudSyncStatus mutation must have counterexample evidence'); mutations++;
+  }
+  {
+    const v = proveSteps(unappliedTokenBase.step(e => unappliedTokenStep(e, 'unconditionalClear')), [], unappliedTokenSteps, { search: false });
+    assert.equal(v.proven, false, 'unappliedChangesToken unconditionalClear mutation escaped');
+    assert.equal(v.stuck, 'sat', JSON.stringify(v));
+    assert.ok(v.witness || v.run, 'unappliedChangesToken mutation must have counterexample evidence'); mutations++;
   }
   return {proven,mutations,concrete};
 }

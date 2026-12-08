@@ -73,6 +73,42 @@ struct WbeUpgradeTests {
         check(UpgradeStateStore.hasSeenUpgradeNotice(storeURL: stateURL), "store heals after quarantining corrupt JSON")
         UpgradeStateStore.reset(storeURL: stateURL)
 
+        // Persisted unapplied filter changes survive relaunch and reject stale clears (#1213).
+        check(!UpgradeStateStore.hasUnappliedFilterChanges(storeURL: stateURL), "unapplied changes start clean")
+        let token1 = UpgradeStateStore.markUnappliedFilterChanges(storeURL: stateURL)
+        check(UpgradeStateStore.hasUnappliedFilterChanges(storeURL: stateURL), "unapplied changes persist to disk")
+        check(UpgradeStateStore.unappliedFilterChangesToken(storeURL: stateURL) == token1, "persisted token round-trips")
+        let token2 = UpgradeStateStore.markUnappliedFilterChanges(storeURL: stateURL)
+        check(token2 != token1, "subsequent edits rotate the token")
+        UpgradeStateStore.clearUnappliedFilterChanges(ifMatching: token1, storeURL: stateURL)
+        check(UpgradeStateStore.unappliedFilterChangesToken(storeURL: stateURL) == token2, "stale apply token never clears a newer edit")
+        UpgradeStateStore.clearUnappliedFilterChanges(ifMatching: token2, storeURL: stateURL)
+        check(!UpgradeStateStore.hasUnappliedFilterChanges(storeURL: stateURL), "matching token clears persisted unapplied changes")
+        _ = UpgradeStateStore.markUnappliedFilterChanges(storeURL: stateURL)
+        UpgradeStateStore.reset(storeURL: stateURL)
+        check(!UpgradeStateStore.hasUnappliedFilterChanges(storeURL: stateURL), "reset clears persisted unapplied changes")
+        check(
+            UpgradeStateStore.startupPendingAction(
+                hasCompletedOnboarding: true, needsRebuild: false, hasPersistedPendingChanges: true,
+                isAdvancedMode: true, isHeadless: false
+            ) == .keepPending,
+            "advanced mode keeps Apply visible across relaunch"
+        )
+        check(
+            UpgradeStateStore.startupPendingAction(
+                hasCompletedOnboarding: true, needsRebuild: false, hasPersistedPendingChanges: true,
+                isAdvancedMode: false, isHeadless: false
+            ) == .scheduleBasicAutoApply,
+            "basic mode schedules auto-apply for stranded persisted edits"
+        )
+        check(
+            UpgradeStateStore.startupPendingAction(
+                hasCompletedOnboarding: false, needsRebuild: true, hasPersistedPendingChanges: true,
+                isAdvancedMode: true, isHeadless: false
+            ) == .none,
+            "pre-onboarding launch ignores persisted pending edits"
+        )
+
         for hasEngine in [false, true] {
             check(ContentBlockerService.automaticRebuildDelay(
                 signatureMismatch: true, failedCurrentUpgrade: false,

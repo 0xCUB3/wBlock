@@ -392,7 +392,8 @@ extension AppFilterManager {
             disabledSites: effectiveFilterDisabledSites(),
             activeZapperRules: dataManager.getActiveZapperRulesByHost(),
             disabledZapperDomains: Set(dataManager.getDisabledZapperDomains()),
-            cosmeticSites: CosmeticFilteringPreference.effectiveSites()
+            cosmeticSites: CosmeticFilteringPreference.effectiveSites(),
+            unappliedChangesToken: UpgradeStateStore.unappliedFilterChangesToken()
         )
 
         // When both output-producing components are paused, keep the content blockers and

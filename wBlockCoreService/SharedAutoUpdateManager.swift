@@ -29,25 +29,49 @@ import SafariServices
 /// lose writes across relaunches when `cfprefsd` rejects or detaches from an
 /// app-group suite.
 public enum UpgradeStateStore {
+    public enum StartupPendingAction: String, Equatable, Sendable {
+        case none
+        case rebuild
+        case keepPending
+        case scheduleBasicAutoApply
+    }
+
+    public static func startupPendingAction(
+        hasCompletedOnboarding: Bool,
+        needsRebuild: Bool,
+        hasPersistedPendingChanges: Bool,
+        isAdvancedMode: Bool,
+        isHeadless: Bool
+    ) -> StartupPendingAction {
+        guard hasCompletedOnboarding else { return .none }
+        if needsRebuild { return .rebuild }
+        guard hasPersistedPendingChanges else { return .none }
+        if !isAdvancedMode && !isHeadless { return .scheduleBasicAutoApply }
+        return .keepPending
+    }
+
     public struct State: Codable, Equatable, Sendable {
         public var upgradeNoticeSeen: Bool?
         public var lastAppliedUpgradeSignature: String?
         public var lastFailedUpgradeSignature: String?
         public var adGuardHandoverPending: [String]?
         public var completedMigrations: [String: Bool] = [:]
+        public var unappliedFilterChangesToken: String?
 
         public init(
             upgradeNoticeSeen: Bool? = nil,
             lastAppliedUpgradeSignature: String? = nil,
             lastFailedUpgradeSignature: String? = nil,
             adGuardHandoverPending: [String]? = nil,
-            completedMigrations: [String: Bool] = [:]
+            completedMigrations: [String: Bool] = [:],
+            unappliedFilterChangesToken: String? = nil
         ) {
             self.upgradeNoticeSeen = upgradeNoticeSeen
             self.lastAppliedUpgradeSignature = lastAppliedUpgradeSignature
             self.lastFailedUpgradeSignature = lastFailedUpgradeSignature
             self.adGuardHandoverPending = adGuardHandoverPending
             self.completedMigrations = completedMigrations
+            self.unappliedFilterChangesToken = unappliedFilterChangesToken
         }
     }
 
@@ -214,6 +238,49 @@ public enum UpgradeStateStore {
         write(storeURL: storeURL, legacyKey: key) {
             guard $0.completedMigrations[key] != true else { return false }
             $0.completedMigrations[key] = true; return true
+        }
+    }
+
+    public static func unappliedFilterChangesToken(storeURL: URL? = nil) -> String? {
+        let url = storeURL ?? defaultStoreURL()
+        return withStoreLock(url: url) {
+            if case .loaded(let state) = loadUnlocked(from: url) {
+                return state.unappliedFilterChangesToken
+            }
+            return nil
+        }
+    }
+
+    public static func hasUnappliedFilterChanges(storeURL: URL? = nil) -> Bool {
+        unappliedFilterChangesToken(storeURL: storeURL) != nil
+    }
+
+    @discardableResult
+    public static func markUnappliedFilterChanges(
+        token: String = UUID().uuidString,
+        storeURL: URL? = nil
+    ) -> String {
+        write(storeURL: storeURL) {
+            guard $0.unappliedFilterChangesToken != token else { return false }
+            $0.unappliedFilterChangesToken = token
+            return true
+        }
+        return token
+    }
+
+    public static func clearUnappliedFilterChanges(storeURL: URL? = nil) {
+        write(storeURL: storeURL) {
+            guard $0.unappliedFilterChangesToken != nil else { return false }
+            $0.unappliedFilterChangesToken = nil
+            return true
+        }
+    }
+
+    public static func clearUnappliedFilterChanges(ifMatching token: String, storeURL: URL? = nil) {
+        write(storeURL: storeURL) {
+            guard $0.unappliedFilterChangesToken == token else { return false }
+            $0.unappliedFilterChangesToken = nil
+            return true
         }
     }
 
@@ -1522,6 +1589,7 @@ public actor SharedAutoUpdateManager {
             let pendingRevisionSnapshot = PendingFilterUpdateRevisions.snapshotPublished(
                 filterIDs: Set(merged.filter { $0.isSelected }.map { $0.id.uuidString })
             )
+            let unappliedChangesToken = UpgradeStateStore.unappliedFilterChangesToken()
             let rebuildSummary: RebuildAndReloadSummary?
             var soleCovered = false
             if let soleBlocker {
@@ -1571,6 +1639,9 @@ public actor SharedAutoUpdateManager {
             } else if fullyApplied {
                 if rebuildSummary != nil {
                     CosmeticFilteringPreference.recordCompiledSites(CosmeticFilteringPreference.effectiveSites())
+                    if let unappliedChangesToken {
+                        UpgradeStateStore.clearUnappliedFilterChanges(ifMatching: unappliedChangesToken)
+                    }
                 }
                 await ProtobufDataManager.shared.setAutoUpdateLastSuccessfulTime(Int64(successTime))
             }

@@ -636,6 +636,9 @@ public enum WebExtensionRequestHandler {
             await applyDisabledSitesFastPath(disabledSites: effectiveDisabledSites, platform: platform)
         }.value
         await dnrTask.value
+        if summary.requiresFullApply || summary.failedTargets > 0 {
+            UpgradeStateStore.markUnappliedFilterChanges()
+        }
         var payload: [String: Any?] = [
             "disabled": disabled, "changed": true,
             "reloadDurationMs": Int(Date().timeIntervalSince(applyStart) * 1000),
@@ -757,12 +760,16 @@ public enum WebExtensionRequestHandler {
                     platform: platform
                 )
             }.value
+            let needsFullApply = summary.requiresFullApply || needsFullApplyForEnable
+            if needsFullApply || summary.failedTargets > 0 {
+                UpgradeStateStore.markUnappliedFilterChanges()
+            }
             reply(context, [
                 "ok": true, "enabled": nextEnabled, "globalEnabled": globalEnabled,
                 "overrideState": nextOverrideState.rawValue,
                 "changed": true, "reloadedTargets": summary.reloadedTargets,
                 "skippedTargets": summary.skippedTargets, "failedTargets": summary.failedTargets,
-                "requiresFullApply": summary.requiresFullApply || needsFullApplyForEnable
+                "requiresFullApply": needsFullApply
             ])
         }
     }
@@ -1034,6 +1041,7 @@ public enum WebExtensionRequestHandler {
                     reply(context, ["ok": false, "error": "Failed to save filter list settings"])
                     return
                 }
+                UpgradeStateStore.markUnappliedFilterChanges()
             }
             var payload = siteFilterListsPayload(for: normalizedHost, from: lists)
             payload["changed"] = changed
@@ -1068,6 +1076,7 @@ public enum WebExtensionRequestHandler {
                     reply(context, ["ok": false, "error": "Failed to save filter list settings"])
                     return
                 }
+                UpgradeStateStore.markUnappliedFilterChanges()
             }
             var payload = siteFilterListsPayload(for: normalizedHost, from: lists)
             payload["changed"] = changed

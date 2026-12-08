@@ -24,6 +24,9 @@ struct ApplyRunSnapshot {
     let activeZapperRules: [String: [String]]
     let disabledZapperDomains: Set<String>
     let cosmeticSites: CosmeticFilteringPreference.Sites
+    /// Persisted pending-changes token captured when this apply started, so
+    /// edits arriving mid-apply are never cleared when the older run finishes.
+    let unappliedChangesToken: String?
     /// Revisions the run compiled. A targeted reload retry acknowledges exactly this
     /// snapshot, so revisions that arrived after the compile stay pending.
     var pendingRevisionsSnapshot: PendingFilterUpdateRevisions.Snapshot?
@@ -218,9 +221,13 @@ class AppFilterManager: ObservableObject {
     }
 
     func markNonSelectionChangesPending() {
+        markNonSelectionChangesPending(persist: true)
+    }
+
+    private func markNonSelectionChangesPending(persist: Bool) {
         hasPendingExternalChanges = true
         hasPendingNonSelectionChanges = true
-        refreshHasUnappliedChanges()
+        refreshHasUnappliedChanges(persistPendingChange: persist)
     }
 
     var autoApplyTask: Task<Void, Never>?
@@ -257,7 +264,7 @@ class AppFilterManager: ObservableObject {
         }
     }
 
-    func markCurrentStateApplied() {
+    func markCurrentStateApplied(clearPersistedPending: Bool = true) {
         appliedSelectedFilterIDs = selectedFilterIDs
         appliedCustomFilterKeys = customFilterKeys
         appliedFilterConfigurations = filterConfigurations
@@ -268,6 +275,9 @@ class AppFilterManager: ObservableObject {
         hasQueuedBasicAutoApply = false
         autoApplyTask?.cancel()
         autoApplyTask = nil
+        if clearPersistedPending {
+            UpgradeStateStore.clearUnappliedFilterChanges()
+        }
     }
 
     private func storedUpgradeSignature() -> String? {
@@ -376,7 +386,8 @@ class AppFilterManager: ObservableObject {
             disabledSites: effectiveFilterDisabledSites(),
             activeZapperRules: dataManager.getActiveZapperRulesByHost(),
             disabledZapperDomains: Set(dataManager.getDisabledZapperDomains()),
-            cosmeticSites: CosmeticFilteringPreference.effectiveSites()
+            cosmeticSites: CosmeticFilteringPreference.effectiveSites(),
+            unappliedChangesToken: UpgradeStateStore.unappliedFilterChangesToken()
         )
     }
 
@@ -385,16 +396,41 @@ class AppFilterManager: ObservableObject {
         appliedCustomFilterKeys = snapshot.customFilterKeys
         appliedFilterConfigurations = snapshot.configurations
         hasPendingSelectionChanges = selectedFilterIDs != snapshot.selectedFilterIDs
-        hasPendingExternalChanges = effectiveFilterDisabledSites() != snapshot.disabledSites
+        let currentPersistedToken = UpgradeStateStore.unappliedFilterChangesToken()
+        let externalTokenChanged = currentPersistedToken != nil
+            && currentPersistedToken != snapshot.unappliedChangesToken
+        hasPendingExternalChanges = externalTokenChanged
+            || effectiveFilterDisabledSites() != snapshot.disabledSites
             || dataManager.getActiveZapperRulesByHost() != snapshot.activeZapperRules
             || Set(dataManager.getDisabledZapperDomains()) != snapshot.disabledZapperDomains
             || CosmeticFilteringPreference.effectiveSites() != snapshot.cosmeticSites
-        hasPendingNonSelectionChanges = hasPendingExternalChanges || filterConfigurations != snapshot.configurations
-        refreshHasUnappliedChanges()
+        hasPendingNonSelectionChanges = hasPendingExternalChanges
+            || filterConfigurations != snapshot.configurations
+            || customFilterKeys != snapshot.customFilterKeys
+        hasUnappliedChanges = hasPendingSelectionChanges || hasPendingNonSelectionChanges
+        if !hasUnappliedChanges {
+            if let token = snapshot.unappliedChangesToken {
+                UpgradeStateStore.clearUnappliedFilterChanges(ifMatching: token)
+            }
+            hasQueuedBasicAutoApply = false
+            autoApplyTask?.cancel()
+            autoApplyTask = nil
+        } else if currentPersistedToken == nil, dataManager.hasCompletedOnboarding {
+            UpgradeStateStore.markUnappliedFilterChanges()
+        }
     }
 
-    private func refreshHasUnappliedChanges() {
+    private func refreshHasUnappliedChanges(persistPendingChange: Bool = true) {
         hasUnappliedChanges = hasPendingSelectionChanges || hasPendingNonSelectionChanges
+        if dataManager.hasCompletedOnboarding {
+            if hasUnappliedChanges {
+                if persistPendingChange {
+                    UpgradeStateStore.markUnappliedFilterChanges()
+                }
+            } else {
+                UpgradeStateStore.clearUnappliedFilterChanges()
+            }
+        }
         // Edits wait for Apply (#1003). Only upgrades, disabled-site changes, and Basic mode apply on their own.
         if !hasUnappliedChanges {
             hasQueuedBasicAutoApply = false
@@ -1088,7 +1124,7 @@ class AppFilterManager: ObservableObject {
         }
 
         filterLists = migratedFilterLists
-        markCurrentStateApplied()
+        markCurrentStateApplied(clearPersistedPending: false)
 
         let hasURLMigrations = !clearIDs.isEmpty
         var migrationSaveTask: Task<Void, Never>?
@@ -1131,17 +1167,25 @@ class AppFilterManager: ObservableObject {
         let currentSignature = ContentBlockerService.upgradeSignature
         let storedSignature = storedUpgradeSignature()
         let signatureMismatch = storedSignature != currentSignature
-        let needsRebuild = dataManager.hasCompletedOnboarding
-            && (hasURLMigrations || selectedDeprecatedListWasRemoved || foldedCustomCopies || handedOverSelections || changedDefaults
-                || migratedAnnoyances || signatureMismatch)
-        if needsRebuild {
+        let needsRebuild = hasURLMigrations || selectedDeprecatedListWasRemoved || foldedCustomCopies
+            || handedOverSelections || changedDefaults || migratedAnnoyances || signatureMismatch
+        #if os(macOS)
+        let isHeadless = HeadlessLaunch.isHeadlessProcess
+        #else
+        let isHeadless = false
+        #endif
+        let isAdvancedMode = UserDefaults.standard.string(forKey: AppMode.storageKey) == AppMode.advanced.rawValue
+        let startupAction = UpgradeStateStore.startupPendingAction(
+            hasCompletedOnboarding: dataManager.hasCompletedOnboarding,
+            needsRebuild: needsRebuild,
+            hasPersistedPendingChanges: UpgradeStateStore.hasUnappliedFilterChanges(),
+            isAdvancedMode: isAdvancedMode,
+            isHeadless: isHeadless
+        )
+        switch startupAction {
+        case .rebuild:
             markNonSelectionChangesPending()
-            #if os(macOS)
-            let allowAutomaticRebuild = !HeadlessLaunch.isHeadlessProcess
-            #else
-            let allowAutomaticRebuild = true
-            #endif
-            if allowAutomaticRebuild, let delay = ContentBlockerService.automaticRebuildDelay(
+            if !isHeadless, let delay = ContentBlockerService.automaticRebuildDelay(
                 signatureMismatch: signatureMismatch,
                 failedCurrentUpgrade: storedFailedUpgradeSignature() == currentSignature,
                 handoverPending: handedOverSelections,
@@ -1153,8 +1197,13 @@ class AppFilterManager: ObservableObject {
                     beforeApply: migrationSaveTask
                 )
             }
-        } else {
-            markCurrentStateApplied()
+        case .keepPending:
+            markNonSelectionChangesPending(persist: false)
+        case .scheduleBasicAutoApply:
+            markNonSelectionChangesPending(persist: false)
+            scheduleBasicAutoApply()
+        case .none:
+            markCurrentStateApplied(clearPersistedPending: false)
         }
         statusDescription = LocalizedStrings.format(
             "Initialized with %d filter list(s).",

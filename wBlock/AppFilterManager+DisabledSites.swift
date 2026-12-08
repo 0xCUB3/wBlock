@@ -149,7 +149,7 @@ extension AppFilterManager {
         }
         if !started {
             // Retry once after the active apply instead of polling during a long conversion.
-            hasUnappliedChanges = true
+            markNonSelectionChangesPending()
             lastApplySucceeded = false
             scheduleAutoApplyDebounce()
         }
@@ -211,7 +211,7 @@ extension AppFilterManager {
             self.hasError = !succeeded
             self.lastApplySucceeded = succeeded
             if !succeeded {
-                self.hasUnappliedChanges = true
+                self.markNonSelectionChangesPending()
             }
 
             if succeeded {
@@ -249,7 +249,7 @@ extension AppFilterManager {
             // If a newer snapshot arrived during the update, immediately schedule one
             // follow-up rather than publishing the intermediate snapshot as current.
             if effectiveFilterDisabledSites() != appliedSnapshot {
-                hasUnappliedChanges = true
+                markNonSelectionChangesPending()
                 scheduleAutoApplyDebounce()
             }
         }

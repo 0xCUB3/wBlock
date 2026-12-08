@@ -444,6 +444,40 @@ final class ResumeCount: @unchecked Sendable { var count = 0 }
             ],
           ]
         }
+      case "startupPendingAction":
+        let startupOrder: [UpgradeStateStore.StartupPendingAction] = [.none, .rebuild, .keepPending, .scheduleBasicAutoApply]
+        return values.map { e -> Values in
+          let action = UpgradeStateStore.startupPendingAction(
+            hasCompletedOnboarding: e.b("onboarded"),
+            needsRebuild: e.b("needsRebuild"),
+            hasPersistedPendingChanges: e.b("persistedPending"),
+            isAdvancedMode: e.b("advanced"),
+            isHeadless: e.b("headless")
+          )
+          return ["action": startupOrder.firstIndex(of: action)!]
+        }
+      case "unappliedChangesToken":
+        Scratch.reset(nil)
+        let storeURL = Scratch.directory.appendingPathComponent("upgrade-state.json")
+        var snap: String? = nil
+        return values.map { e -> [Int] in
+          switch e["op"] as! String {
+          case "mark":
+            _ = UpgradeStateStore.markUnappliedFilterChanges(token: String(e.n("nextTok") + 1), storeURL: storeURL)
+          case "snapshot":
+            snap = UpgradeStateStore.unappliedFilterChangesToken(storeURL: storeURL)
+          case "clearMatch":
+            if let snap {
+              UpgradeStateStore.clearUnappliedFilterChanges(ifMatching: snap, storeURL: storeURL)
+            }
+          case "clearAll":
+            UpgradeStateStore.clearUnappliedFilterChanges(storeURL: storeURL)
+          default:
+            preconditionFailure("unknown unappliedChangesToken op")
+          }
+          let cur = UpgradeStateStore.unappliedFilterChangesToken(storeURL: storeURL).flatMap(Int.init) ?? 0
+          return [cur, snap.flatMap(Int.init) ?? 0]
+        }
       case "upload":
         var coordinator = CloudSyncUploadCoordinator()
         return values.map { e -> [Int] in

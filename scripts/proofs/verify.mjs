@@ -5,7 +5,7 @@ import { mkdtempSync, readFileSync, writeFileSync, rmSync, readdirSync, existsSy
 import { tmpdir, homedir } from "node:os";
 import { join, resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { decisions, uploadRule, revisionRule, railRule, gateRule, infoRule, headlessGateRule, headlessOps, pauseRule, popupRule, swipeRule, sidecarRule, appModeSwitchRule, onboardingFlowRule, cloudSyncStatusRule, verifyProofs } from "./policies.mjs";
+import { decisions, uploadRule, revisionRule, railRule, gateRule, infoRule, headlessGateRule, headlessOps, pauseRule, popupRule, swipeRule, sidecarRule, appModeSwitchRule, onboardingFlowRule, cloudSyncStatusRule, unappliedChangesTokenRule, verifyProofs } from "./policies.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url)),
   root = resolve(here, "../..");
@@ -590,6 +590,37 @@ for (const local of redirectVers) {
   }
 }
 decision("regexRedirectMerge", redirectMergeCases);
+
+const startupPendingCases = [];
+for (const onboarded of [false, true]) {
+  for (const needsRebuild of [false, true]) {
+    for (const persistedPending of [false, true]) {
+      for (const advanced of [false, true]) {
+        for (const headless of [false, true]) {
+          startupPendingCases.push({ onboarded, needsRebuild, persistedPending, advanced, headless });
+        }
+      }
+    }
+  }
+}
+decision("startupPendingAction", startupPendingCases);
+
+const unappliedTokenAlphabet = [
+  { op: "mark", nextTok: 0 },
+  { op: "mark", nextTok: 1 },
+  { op: "snapshot", nextTok: 0 },
+  { op: "clearMatch", nextTok: 0 },
+  { op: "clearAll", nextTok: 0 },
+];
+machine(
+  "unappliedChangesToken",
+  unappliedChangesTokenRule,
+  traces(unappliedTokenAlphabet, 4),
+  (s) => {
+    const d = unappliedChangesTokenRule.decode(s);
+    return [d.token, d.snap];
+  },
+);
 
 const temp = mkdtempSync(join(tmpdir(), "wblock-policy-proofs-"));
 try {
