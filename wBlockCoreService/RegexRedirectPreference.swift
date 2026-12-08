@@ -62,6 +62,7 @@ public enum RegexRedirectPreference {
 
     private static let googleSearchPattern = #"^(https?://(?:www\.)?google\.(?:com?\.)?[a-z]{2,3}/search\?(?:.*&)?q=[^&]+.*)$"#
     private static let googleSearchExcludePattern = #"^https?://(?:www\.)?google\.(?:com?\.)?[a-z]{2,3}/search\?(?:.*&)?(?:udm=|tbm=|source=lnms)"#
+    private static let googleVerbatimExcludePattern = #"^https?://(?:www\.)?google\.(?:com?\.)?[a-z]{2,3}/search\?(?:.*&)?(?:udm=|tbm=|tbs=|source=lnms)"#
     private static let legacyGoogleSearchExcludePattern = #"^https?://(?:www\.)?google\.(?:com?\.)?[a-z]{2,3}/search\?(?:.*&)?(?:udm|tbm)="#
 
     public static let presets: [Preset] = [
@@ -73,6 +74,30 @@ public enum RegexRedirectPreference {
                 pattern: googleSearchPattern,
                 replacement: "$1&udm=14",
                 excludePattern: googleSearchExcludePattern,
+                isEnabled: true,
+                isDocumentOnly: true
+            )
+        ),
+        Preset(
+            id: "google-forums-udm18",
+            title: "Google Forums Search",
+            subtitle: "Opens Google searches in the Forums tab.",
+            rule: Rule(
+                pattern: googleSearchPattern,
+                replacement: "$1&udm=18",
+                excludePattern: googleSearchExcludePattern,
+                isEnabled: true,
+                isDocumentOnly: true
+            )
+        ),
+        Preset(
+            id: "google-verbatim-tbs",
+            title: "Google Verbatim Search",
+            subtitle: "Opens Google searches in Verbatim mode for exact results.",
+            rule: Rule(
+                pattern: googleSearchPattern,
+                replacement: "$1&tbs=li:1",
+                excludePattern: googleVerbatimExcludePattern,
                 isEnabled: true,
                 isDocumentOnly: true
             )

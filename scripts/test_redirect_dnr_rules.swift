@@ -563,6 +563,31 @@ struct RedirectDNRRuleTests {
         }
         expectEqual(aiModePreset.rule.replacement, "$1&udm=50", "Google AI Mode preset appends &udm=50")
 
+        // Google Forums (udm=18) and Verbatim (tbs=li:1) presets (#1223).
+        guard let forumsPreset = RegexRedirectPreference.presets.first(where: { $0.id == "google-forums-udm18" }) else {
+            fatalError("FAIL: missing google-forums-udm18 preset")
+        }
+        expectEqual(forumsPreset.rule.replacement, "$1&udm=18", "Google Forums preset appends &udm=18")
+        expectEqual(forumsPreset.rule.excludePattern, udm14Preset.rule.excludePattern, "Google Forums preset shares Google search exclusions")
+
+        guard let verbatimPreset = RegexRedirectPreference.presets.first(where: { $0.id == "google-verbatim-tbs" }) else {
+            fatalError("FAIL: missing google-verbatim-tbs preset")
+        }
+        expectEqual(verbatimPreset.rule.replacement, "$1&tbs=li:1", "Google Verbatim preset appends &tbs=li:1")
+        let verbatimGenerated = RemoveParamDNRRuleGenerator.generateRules(from: "", regexRedirects: [verbatimPreset.rule])
+        expectEqual(verbatimGenerated.summary.resourceRedirectRules, 1, "Google Verbatim emits 1 redirect rule")
+        expectEqual(verbatimGenerated.summary.exceptionRules, 4, "Google Verbatim expands (?:udm=|tbm=|tbs=|source=lnms) into 4 allow rules")
+        let verbatimRedirect = verbatimGenerated.rules.first { $0.action.type == "redirect" }!
+        let verbatimAllows = verbatimGenerated.rules.filter { $0.action.type == "allow" }
+        let verbatimRedirectRegex = try! NSRegularExpression(pattern: verbatimRedirect.condition.regexFilter!, options: [.caseInsensitive])
+        let verbatimAllowRegexes = verbatimAllows.map { try! NSRegularExpression(pattern: $0.condition.regexFilter!, options: [.caseInsensitive]) }
+        expect(matches(verbatimRedirectRegex, safariSearch) && !matchesAny(verbatimAllowRegexes, safariSearch), "Google Verbatim redirects ordinary search")
+        expect(matchesAny(verbatimAllowRegexes, safariSearch + "&tbs=li:1"), "Google Verbatim excludes already-verbatim URLs to prevent loops")
+        expect(matchesAny(verbatimAllowRegexes, "https://www.google.com/search?q=cats&tbs=qdr:w"), "Google Verbatim preserves Tools date filters (tbs=qdr:...)")
+        expect(matchesAny(verbatimAllowRegexes, "https://www.google.com/search?q=cats&udm=2"), "Google Verbatim excludes udm= tabs")
+        expect(matchesAny(verbatimAllowRegexes, "https://www.google.com/search?q=cats&source=lnms"), "Google Verbatim excludes All tab (source=lnms)")
+        expect(matches(verbatimRedirectRegex, "https://www.google.com/search?q=cats&source=hp") && !matchesAny(verbatimAllowRegexes, "https://www.google.com/search?q=cats&source=hp"), "Google Verbatim still redirects homepage search (source=hp)")
+
         // Every built-in preset validates cleanly, emits WebKit-compatible DNR rules, and matches expected URLs.
         expect(RegexRedirectPreference.presets.count >= 4, "expected multiple built-in redirect presets")
         var webkitCheckRules: [RemoveParamDNRRuleGenerator.DeclarativeRule] = []
