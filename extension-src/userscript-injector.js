@@ -184,6 +184,22 @@ function boundedTubeSettings(value) {
         modes, excludedChannels: value.excludedChannels.slice() };
 }
 
+let wBlockTrustedScriptPolicy = null;
+let wBlockTrustedScriptPolicyChecked = false;
+function assignScriptText(scriptElement, code) {
+    if (!wBlockTrustedScriptPolicyChecked) {
+        wBlockTrustedScriptPolicyChecked = true;
+        try {
+            if (typeof window !== 'undefined' && window.trustedTypes && typeof window.trustedTypes.createPolicy === 'function') {
+                wBlockTrustedScriptPolicy = window.trustedTypes.createPolicy('wblock-userscripts', { createScript: s => s });
+            }
+        } catch (_) {
+            wBlockTrustedScriptPolicy = null;
+        }
+    }
+    scriptElement.textContent = wBlockTrustedScriptPolicy ? wBlockTrustedScriptPolicy.createScript(code) : code;
+}
+
 // Best-effort CSP nonce detection for script-tag injection on strict CSP pages
 var wBlockCachedCspNonce = null;
 function getCspNonce() {
@@ -329,14 +345,18 @@ if (window.wBlockUserscriptInjectorHasRun) {
         }
 
         inlinePageScriptsCanRun() {
-            const marker = `data-wblock-inline-${Math.random().toString(36).slice(2)}`;
-            const probe = document.createElement('script');
-            probe.textContent = `document.documentElement.setAttribute('${marker}', '1')`;
-            document.documentElement.appendChild(probe);
-            probe.remove();
-            const executed = document.documentElement.getAttribute(marker) === '1';
-            document.documentElement.removeAttribute(marker);
-            return executed;
+            try {
+                const marker = `data-wblock-inline-${Math.random().toString(36).slice(2)}`;
+                const probe = document.createElement('script');
+                assignScriptText(probe, `document.documentElement.setAttribute('${marker}', '1')`);
+                document.documentElement.appendChild(probe);
+                probe.remove();
+                const executed = document.documentElement.getAttribute(marker) === '1';
+                document.documentElement.removeAttribute(marker);
+                return executed;
+            } catch (_) {
+                return false;
+            }
         }
 
         waitForCspNonce(timeoutMs = 1500) {
@@ -1556,7 +1576,7 @@ if (window.wBlockUserscriptInjectorHasRun) {
                 return;
             }
             const scriptElement = document.createElement('script');
-            scriptElement.textContent = this.wrapUserScript(script, 'page');
+            assignScriptText(scriptElement, this.wrapUserScript(script, 'page'));
             scriptElement.setAttribute('data-userscript', script.name);
             scriptElement.setAttribute('type', 'text/javascript');
             const nonce = getCspNonce();
@@ -1582,7 +1602,7 @@ if (window.wBlockUserscriptInjectorHasRun) {
                 // with the page context, so use a DOM side-effect to detect execution.
                 const testElement = document.createElement('script');
                 const testId = `__wblock_csp_test_${Date.now()}`;
-                testElement.textContent = `try{document.documentElement && document.documentElement.setAttribute('${testId}','1');}catch(e){}`;
+                assignScriptText(testElement, `try{document.documentElement && document.documentElement.setAttribute('${testId}','1');}catch(e){}`);
                 const nonce = getCspNonce();
                 if (nonce) {
                     testElement.nonce = nonce;

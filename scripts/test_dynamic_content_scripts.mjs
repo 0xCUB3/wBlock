@@ -27,6 +27,7 @@ function loadBackgroundHarness({
   initialRegisteredScripts = [],
   rejectHostMatches = false,
   rejectMatchOriginAsFallback = false,
+  rejectUserscriptRegister = false,
   nativeHandler = null,
 } = {}) {
   let currentDynamicState = { ...dynamicState };
@@ -116,6 +117,9 @@ function loadBackgroundHarness({
           for (const s of scripts) {
             if (rejectMatchOriginAsFallback && Object.hasOwn(s, "matchOriginAsFallback")) {
               throw new Error("matchOriginAsFallback unsupported");
+            }
+            if (rejectUserscriptRegister && s.id === "wblock-userscripts") {
+              throw new Error("userscript registration failed");
             }
             if (rejectHostMatches && s.id === "wblock-zapper" && !s.matches.includes("<all_urls>")) {
               throw new Error("invalid host pattern");
@@ -456,6 +460,31 @@ for (const [label, bgPath] of [
     await flush();
     check(`[${label}] disabling redirect guard unregisters wblock-redirect-guard`,
       !h.getRegistered().some(s => s.id === "wblock-redirect-guard"));
+  }
+
+  // 5c. iOS 18.5 fallback (#1217): InitContentScript exposes userScriptsActive and
+  // wblock:ensureUserscriptInjector injects userscript-injector.js even if registerContentScripts threw.
+  {
+    const h = loadBackgroundHarness({
+      source: bgSource,
+      dynamicState: { userScriptsActive: true, zapperActive: false, zapperHosts: [], hasAnyZapperHostState: false },
+      rejectUserscriptRegister: true,
+    });
+    await flush();
+    h.executed.length = 0;
+    const initReply = await h.onMessage(
+      { type: "InitContentScript", includeUserScripts: false },
+      { tab: { id: 88, url: "https://m.youtube.com/watch?v=test" }, frameId: 0, url: "https://m.youtube.com/watch?v=test" }
+    );
+    check(`[${label}] InitContentScript reports userScriptsActive even when registerContentScripts fails (#1217)`,
+      initReply?.userScriptsActive === true);
+    const ensureReply = await h.onMessage(
+      { action: "wblock:ensureUserscriptInjector" },
+      { tab: { id: 88, url: "https://m.youtube.com/watch?v=test" }, frameId: 0, url: "https://m.youtube.com/watch?v=test" }
+    );
+    check(`[${label}] wblock:ensureUserscriptInjector injects userscript-injector.js on demand (#1217)`,
+      ensureReply?.ok === true && ensureReply?.injected === true
+      && h.executed.some(c => c.target?.tabId === 88 && c.files?.includes("userscript-injector.js")));
   }
 }
 

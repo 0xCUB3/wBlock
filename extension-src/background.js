@@ -1494,8 +1494,14 @@
             && sameStringList(existingUS.excludeMatches, USERSCRIPTS_SCRIPT.excludeMatches))
           : !existingUS;
         if (!usCurrent) {
-          if (existingUS) await browser.scripting.unregisterContentScripts({ ids: [USERSCRIPTS_SCRIPT.id] }).catch(() => {});
-          if (userScriptsActive) await browser.scripting.registerContentScripts([USERSCRIPTS_SCRIPT]);
+          await browser.scripting.unregisterContentScripts({ ids: [USERSCRIPTS_SCRIPT.id] }).catch(() => {});
+          if (userScriptsActive) {
+            try {
+              await browser.scripting.registerContentScripts([USERSCRIPTS_SCRIPT]);
+            } catch (error) {
+              console.warn("[wBlock] Userscript content script registration failed:", error);
+            }
+          }
         }
         const existingRG = byId.get(REDIRECT_GUARD_SCRIPT_ID);
         const rgCurrent = redirectGuardActive
@@ -2259,6 +2265,18 @@
         return { error: errorMessage };
       }
     }
+    if (message && message.action === "wblock:ensureUserscriptInjector") {
+      const targetTabId = sender?.tab?.id;
+      const targetFrameId = sender?.frameId;
+      if (typeof targetTabId === "number" && Number.isSafeInteger(targetFrameId) && !isCloudflareChallengeURL(sender?.url)) {
+        await dynamicScriptsSync.catch(() => {});
+        if (userScriptsActiveState === true && browser.scripting?.executeScript) {
+          await injectUserScripts({ tabId: targetTabId, frameIds: [targetFrameId] });
+          return { ok: true, injected: true };
+        }
+      }
+      return { ok: true, injected: false };
+    }
     if (message && ["gmXmlhttpRequestNative", "getUserScriptRequestPolicy"].includes(message.action)) {
       return { error: "Native userscript networking is only available through the authorized GM bridge" };
     }
@@ -2333,6 +2351,12 @@
         disabled: false,
         paused: zapperPausedState
       };
+    }
+    if (userScriptsActiveState === null) {
+      await dynamicScriptsSync.catch(() => {});
+    }
+    if (userScriptsActiveState === true && !isCloudflareChallengeURL(url)) {
+      response.userScriptsActive = true;
     }
     return response;
   };

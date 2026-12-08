@@ -233,6 +233,12 @@
     }
     initializationStatePromise = configPromise.then(stateFromInitResponse);
     const response = await configPromise;
+    if (response?.userScriptsActive === true
+      && !window.wBlockUserscriptInjectorHasRun
+      && /^https?:$/.test(location.protocol)
+      && !isCloudflareChallenge()) {
+      void browser.runtime.sendMessage({ action: "wblock:ensureUserscriptInjector" }).catch(() => {});
+    }
     if (await initializationStatePromise) {
       if (window.top === window && response && (response.disabled === true || response.paused === true)) {
         try { localStorage.removeItem('__wblock_scriptlets_v1'); } catch (_) {}
