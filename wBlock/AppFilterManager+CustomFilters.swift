@@ -169,13 +169,26 @@ extension AppFilterManager {
         hasError = false
     }
 
+    /// Canonical identity key for deduplicating URLs that resolve to the same
+    /// built-in list (e.g. AdGuard Safari vs uBlock builds).
+    static func canonicalIdentityKey(for url: URL) -> String {
+        let address = FilterListLoader.migratedURL(for: url.absoluteString) ?? url
+        return FilterListURLSupport.identityKey(for: address)
+    }
+
+    /// Returns the existing filter list matching `url` under any spelling of its
+    /// address or a migrated/alias address of a built-in list.
+    func existingFilterList(at url: URL) -> FilterList? {
+        let address = FilterListLoader.migratedURL(for: url.absoluteString) ?? url
+        return filterLists.first {
+            FilterListURLSupport.isSameList($0.url, url) || FilterListURLSupport.isSameList($0.url, address)
+        }
+    }
+
     /// Whether a list at `url` exists, under any spelling of its address or an
     /// old address of a built-in list (FilterListLoader.migratedURL).
     func hasFilterList(at url: URL) -> Bool {
-        let address = FilterListLoader.migratedURL(for: url.absoluteString) ?? url
-        return filterLists.contains {
-            FilterListURLSupport.isSameList($0.url, url) || FilterListURLSupport.isSameList($0.url, address)
-        }
+        existingFilterList(at: url) != nil
     }
 
     func removeFilterList(_ listToRemove: FilterList) {

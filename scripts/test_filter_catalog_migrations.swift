@@ -587,6 +587,16 @@ private final class TestLoader: FilterListLoader {
         precondition(FilterListLoader.isPurgedBuiltIn(mirrorCopy), "case-variant purged path must match")
         precondition(FilterListLoader.withdrawnReplacementNames(forURL: "\(registry)/extension/safari/filters/3_optimized.txt") == ["uBlock filters – Privacy", "EasyPrivacy"])
         precondition(FilterListLoader.withdrawnReplacementNames(forURL: "\(registry)/extension/safari/filters/1_optimized.txt") == ["RU AdList"])
+        // AdGuard Safari filter 20 resolves to the built-in uBlock build of AdGuard Mobile App Banners.
+        let safari20 = "https://filters.adtidy.org/extension/safari/filters/20.txt"
+        let migrated20 = FilterListLoader.migratedURL(for: safari20)
+        precondition(migrated20?.absoluteString == "https://filters.adtidy.org/extension/ublock/filters/20.txt",
+                     "AdGuard Safari 20.txt must resolve to built-in uBlock 20.txt, got \(String(describing: migrated20))")
+        precondition(defaults.contains { FilterListURLSupport.isSameList($0.url, migrated20!) && $0.name == "AdGuard Mobile App Banners" },
+                     "built-in catalog must contain AdGuard Mobile App Banners at uBlock 20.txt")
+        // Log retention defaults to 7 days and includes 30 days (#1211).
+        precondition(LogRetentionPeriod.defaultPeriod == .sevenDays, "default log retention must be 7 days")
+        precondition(LogRetentionPeriod.thirtyDays.timeInterval == 30 * 24 * 3600, "30-day retention must equal 30 days")
         print("PASS: replacement migrations preserve selection and discard legacy content")
     }
 }

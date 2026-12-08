@@ -1836,11 +1836,10 @@ struct AddFilterListView: View {
 
     private var newURLs: [URL] {
         if let submittedURLs { return submittedURLs }
-        let existingKeys = Set(filterManager.filterLists.map { FilterListURLSupport.identityKey(for: $0.url) })
         var seen = Set<String>()
         return parsedURLInput.urls.filter { url in
-            let key = FilterListURLSupport.identityKey(for: url)
-            return !existingKeys.contains(key) && seen.insert(key).inserted
+            let canonicalKey = AppFilterManager.canonicalIdentityKey(for: url)
+            return !filterManager.hasFilterList(at: url) && seen.insert(canonicalKey).inserted
         }
     }
 
@@ -2086,16 +2085,27 @@ struct AddFilterListView: View {
                             .foregroundStyle(.orange)
                         }
 	                case .duplicate:
-                        Text(parsedURLInput.urls.count == 1
-                            ? LocalizedStrings.text(
-                                "A filter list with this URL already exists in wBlock.",
-                                comment: "Single duplicate filter URL validation"
-                            )
-                            : LocalizedStrings.text(
-                                "All of these filter lists are already in wBlock.",
-                                comment: "Bulk duplicate filter URL validation"
+                        if parsedURLInput.urls.count == 1,
+                           let url = parsedURLInput.urls.first,
+                           let existing = filterManager.existingFilterList(at: url) {
+                            Text(LocalizedStrings.format(
+                                "Already in wBlock as “%@”.",
+                                comment: "Duplicate filter URL naming the existing list",
+                                existing.name
                             ))
-	                        .foregroundStyle(.orange)
+                            .foregroundStyle(.orange)
+                        } else {
+                            Text(parsedURLInput.urls.count == 1
+                                ? LocalizedStrings.text(
+                                    "A filter list with this URL already exists in wBlock.",
+                                    comment: "Single duplicate filter URL validation"
+                                )
+                                : LocalizedStrings.text(
+                                    "All of these filter lists are already in wBlock.",
+                                    comment: "Bulk duplicate filter URL validation"
+                                ))
+                                .foregroundStyle(.orange)
+                        }
 	                case .valid:
                         if existingURLCount > 0 {
                             Text("Existing filter lists will be skipped.")
@@ -2141,7 +2151,10 @@ struct AddFilterListView: View {
             submittedURLs = urls
             beginSaving()
             Task { @MainActor in
+                filterManager.hasError = false
+                var addedAny = false
                 for url in urls {
+                    let countBefore = filterManager.filterLists.count
                     let key = FilterListURLSupport.identityKey(for: url)
                     let automaticName = automaticName(for: url)
                     let name = ImportMetadataReview.userProvided(customURLNames[key], automatic: automaticName)
@@ -2160,8 +2173,19 @@ struct AddFilterListView: View {
                         languages: Array(urlLanguages[url.absoluteString] ?? []),
                         annoyanceTopic: AnnoyanceTopic.storedValue(topic, category: category)
                     )
+                    if filterManager.filterLists.count > countBefore {
+                        addedAny = true
+                    }
                 }
-                finishAdding()
+                if addedAny || !filterManager.hasError {
+                    finishAdding()
+                } else {
+                    isSaving = false
+                    submittedURLs = nil
+                    namesBeforeSave = nil
+                    importErrorMessage = filterManager.statusDescription
+                    Haptics.play(.failure)
+                }
             }
         case .paste:
             if !isReviewingText {
