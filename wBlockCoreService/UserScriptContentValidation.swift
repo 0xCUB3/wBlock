@@ -11,6 +11,10 @@ enum UserScriptContentValidation {
         return content
     }
 
+    static func isHTMLDocument(_ content: String) -> Bool {
+        htmlDocument(content) != nil
+    }
+
     static func isProtectionPage(_ content: String) -> Bool {
         guard let document = htmlDocument(content) else { return false }
         let lowerContent = document.lowercased()

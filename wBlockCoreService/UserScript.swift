@@ -1178,11 +1178,17 @@ public struct UserScript: Identifiable, Codable, Hashable, Sendable {
                     }
                 case "@resource":
                     // Format: @resource name URL
-                    let resourceComponents = value.components(separatedBy: " ")
-                    if resourceComponents.count >= 2 {
-                        let resourceName = resourceComponents[0]
-                        let resourceURL = resourceComponents.dropFirst().joined(separator: " ")
-                        self.resource.append(UserScriptResource(name: resourceName, url: resourceURL))
+                    let resourceComponents = value.split(
+                        maxSplits: 1,
+                        omittingEmptySubsequences: true,
+                        whereSeparator: \.isWhitespace
+                    )
+                    if resourceComponents.count == 2 {
+                        let resourceName = String(resourceComponents[0])
+                        let resourceURL = String(resourceComponents[1]).trimmingCharacters(in: .whitespaces)
+                        if !resourceURL.isEmpty {
+                            self.resource.append(UserScriptResource(name: resourceName, url: resourceURL))
+                        }
                     }
                 case "@noframes":
                     self.noframes = true

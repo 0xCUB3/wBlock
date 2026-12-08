@@ -22,6 +22,8 @@ public enum UserScriptImportError: LocalizedError {
     case unsupportedStylePreprocessor(String)
     case stylePreprocessorMismatch(expected: String, declared: String)
     case styleCompilationFailed(String)
+    case requireDownloadFailed(url: String, reason: String)
+    case resourceDownloadFailed(name: String, url: String, reason: String)
 
     static let fallbackCompilerError = String(localized: "Unknown compiler error.", comment: "Fallback userstyle compiler error")
 
@@ -50,6 +52,25 @@ public enum UserScriptImportError: LocalizedError {
             )
         case .styleCompilationFailed(let message):
             return String(localized: "Couldn't compile this userstyle: %@", comment: "Userstyle compilation wrapper").replacingOccurrences(of: "%@", with: message)
+        case .requireDownloadFailed(let url, let reason):
+            return String(
+                format: String(
+                    localized: "Failed to download required script (%@): %@",
+                    comment: "Userscript @require download failure error"
+                ),
+                url,
+                reason
+            )
+        case .resourceDownloadFailed(let name, let url, let reason):
+            return String(
+                format: String(
+                    localized: "Failed to download resource \"%@\" (%@): %@",
+                    comment: "Userscript @resource download failure error"
+                ),
+                name,
+                url,
+                reason
+            )
         }
     }
 }
@@ -359,18 +380,29 @@ public class UserScriptManager: ObservableObject {
         )
     }
 
+    private struct HTTPStatusError: LocalizedError {
+        let statusCode: Int
+        var errorDescription: String? { "HTTP \(statusCode)" }
+    }
+
     private func resolveMetadataURL(_ rawValue: String, relativeTo userScript: UserScript) -> URL? {
         let trimmed = rawValue.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
 
+        let resolved: URL?
         if let baseURL = userScript.url,
-           let resolvedURL = URL(string: trimmed, relativeTo: baseURL)?.absoluteURL,
-           resolvedURL.scheme != nil {
-            return resolvedURL
+           let relativeURL = URL(string: trimmed, relativeTo: baseURL)?.absoluteURL {
+            resolved = relativeURL
+        } else {
+            resolved = URL(string: trimmed)
         }
 
-        guard let url = URL(string: trimmed), url.scheme != nil else { return nil }
-        return url
+        guard let url = resolved, let scheme = url.scheme?.lowercased() else { return nil }
+        if scheme == "https" || scheme == "http" {
+            guard let host = url.host, !host.isEmpty else { return nil }
+            return url
+        }
+        return scheme == "data" ? url : nil
     }
 
     private func extractResourceURL(forResourceName name: String, from userScriptContent: String) -> String? {
@@ -385,14 +417,15 @@ public class UserScriptManager: ObservableObject {
             if trimmed == "// ==/UserScript==" { break }
             if !inMetadata { continue }
 
-            if trimmed.hasPrefix("// @resource") {
-                // Format: // @resource <name> <url>
-                let parts = trimmed.split(separator: " ", omittingEmptySubsequences: true)
-                if parts.count >= 4 {
-                    let resourceName = String(parts[2])
-                    if resourceName == name {
-                        return parts.dropFirst(3).joined(separator: " ")
-                    }
+            let parts = trimmed.split(
+                maxSplits: 3,
+                omittingEmptySubsequences: true,
+                whereSeparator: \.isWhitespace
+            )
+            if parts.count == 4, parts[0] == "//", parts[1].lowercased() == "@resource" {
+                let resourceName = String(parts[2])
+                if resourceName == name {
+                    return String(parts[3]).trimmingCharacters(in: .whitespaces)
                 }
             }
         }
@@ -480,7 +513,7 @@ public class UserScriptManager: ObservableObject {
 
         if let httpResponse = response as? HTTPURLResponse,
            !(200..<300).contains(httpResponse.statusCode) {
-            throw URLError(.badServerResponse)
+            throw HTTPStatusError(statusCode: httpResponse.statusCode)
         }
 
         let expectedBytes = response.expectedContentLength
@@ -1936,66 +1969,173 @@ public class UserScriptManager: ObservableObject {
     }
 
 
+    private static func dependencyFailureReason(for error: Error, maximumBytes: Int) -> String {
+        if let urlError = error as? URLError, urlError.code == .dataLengthExceedsMaximum {
+            let limitMB = maximumBytes / (1024 * 1024)
+            return String(
+                format: String(localized: "File exceeds the %d MB limit.", comment: "Userscript dependency size limit error"),
+                limitMB
+            )
+        }
+        return (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+    }
+
+    private static func alreadyBundledRequireURLs(in content: String) -> Set<String> {
+        var bundled: Set<String> = []
+        for line in content.split(whereSeparator: \.isNewline) {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if trimmed.hasPrefix("// ==UserScript==") { break }
+            if trimmed.hasPrefix("// @require ") {
+                let url = String(trimmed.dropFirst("// @require ".count))
+                    .trimmingCharacters(in: .whitespaces)
+                if !url.isEmpty { bundled.insert(url) }
+            }
+        }
+        return bundled
+    }
+
     /// UserCSS source is compiled as authored. Userscript-only dependency directives
     /// must never change the source identity associated with a compiled artifact.
     private func processedDependencies(
-        for userScript: UserScript
-    ) async -> (content: String, resources: [String: String]) {
+        for userScript: UserScript,
+        skipAlreadyBundledRequires: Bool = false
+    ) async throws -> (content: String, resources: [String: String]) {
         guard !userScript.isUserStyle else { return (userScript.content, [:]) }
-        let content = await processRequireDirectives(userScript)
-        let resources = await processResourceDirectives(userScript)
+        let content = try await processRequireDirectives(
+            userScript,
+            skipAlreadyBundled: skipAlreadyBundledRequires
+        )
+        let resources = try await processResourceDirectives(userScript)
         return (content, resources)
     }
 
-    /// Downloads and processes @require dependencies for a userscript
-    private func processRequireDirectives(_ userScript: UserScript) async -> String {
+    /// Downloads and processes @require dependencies for a userscript.
+    /// Any missing, invalid, or blocked @require fails the install/update instead of
+    /// silently saving a broken script.
+    private func processRequireDirectives(
+        _ userScript: UserScript,
+        skipAlreadyBundled: Bool = false
+    ) async throws -> String {
         guard !userScript.require.isEmpty else {
             return userScript.content
+        }
+
+        let alreadyBundled = skipAlreadyBundled ? Self.alreadyBundledRequireURLs(in: userScript.content) : []
+
+        guard userScript.require.count <= Self.maximumRequiresPerScript else {
+            let overflowURL = userScript.require[Self.maximumRequiresPerScript]
+            logger.error("❌ Too many @require directives (\(userScript.require.count)) for \(userScript.name)")
+            throw UserScriptImportError.requireDownloadFailed(
+                url: overflowURL,
+                reason: String(
+                    format: String(
+                        localized: "Exceeds the maximum of %d @require dependencies per script.",
+                        comment: "Userscript @require count limit error"
+                    ),
+                    Self.maximumRequiresPerScript
+                )
+            )
         }
 
         logger.info(
             "📦 Processing \(userScript.require.count) @require directive(s) for \(userScript.name)")
 
         var requiredSections: [String] = []
-        requiredSections.reserveCapacity(min(userScript.require.count, Self.maximumRequiresPerScript))
+        requiredSections.reserveCapacity(userScript.require.count + 1)
         var requiredBytes = 0
 
         // Download and prepend each required script
-        for requireURL in userScript.require.prefix(Self.maximumRequiresPerScript) {
+        for requireURL in userScript.require {
+            try Task.checkCancellation()
             guard let url = resolveMetadataURL(requireURL, relativeTo: userScript) else {
                 logger.error("❌ Invalid @require URL: \(requireURL)")
+                throw UserScriptImportError.requireDownloadFailed(
+                    url: requireURL,
+                    reason: String(localized: "Invalid URL.", comment: "Invalid dependency URL reason")
+                )
+            }
+
+            if alreadyBundled.contains(url.absoluteString) || alreadyBundled.contains(requireURL) {
                 continue
             }
 
+            logger.info("📥 Downloading required script: \(url.absoluteString)")
+            let responseData: Data
+            let response: URLResponse
             do {
-                logger.info("📥 Downloading required script: \(url.absoluteString)")
-
-                let (responseData, _) = try await downloadData(
+                (responseData, response) = try await downloadData(
                     from: url,
                     maximumBytes: Self.maximumRequireBytes
                 )
-
-                if let requiredContent = String(data: responseData, encoding: .utf8) {
-                    // Check for DDoS protection page
-                    if isDDoSProtectionPage(requiredContent) {
-                        logger.error("❌ Received DDoS protection page for @require: \(requireURL)")
-                        continue
-                    }
-                    let section = "// @require \(url.absoluteString)\n\(requiredContent)\n\n"
-                    let sectionBytes = section.utf8.count
-                    guard requiredBytes + sectionBytes <= Self.maximumRequireBytesPerScript else {
-                        logger.error("❌ Skipping @require: per-script dependency limit reached")
-                        break
-                    }
-                    requiredSections.append(section)
-                    requiredBytes += sectionBytes
-                    logger.info("✅ Downloaded required script from: \(url.absoluteString)")
-                } else {
-                    logger.error("❌ Failed to decode required script from: \(requireURL)")
-                }
             } catch {
-                logger.error("❌ Failed to download @require from \(requireURL): \(error)")
+                if error is CancellationError || (error as? URLError)?.code == .cancelled {
+                    throw error
+                }
+                logger.error("❌ Failed to download @require from \(url.absoluteString): \(error)")
+                throw UserScriptImportError.requireDownloadFailed(
+                    url: url.absoluteString,
+                    reason: Self.dependencyFailureReason(for: error, maximumBytes: Self.maximumRequireBytes)
+                )
             }
+
+            guard let requiredContent = String(data: responseData, encoding: .utf8) else {
+                logger.error("❌ Failed to decode required script from: \(url.absoluteString)")
+                throw UserScriptImportError.requireDownloadFailed(
+                    url: url.absoluteString,
+                    reason: String(localized: "Response is not valid UTF-8.", comment: "Non-UTF8 dependency response reason")
+                )
+            }
+
+            if isDDoSProtectionPage(requiredContent) {
+                logger.error("❌ Received DDoS protection page for @require: \(url.absoluteString)")
+                throw UserScriptImportError.requireDownloadFailed(
+                    url: url.absoluteString,
+                    reason: String(
+                        localized: "The host returned a bot or DDoS protection page instead of JavaScript.",
+                        comment: "DDoS protection page dependency reason"
+                    )
+                )
+            }
+
+            if UserScriptContentValidation.isHTMLDocument(requiredContent)
+                || response.mimeType?.lowercased() == "text/html"
+            {
+                logger.error("❌ Received HTML response for @require: \(url.absoluteString)")
+                throw UserScriptImportError.requireDownloadFailed(
+                    url: url.absoluteString,
+                    reason: String(
+                        localized: "The host returned an HTML page instead of JavaScript.",
+                        comment: "HTML page returned for @require reason"
+                    )
+                )
+            }
+
+            guard !requiredContent.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                logger.error("❌ Received empty response for @require: \(url.absoluteString)")
+                throw UserScriptImportError.requireDownloadFailed(
+                    url: url.absoluteString,
+                    reason: String(localized: "The response was empty.", comment: "Empty dependency response reason")
+                )
+            }
+
+            let section = "// @require \(url.absoluteString)\n\(requiredContent)\n\n"
+            let sectionBytes = section.utf8.count
+            guard requiredBytes + sectionBytes <= Self.maximumRequireBytesPerScript else {
+                logger.error("❌ Per-script @require dependency limit reached for \(userScript.name)")
+                throw UserScriptImportError.requireDownloadFailed(
+                    url: url.absoluteString,
+                    reason: String(
+                        format: String(
+                            localized: "Combined @require dependencies exceed the %d MB limit.",
+                            comment: "Per-script @require total size limit error"
+                        ),
+                        Self.maximumRequireBytesPerScript / (1024 * 1024)
+                    )
+                )
+            }
+            requiredSections.append(section)
+            requiredBytes += sectionBytes
+            logger.info("✅ Downloaded required script from: \(url.absoluteString)")
         }
 
         requiredSections.append(userScript.content)
@@ -2006,8 +2146,10 @@ public class UserScriptManager: ObservableObject {
         return combinedContent
     }
 
-    /// Downloads and caches @resource dependencies for a userscript
-    private func processResourceDirectives(_ userScript: UserScript) async -> [String: String] {
+    /// Downloads and caches @resource dependencies for a userscript.
+    /// Any missing, invalid, or blocked @resource fails the install/update instead of
+    /// silently saving an incomplete script.
+    private func processResourceDirectives(_ userScript: UserScript) async throws -> [String: String] {
         guard !userScript.resource.isEmpty else {
             return [:]
         }
@@ -2020,52 +2162,81 @@ public class UserScriptManager: ObservableObject {
 
         // Download and cache each resource
         for resource in userScript.resource {
+            try Task.checkCancellation()
             let resourceName = resource.name
             let resourceURL = resource.url
             guard let url = resolveMetadataURL(resourceURL, relativeTo: userScript) else {
                 logger.error("❌ Invalid @resource URL: \(resourceURL)")
-                continue
+                throw UserScriptImportError.resourceDownloadFailed(
+                    name: resourceName,
+                    url: resourceURL,
+                    reason: String(localized: "Invalid URL.", comment: "Invalid dependency URL reason")
+                )
             }
 
-            do {
-                logger.info("📥 Downloading resource: \(resourceName) from \(url.absoluteString)")
+            logger.info("📥 Downloading resource: \(resourceName) from \(url.absoluteString)")
 
-                let (responseData, response) = try await downloadData(
+            let responseData: Data
+            let response: URLResponse
+            do {
+                (responseData, response) = try await downloadData(
                     from: url,
                     maximumBytes: Self.maximumResourceBytes
                 )
-
-                if let resourceText = decodedTextResource(
-                    from: responseData,
-                    response: response,
-                    sourceURL: url
-                ), isDDoSProtectionPage(resourceText) {
-                    logger.error(
-                        "❌ Received DDoS protection page for @resource: \(resourceURL)")
-                    continue
-                }
-
-                let resourceContent = encodedResourcePayload(
-                    from: responseData,
-                    response: response,
-                    sourceURL: url
-                )
-                var updatedResources = resources
-                updatedResources[resourceName] = resourceContent
-                guard Self.resourceCacheFitsLimits(updatedResources) else {
-                    logger.error(
-                        "❌ Skipping @resource '\(resourceName)': per-script resource limit reached"
-                    )
-                    continue
-                }
-                resources = updatedResources
-                logger.info(
-                    "✅ Downloaded resource '\(resourceName)' (\(responseData.count) bytes)")
             } catch {
+                if error is CancellationError || (error as? URLError)?.code == .cancelled {
+                    throw error
+                }
                 logger.error(
-                    "❌ Failed to download @resource '\(resourceName)' from \(resourceURL): \(error)"
+                    "❌ Failed to download @resource '\(resourceName)' from \(url.absoluteString): \(error)"
+                )
+                throw UserScriptImportError.resourceDownloadFailed(
+                    name: resourceName,
+                    url: url.absoluteString,
+                    reason: Self.dependencyFailureReason(for: error, maximumBytes: Self.maximumResourceBytes)
                 )
             }
+
+            if let resourceText = decodedTextResource(
+                from: responseData,
+                response: response,
+                sourceURL: url
+            ), isDDoSProtectionPage(resourceText) {
+                logger.error(
+                    "❌ Received DDoS protection page for @resource: \(url.absoluteString)")
+                throw UserScriptImportError.resourceDownloadFailed(
+                    name: resourceName,
+                    url: url.absoluteString,
+                    reason: String(
+                        localized: "The host returned a bot or DDoS protection page.",
+                        comment: "DDoS protection page @resource reason"
+                    )
+                )
+            }
+
+            let resourceContent = encodedResourcePayload(
+                from: responseData,
+                response: response,
+                sourceURL: url
+            )
+            var updatedResources = resources
+            updatedResources[resourceName] = resourceContent
+            guard Self.resourceCacheFitsLimits(updatedResources) else {
+                logger.error(
+                    "❌ Per-script @resource limit reached for '\(resourceName)' in \(userScript.name)"
+                )
+                throw UserScriptImportError.resourceDownloadFailed(
+                    name: resourceName,
+                    url: url.absoluteString,
+                    reason: String(
+                        localized: "Per-script @resource cache limit reached.",
+                        comment: "Per-script @resource cache limit error"
+                    )
+                )
+            }
+            resources = updatedResources
+            logger.info(
+                "✅ Downloaded resource '\(resourceName)' (\(responseData.count) bytes)")
         }
 
         logger.info(
@@ -2356,7 +2527,7 @@ public class UserScriptManager: ObservableObject {
         replacing existing: UserScript
     ) async throws -> (parsed: UserScript, content: String, resources: [String: String]) {
         let parsed = try await validatedDownloadedUserScriptContent(content, replacing: existing)
-        let dependencies = await processedDependencies(for: parsed)
+        let dependencies = try await processedDependencies(for: parsed)
         return (parsed, dependencies.content, dependencies.resources)
     }
 
@@ -2594,7 +2765,7 @@ public class UserScriptManager: ObservableObject {
             newUserScript.lastUpdated = Date()
 
             // Process @require directives and @resource directives
-            let dependencies = await processedDependencies(for: newUserScript)
+            let dependencies = try await processedDependencies(for: newUserScript)
             let processedContent = dependencies.content
             let resourceContents = dependencies.resources
             newUserScript.content = processedContent
@@ -2638,7 +2809,12 @@ public class UserScriptManager: ObservableObject {
             return nil
         } catch {
             hasError = true
-            errorMessage = "Failed to download userscript: \(error.localizedDescription)"
+            if let importError = error as? UserScriptImportError,
+               let description = importError.errorDescription {
+                errorMessage = description
+            } else {
+                errorMessage = "Failed to download userscript: \(error.localizedDescription)"
+            }
             statusDescription = "Download failed"
             isLoading = false
             return error
@@ -2918,7 +3094,10 @@ public class UserScriptManager: ObservableObject {
         newUserScript.isUserStyle = tempScript.isUserStyle
         newUserScript.category = categoryOverride ?? existingIndex.map { userScripts[$0].category } ?? .scripts
 
-        let dependencies = await processedDependencies(for: newUserScript)
+        let dependencies = try await processedDependencies(
+            for: newUserScript,
+            skipAlreadyBundledRequires: origin == .remoteSync
+        )
         let processedContent = dependencies.content
         let resourceContents = dependencies.resources
         newUserScript.replaceContentAndParseMetadata(processedContent, compiledBody: tempScript.compiledStyleBody)
