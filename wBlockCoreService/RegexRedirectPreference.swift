@@ -60,15 +60,31 @@ public enum RegexRedirectPreference {
         }
     }
 
+    private static let googleSearchPattern = #"^(https?://(?:www\.)?google\.(?:com?\.)?[a-z]{2,3}/search\?(?:.*&)?q=[^&]+.*)$"#
+    private static let googleSearchExcludePattern = #"^https?://(?:www\.)?google\.(?:com?\.)?[a-z]{2,3}/search\?(?:.*&)?(?:udm=|tbm=|source=lnms)"#
+    private static let legacyGoogleSearchExcludePattern = #"^https?://(?:www\.)?google\.(?:com?\.)?[a-z]{2,3}/search\?(?:.*&)?(?:udm|tbm)="#
+
     public static let presets: [Preset] = [
         Preset(
             id: "google-web-udm14",
             title: "Google Web Search",
             subtitle: "Opens Google searches in the Web tab without AI Overviews.",
             rule: Rule(
-                pattern: #"^(https?://(?:www\.)?google\.(?:com?\.)?[a-z]{2,3}/search\?(?:.*&)?q=[^&]+.*)$"#,
+                pattern: googleSearchPattern,
                 replacement: "$1&udm=14",
-                excludePattern: #"^https?://(?:www\.)?google\.(?:com?\.)?[a-z]{2,3}/search\?(?:.*&)?(?:udm|tbm)="#,
+                excludePattern: googleSearchExcludePattern,
+                isEnabled: true,
+                isDocumentOnly: true
+            )
+        ),
+        Preset(
+            id: "google-ai-mode-udm50",
+            title: "Google AI Mode",
+            subtitle: "Opens Google searches in AI Mode.",
+            rule: Rule(
+                pattern: googleSearchPattern,
+                replacement: "$1&udm=50",
+                excludePattern: googleSearchExcludePattern,
                 isEnabled: true,
                 isDocumentOnly: true
             )
@@ -426,11 +442,21 @@ public enum RegexRedirectPreference {
         return false
     }
 
+    public static func migratedRule(_ rule: Rule) -> Rule {
+        var migrated = rule
+        if rule.pattern.trimmingCharacters(in: .whitespacesAndNewlines) == googleSearchPattern,
+           rule.replacement.trimmingCharacters(in: .whitespacesAndNewlines) == "$1&udm=14",
+           rule.normalizedExcludePattern == legacyGoogleSearchExcludePattern {
+            migrated.excludePattern = googleSearchExcludePattern
+        }
+        return migrated
+    }
+
     public static func rules(groupIdentifier: String = GroupIdentifier.shared.value) -> [Rule] {
         guard let data = UserDefaults(suiteName: groupIdentifier)?.data(forKey: storageKey),
               let rules = try? JSONDecoder().decode([Rule].self, from: data)
         else { return [] }
-        return rules
+        return rules.map(migratedRule)
     }
 
     public static func setRules(_ rules: [Rule], groupIdentifier: String = GroupIdentifier.shared.value) {

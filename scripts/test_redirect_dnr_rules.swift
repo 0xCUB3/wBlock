@@ -512,10 +512,10 @@ struct RedirectDNRRuleTests {
 
         let presetGenerated = RemoveParamDNRRuleGenerator.generateRules(from: "", regexRedirects: [udm14Preset.rule])
         expectEqual(presetGenerated.summary.resourceRedirectRules, 1, "preset counts 1 redirect rule")
-        expectEqual(presetGenerated.summary.exceptionRules, 2, "google udm=14 preset expands (?:udm|tbm) into 2 allow rules")
+        expectEqual(presetGenerated.summary.exceptionRules, 3, "google udm=14 preset expands (?:udm=|tbm=|source=lnms) into 3 allow rules")
         let presetRedirect = presetGenerated.rules.first { $0.action.type == "redirect" }!
         let presetAllows = presetGenerated.rules.filter { $0.action.type == "allow" }
-        expectEqual(presetAllows.count, 2, "preset emits 2 WebKit-compatible allow rules")
+        expectEqual(presetAllows.count, 3, "preset emits 3 WebKit-compatible allow rules")
         expectEqual(presetRedirect.priority, 11_000, "preset redirect uses uriTransformPriority")
         expect(presetAllows.allSatisfy { $0.priority == 12_000 }, "preset allows outrank redirect")
         expectEqual(presetRedirect.action.redirect?.regexSubstitution, #"\1&udm=14"#, "preset substitution appends &udm=14")
@@ -542,8 +542,26 @@ struct RedirectDNRRuleTests {
         expect(matches(redirectRegex, "https://www.google.co.uk/search?q=cats") && !matchesAny(allowRegexes, "https://www.google.co.uk/search?q=cats"), "regional Google TLD redirects")
         expect(matchesAny(allowRegexes, "https://www.google.com/search?q=cats&udm=2"), "Google Images (udm=2) is excluded")
         expect(matchesAny(allowRegexes, "https://www.google.com/search?q=cats&tbm=isch"), "legacy Google Images (tbm=isch) is excluded")
+        expect(matchesAny(allowRegexes, "https://www.google.com/search?client=safari&sca_esv=123&hl=ja-jp&q=test&source=lnms&sa=X&ved=abc"), "Google All tab (source=lnms) is excluded (#1218)")
+        expect(matches(redirectRegex, "https://www.google.com/search?q=cats&source=hp") && !matchesAny(allowRegexes, "https://www.google.com/search?q=cats&source=hp"), "Google homepage search (source=hp) still redirects")
         expect(matches(redirectRegex, "https://www.google.com/search?q=udm=14") && !matchesAny(allowRegexes, "https://www.google.com/search?q=udm=14"), "query containing literal udm=14 still redirects")
         expect(!matches(redirectRegex, "https://google.evil.com/search?q=cats"), "non-Google lookalike domain does not match")
+
+        // Legacy saved Google Web Search preset migrates to exclude source=lnms (#1218).
+        let legacyUdm14 = RegexRedirectPreference.Rule(
+            pattern: udm14Preset.rule.pattern,
+            replacement: "$1&udm=14",
+            excludePattern: #"^https?://(?:www\.)?google\.(?:com?\.)?[a-z]{2,3}/search\?(?:.*&)?(?:udm|tbm)="#,
+            isEnabled: true,
+            isDocumentOnly: true
+        )
+        let migratedUdm14 = RegexRedirectPreference.migratedRule(legacyUdm14)
+        expect(migratedUdm14.matchesDefinition(of: udm14Preset.rule), "legacy google-web-udm14 migrates to exclude source=lnms")
+
+        guard let aiModePreset = RegexRedirectPreference.presets.first(where: { $0.id == "google-ai-mode-udm50" }) else {
+            fatalError("FAIL: missing google-ai-mode-udm50 preset")
+        }
+        expectEqual(aiModePreset.rule.replacement, "$1&udm=50", "Google AI Mode preset appends &udm=50")
 
         // Every built-in preset validates cleanly, emits WebKit-compatible DNR rules, and matches expected URLs.
         expect(RegexRedirectPreference.presets.count >= 4, "expected multiple built-in redirect presets")
