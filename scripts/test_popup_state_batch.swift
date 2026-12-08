@@ -203,6 +203,29 @@ struct PopupStateBatchTests {
             "getPopupState should handle empty host and url cleanly"
         )
 
+        // Pausing all protection also pauses autoplay blocking, while pausing only filters leaves autoplay active (#1227).
+        await appData.setNoAutoplayEnabled(true)
+        _ = await appData.saveDataImmediately()
+        let unoverriddenHost = "autoplay-check.example"
+        BlockingPauseStore.setPausedComponents(.all)
+        let pausedAllAutoplay = await send(["action": "getNoAutoplayState", "host": unoverriddenHost])
+        expect(
+            pausedAllAutoplay["enabled"] as? Bool == false
+                && pausedAllAutoplay["siteAllowed"] as? Bool == true
+                && pausedAllAutoplay["active"] as? Bool == false
+                && pausedAllAutoplay["globalEnabled"] as? Bool == true,
+            "full pause should suspend autoplay blocking while keeping saved globalEnabled (got \(pausedAllAutoplay))"
+        )
+        BlockingPauseStore.setPausedComponents([.filters])
+        let pausedFiltersAutoplay = await send(["action": "getNoAutoplayState", "host": unoverriddenHost])
+        expect(
+            pausedFiltersAutoplay["enabled"] as? Bool == true
+                && pausedFiltersAutoplay["siteAllowed"] as? Bool == false
+                && pausedFiltersAutoplay["active"] as? Bool == true,
+            "filters-only pause should leave autoplay blocking active (got \(pausedFiltersAutoplay))"
+        )
+        BlockingPauseStore.setPausedComponents([])
+
         print("PASS: WebExtensionRequestHandler getPopupState matches individual handlers and refreshes from disk")
     }
 }

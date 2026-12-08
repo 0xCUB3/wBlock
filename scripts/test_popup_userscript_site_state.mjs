@@ -889,6 +889,37 @@ check("storage failure during batched zapper reconciliation does not abort popup
     && elements.get("error").hidden === false);
 }
 
+// Full pause disables the per-site autoplay switch; filters-only pause leaves it usable (#1227).
+batchedPopupHook = () => ({
+  ok: true,
+  pauseState: { paused: true, filtersPaused: true, userScriptsPaused: true, elementZapperPaused: true, resumeAvailable: true },
+  siteState: { disabled: false, whitelisted: false, allDisabled: false },
+  siteFilterLists: { ok: true, categories: [], lists: [] },
+  zapperState: { ok: true, rules: [], disabled: false },
+  noAutoplayState: { enabled: false, siteAllowed: true, globalEnabled: true, overrideState: "none" },
+  cosmeticState: { ok: true, enabled: true, globalEnabled: true, overrideState: "none" },
+  pageUserScripts: { siteDisabled: false, userScripts: [] },
+});
+await sandbox.__refreshPopupForTest();
+check("full pause disables per-site autoplay and cosmetic switches",
+  elements.get("no-autoplay-site-toggle").disabled === true
+  && elements.get("cosmetic-site-toggle").disabled === true);
+
+batchedPopupHook = () => ({
+  ok: true,
+  pauseState: { paused: true, filtersPaused: true, userScriptsPaused: false, elementZapperPaused: false, resumeAvailable: true },
+  siteState: { disabled: false, whitelisted: false, allDisabled: false },
+  siteFilterLists: { ok: true, categories: [], lists: [] },
+  zapperState: { ok: true, rules: [], disabled: false },
+  noAutoplayState: { enabled: true, siteAllowed: false, globalEnabled: true, overrideState: "none" },
+  cosmeticState: { ok: true, enabled: true, globalEnabled: true, overrideState: "none" },
+  pageUserScripts: { siteDisabled: false, userScripts: [] },
+});
+await sandbox.__refreshPopupForTest();
+check("filters-only pause disables cosmetic switch but keeps per-site autoplay usable",
+  elements.get("no-autoplay-site-toggle").disabled === false
+  && elements.get("cosmetic-site-toggle").disabled === true);
+
 batchedPopupHook = null;
 supportBatchedPopupState = false;
 noAutoplaySiteAllowedOverride = null;

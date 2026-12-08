@@ -2844,7 +2844,8 @@ async function refreshUi(options = {}) {
         zapperEnabledToggle.checked = !zapperRulesDisabled;
         zapperEnabledToggle.disabled = siteWhitelisted || zapperPaused || siteToggleInFlight;
     }
-    updateNoAutoplayControls(noAutoplayState, { host, siteDisabled: siteWhitelisted, locked: siteToggleInFlight });
+    const allPaused = filtersPaused && userScriptsPaused && zapperPaused;
+    updateNoAutoplayControls(noAutoplayState, { host, siteDisabled: siteWhitelisted || allPaused, locked: siteToggleInFlight });
     updateCosmeticControls(cosmeticState, {
         host,
         siteDisabled: siteWhitelisted || siteDisabled || filtersPaused,

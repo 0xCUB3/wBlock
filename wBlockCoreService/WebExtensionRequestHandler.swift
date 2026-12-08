@@ -2242,9 +2242,10 @@ public enum WebExtensionRequestHandler {
         // (gate armed) and `siteAllowed` its complement, so the gate and
         // popup need no knowledge of the override lists (#835). Without a
         // host the global switch is reported as before.
-        let effectiveBlocked = host.isEmpty
+        let allPaused = BlockingPauseStore.pausedComponents() == .all
+        let effectiveBlocked = !allPaused && (host.isEmpty
             ? manager.isNoAutoplayEnabled
-            : !manager.isAutoplayAllowed(onHost: host)
+            : !manager.isAutoplayAllowed(onHost: host))
         let overrideState = host.isEmpty ? "none" : manager.autoplayOverrideState(onHost: host)
         return [
             "enabled": effectiveBlocked,
@@ -2253,7 +2254,7 @@ public enum WebExtensionRequestHandler {
             "overrideState": overrideState,
             // Whether any site blocks autoplay; the extension loads its
             // No Autoplay scripts only then.
-            "active": manager.isNoAutoplayEnabled || !manager.noAutoplayBlockedSites.isEmpty,
+            "active": !allPaused && (manager.isNoAutoplayEnabled || !manager.noAutoplayBlockedSites.isEmpty),
         ]
     }
 

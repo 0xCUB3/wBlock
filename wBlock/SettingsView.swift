@@ -531,11 +531,13 @@ struct SettingsView: View {
             }
             .disabled(filterManager.isReloadBusy)
 
-            Toggle(isOn: autoplayBinding) {
-                rowLabel(
-                    "Autoplay",
-                    detail: Text("Turn this on to allow video and audio playback without user action.")
-                )
+            if filterManager.pausedComponents != .all {
+                Toggle(isOn: autoplayBinding) {
+                    rowLabel(
+                        "Autoplay",
+                        detail: Text("Turn this on to allow video and audio playback without user action.")
+                    )
+                }
             }
         } header: {
             sectionHeader(.protection)
