@@ -258,6 +258,26 @@ struct UserScriptExtensionDiskRefreshTests {
             "maybeUpdateUserScripts must refresh ext manager from disk"
         )
 
+        // 4. Issue #1220: enabling a single userscript on a subdomain from the popup
+        // must clear a covering parent-domain exclusion (e.g. www.google.com -> google.com
+        // blocking classroom.google.com) instead of snapping back to disabled on reload.
+        let disableParent = await send([
+            "action": "setUserScriptSiteDisabledState",
+            "scriptId": scriptA.id.uuidString,
+            "host": "www.google.com",
+            "disabled": true
+        ])
+        expect(disableParent["ok"] as? Bool == true, "disabling script A on www.google.com should succeed")
+        expect(ext.isUserScript(scriptA, disabledOnHost: "classroom.google.com"), "google.com exclusion should cover classroom.google.com")
+        let enableChild = await send([
+            "action": "setUserScriptSiteDisabledState",
+            "scriptId": scriptA.id.uuidString,
+            "host": "classroom.google.com",
+            "disabled": false
+        ])
+        expect(enableChild["ok"] as? Bool == true, "enabling script A on classroom.google.com should succeed")
+        expect(!ext.isUserScript(scriptA, disabledOnHost: "classroom.google.com"), "enabling on subdomain must clear covering parent exclusion (#1220)")
+
         print("PASS: WebExtensionRequestHandler userscript handlers refresh app changes from disk")
     }
 }

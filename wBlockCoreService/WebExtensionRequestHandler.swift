@@ -1852,7 +1852,11 @@ public enum WebExtensionRequestHandler {
         let disabled = message["disabled"] as? Bool ?? false
         Task { @MainActor in
             _ = await freshDataManager()
-            let ok = await ProtobufDataManager.shared.setUserScriptsDisabled(disabled, onHost: host)
+            let ok = await ProtobufDataManager.shared.setUserScriptsDisabled(
+                disabled,
+                onHost: host,
+                includingParents: true
+            )
             reply(context, [
                 "ok": ok,
                 "disabled": ProtobufDataManager.shared.areUserScriptsDisabled(onHost: host)
@@ -1876,7 +1880,8 @@ public enum WebExtensionRequestHandler {
             let ok = await manager.setUserScript(
                 withId: scriptID,
                 disabledOnHost: host,
-                disabled: disabled
+                disabled: disabled,
+                includingParents: true
             )
             reply(context, ok
                 ? ["ok": true]

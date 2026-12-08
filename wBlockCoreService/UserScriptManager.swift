@@ -4184,7 +4184,12 @@ public class UserScriptManager: ObservableObject {
     }
 
     @discardableResult
-    public func setUserScript(withId scriptID: UUID, disabledOnHost host: String, disabled: Bool) async -> Bool {
+    public func setUserScript(
+        withId scriptID: UUID,
+        disabledOnHost host: String,
+        disabled: Bool,
+        includingParents: Bool = false
+    ) async -> Bool {
         guard indexOfUserScript(withId: scriptID) != nil else { return false }
         guard let normalizedHost = DisabledSitesNormalizer.normalizedDomain(host) else { return false }
 
@@ -4196,9 +4201,13 @@ public class UserScriptManager: ObservableObject {
             }
         }
         var disabledHosts = dataManager.getUserScriptDisabledHosts(forScriptID: scriptID.uuidString)
-        disabledHosts.removeAll { $0 == normalizedHost }
         if disabled {
+            disabledHosts.removeAll { $0 == normalizedHost }
             disabledHosts.append(normalizedHost)
+        } else if includingParents {
+            disabledHosts.removeAll { HostMatcher.matches(host: normalizedHost, domain: $0) }
+        } else {
+            disabledHosts.removeAll { $0 == normalizedHost }
         }
         return await dataManager.setUserScriptDisabledHosts(disabledHosts.sorted(), forScriptID: scriptID.uuidString)
     }

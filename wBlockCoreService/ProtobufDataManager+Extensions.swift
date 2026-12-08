@@ -439,12 +439,17 @@ extension ProtobufDataManager {
     }
 
     @discardableResult
-    public func setUserScriptsDisabled(_ disabled: Bool, onHost host: String) async -> Bool {
+    public func setUserScriptsDisabled(_ disabled: Bool, onHost host: String, includingParents: Bool = false) async -> Bool {
         guard let normalizedHost = DisabledSitesNormalizer.normalizedDomain(host) else {
             return false
         }
         return await updateDataImmediately { data in
-            Self.setSiteDisabled(disabled, onHost: normalizedHost, in: &data.whitelist.userScriptsDisabledSites)
+            Self.setSiteDisabled(
+                disabled,
+                onHost: normalizedHost,
+                in: &data.whitelist.userScriptsDisabledSites,
+                includingParents: includingParents
+            )
             data.whitelist.lastUpdated = Int64(Date().timeIntervalSince1970)
         }
     }
