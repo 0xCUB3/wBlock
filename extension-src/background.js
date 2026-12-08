@@ -2352,9 +2352,6 @@
         paused: zapperPausedState
       };
     }
-    if (userScriptsActiveState === null) {
-      await dynamicScriptsSync.catch(() => {});
-    }
     if (userScriptsActiveState === true && !isCloudflareChallengeURL(url)) {
       response.userScriptsActive = true;
     }
