@@ -173,7 +173,13 @@ struct SiteOverridesView: View {
                 .disabled(isMutationInFlight)
             })
             .sheet(isPresented: $showingAddSheet) {
+                let paused = filterManager.pausedComponents
                 AddSiteOverrideSheet(
+                    allProtectionPaused: paused == .all,
+                    globalContentFilteringEnabled: !paused.contains(.filters),
+                    globalCosmeticEnabled: CosmeticFilteringPreference.isEnabled(),
+                    globalUserScriptsEnabled: !paused.contains(.userScripts),
+                    globalZapperEnabled: !paused.contains(.elementZapper),
                     globalAutoplayAllowed: !dataManager.isNoAutoplayEnabled
                 ) { request in
                     addOverride(request)
@@ -267,6 +273,12 @@ struct SiteOverridesView: View {
         let cosmeticSelected = Set(cosmeticSites.selectedSites ?? [])
         let scriptsByID = Dictionary(userScriptManager.userScripts.map { ($0.id.uuidString, $0) }, uniquingKeysWith: { first, _ in first })
         let globalAutoplayAllowed = !dataManager.isNoAutoplayEnabled
+        let pausedComponents = filterManager.pausedComponents
+        let allPaused = pausedComponents == .all
+        let filtersPaused = pausedComponents.contains(.filters)
+        let userScriptsPaused = pausedComponents.contains(.userScripts)
+        let zapperPaused = pausedComponents.contains(.elementZapper)
+        let cosmeticEffectiveGlobalEnabled = cosmeticGlobalEnabled && !filtersPaused
 
         let domains = Self.allCustomizedDomains(
             filterManager: filterManager,
@@ -283,7 +295,9 @@ struct SiteOverridesView: View {
                     id: "\(domain):whitelist",
                     feature: .filtering,
                     title: String(localized: "wBlock"),
-                    subtitle: String(localized: "Off on this site"),
+                    subtitle: allPaused
+                        ? String(localized: "Off here (matches default)")
+                        : String(localized: "Off on this site"),
                     systemImage: "shield.slash",
                     isMonospace: false,
                     action: .whitelist
@@ -295,7 +309,9 @@ struct SiteOverridesView: View {
                     id: "\(domain):filter-disabled",
                     feature: .filtering,
                     title: String(localized: "Content Filtering"),
-                    subtitle: String(localized: "Off on this site"),
+                    subtitle: filtersPaused
+                        ? String(localized: "Off here (matches default)")
+                        : String(localized: "Off on this site"),
                     systemImage: "shield",
                     isMonospace: false,
                     action: .filterDisabled
@@ -330,7 +346,7 @@ struct SiteOverridesView: View {
             let isCosmeticSelected = cosmeticSelected.contains(domain)
             if isCosmeticExcluded || isCosmeticSelected {
                 let subtitle: String
-                if isCosmeticExcluded && cosmeticGlobalEnabled {
+                if isCosmeticExcluded && cosmeticEffectiveGlobalEnabled {
                     subtitle = String(localized: "Off on this site")
                 } else if isCosmeticSelected && !cosmeticGlobalEnabled {
                     subtitle = String(localized: "On for this site only")
@@ -355,7 +371,9 @@ struct SiteOverridesView: View {
                     id: "\(domain):scripts-disabled",
                     feature: .userscripts,
                     title: String(localized: "Userscripts"),
-                    subtitle: String(localized: "Off on this site"),
+                    subtitle: userScriptsPaused
+                        ? String(localized: "Off here (matches default)")
+                        : String(localized: "Off on this site"),
                     systemImage: "curlybraces",
                     isMonospace: false,
                     action: .userScriptsDisabled
@@ -395,7 +413,9 @@ struct SiteOverridesView: View {
                     id: "\(domain):zapper-disabled",
                     feature: .zapper,
                     title: String(localized: "Element Zapper"),
-                    subtitle: String(localized: "Off on this site"),
+                    subtitle: zapperPaused
+                        ? String(localized: "Off here (matches default)")
+                        : String(localized: "Off on this site"),
                     systemImage: "wand.and.stars",
                     isMonospace: false,
                     action: .zapperDisabled
@@ -804,8 +824,10 @@ struct SiteOverridesView: View {
         let selCurrent = cosmetic.selectedSites ?? []
         let selWithout = selCurrent.filter { $0 != domain }
         if selCurrent.contains(domain) != target.cosmeticSelected {
+            let wasOnlySelected = cosmetic.onlySelectedSites
             let updatedSel = FilterListSiteExclusion.normalizedDomains(from: target.cosmeticSelected ? selWithout + [domain] : selWithout)
-            cosmetic.selectedSites = updatedSel.isEmpty && !cosmetic.onlySelectedSites ? nil : updatedSel
+            cosmetic.selectedSites = updatedSel.isEmpty && !wasOnlySelected ? nil : updatedSel
+            cosmetic.onlySelectedSites = wasOnlySelected
             cosmeticChanged = true
         }
         if cosmeticChanged {
@@ -918,13 +940,26 @@ struct SiteOverridesView: View {
         let domain = request.domain
         mutate(domain: domain) {
             let current = snapshot(for: domain)
+            let nextCosmeticExcluded: Bool
+            let nextCosmeticSelected: Bool
+            switch request.cosmeticOverride {
+            case .some(false):
+                nextCosmeticExcluded = true
+                nextCosmeticSelected = false
+            case .some(true):
+                nextCosmeticExcluded = false
+                nextCosmeticSelected = true
+            case .none:
+                nextCosmeticExcluded = current.cosmeticExcluded
+                nextCosmeticSelected = current.cosmeticSelected
+            }
             let next = SiteOverrideSnapshot(
                 isWhitelisted: request.disableAll ? true : current.isWhitelisted,
                 isFilterDisabled: request.disableContentFiltering ? true : current.isFilterDisabled,
                 excludedFilterIDs: current.excludedFilterIDs,
                 selectedFilterIDs: current.selectedFilterIDs,
-                cosmeticExcluded: request.disableCosmeticFiltering ? true : current.cosmeticExcluded,
-                cosmeticSelected: request.disableCosmeticFiltering ? false : current.cosmeticSelected,
+                cosmeticExcluded: nextCosmeticExcluded,
+                cosmeticSelected: nextCosmeticSelected,
                 areUserScriptsDisabled: request.disableUserScripts ? true : current.areUserScriptsDisabled,
                 disabledScriptIDs: current.disabledScriptIDs,
                 selectedScriptIDs: current.selectedScriptIDs,
@@ -956,13 +991,18 @@ private struct AddSiteOverrideRequest {
     let domain: String
     let disableAll: Bool
     let disableContentFiltering: Bool
-    let disableCosmeticFiltering: Bool
+    let cosmeticOverride: Bool?
     let disableUserScripts: Bool
     let disableZapper: Bool
     let autoplayOverride: Bool?
 }
 
 private struct AddSiteOverrideSheet: View {
+    let allProtectionPaused: Bool
+    let globalContentFilteringEnabled: Bool
+    let globalCosmeticEnabled: Bool
+    let globalUserScriptsEnabled: Bool
+    let globalZapperEnabled: Bool
     let globalAutoplayAllowed: Bool
     let onAdd: (AddSiteOverrideRequest) -> Void
 
@@ -970,15 +1010,32 @@ private struct AddSiteOverrideSheet: View {
     @FocusState private var isDomainFocused: Bool
     @State private var domainInput = ""
     @State private var wBlockEnabled = false
-    @State private var contentFilteringEnabled = true
-    @State private var cosmeticFilteringEnabled = true
-    @State private var userScriptsEnabled = true
-    @State private var zapperEnabled = true
+    @State private var contentFilteringEnabled: Bool
+    @State private var cosmeticFilteringEnabled: Bool
+    @State private var userScriptsEnabled: Bool
+    @State private var zapperEnabled: Bool
     @State private var autoplayAllowed: Bool
 
-    init(globalAutoplayAllowed: Bool, onAdd: @escaping (AddSiteOverrideRequest) -> Void) {
+    init(
+        allProtectionPaused: Bool,
+        globalContentFilteringEnabled: Bool,
+        globalCosmeticEnabled: Bool,
+        globalUserScriptsEnabled: Bool,
+        globalZapperEnabled: Bool,
+        globalAutoplayAllowed: Bool,
+        onAdd: @escaping (AddSiteOverrideRequest) -> Void
+    ) {
+        self.allProtectionPaused = allProtectionPaused
+        self.globalContentFilteringEnabled = globalContentFilteringEnabled
+        self.globalCosmeticEnabled = globalCosmeticEnabled
+        self.globalUserScriptsEnabled = globalUserScriptsEnabled
+        self.globalZapperEnabled = globalZapperEnabled
         self.globalAutoplayAllowed = globalAutoplayAllowed
         self.onAdd = onAdd
+        _contentFilteringEnabled = State(initialValue: globalContentFilteringEnabled)
+        _cosmeticFilteringEnabled = State(initialValue: globalContentFilteringEnabled && globalCosmeticEnabled)
+        _userScriptsEnabled = State(initialValue: globalUserScriptsEnabled)
+        _zapperEnabled = State(initialValue: globalZapperEnabled)
         _autoplayAllowed = State(initialValue: globalAutoplayAllowed)
     }
 
@@ -991,21 +1048,46 @@ private struct AddSiteOverrideSheet: View {
         return DisabledSitesNormalizer.normalizedDomain(trimmedInput)
     }
 
+    private var disableContentFilteringOverride: Bool {
+        wBlockEnabled && globalContentFilteringEnabled && !contentFilteringEnabled
+    }
+
+    private var cosmeticOverride: Bool? {
+        guard wBlockEnabled && globalContentFilteringEnabled && contentFilteringEnabled else { return nil }
+        return cosmeticFilteringEnabled == globalCosmeticEnabled ? nil : cosmeticFilteringEnabled
+    }
+
+    private var disableUserScriptsOverride: Bool {
+        wBlockEnabled && globalUserScriptsEnabled && !userScriptsEnabled
+    }
+
+    private var disableZapperOverride: Bool {
+        wBlockEnabled && globalZapperEnabled && !zapperEnabled
+    }
+
     private var autoplayOverride: Bool? {
-        autoplayAllowed == globalAutoplayAllowed ? nil : autoplayAllowed
+        guard !allProtectionPaused else { return nil }
+        return autoplayAllowed == globalAutoplayAllowed ? nil : autoplayAllowed
     }
 
     private var hasSelectedOverride: Bool {
         !wBlockEnabled
-            || !contentFilteringEnabled
-            || !cosmeticFilteringEnabled
-            || !userScriptsEnabled
-            || !zapperEnabled
+            || disableContentFilteringOverride
+            || cosmeticOverride != nil
+            || disableUserScriptsOverride
+            || disableZapperOverride
             || autoplayOverride != nil
     }
 
     private var canSubmit: Bool {
         normalizedDomain != nil && hasSelectedOverride
+    }
+
+    private var cosmeticToggleBinding: Binding<Bool> {
+        Binding(
+            get: { globalContentFilteringEnabled && contentFilteringEnabled && cosmeticFilteringEnabled },
+            set: { cosmeticFilteringEnabled = $0 }
+        )
     }
 
     private var domainFooter: String {
@@ -1019,6 +1101,18 @@ private struct AddSiteOverrideSheet: View {
             "Enter a website domain or URL. Overrides apply to the domain and its subdomains.",
             comment: "Add Site Override domain helper"
         )
+    }
+
+    @ViewBuilder
+    private func featureToggleLabel(_ title: LocalizedStringKey, offInSettings: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title)
+            if offInSettings {
+                Text("Off in Settings")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
     }
 
     var body: some View {
@@ -1065,24 +1159,49 @@ private struct AddSiteOverrideSheet: View {
                     .settingsSwitch()
 
                     if wBlockEnabled {
-                        Toggle("Content Filtering", isOn: $contentFilteringEnabled)
-                            .settingsSwitch()
-                        Toggle("Cosmetic Filtering", isOn: $cosmeticFilteringEnabled)
-                            .settingsSwitch()
-                        Toggle("Userscripts & Userstyles", isOn: $userScriptsEnabled)
-                            .settingsSwitch()
-                        Toggle("Element Zapper", isOn: $zapperEnabled)
-                            .settingsSwitch()
+                        Toggle(isOn: $contentFilteringEnabled) {
+                            featureToggleLabel("Content Filtering", offInSettings: !globalContentFilteringEnabled)
+                        }
+                        .settingsSwitch()
+                        .disabled(!globalContentFilteringEnabled)
+
+                        Toggle(isOn: cosmeticToggleBinding) {
+                            featureToggleLabel(
+                                "Cosmetic Filtering",
+                                offInSettings: !globalContentFilteringEnabled || (!globalCosmeticEnabled && !cosmeticFilteringEnabled)
+                            )
+                        }
+                        .settingsSwitch()
+                        .disabled(!globalContentFilteringEnabled || !contentFilteringEnabled)
+
+                        Toggle(isOn: $userScriptsEnabled) {
+                            featureToggleLabel("Userscripts & Userstyles", offInSettings: !globalUserScriptsEnabled)
+                        }
+                        .settingsSwitch()
+                        .disabled(!globalUserScriptsEnabled)
+
+                        Toggle(isOn: $zapperEnabled) {
+                            featureToggleLabel("Element Zapper", offInSettings: !globalZapperEnabled)
+                        }
+                        .settingsSwitch()
+                        .disabled(!globalZapperEnabled)
                     }
                 } header: {
                     Text("Features")
                 }
 
-                Section {
-                    Toggle("Autoplay", isOn: $autoplayAllowed)
+                if !allProtectionPaused {
+                    Section {
+                        Toggle(isOn: $autoplayAllowed) {
+                            featureToggleLabel(
+                                "Autoplay",
+                                offInSettings: !globalAutoplayAllowed && !autoplayAllowed
+                            )
+                        }
                         .settingsSwitch()
-                } header: {
-                    Text("Autoplay")
+                    } header: {
+                        Text("Autoplay")
+                    }
                 }
             }
         }
@@ -1101,10 +1220,10 @@ private struct AddSiteOverrideSheet: View {
         onAdd(AddSiteOverrideRequest(
             domain: domain,
             disableAll: !wBlockEnabled,
-            disableContentFiltering: wBlockEnabled && !contentFilteringEnabled,
-            disableCosmeticFiltering: wBlockEnabled && !cosmeticFilteringEnabled,
-            disableUserScripts: wBlockEnabled && !userScriptsEnabled,
-            disableZapper: wBlockEnabled && !zapperEnabled,
+            disableContentFiltering: disableContentFilteringOverride,
+            cosmeticOverride: cosmeticOverride,
+            disableUserScripts: disableUserScriptsOverride,
+            disableZapper: disableZapperOverride,
             autoplayOverride: autoplayOverride
         ))
         dismiss()
