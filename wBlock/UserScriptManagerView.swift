@@ -1145,7 +1145,7 @@ struct UserScriptInfoView: View {
             author: script.author ?? sourceMetadata.author,
             homepage: script.homepage.flatMap(URL.init(string:)) ?? sourceMetadata.homepage
         )
-        let updatesAutomatically = userScriptManager.userScript(withId: script.id)?.updatesAutomatically ?? script.updatesAutomatically
+        let liveScript = userScriptManager.userScript(withId: script.id) ?? script
         let hasAboutRows = (isDownloaded && !script.version.isEmpty)
             || contentLength > 0
             || (showsAllDetails && script.url != nil)
@@ -1178,13 +1178,29 @@ struct UserScriptInfoView: View {
                     }
                 }
                 if !script.isLocal { InfoMetadataRow.downloadStatus(isDownloaded) }
-                if dataManager.autoUpdateEnabled && !script.isLocal && script.resolvedDownloadURL != nil && isDownloaded {
+                if liveScript.isEligibleForAutomaticUpdates && isDownloaded {
+                    let categoryEnabled = dataManager.autoUpdateUserScriptsEnabled
+                    let isOn = liveScript.effectivelyUpdatesAutomatically(categoryEnabled: categoryEnabled)
+                    let description: LocalizedStringKey? = {
+                        if categoryEnabled {
+                            return isOn ? nil : "When off, wBlock leaves this script at its current version."
+                        }
+                        return isOn
+                            ? "Updates automatically even while userscript automatic updates are off in Settings."
+                            : "Userscript automatic updates are off in Settings. Turn on to update only this script automatically."
+                    }()
                     InfoAutomaticUpdatesRow(
-                        isOn: updatesAutomatically,
-                        disabledDescription: "When off, wBlock leaves this script at its current version."
+                        isOn: isOn,
+                        description: description
                     ) { enabled in
-                        self.script?.updatesAutomatically = enabled
-                        Task { await userScriptManager.setUserScript(script, updatesAutomatically: enabled) }
+                        self.script?.applyAutoUpdateToggle(enabled, categoryEnabled: categoryEnabled)
+                        Task {
+                            await userScriptManager.setUserScript(
+                                liveScript,
+                                autoUpdateToggle: enabled,
+                                categoryEnabled: categoryEnabled
+                            )
+                        }
                     }
                 }
             }

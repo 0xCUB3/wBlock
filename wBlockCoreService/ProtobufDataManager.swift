@@ -293,6 +293,10 @@ func mergeFilterListsForPersistence(
             if theirs.hasUpdatesAutomatically { merged.updatesAutomatically = theirs.updatesAutomatically }
             else { merged.clearUpdatesAutomatically() }
         }
+        mergeField(&merged.autoUpdateOptIn, baseline: base.autoUpdateOptIn, persisted: theirs.autoUpdateOptIn)
+        if merged.hasUpdatesAutomatically && !merged.updatesAutomatically {
+            merged.autoUpdateOptIn = false
+        }
         mergeField(&merged.description_p, baseline: base.description_p, persisted: theirs.description_p)
         mergeField(&merged.version, baseline: base.version, persisted: theirs.version)
         if merged.hasSourceRuleCount == base.hasSourceRuleCount
@@ -473,6 +477,8 @@ private func mergePersistedChanges(
     var autoUpdate = snapshot.autoUpdate
     let base = previous.autoUpdate, theirs = persisted.autoUpdate
     mergeField(&autoUpdate.enabled, baseline: base.enabled, persisted: theirs.enabled)
+    mergeField(&autoUpdate.filtersDisabled, baseline: base.filtersDisabled, persisted: theirs.filtersDisabled)
+    mergeField(&autoUpdate.userScriptsDisabled, baseline: base.userScriptsDisabled, persisted: theirs.userScriptsDisabled)
     mergeField(&autoUpdate.intervalHours, baseline: base.intervalHours, persisted: theirs.intervalHours)
     mergeField(&autoUpdate.backgroundAgentDisabled, baseline: base.backgroundAgentDisabled, persisted: theirs.backgroundAgentDisabled)
     mergeField(&autoUpdate.unknownFields, baseline: base.unknownFields, persisted: theirs.unknownFields)
@@ -968,7 +974,62 @@ public class ProtobufDataManager: ObservableObject {
     public var isBadgeCounterEnabled: Bool { appData.settings.isBadgeCounterEnabled }
     public var isBlockedRequestCountEnabled: Bool { appData.settings.blockedRequestCountEnabled }
     public var autoUpdateEnabled: Bool { appData.autoUpdate.enabled }
+    public var autoUpdateFiltersDisabled: Bool { appData.autoUpdate.filtersDisabled }
+    public var autoUpdateUserScriptsDisabled: Bool { appData.autoUpdate.userScriptsDisabled }
+    public var autoUpdateFiltersEnabled: Bool { appData.autoUpdate.enabled && !appData.autoUpdate.filtersDisabled }
+    public var autoUpdateUserScriptsEnabled: Bool { appData.autoUpdate.enabled && !appData.autoUpdate.userScriptsDisabled }
     public var autoUpdateIntervalHours: Double { appData.autoUpdate.intervalHours }
+
+    /// Whether any selected remote filter list explicitly opted into automatic updates.
+    public var hasOptedInAutoUpdateFilters: Bool {
+        appData.filterLists.contains { Self.isOptedInAutoUpdateFilter($0) }
+    }
+
+    /// Whether any enabled remote userscript explicitly opted into automatic updates.
+    public var hasOptedInAutoUpdateUserScripts: Bool {
+        appData.userScripts.contains { Self.isOptedInAutoUpdateUserScript($0) }
+    }
+
+    public var hasEffectiveFilterAutoUpdate: Bool {
+        autoUpdateFiltersEnabled || hasOptedInAutoUpdateFilters
+    }
+
+    public var hasEffectiveUserScriptAutoUpdate: Bool {
+        autoUpdateUserScriptsEnabled || hasOptedInAutoUpdateUserScripts
+    }
+
+    /// True whenever background/scheduled auto-updates have any enabled category
+    /// or at least one per-item opt-in to service (#1212).
+    public var isAutoUpdateScheduleActive: Bool {
+        hasEffectiveFilterAutoUpdate || hasEffectiveUserScriptAutoUpdate
+    }
+
+    /// Number of active (selected/enabled) items explicitly opted into automatic updates
+    /// while their category automatic-update switch is turned off.
+    public var activePerItemAutoUpdateOptInCount: Int {
+        let filterCount = autoUpdateFiltersEnabled ? 0 : appData.filterLists.filter(Self.isOptedInAutoUpdateFilter).count
+        let scriptCount = autoUpdateUserScriptsEnabled ? 0 : appData.userScripts.filter(Self.isOptedInAutoUpdateUserScript).count
+        return filterCount + scriptCount
+    }
+
+    private static func isOptedInAutoUpdateFilter(_ filter: Wblock_Data_FilterListData) -> Bool {
+        guard filter.isSelected, filter.autoUpdateOptIn else { return false }
+        if filter.hasUpdatesAutomatically && !filter.updatesAutomatically { return false }
+        guard let scheme = URL(string: filter.url)?.scheme?.lowercased() else { return false }
+        return scheme == "http" || scheme == "https"
+    }
+
+    private static func isOptedInAutoUpdateUserScript(_ script: Wblock_Data_UserScriptData) -> Bool {
+        guard script.isEnabled, !script.isLocal, script.autoUpdateOptIn else { return false }
+        if script.hasUpdatesAutomatically && !script.updatesAutomatically { return false }
+        if script.updateURL.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "none" { return false }
+        let candidates = [script.downloadURL, script.url]
+        return candidates.contains { raw in
+            guard let url = URL(string: raw.trimmingCharacters(in: .whitespacesAndNewlines)),
+                  let scheme = url.scheme?.lowercased() else { return false }
+            return scheme == "http" || scheme == "https"
+        }
+    }
     /// Stored inverted so proto3 default (false) keeps the macOS background agent enabled.
     public var backgroundAgentDisabled: Bool { appData.autoUpdate.backgroundAgentDisabled }
     public var autoUpdateLastCheckTime: Int64 { autoUpdateState.lastCheckTime }
@@ -994,7 +1055,28 @@ public class ProtobufDataManager: ObservableObject {
     @MainActor public func setIsForeignFiltersExpanded(_ value: Bool) async { await updateData { $0.settings.isForeignFiltersExpanded = value } }
     @MainActor public func setIsBadgeCounterEnabled(_ value: Bool) async { await updateData { $0.settings.isBadgeCounterEnabled = value } }
     @MainActor @discardableResult public func setBlockedRequestCountEnabled(_ enabled: Bool) async -> Bool { await updateDataImmediately { $0.settings.blockedRequestCountEnabled = enabled } }
-    @MainActor public func setAutoUpdateEnabled(_ value: Bool) async { await updateData { $0.autoUpdate.enabled = value } }
+    @MainActor public func setAutoUpdateEnabled(_ value: Bool) async {
+        await updateData { data in
+            data.autoUpdate.enabled = value
+            if value && data.autoUpdate.filtersDisabled && data.autoUpdate.userScriptsDisabled {
+                data.autoUpdate.filtersDisabled = false
+                data.autoUpdate.userScriptsDisabled = false
+            }
+        }
+    }
+    @MainActor public func setAutoUpdateFiltersDisabled(_ value: Bool) async {
+        await updateData { $0.autoUpdate.filtersDisabled = value }
+    }
+    @MainActor public func setAutoUpdateUserScriptsDisabled(_ value: Bool) async {
+        await updateData { $0.autoUpdate.userScriptsDisabled = value }
+    }
+    @MainActor public func setAutoUpdateCategories(filtersEnabled: Bool, userScriptsEnabled: Bool) async {
+        await updateData { data in
+            data.autoUpdate.filtersDisabled = !filtersEnabled
+            data.autoUpdate.userScriptsDisabled = !userScriptsEnabled
+            data.autoUpdate.enabled = filtersEnabled || userScriptsEnabled
+        }
+    }
     @MainActor public func setAutoUpdateIntervalHours(_ value: Double) async { await updateData { $0.autoUpdate.intervalHours = value } }
     @MainActor public func setBackgroundAgentDisabled(_ value: Bool) async { await updateData { $0.autoUpdate.backgroundAgentDisabled = value } }
     @MainActor public func setAutoUpdateLastCheckTime(_ value: Int64) async { await updateAutoUpdateState { $0.lastCheckTime = value } }

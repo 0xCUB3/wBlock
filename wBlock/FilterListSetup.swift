@@ -46,11 +46,13 @@ enum FilterListSetup {
                     result[index].isSelected = wasSelected || filter.isSelected
                     if !wasSelected && filter.isSelected {
                         result[index].updatesAutomatically = filter.updatesAutomatically
+                        result[index].autoUpdateOptIn = filter.updatesAutomatically && filter.autoUpdateOptIn
                         result[index].excludedSites = filter.excludedSites
                         result[index].onlySelectedSites = filter.onlySelectedSites
                         result[index].selectedSites = filter.selectedSites
                     } else if wasSelected && filter.isSelected {
                         result[index].updatesAutomatically = result[index].updatesAutomatically && filter.updatesAutomatically
+                        result[index].autoUpdateOptIn = result[index].updatesAutomatically && (result[index].autoUpdateOptIn || filter.autoUpdateOptIn)
                         result[index].excludedSites = Array(Set(result[index].excludedSites + filter.excludedSites)).sorted()
                         if result[index].onlySelectedSites && filter.onlySelectedSites {
                             result[index].selectedSites = Array(Set(result[index].selectedSites + filter.selectedSites)).sorted()

@@ -66,6 +66,23 @@ struct UserScriptStaleExtensionCleanupTests {
         else {
             fatalError("autoUpdateEnabled = false must suppress userscript auto-update candidates")
         }
+
+        // Turning off only userscripts while filters stay on also suppresses default scripts.
+        await appData.setAutoUpdateCategories(filtersEnabled: true, userScriptsEnabled: false)
+        guard await app.autoUpdateCandidateCount(skipFresh: false) == 0 else {
+            fatalError("autoUpdateUserScriptsEnabled = false must suppress default userscript candidates")
+        }
+
+        // Opting in an individual script makes only that script eligible while category is off (#1212).
+        let target = app.userScripts.first(where: { $0.id == script.id })!
+        await app.setUserScript(target, autoUpdateToggle: true, categoryEnabled: false)
+        guard await app.autoUpdateCandidateCount(skipFresh: false) == 1 else {
+            fatalError("per-script opt-in must remain eligible when userscript auto-updates are off")
+        }
+        await app.setUserScript(target, autoUpdateToggle: false, categoryEnabled: false)
+        guard await app.autoUpdateCandidateCount(skipFresh: false) == 0 else {
+            fatalError("clearing per-script opt-in must suppress it again while category is off")
+        }
         print("userscript stale extension cleanup passed")
     }
 }

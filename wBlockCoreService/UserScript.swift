@@ -541,6 +541,9 @@ public struct UserScript: Identifiable, Codable, Hashable, Sendable {
     }
     public var lastUpdated: Date?
     public var updatesAutomatically: Bool = true
+    /// Explicit per-script opt-in to update automatically even when userscript
+    /// automatic updates are off globally (#1212).
+    public var autoUpdateOptIn: Bool = false
     /// User-selected category for local organization. Existing scripts default to Scripts.
     public var category: FilterListCategory = .scripts
     /// Stable identity for local imports. Legacy entries may not have one.
@@ -621,6 +624,7 @@ public struct UserScript: Identifiable, Codable, Hashable, Sendable {
             && content == other.content
             && lastUpdated == other.lastUpdated
             && updatesAutomatically == other.updatesAutomatically
+            && autoUpdateOptIn == other.autoUpdateOptIn
             && category == other.category
             && localImportIdentity == other.localImportIdentity
     }
@@ -679,6 +683,7 @@ public struct UserScript: Identifiable, Codable, Hashable, Sendable {
             Self.hash(false, into: &hasher)
         }
         Self.hash(updatesAutomatically, into: &hasher)
+        Self.hash(autoUpdateOptIn, into: &hasher)
         Self.hash(category.rawValue, into: &hasher)
         Self.hash(localImportIdentity, into: &hasher)
     }
@@ -853,9 +858,39 @@ public struct UserScript: Identifiable, Codable, Hashable, Sendable {
     }
 
     /// Missing downloads may be fetched, but local sources and metadata opt-outs never are.
-    public var canUpdateAutomatically: Bool {
-        !isLocal && updatesAutomatically && resolvedDownloadURL != nil
+    public var isEligibleForAutomaticUpdates: Bool {
+        !isLocal && resolvedDownloadURL != nil
             && updateURL?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() != "none"
+    }
+
+    public var canUpdateAutomatically: Bool {
+        isEligibleForAutomaticUpdates && updatesAutomatically
+    }
+
+    /// Explicit per-script override over the Userscripts automatic-update setting:
+    /// `nil` follows the category default, `false` opts out, `true` opts in (#1212).
+    public var autoUpdateOverride: Bool? {
+        if !updatesAutomatically { return false }
+        if autoUpdateOptIn { return true }
+        return nil
+    }
+
+    public func effectivelyUpdatesAutomatically(categoryEnabled: Bool) -> Bool {
+        guard isEligibleForAutomaticUpdates else { return false }
+        return autoUpdateOverride ?? categoryEnabled
+    }
+
+    public mutating func applyAutoUpdateToggle(_ newValue: Bool, categoryEnabled: Bool) {
+        if newValue == categoryEnabled {
+            updatesAutomatically = true
+            autoUpdateOptIn = false
+        } else if newValue {
+            updatesAutomatically = true
+            autoUpdateOptIn = true
+        } else {
+            updatesAutomatically = false
+            autoUpdateOptIn = false
+        }
     }
 
     public var isEligibleForUpdateCheck: Bool {

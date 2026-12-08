@@ -1487,6 +1487,7 @@ public class UserScriptManager: ObservableObject {
         repaired.compiledStyleBody = donor.compiledStyleBody
         repaired.lastUpdated = donor.lastUpdated
         repaired.updatesAutomatically = donor.updatesAutomatically
+        repaired.autoUpdateOptIn = donor.updatesAutomatically && donor.autoUpdateOptIn
         repaired.category = donor.category
         repaired.localImportIdentity = nil
         return repaired
@@ -2378,6 +2379,7 @@ public class UserScriptManager: ObservableObject {
         updated.isEnabled = existing.isEnabled
         updated.isLocal = existing.isLocal
         updated.updatesAutomatically = existing.updatesAutomatically
+        updated.autoUpdateOptIn = existing.updatesAutomatically && existing.autoUpdateOptIn
         updated.category = existing.category
         updated.content = content
         updated.resourceContents = resources
@@ -2458,6 +2460,7 @@ public class UserScriptManager: ObservableObject {
         copy.lastUpdated = script.lastUpdated
         copy.isUserStyle = script.isUserStyle
         copy.updatesAutomatically = script.updatesAutomatically
+        copy.autoUpdateOptIn = script.updatesAutomatically && script.autoUpdateOptIn
         copy.category = script.category
         copy.localImportIdentity = UserScriptImportIdentity.normalized(script.localImportIdentity)
         return copy
@@ -2607,6 +2610,7 @@ public class UserScriptManager: ObservableObject {
             let existingIndex = userScripts.firstIndex(where: { $0.url == url })
             if let existingIndex {
                 newUserScript.updatesAutomatically = userScripts[existingIndex].updatesAutomatically
+                newUserScript.autoUpdateOptIn = userScripts[existingIndex].updatesAutomatically && userScripts[existingIndex].autoUpdateOptIn
                 userScripts[existingIndex] = newUserScript
                 if origin == .local { recordScriptMutation(newUserScript.id) }
                 statusDescription = "Updated \(newUserScript.isUserStyle ? "userstyle" : "userscript"): \(newUserScript.name)"
@@ -2882,6 +2886,7 @@ public class UserScriptManager: ObservableObject {
         var newUserScript = UserScript(id: scriptID, name: canonicalName, url: nil, content: rawContent)
         newUserScript.isEnabled = existingIndex.map { userScripts[$0].isEnabled } ?? true
         newUserScript.updatesAutomatically = existingIndex.map { userScripts[$0].updatesAutomatically } ?? true
+        newUserScript.autoUpdateOptIn = existingIndex.map { userScripts[$0].updatesAutomatically && userScripts[$0].autoUpdateOptIn } ?? false
         newUserScript.isLocal = true
         // A legacy CloudSync update matched by display name must not replace the
         // stable file identity. Otherwise its next delete/backup can target the
@@ -3076,19 +3081,43 @@ public class UserScriptManager: ObservableObject {
     public func setUserScript(
         _ userScript: UserScript,
         updatesAutomatically: Bool,
+        autoUpdateOptIn: Bool = false,
         origin: UserScriptMutationOrigin = .local
     ) async {
+        let normalizedOptIn = updatesAutomatically && autoUpdateOptIn
         guard let index = userScripts.firstIndex(where: { $0.id == userScript.id }) else { return }
-        guard userScripts[index].updatesAutomatically != updatesAutomatically else { return }
+        guard userScripts[index].updatesAutomatically != updatesAutomatically
+                || userScripts[index].autoUpdateOptIn != normalizedOptIn else { return }
 
         userScripts[index].updatesAutomatically = updatesAutomatically
+        userScripts[index].autoUpdateOptIn = normalizedOptIn
         if origin == .local { recordScriptMutation(userScript.id) }
         statusDescription = updatesAutomatically
             ? "Automatic updates enabled for \(userScript.name)"
             : "Automatic updates paused for \(userScript.name)"
-        logger.info("💾 Persisting userscript update preference for \(userScript.name): \(updatesAutomatically)")
+        logger.info("💾 Persisting userscript update preference for \(userScript.name): \(updatesAutomatically) (optIn=\(normalizedOptIn))")
         await persistUserScriptsNow(invalidateExecutionCache: false)
         logger.info("💾 Userscripts saved after update preference change")
+    }
+
+    public func setUserScript(
+        _ userScript: UserScript,
+        autoUpdateToggle enabled: Bool,
+        categoryEnabled: Bool,
+        origin: UserScriptMutationOrigin = .local
+    ) async {
+        guard let index = userScripts.firstIndex(where: { $0.id == userScript.id }) else { return }
+        var updated = userScripts[index]
+        updated.applyAutoUpdateToggle(enabled, categoryEnabled: categoryEnabled)
+        await setUserScript(
+            userScript,
+            updatesAutomatically: updated.updatesAutomatically,
+            autoUpdateOptIn: updated.autoUpdateOptIn,
+            origin: origin
+        )
+        if !categoryEnabled {
+            await SharedAutoUpdateManager.shared.resetScheduleAfterConfigurationChange()
+        }
     }
 
     private func ensureScriptReadyForEnabling(
@@ -3603,8 +3632,10 @@ public class UserScriptManager: ObservableObject {
 
     private func autoUpdateCandidates(skipFresh: Bool) async -> [UserScript] {
         await dataManager.waitUntilLoaded()
-        guard dataManager.autoUpdateEnabled else { return [] }
-        var candidates = userScripts.filter { $0.isEnabled && $0.canUpdateAutomatically }
+        let categoryEnabled = dataManager.autoUpdateUserScriptsEnabled
+        var candidates = userScripts.filter {
+            $0.isEnabled && $0.effectivelyUpdatesAutomatically(categoryEnabled: categoryEnabled)
+        }
 
         if skipFresh {
             let interval = await scriptFreshnessInterval()
@@ -4001,7 +4032,7 @@ public class UserScriptManager: ObservableObject {
     func isAutoUpdateEnabledFromDisk() async -> Bool {
         await dataManager.waitUntilLoaded()
         _ = await dataManager.refreshFromDiskIfModified()
-        return dataManager.autoUpdateEnabled
+        return dataManager.hasEffectiveUserScriptAutoUpdate
     }
 
     @discardableResult

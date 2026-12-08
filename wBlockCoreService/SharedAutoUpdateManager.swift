@@ -653,6 +653,21 @@ public actor SharedAutoUpdateManager {
         return await MainActor.run { manager.autoUpdateEnabled }
     }
 
+    private func getAutoUpdateFiltersEnabled() async -> Bool {
+        let manager = await getDataManager()
+        return await MainActor.run { manager.autoUpdateFiltersEnabled }
+    }
+
+    private func getHasEffectiveFilterAutoUpdate() async -> Bool {
+        let manager = await getDataManager()
+        return await MainActor.run { manager.hasEffectiveFilterAutoUpdate }
+    }
+
+    private func getIsAutoUpdateScheduleActive() async -> Bool {
+        let manager = await getDataManager()
+        return await MainActor.run { manager.isAutoUpdateScheduleActive }
+    }
+
     private func getAutoUpdateIntervalHours() async -> Double {
         let manager = await getDataManager()
         let interval = await MainActor.run { manager.autoUpdateIntervalHours }
@@ -1070,11 +1085,12 @@ public actor SharedAutoUpdateManager {
 
         let now = Date().timeIntervalSince1970
 
-        let enabled = await getAutoUpdateEnabled()
-        if !enabled {
+        let scheduleActive = await getIsAutoUpdateScheduleActive()
+        if !scheduleActive {
             appendSkipTelemetry(trigger: trigger, reason: "auto_update_disabled")
             return .skipped(reason: "auto_update_disabled")
         }
+        let filtersAutoUpdateEnabled = await getAutoUpdateFiltersEnabled()
 
         // The persisted flag is only informational. On macOS the kernel lease is
         // the cross-process ownership check against FilterUpdateAgent and is
@@ -1358,7 +1374,8 @@ public actor SharedAutoUpdateManager {
             try throwIfCancelled()
             let updateResult = try await checkAndFetchUpdates(
                 filters: selectedFilters, force: shouldForce, isBackground: policy.isBackground,
-                intervalSeconds: interval * 3600
+                intervalSeconds: interval * 3600,
+                categoryEnabled: filtersAutoUpdateEnabled
             )
             try throwIfCancelled()
             var updatedFilterSet = updateResult.updatedFilters
@@ -1747,7 +1764,8 @@ public actor SharedAutoUpdateManager {
         await ProtobufDataManager.shared.waitUntilLoaded()
         _ = await ProtobufDataManager.shared.refreshFromDiskIfModified()
         try Task.checkCancellation()
-        guard await getAutoUpdateEnabled() else { return .skipped(reason: "auto_update_disabled") }
+        guard await getHasEffectiveFilterAutoUpdate() else { return .skipped(reason: "auto_update_disabled") }
+        let filtersAutoUpdateEnabled = await getAutoUpdateFiltersEnabled()
         try Task.checkCancellation()
         guard !BlockingPauseStore.isPaused(.filters) else { return .skipped(reason: "filters_paused") }
         try Task.checkCancellation()
@@ -1811,7 +1829,8 @@ public actor SharedAutoUpdateManager {
         do {
             updateResult = try await checkAndFetchUpdates(
                 filters: selectedFilters, force: false, isBackground: true, deferIncludeExpansion: true,
-                intervalSeconds: interval * 3600
+                intervalSeconds: interval * 3600,
+                categoryEnabled: filtersAutoUpdateEnabled
             )
             try Task.checkCancellation()
         } catch is CancellationError {
@@ -1981,10 +2000,11 @@ public actor SharedAutoUpdateManager {
         force: Bool,
         isBackground: Bool,
         deferIncludeExpansion: Bool = false,
-        intervalSeconds: TimeInterval = 0
+        intervalSeconds: TimeInterval = 0,
+        categoryEnabled: Bool = true
     ) async throws -> UpdateFetchResult {
         try Task.checkCancellation()
-        let remoteFilters = filters.filter(\.canUpdateAutomatically)
+        let remoteFilters = filters.filter { $0.effectivelyUpdatesAutomatically(categoryEnabled: categoryEnabled) }
 
         guard let containerURL = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: GroupIdentifier.shared.value) else {
             throw AutoUpdateError.sharedContainerUnavailable

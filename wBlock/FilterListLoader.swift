@@ -113,6 +113,7 @@ class FilterListLoader {
             if !list.isSelected {
                 list.isSelected = true
                 list.updatesAutomatically = from.allSatisfy(\.updatesAutomatically)
+                list.autoUpdateOptIn = list.updatesAutomatically && from.contains(where: \.autoUpdateOptIn)
                 list.excludedSites = Array(Set(from.flatMap(\.excludedSites))).sorted()
                 list.onlySelectedSites = from.allSatisfy(\.onlySelectedSites)
                 list.selectedSites = list.onlySelectedSites ? Array(Set(from.flatMap(\.selectedSites))).sorted() : []
@@ -223,6 +224,7 @@ class FilterListLoader {
             guard !list.isCustom, let from = predecessors[list.name] else { return list }
             if !list.isSelected {
                 list.updatesAutomatically = from.allSatisfy(\.updatesAutomatically)
+                list.autoUpdateOptIn = list.updatesAutomatically && from.contains(where: \.autoUpdateOptIn)
                 list.excludedSites = Array(Set(from.flatMap(\.excludedSites))).sorted()
                 list.onlySelectedSites = from.allSatisfy(\.onlySelectedSites)
                 list.selectedSites = list.onlySelectedSites ? Array(Set(from.flatMap(\.selectedSites))).sorted() : []

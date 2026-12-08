@@ -136,7 +136,8 @@ for (const e of flags(["tomb", "local", "remote", "existed"]))
 for (const e of flags(["tomb", "local", "remote", "added", "synced"]))
   for (const generation of [0, 1, 2, Number.MAX_SAFE_INTEGER - 1])
     for (const snapshot of [0, 1, 2, Number.MAX_SAFE_INTEGER - 1]) decision("remote", [{ ...e, generation, snapshot }]);
-for (const e of flags(["remote", "exists", "globalAuto", "automatic", "hasGlobal", "hasDownload", "hasCheck"])) {
+for (const e of flags(["remote", "categoryEnabled", "newValue"])) decision("autoUpdateToggle", [e]);
+for (const e of flags(["remote", "exists", "globalAuto", "automatic", "optIn", "hasGlobal", "hasDownload", "hasCheck"])) {
   for (const interval of [0, 1, 100])
     for (const global of [0, 900, 901, 1001])
       for (const download of [0, 900, 901, 1001])
@@ -145,7 +146,7 @@ for (const e of flags(["remote", "exists", "globalAuto", "automatic", "hasGlobal
           const values = [
             v,
             { ...v, remote: !v.remote, exists: !v.exists },
-            { ...v, automatic: !v.automatic, hasCheck: !v.hasCheck },
+            { ...v, automatic: !v.automatic, optIn: !v.optIn, hasCheck: !v.hasCheck },
           ];
           const order = values
             .map((v, i) => ({ i, fetch: decisions.refresh.run(v).fetch, missing: !v.exists }))

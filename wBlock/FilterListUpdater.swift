@@ -723,7 +723,7 @@ final class FilterListUpdater: @unchecked Sendable {
     private func refreshFreshnessWindow() async -> (Bool, Date?, TimeInterval) {
         await ProtobufDataManager.shared.waitUntilLoaded()
         return await MainActor.run {
-            let enabled = ProtobufDataManager.shared.autoUpdateEnabled
+            let enabled = ProtobufDataManager.shared.autoUpdateFiltersEnabled
             let last = ProtobufDataManager.shared.autoUpdateLastSuccessfulTime
             let hours = ProtobufDataManager.shared.autoUpdateIntervalHours
             let intervalHours = hours.isFinite && hours > 0 ? min(max(hours, 1), 24 * 7) : 6

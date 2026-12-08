@@ -156,7 +156,7 @@ final class AutoUpdateLaunchAgentManager {
             return notFoundStatus()
         }
 
-        let desired = ProtobufDataManager.shared.autoUpdateEnabled
+        let desired = ProtobufDataManager.shared.isAutoUpdateScheduleActive
             && !ProtobufDataManager.shared.backgroundAgentDisabled
         return desired ? enabledStatus() : notRegisteredStatus()
     }

@@ -27,6 +27,7 @@ struct ProtobufReliabilityTests {
         await testUserScriptMetadataOverrides(root: root.appendingPathComponent("metadata-overrides"))
         await testLegacyBpcURLMigration(root: root.appendingPathComponent("bpc-url"))
         await testDebouncedEditSurvivesExternalWrite(root: root.appendingPathComponent("debounced-edit"))
+        await testAutoUpdateCategorySeparationAndOptIn(root: root.appendingPathComponent("auto-update-separation"))
         print("PASS")
     }
 
@@ -668,6 +669,53 @@ struct ProtobufReliabilityTests {
         await app.setIsBadgeCounterEnabled(true)
         expect(app.isForeignFiltersExpanded, "a debounced edit must survive a later update after an external write")
         expect(app.getZapperRules(forHost: "example.com") == ["#ad"], "the external write must still be merged in")
+    }
+
+    private static func testAutoUpdateCategorySeparationAndOptIn(root: URL) async {
+        let manager = await makeManager(root: root)
+        await manager.loadData()
+
+        var filter = FilterList(
+            name: "EasyList",
+            url: URL(string: "https://example.com/easylist.txt")!,
+            category: .ads,
+            isSelected: true
+        )
+        await manager.updateFilterLists([filter])
+
+        // Defaults: both categories enabled, schedule active.
+        expect(manager.autoUpdateEnabled && manager.autoUpdateFiltersEnabled && manager.autoUpdateUserScriptsEnabled,
+               "both auto-update categories must default to enabled")
+        expect(manager.isAutoUpdateScheduleActive, "schedule must be active by default")
+
+        // Turn off only filter lists; userscripts stay on.
+        await manager.setAutoUpdateCategories(filtersEnabled: false, userScriptsEnabled: true)
+        expect(manager.autoUpdateEnabled && !manager.autoUpdateFiltersEnabled && manager.autoUpdateUserScriptsEnabled,
+               "disabling filters must leave userscripts enabled")
+
+        // Turn off both categories; schedule becomes inactive until a per-item opt-in is set.
+        await manager.setAutoUpdateCategories(filtersEnabled: false, userScriptsEnabled: false)
+        expect(!manager.autoUpdateEnabled && !manager.isAutoUpdateScheduleActive,
+               "disabling both categories with no opt-ins must deactivate schedule")
+
+        // Per-item opt-in activates schedule and survives restart.
+        filter.applyAutoUpdateToggle(true, categoryEnabled: false)
+        expect(filter.updatesAutomatically && filter.autoUpdateOptIn,
+               "toggling on while category is off must record opt-in")
+        await manager.updateFilterLists([filter])
+        await manager.saveDataImmediately()
+
+        let restarted = await makeManager(root: root)
+        await restarted.loadData()
+        let loaded = restarted.getFilterLists().first { $0.id == filter.id }!
+        expect(loaded.updatesAutomatically && loaded.autoUpdateOptIn, "per-filter opt-in must persist")
+        expect(!restarted.autoUpdateFiltersEnabled && restarted.hasOptedInAutoUpdateFilters && restarted.isAutoUpdateScheduleActive,
+               "per-filter opt-in must keep auto-update schedule active across restart")
+
+        // Turning master back on when both categories were off re-enables both.
+        await restarted.setAutoUpdateEnabled(true)
+        expect(restarted.autoUpdateFiltersEnabled && restarted.autoUpdateUserScriptsEnabled,
+               "re-enabling master when both categories were off must re-enable both")
     }
 
     private static func makeManager(root: URL) async -> ProtobufDataManager {

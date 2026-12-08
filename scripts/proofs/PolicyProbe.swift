@@ -75,6 +75,7 @@ final class ResumeCount: @unchecked Sendable { var count = 0 }
             name: String(i), url: URL(string: e.b("remote") ? "https://example.com/\(i)" : "wblock://userlist/\(i)")!,
             category: .ads)
           f.updatesAutomatically = e.b("automatic")
+          f.autoUpdateOptIn = e.b("automatic") && e.b("optIn")
           f.lastUpdated = e.b("hasDownload") ? Date(timeIntervalSince1970: Double(e.n("download"))) : nil
           return f
         }
@@ -90,6 +91,36 @@ final class ResumeCount: @unchecked Sendable { var count = 0 }
           },
           interval: Double(first.n("interval")), now: Date(timeIntervalSince1970: Double(first.n("now"))))
         return result.map { Int($0.name)! }
+      case "autoUpdateToggle":
+        return values.map { e -> Values in
+          let remote = e.b("remote")
+          let categoryEnabled = e.b("categoryEnabled")
+          let newValue = e.b("newValue")
+          var filter = FilterList(
+            name: "List",
+            url: URL(string: remote ? "https://example.com/list.txt" : "wblock://userlist/local")!,
+            category: .ads
+          )
+          filter.applyAutoUpdateToggle(newValue, categoryEnabled: categoryEnabled)
+          var script = UserScript(
+            name: "Script",
+            url: remote ? URL(string: "https://example.com/script.user.js") : nil,
+            content: ""
+          )
+          script.isLocal = !remote
+          script.applyAutoUpdateToggle(newValue, categoryEnabled: categoryEnabled)
+          precondition(filter.updatesAutomatically == script.updatesAutomatically)
+          precondition(filter.autoUpdateOptIn == script.autoUpdateOptIn)
+          precondition(
+            filter.effectivelyUpdatesAutomatically(categoryEnabled: categoryEnabled)
+              == script.effectivelyUpdatesAutomatically(categoryEnabled: categoryEnabled)
+          )
+          return [
+            "automatic": filter.updatesAutomatically,
+            "optIn": filter.autoUpdateOptIn,
+            "effective": filter.effectivelyUpdatesAutomatically(categoryEnabled: categoryEnabled),
+          ]
+        }
       case "twoSyncs":
         // One built-in list at `current`; `old` is a moved list's address only 3.x uses, which this device leaves out.
         let current = "https://example.com/current", old = "https://example.com/old"

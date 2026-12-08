@@ -53,6 +53,7 @@ struct SettingsView: View {
     @State private var showingSyncAdoptPrompt = false
     @State private var syncAdoptTimestamp: String?
     @State private var showingBlockedCountWarning = false
+    @State private var isAutoUpdateCategoriesExpanded = false
     @State private var scrollTarget: SettingsSection?
     @AppStorage(AppAppearance.storageKey) private var appearance = AppAppearance.system
     #if os(iOS)
@@ -63,7 +64,19 @@ struct SettingsView: View {
 
     // Computed properties backed by protobuf
     private var autoUpdateEnabled: Bool {
-        dataManager.autoUpdateEnabled
+        dataManager.autoUpdateFiltersEnabled || dataManager.autoUpdateUserScriptsEnabled
+    }
+
+    private var autoUpdateFiltersEnabled: Bool {
+        dataManager.autoUpdateFiltersEnabled
+    }
+
+    private var autoUpdateUserScriptsEnabled: Bool {
+        dataManager.autoUpdateUserScriptsEnabled
+    }
+
+    private var isAutoUpdateScheduleActive: Bool {
+        dataManager.isAutoUpdateScheduleActive
     }
 
     private var autoUpdateIntervalHours: Double {
@@ -217,7 +230,43 @@ struct SettingsView: View {
                     await dataManager.setAutoUpdateEnabled(newValue)
                     await handleAutoUpdateConfigChange()
                     await MainActor.run {
-                        if newValue { startTimer() } else { stopTimer() }
+                        if dataManager.isAutoUpdateScheduleActive { startTimer() } else { stopTimer() }
+                    }
+                }
+            }
+        )
+    }
+
+    private var autoUpdateFiltersToggleBinding: Binding<Bool> {
+        Binding(
+            get: { autoUpdateFiltersEnabled },
+            set: { newValue in
+                Task {
+                    await dataManager.setAutoUpdateCategories(
+                        filtersEnabled: newValue,
+                        userScriptsEnabled: autoUpdateUserScriptsEnabled
+                    )
+                    await handleAutoUpdateConfigChange()
+                    await MainActor.run {
+                        if dataManager.isAutoUpdateScheduleActive { startTimer() } else { stopTimer() }
+                    }
+                }
+            }
+        )
+    }
+
+    private var autoUpdateUserScriptsToggleBinding: Binding<Bool> {
+        Binding(
+            get: { autoUpdateUserScriptsEnabled },
+            set: { newValue in
+                Task {
+                    await dataManager.setAutoUpdateCategories(
+                        filtersEnabled: autoUpdateFiltersEnabled,
+                        userScriptsEnabled: newValue
+                    )
+                    await handleAutoUpdateConfigChange()
+                    await MainActor.run {
+                        if dataManager.isAutoUpdateScheduleActive { startTimer() } else { stopTimer() }
                     }
                 }
             }
@@ -243,7 +292,7 @@ struct SettingsView: View {
             set: { newValue in
                 Task {
                     await dataManager.setBackgroundAgentDisabled(!newValue)
-                    let desired = dataManager.autoUpdateEnabled && !dataManager.backgroundAgentDisabled
+                    let desired = dataManager.isAutoUpdateScheduleActive && !dataManager.backgroundAgentDisabled
                     await MainActor.run {
                         _ = AutoUpdateLaunchAgentManager.shared.reconcileWithAutoUpdateSetting(desired)
                     }
@@ -639,7 +688,7 @@ struct SettingsView: View {
                         title: "Next Update",
                         value: nextUpdateValue,
                         icon: "clock.arrow.circlepath",
-                        valueColor: autoUpdateEnabled ? .primary : .secondary
+                        valueColor: isAutoUpdateScheduleActive ? .primary : .secondary
                     )
                 }
 
@@ -717,9 +766,14 @@ struct SettingsView: View {
     @ViewBuilder
     private var autoUpdateSection: some View {
         Section {
-            Toggle("Automatic Updates", isOn: autoUpdateToggleBinding)
+            autoUpdateMasterRow
 
-            if autoUpdateEnabled {
+            if isAutoUpdateCategoriesExpanded {
+                Toggle("Filter Lists", isOn: autoUpdateFiltersToggleBinding)
+                Toggle("Userscripts", isOn: autoUpdateUserScriptsToggleBinding)
+            }
+
+            if isAutoUpdateScheduleActive {
                 Picker("Update Interval", selection: autoUpdateIntervalBinding) {
                     ForEach(Self.autoUpdateIntervalPresets, id: \.self) { hours in
                         Text(intervalDescription(hours: hours)).tag(hours)
@@ -740,9 +794,61 @@ struct SettingsView: View {
             sectionHeader(.autoUpdate)
         } footer: {
             // The Filters and Userscripts toolbars already check for updates.
-            if autoUpdateEnabled {
+            if isAutoUpdateScheduleActive {
                 nextScheduleSubtitle
             }
+        }
+    }
+
+    private var autoUpdateMasterDetail: Text? {
+        if autoUpdateFiltersEnabled && !autoUpdateUserScriptsEnabled {
+            return Text("Filter lists only")
+        }
+        if !autoUpdateFiltersEnabled && autoUpdateUserScriptsEnabled {
+            return Text("Userscripts only")
+        }
+        let optedInCount = dataManager.activePerItemAutoUpdateOptInCount
+        if !autoUpdateEnabled && optedInCount > 0 {
+            return Text(
+                String.localizedStringWithFormat(
+                    NSLocalizedString(
+                        "On for %d selected item(s)",
+                        comment: "Automatic Updates summary when only per-item opt-ins are active"
+                    ),
+                    optedInCount
+                )
+            )
+        }
+        return nil
+    }
+
+    private var autoUpdateMasterRow: some View {
+        Toggle(isOn: autoUpdateToggleBinding) {
+            Button {
+                Haptics.play(.toggle)
+                withMotion(.layout, reduceMotion: reduceMotion) {
+                    isAutoUpdateCategoriesExpanded.toggle()
+                }
+            } label: {
+                HStack(spacing: 8) {
+                    if let detail = autoUpdateMasterDetail {
+                        rowLabel("Automatic Updates", detail: detail)
+                    } else {
+                        Text("Automatic Updates")
+                            .foregroundStyle(.primary)
+                    }
+                    Spacer(minLength: 8)
+                    Image(systemName: "chevron.down")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.tertiary)
+                        .rotationEffect(.degrees(isAutoUpdateCategoriesExpanded ? 180 : 0))
+                        .accessibilityHidden(true)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .noFocusRingCompat()
         }
     }
 
@@ -760,7 +866,7 @@ struct SettingsView: View {
                 diagnosticDetailView(
                     title: "Auto-Update",
                     detail: dataManager.autoUpdateIsRunning ? String(localized: "Updating…")
-                        : (autoUpdateEnabled ? String(localized: "Enabled") : String(localized: "Disabled"))
+                        : (isAutoUpdateScheduleActive ? String(localized: "Enabled") : String(localized: "Disabled"))
                 )
                 diagnosticDetailView(title: "Update Interval", detail: intervalDescription(hours: autoUpdateIntervalHours))
                 diagnosticDetailView(title: "Next update", detail: nextScheduleLine)
@@ -1604,7 +1710,7 @@ extension SettingsView {
         let launchAgentApproval = agentIntentionallyOff ? false : launchAgentStatus.needsApproval
         #endif
 
-        guard autoUpdateEnabled else {
+        guard isAutoUpdateScheduleActive else {
             await MainActor.run {
                 nextScheduleLine = String(localized: "Disabled")
                 nextUpdateValue = String(localized: "Off")
@@ -1644,7 +1750,7 @@ extension SettingsView {
 
     @MainActor
     private func startTimer() {
-        guard autoUpdateEnabled else {
+        guard isAutoUpdateScheduleActive else {
             scheduleRefreshTimer.stop()
             return
         }

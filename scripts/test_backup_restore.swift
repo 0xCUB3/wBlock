@@ -73,6 +73,8 @@ actor ConcurrentLogManager {
     var isGlobalPrivacyControlEnabled = false
     var userScriptsDisabledSites: [String] = []
     var autoUpdateEnabled = true
+    var autoUpdateFiltersDisabled = false
+    var autoUpdateUserScriptsDisabled = false
     var autoUpdateIntervalHours = 6.0
     var disabledHosts: [String: [String]] = [:]
     var siteAccess: [String: UserScriptSiteAccess] = [:]
@@ -96,6 +98,8 @@ actor ConcurrentLogManager {
     func setGlobalPrivacyControlEnabled(_ value: Bool) async { isGlobalPrivacyControlEnabled = value }
     func setUserScriptsDisabledSites(_ value: [String]) async { userScriptsDisabledSites = value }
     func setAutoUpdateEnabled(_ value: Bool) async { autoUpdateEnabled = value }
+    func setAutoUpdateFiltersDisabled(_ value: Bool) async { autoUpdateFiltersDisabled = value }
+    func setAutoUpdateUserScriptsDisabled(_ value: Bool) async { autoUpdateUserScriptsDisabled = value }
     func setAutoUpdateIntervalHours(_ value: Double) async { autoUpdateIntervalHours = value }
     var userScriptShowEnabledOnly = false
     func getUserScriptShowEnabledOnly() -> Bool { userScriptShowEnabledOnly }

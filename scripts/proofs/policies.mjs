@@ -53,7 +53,7 @@ decision('menus', booleans('remote', 'inline', 'custom', 'downloaded', 'builtIn'
   ], e => ({scriptEdit: e.builtIn.or(e.builtIn.not())}));
 
 const recent = (has, timestamp, {now, interval}) => has.and(interval.gt(0), now.lt(timestamp.plus(interval)));
-decision('refresh', {...booleans('remote', 'exists', 'globalAuto', 'automatic', 'hasGlobal', 'hasDownload', 'hasCheck'), now:nat, interval:nat, global:nat, download:nat, check:nat},
+decision('refresh', {...booleans('remote', 'exists', 'globalAuto', 'automatic', 'optIn', 'hasGlobal', 'hasDownload', 'hasCheck'), now:nat, interval:nat, global:nat, download:nat, check:nat},
   e => {
     const freshDownload = recent(e.hasDownload, e.download, e);
     const freshCheck = recent(e.hasCheck, e.check, e);
@@ -62,13 +62,20 @@ decision('refresh', {...booleans('remote', 'exists', 'globalAuto', 'automatic', 
     // lists (no download and no check) and lists with a stale per-filter check
     // (e.g. re-enabled after being disabled) are never hidden behind it.
     const freshLegacyGlobal = e.hasDownload.and(e.hasCheck.not(), recent(e.hasGlobal, e.global, e));
-    return {fetch: e.remote.and(e.exists.not().or(e.globalAuto.and(e.automatic,
+    // Per-item opt-out (!automatic) always disables automatic refreshes; per-item
+    // opt-in (automatic && optIn) refreshes even when category auto-update is off (#1212).
+    const effectiveAuto = e.automatic.and(e.optIn.or(e.globalAuto));
+    return {fetch: e.remote.and(e.exists.not().or(effectiveAuto.and(
       freshDownload.not(), freshCheck.not(), freshLegacyGlobal.not())))};
   }, m => [
     m.law('local lists never fetch', ({remote}) => remote.not(), o => o.fetch.not()),
     m.law('missing remote content always fetches', ({remote,exists}) => remote.and(exists.not()), o => o.fetch),
-    m.law('global auto-update opt-out preserves cached content', ({exists,globalAuto}) => exists.and(globalAuto.not()), o => o.fetch.not()),
-    m.law('opt-out preserves cached content', ({exists,automatic}) => exists.and(automatic.not()), o => o.fetch.not()),
+    m.law('category auto-update opt-out preserves default cached content', ({exists,globalAuto,optIn}) => exists.and(globalAuto.not(), optIn.not()), o => o.fetch.not()),
+    m.law('per-item opt-out preserves cached content even when opted in', ({exists,automatic}) => exists.and(automatic.not()), o => o.fetch.not()),
+    m.law('per-item opt-in refreshes stale cached content even when category auto-update is off',
+      e => e.remote.and(e.exists, e.globalAuto.not(), e.automatic, e.optIn,
+        recent(e.hasDownload, e.download, e).not(), recent(e.hasCheck, e.check, e).not(),
+        e.hasDownload.and(e.hasCheck.not(), recent(e.hasGlobal, e.global, e)).not()), o => o.fetch),
     m.law('recent verification preserves cached content', e => e.exists.and(recent(e.hasCheck,e.check,e)), o => o.fetch.not()),
     m.law('recent global checks preserve legacy cached content without per-list check timestamps',
       e => e.exists.and(e.hasDownload, e.hasCheck.not(), recent(e.hasGlobal,e.global,e)), o => o.fetch.not()),
@@ -80,17 +87,52 @@ decision('refresh', {...booleans('remote', 'exists', 'globalAuto', 'automatic', 
   ], [
     e => ({fetch: e.remote.or(e.remote.not())}),
     e => ({fetch: e.remote.and(e.remote.not())}),
-    // Broken variant ignoring the global automatic-update toggle for cached lists.
+    // Broken variant ignoring the category automatic-update toggle for default cached lists.
     e => ({fetch: e.remote.and(e.exists.not().or(e.automatic.and(
       recent(e.hasDownload,e.download,e).not(), recent(e.hasCheck,e.check,e).not(),
       e.hasDownload.and(e.hasCheck.not(), recent(e.hasGlobal,e.global,e)).not())))}),
     e => ({fetch: e.remote}),
+    // Broken variant ignoring per-item opt-in when category auto-update is off.
+    e => ({fetch: e.remote.and(e.exists.not().or(e.globalAuto.and(e.automatic,
+      recent(e.hasDownload,e.download,e).not(), recent(e.hasCheck,e.check,e).not(),
+      e.hasDownload.and(e.hasCheck.not(), recent(e.hasGlobal,e.global,e)).not())))}),
     e => ({fetch: e.remote}),
     e => ({fetch: e.remote}),
     e => ({fetch: e.remote}),
     // Broken variants matching the historical bug where global skipExisting overrode cleared/stale per-list timestamps.
     e => ({fetch: e.remote.and(e.exists.not().or(e.globalAuto.and(e.automatic, recent(e.hasGlobal,e.global,e).not(), recent(e.hasDownload,e.download,e).not(), recent(e.hasCheck,e.check,e).not())))}),
     e => ({fetch: e.remote.and(e.exists.not().or(e.globalAuto.and(e.automatic, recent(e.hasGlobal,e.global,e).not(), recent(e.hasDownload,e.download,e).not(), recent(e.hasCheck,e.check,e).not())))}),
+  ]);
+
+decision('autoUpdateToggle', booleans('remote', 'categoryEnabled', 'newValue'),
+  ({remote, categoryEnabled, newValue}) => {
+    const matchesDefault = newValue.and(categoryEnabled).or(newValue.not().and(categoryEnabled.not()));
+    const automatic = matchesDefault.or(newValue);
+    const optIn = matchesDefault.not().and(newValue);
+    const effective = remote.and(automatic.and(optIn.or(categoryEnabled)));
+    return {automatic, optIn, effective};
+  }, m => [
+    m.law('toggling a remote item on yields effective auto-update', ({remote, newValue}) => remote.and(newValue), o => o.effective),
+    m.law('toggling a remote item off disables effective auto-update', ({remote, newValue}) => remote.and(newValue.not()), o => o.effective.not()),
+    m.law('local items never effectively auto-update', ({remote}) => remote.not(), o => o.effective.not()),
+    m.law('matching the category default clears both explicit overrides',
+      ({categoryEnabled, newValue}) => newValue.and(categoryEnabled).or(newValue.not().and(categoryEnabled.not())),
+      o => o.automatic.and(o.optIn.not())),
+    m.law('toggling off while category is enabled records an explicit opt-out',
+      ({categoryEnabled, newValue}) => categoryEnabled.and(newValue.not()),
+      o => o.automatic.not().and(o.optIn.not())),
+    m.law('toggling on while category is disabled records an explicit opt-in',
+      ({categoryEnabled, newValue}) => categoryEnabled.not().and(newValue),
+      o => o.automatic.and(o.optIn)),
+    m.law('opt-in is never active alongside an opt-out', () => [], o => o.automatic.not().and(o.optIn).not()),
+  ], [
+    e => ({effective: e.remote.and(e.categoryEnabled)}),
+    e => ({effective: e.remote}),
+    e => ({effective: e.newValue}),
+    e => ({optIn: e.newValue}),
+    e => ({automatic: e.categoryEnabled}),
+    e => ({optIn: e.categoryEnabled}),
+    e => ({automatic: e.newValue.and(e.newValue.not()), optIn: e.newValue.or(e.newValue.not())}),
   ]);
 
 decision('custom', {...booleans('tomb', 'local', 'remote', 'existed'), deletedAt:nat, remoteAt:nat},

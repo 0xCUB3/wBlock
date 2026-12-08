@@ -30,6 +30,7 @@ extension ProtobufDataManager {
             protoFilterList.isSelected = filter.isSelected
             // Keep the default absent so a stale metadata save is not mistaken for a preference edit.
             if !filter.updatesAutomatically { protoFilterList.updatesAutomatically = false }
+            protoFilterList.autoUpdateOptIn = filter.updatesAutomatically && filter.autoUpdateOptIn
             protoFilterList.description_p = filter.description
             protoFilterList.version = filter.version
             if let sourceRuleCount = filter.sourceRuleCount {
@@ -89,6 +90,7 @@ extension ProtobufDataManager {
                 isCustom: isCustom,
                 isSelected: protoData.isSelected && storedURL.isUsable,
                 updatesAutomatically: protoData.hasUpdatesAutomatically ? protoData.updatesAutomatically : true,
+                autoUpdateOptIn: (protoData.hasUpdatesAutomatically ? protoData.updatesAutomatically : true) && protoData.autoUpdateOptIn,
                 // Earlier builds stored a placeholder for lists added without one.
                 description: hasLegacyCustomDescription(protoData.description_p) ? "" : protoData.description_p,
                 version: protoData.version,
@@ -166,6 +168,7 @@ extension ProtobufDataManager {
             script.updateURL = script.isLocal || protoData.updateURL.isEmpty ? nil : protoData.updateURL
             script.downloadURL = script.isLocal || protoData.downloadURL.isEmpty ? nil : protoData.downloadURL
             script.updatesAutomatically = protoData.hasUpdatesAutomatically ? protoData.updatesAutomatically : true
+            script.autoUpdateOptIn = script.updatesAutomatically && protoData.autoUpdateOptIn
             script.isUserStyle = protoData.isUserStyle
             script.category = protoData.category == .unspecified ? .scripts : mapProtoToFilterListCategory(protoData.category)
             script.localImportIdentity = protoData.hasLocalImportIdentity
@@ -629,6 +632,7 @@ extension ProtobufDataManager {
             protoUserScript.updateURL = protoUserScript.isLocal ? "" : (userScript.updateURL ?? "")
             protoUserScript.downloadURL = protoUserScript.isLocal ? "" : (userScript.downloadURL ?? "")
             protoUserScript.updatesAutomatically = userScript.updatesAutomatically
+            protoUserScript.autoUpdateOptIn = userScript.updatesAutomatically && userScript.autoUpdateOptIn
             protoUserScript.isUserStyle = userScript.isUserStyle
             protoUserScript.category = mapFilterListCategoryToProto(userScript.category)
             if let identity = UserScriptImportIdentity.normalized(userScript.localImportIdentity) {
@@ -688,6 +692,7 @@ extension ProtobufDataManager {
             record.updateURL = record.isLocal ? "" : (userScript.updateURL ?? "")
             record.downloadURL = record.isLocal ? "" : (userScript.downloadURL ?? "")
             record.updatesAutomatically = userScript.updatesAutomatically
+            record.autoUpdateOptIn = userScript.updatesAutomatically && userScript.autoUpdateOptIn
             record.isUserStyle = userScript.isUserStyle
             record.category = mapFilterListCategoryToProto(userScript.category)
             if let identity = UserScriptImportIdentity.normalized(userScript.localImportIdentity) {

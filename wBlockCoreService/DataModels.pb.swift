@@ -475,6 +475,13 @@ nonisolated struct Wblock_Data_FilterListData: @unchecked Sendable {
   /// Clears the value of `annoyanceTopic`. Subsequent reads from it will return its default value.
   mutating func clearAnnoyanceTopic() {_uniqueStorage()._annoyanceTopic = nil}
 
+  /// Explicit per-list opt-in to update automatically even when filter list
+  /// automatic updates are disabled globally (#1212).
+  var autoUpdateOptIn: Bool {
+    get {_storage._autoUpdateOptIn}
+    set {_uniqueStorage()._autoUpdateOptIn = newValue}
+  }
+
   var unknownFields = SwiftProtobuf.UnknownStorage()
 
   init() {}
@@ -635,6 +642,13 @@ nonisolated struct Wblock_Data_UserScriptData: @unchecked Sendable {
   var hasMetadataHomepageOverride: Bool {_storage._metadataHomepageOverride != nil}
   /// Clears the value of `metadataHomepageOverride`. Subsequent reads from it will return its default value.
   mutating func clearMetadataHomepageOverride() {_uniqueStorage()._metadataHomepageOverride = nil}
+
+  /// Explicit per-script opt-in to update automatically even when userscript
+  /// automatic updates are disabled globally (#1212).
+  var autoUpdateOptIn: Bool {
+    get {_storage._autoUpdateOptIn}
+    set {_uniqueStorage()._autoUpdateOptIn = newValue}
+  }
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
 
@@ -950,6 +964,18 @@ nonisolated struct Wblock_Data_AutoUpdateMetadata: @unchecked Sendable {
     set {_uniqueStorage()._scriptLastChecked = newValue}
   }
 
+  /// Per-category automatic update opt-outs stored inverted so proto3 defaults
+  /// (false) preserve existing behavior when upgrading (#1212).
+  var filtersDisabled: Bool {
+    get {_storage._filtersDisabled}
+    set {_uniqueStorage()._filtersDisabled = newValue}
+  }
+
+  var userScriptsDisabled: Bool {
+    get {_storage._userScriptsDisabled}
+    set {_uniqueStorage()._userScriptsDisabled = newValue}
+  }
+
   var unknownFields = SwiftProtobuf.UnknownStorage()
 
   init() {}
@@ -1229,7 +1255,7 @@ nonisolated extension Wblock_Data_AppSettings: SwiftProtobuf.Message, SwiftProto
 
 nonisolated extension Wblock_Data_FilterListData: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   static let protoMessageName: String = _protobuf_package + ".FilterListData"
-  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}id\0\u{1}name\0\u{1}url\0\u{1}category\0\u{3}is_selected\0\u{1}description\0\u{1}version\0\u{3}source_rule_count\0\u{3}last_updated\0\u{3}is_custom\0\u{3}local_file_path\0\u{3}excluded_sites\0\u{3}unique_rule_count\0\u{3}user_provided_name\0\u{3}user_provided_description\0\u{3}admitted_source_rule_count\0\u{3}selected_sites\0\u{3}updates_automatically\0\u{1}languages\0\u{3}only_selected_sites\0\u{3}annoyance_topic\0")
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}id\0\u{1}name\0\u{1}url\0\u{1}category\0\u{3}is_selected\0\u{1}description\0\u{1}version\0\u{3}source_rule_count\0\u{3}last_updated\0\u{3}is_custom\0\u{3}local_file_path\0\u{3}excluded_sites\0\u{3}unique_rule_count\0\u{3}user_provided_name\0\u{3}user_provided_description\0\u{3}admitted_source_rule_count\0\u{3}selected_sites\0\u{3}updates_automatically\0\u{1}languages\0\u{3}only_selected_sites\0\u{3}annoyance_topic\0\u{3}auto_update_opt_in\0")
 
   fileprivate class _StorageClass {
     var _id: String = String()
@@ -1253,6 +1279,7 @@ nonisolated extension Wblock_Data_FilterListData: SwiftProtobuf.Message, SwiftPr
     var _languages: [String] = []
     var _onlySelectedSites: Bool? = nil
     var _annoyanceTopic: String? = nil
+    var _autoUpdateOptIn: Bool = false
 
       // This property is used as the initial default value for new instances of the type.
       // The type itself is protecting the reference to its storage via CoW semantics.
@@ -1284,6 +1311,7 @@ nonisolated extension Wblock_Data_FilterListData: SwiftProtobuf.Message, SwiftPr
       _languages = source._languages
       _onlySelectedSites = source._onlySelectedSites
       _annoyanceTopic = source._annoyanceTopic
+      _autoUpdateOptIn = source._autoUpdateOptIn
     }
   }
 
@@ -1323,6 +1351,7 @@ nonisolated extension Wblock_Data_FilterListData: SwiftProtobuf.Message, SwiftPr
         case 19: try { try decoder.decodeRepeatedStringField(value: &_storage._languages) }()
         case 20: try { try decoder.decodeSingularBoolField(value: &_storage._onlySelectedSites) }()
         case 21: try { try decoder.decodeSingularStringField(value: &_storage._annoyanceTopic) }()
+        case 22: try { try decoder.decodeSingularBoolField(value: &_storage._autoUpdateOptIn) }()
         default: break
         }
       }
@@ -1398,6 +1427,9 @@ nonisolated extension Wblock_Data_FilterListData: SwiftProtobuf.Message, SwiftPr
       try { if let v = _storage._annoyanceTopic {
         try visitor.visitSingularStringField(value: v, fieldNumber: 21)
       } }()
+      if _storage._autoUpdateOptIn != false {
+        try visitor.visitSingularBoolField(value: _storage._autoUpdateOptIn, fieldNumber: 22)
+      }
     }
     try unknownFields.traverse(visitor: &visitor)
   }
@@ -1428,6 +1460,7 @@ nonisolated extension Wblock_Data_FilterListData: SwiftProtobuf.Message, SwiftPr
         if _storage._languages != rhs_storage._languages {return false}
         if _storage._onlySelectedSites != rhs_storage._onlySelectedSites {return false}
         if _storage._annoyanceTopic != rhs_storage._annoyanceTopic {return false}
+        if _storage._autoUpdateOptIn != rhs_storage._autoUpdateOptIn {return false}
         return true
       }
       if !storagesAreEqual {return false}
@@ -1439,7 +1472,7 @@ nonisolated extension Wblock_Data_FilterListData: SwiftProtobuf.Message, SwiftPr
 
 nonisolated extension Wblock_Data_UserScriptData: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   static let protoMessageName: String = _protobuf_package + ".UserScriptData"
-  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}id\0\u{1}name\0\u{1}url\0\u{3}is_enabled\0\u{1}description\0\u{1}version\0\u{1}matches\0\u{3}exclude_matches\0\u{1}includes\0\u{1}excludes\0\u{3}run_at\0\u{3}inject_into\0\u{1}grant\0\u{3}is_local\0\u{3}update_url\0\u{3}download_url\0\u{1}content\0\u{3}last_updated\0\u{3}updates_automatically\0\u{3}is_user_style\0\u{1}category\0\u{3}local_import_identity\0\u{3}metadata_author_override\0\u{3}metadata_homepage_override\0")
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}id\0\u{1}name\0\u{1}url\0\u{3}is_enabled\0\u{1}description\0\u{1}version\0\u{1}matches\0\u{3}exclude_matches\0\u{1}includes\0\u{1}excludes\0\u{3}run_at\0\u{3}inject_into\0\u{1}grant\0\u{3}is_local\0\u{3}update_url\0\u{3}download_url\0\u{1}content\0\u{3}last_updated\0\u{3}updates_automatically\0\u{3}is_user_style\0\u{1}category\0\u{3}local_import_identity\0\u{3}metadata_author_override\0\u{3}metadata_homepage_override\0\u{3}auto_update_opt_in\0")
 
   fileprivate class _StorageClass {
     var _id: String = String()
@@ -1466,6 +1499,7 @@ nonisolated extension Wblock_Data_UserScriptData: SwiftProtobuf.Message, SwiftPr
     var _localImportIdentity: String? = nil
     var _metadataAuthorOverride: String? = nil
     var _metadataHomepageOverride: String? = nil
+    var _autoUpdateOptIn: Bool = false
 
       // This property is used as the initial default value for new instances of the type.
       // The type itself is protecting the reference to its storage via CoW semantics.
@@ -1500,6 +1534,7 @@ nonisolated extension Wblock_Data_UserScriptData: SwiftProtobuf.Message, SwiftPr
       _localImportIdentity = source._localImportIdentity
       _metadataAuthorOverride = source._metadataAuthorOverride
       _metadataHomepageOverride = source._metadataHomepageOverride
+      _autoUpdateOptIn = source._autoUpdateOptIn
     }
   }
 
@@ -1542,6 +1577,7 @@ nonisolated extension Wblock_Data_UserScriptData: SwiftProtobuf.Message, SwiftPr
         case 22: try { try decoder.decodeSingularStringField(value: &_storage._localImportIdentity) }()
         case 23: try { try decoder.decodeSingularStringField(value: &_storage._metadataAuthorOverride) }()
         case 24: try { try decoder.decodeSingularStringField(value: &_storage._metadataHomepageOverride) }()
+        case 25: try { try decoder.decodeSingularBoolField(value: &_storage._autoUpdateOptIn) }()
         default: break
         }
       }
@@ -1626,6 +1662,9 @@ nonisolated extension Wblock_Data_UserScriptData: SwiftProtobuf.Message, SwiftPr
       try { if let v = _storage._metadataHomepageOverride {
         try visitor.visitSingularStringField(value: v, fieldNumber: 24)
       } }()
+      if _storage._autoUpdateOptIn != false {
+        try visitor.visitSingularBoolField(value: _storage._autoUpdateOptIn, fieldNumber: 25)
+      }
     }
     try unknownFields.traverse(visitor: &visitor)
   }
@@ -1659,6 +1698,7 @@ nonisolated extension Wblock_Data_UserScriptData: SwiftProtobuf.Message, SwiftPr
         if _storage._localImportIdentity != rhs_storage._localImportIdentity {return false}
         if _storage._metadataAuthorOverride != rhs_storage._metadataAuthorOverride {return false}
         if _storage._metadataHomepageOverride != rhs_storage._metadataHomepageOverride {return false}
+        if _storage._autoUpdateOptIn != rhs_storage._autoUpdateOptIn {return false}
         return true
       }
       if !storagesAreEqual {return false}
@@ -2105,7 +2145,7 @@ nonisolated extension Wblock_Data_SilentPushDiagnostics: SwiftProtobuf.Message, 
 
 nonisolated extension Wblock_Data_AutoUpdateMetadata: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   static let protoMessageName: String = _protobuf_package + ".AutoUpdateMetadata"
-  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}enabled\0\u{3}interval_hours\0\u{3}last_check_time\0\u{3}last_successful_time\0\u{3}next_eligible_time\0\u{3}force_next\0\u{3}is_running\0\u{3}running_since_timestamp\0\u{3}filter_etags\0\u{3}filter_last_modified\0\u{4}\u{2}bg_app_refresh\0\u{3}bg_processing\0\u{3}silent_push\0\u{3}last_foreground_catch_up_time\0\u{3}last_foreground_catch_up_reason\0\u{3}background_agent_disabled\0\u{3}filter_last_checked\0\u{3}script_last_checked\0\u{c}\u{b}\u{1}")
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}enabled\0\u{3}interval_hours\0\u{3}last_check_time\0\u{3}last_successful_time\0\u{3}next_eligible_time\0\u{3}force_next\0\u{3}is_running\0\u{3}running_since_timestamp\0\u{3}filter_etags\0\u{3}filter_last_modified\0\u{4}\u{2}bg_app_refresh\0\u{3}bg_processing\0\u{3}silent_push\0\u{3}last_foreground_catch_up_time\0\u{3}last_foreground_catch_up_reason\0\u{3}background_agent_disabled\0\u{3}filter_last_checked\0\u{3}script_last_checked\0\u{3}filters_disabled\0\u{3}user_scripts_disabled\0\u{c}\u{b}\u{1}")
 
   fileprivate class _StorageClass {
     var _enabled: Bool = false
@@ -2126,6 +2166,8 @@ nonisolated extension Wblock_Data_AutoUpdateMetadata: SwiftProtobuf.Message, Swi
     var _backgroundAgentDisabled: Bool = false
     var _filterLastChecked: Dictionary<String,Int64> = [:]
     var _scriptLastChecked: Dictionary<String,Int64> = [:]
+    var _filtersDisabled: Bool = false
+    var _userScriptsDisabled: Bool = false
 
       // This property is used as the initial default value for new instances of the type.
       // The type itself is protecting the reference to its storage via CoW semantics.
@@ -2154,6 +2196,8 @@ nonisolated extension Wblock_Data_AutoUpdateMetadata: SwiftProtobuf.Message, Swi
       _backgroundAgentDisabled = source._backgroundAgentDisabled
       _filterLastChecked = source._filterLastChecked
       _scriptLastChecked = source._scriptLastChecked
+      _filtersDisabled = source._filtersDisabled
+      _userScriptsDisabled = source._userScriptsDisabled
     }
   }
 
@@ -2190,6 +2234,8 @@ nonisolated extension Wblock_Data_AutoUpdateMetadata: SwiftProtobuf.Message, Swi
         case 17: try { try decoder.decodeSingularBoolField(value: &_storage._backgroundAgentDisabled) }()
         case 18: try { try decoder.decodeMapField(fieldType: SwiftProtobuf._ProtobufMap<SwiftProtobuf.ProtobufString,SwiftProtobuf.ProtobufInt64>.self, value: &_storage._filterLastChecked) }()
         case 19: try { try decoder.decodeMapField(fieldType: SwiftProtobuf._ProtobufMap<SwiftProtobuf.ProtobufString,SwiftProtobuf.ProtobufInt64>.self, value: &_storage._scriptLastChecked) }()
+        case 20: try { try decoder.decodeSingularBoolField(value: &_storage._filtersDisabled) }()
+        case 21: try { try decoder.decodeSingularBoolField(value: &_storage._userScriptsDisabled) }()
         default: break
         }
       }
@@ -2256,6 +2302,12 @@ nonisolated extension Wblock_Data_AutoUpdateMetadata: SwiftProtobuf.Message, Swi
       if !_storage._scriptLastChecked.isEmpty {
         try visitor.visitMapField(fieldType: SwiftProtobuf._ProtobufMap<SwiftProtobuf.ProtobufString,SwiftProtobuf.ProtobufInt64>.self, value: _storage._scriptLastChecked, fieldNumber: 19)
       }
+      if _storage._filtersDisabled != false {
+        try visitor.visitSingularBoolField(value: _storage._filtersDisabled, fieldNumber: 20)
+      }
+      if _storage._userScriptsDisabled != false {
+        try visitor.visitSingularBoolField(value: _storage._userScriptsDisabled, fieldNumber: 21)
+      }
     }
     try unknownFields.traverse(visitor: &visitor)
   }
@@ -2283,6 +2335,8 @@ nonisolated extension Wblock_Data_AutoUpdateMetadata: SwiftProtobuf.Message, Swi
         if _storage._backgroundAgentDisabled != rhs_storage._backgroundAgentDisabled {return false}
         if _storage._filterLastChecked != rhs_storage._filterLastChecked {return false}
         if _storage._scriptLastChecked != rhs_storage._scriptLastChecked {return false}
+        if _storage._filtersDisabled != rhs_storage._filtersDisabled {return false}
+        if _storage._userScriptsDisabled != rhs_storage._userScriptsDisabled {return false}
         return true
       }
       if !storagesAreEqual {return false}

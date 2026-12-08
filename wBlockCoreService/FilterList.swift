@@ -22,6 +22,7 @@ public enum FilterSelectionRebaser {
             var rebased = filter
             rebased.isSelected = latest.isSelected
             rebased.updatesAutomatically = latest.updatesAutomatically
+            rebased.autoUpdateOptIn = latest.updatesAutomatically && latest.autoUpdateOptIn
             rebased.category = latest.category
             rebased.excludedSites = latest.excludedSites
             rebased.selectedSites = latest.selectedSites
@@ -74,6 +75,9 @@ public struct FilterList: Identifiable, Codable, Hashable, Sendable {
     public var isCustom: Bool = false
     public var isSelected: Bool = false
     public var updatesAutomatically: Bool = true
+    /// Explicit per-list opt-in to update automatically even when filter list
+    /// automatic updates are off globally (#1212).
+    public var autoUpdateOptIn: Bool = false
     public var description: String = ""
     public var version: String = ""
     public var sourceRuleCount: Int?
@@ -101,7 +105,7 @@ public struct FilterList: Identifiable, Codable, Hashable, Sendable {
     public var uniqueRuleCount: Int?
 
     private enum CodingKeys: String, CodingKey {
-        case id, name, url, category, isCustom, isSelected, updatesAutomatically, description,
+        case id, name, url, category, isCustom, isSelected, updatesAutomatically, autoUpdateOptIn, description,
              version, sourceRuleCount, lastUpdated, languages, annoyanceTopic, trustLevel,
              etag, serverLastModified, limitExceededReason, hasUserProvidedName,
              hasUserProvidedDescription, excludedSites, selectedSites, onlySelectedSites, admittedSourceRuleCount,
@@ -117,6 +121,7 @@ public struct FilterList: Identifiable, Codable, Hashable, Sendable {
                 isCustom: Bool = false,
                 isSelected: Bool = false,
                 updatesAutomatically: Bool = true,
+                autoUpdateOptIn: Bool = false,
                 description: String = "",
                 version: String = "",
                 sourceRuleCount: Int? = nil,
@@ -141,6 +146,7 @@ public struct FilterList: Identifiable, Codable, Hashable, Sendable {
         self.isCustom = isCustom
         self.isSelected = isSelected
         self.updatesAutomatically = updatesAutomatically
+        self.autoUpdateOptIn = updatesAutomatically && autoUpdateOptIn
         self.description = description
         self.version = version
         self.sourceRuleCount = sourceRuleCount
@@ -169,6 +175,8 @@ public struct FilterList: Identifiable, Codable, Hashable, Sendable {
         isCustom = try container.decodeIfPresent(Bool.self, forKey: .isCustom) ?? false
         isSelected = try container.decodeIfPresent(Bool.self, forKey: .isSelected) ?? false
         updatesAutomatically = try container.decodeIfPresent(Bool.self, forKey: .updatesAutomatically) ?? true
+        let decodedOptIn = try container.decodeIfPresent(Bool.self, forKey: .autoUpdateOptIn) ?? false
+        autoUpdateOptIn = updatesAutomatically && decodedOptIn
         description = try container.decodeIfPresent(String.self, forKey: .description) ?? ""
         version = try container.decodeIfPresent(String.self, forKey: .version) ?? ""
         sourceRuleCount = try container.decodeIfPresent(Int.self, forKey: .sourceRuleCount)
@@ -202,6 +210,9 @@ public struct FilterList: Identifiable, Codable, Hashable, Sendable {
         try container.encode(isCustom, forKey: .isCustom)
         try container.encode(isSelected, forKey: .isSelected)
         try container.encode(updatesAutomatically, forKey: .updatesAutomatically)
+        if updatesAutomatically && autoUpdateOptIn {
+            try container.encode(true, forKey: .autoUpdateOptIn)
+        }
         try container.encode(description, forKey: .description)
         try container.encode(version, forKey: .version)
         try container.encodeIfPresent(sourceRuleCount, forKey: .sourceRuleCount)
@@ -312,6 +323,32 @@ public struct FilterList: Identifiable, Codable, Hashable, Sendable {
         isRemoteURL && updatesAutomatically
     }
 
+    /// Explicit per-list override over the Filter Lists automatic-update setting:
+    /// `nil` follows the category default, `false` opts out, `true` opts in (#1212).
+    public var autoUpdateOverride: Bool? {
+        if !updatesAutomatically { return false }
+        if autoUpdateOptIn { return true }
+        return nil
+    }
+
+    public func effectivelyUpdatesAutomatically(categoryEnabled: Bool) -> Bool {
+        guard isRemoteURL else { return false }
+        return autoUpdateOverride ?? categoryEnabled
+    }
+
+    public mutating func applyAutoUpdateToggle(_ newValue: Bool, categoryEnabled: Bool) {
+        if newValue == categoryEnabled {
+            updatesAutomatically = true
+            autoUpdateOptIn = false
+        } else if newValue {
+            updatesAutomatically = true
+            autoUpdateOptIn = true
+        } else {
+            updatesAutomatically = false
+            autoUpdateOptIn = false
+        }
+    }
+
     /// Counts effective (non-comment, non-header, non-empty) rules in filter content.
     public static func countRules(in content: String) -> Int {
         var count = 0
@@ -385,7 +422,7 @@ public enum FilterRefreshPlanner {
             guard filter.isRemoteURL else { continue }
             if !fileExists(filter) {
                 missing.append(filter)
-            } else if autoUpdateEnabled && filter.canUpdateAutomatically && needsRefresh(filter) {
+            } else if filter.effectivelyUpdatesAutomatically(categoryEnabled: autoUpdateEnabled) && needsRefresh(filter) {
                 refreshes.append(filter)
             }
         }

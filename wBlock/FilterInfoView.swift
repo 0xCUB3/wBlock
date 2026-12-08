@@ -175,11 +175,21 @@ struct FilterInfoView: View {
                     )
                 }
                 if isDownloaded || isRemote { InfoMetadataRow.downloadStatus(isDownloaded) }
-                if dataManager.autoUpdateEnabled && liveFilter.isRemoteURL && isDownloaded {
+                if liveFilter.isRemoteURL && isDownloaded {
+                    let categoryEnabled = dataManager.autoUpdateFiltersEnabled
+                    let isOn = liveFilter.effectivelyUpdatesAutomatically(categoryEnabled: categoryEnabled)
+                    let description: LocalizedStringKey? = {
+                        if categoryEnabled {
+                            return isOn ? nil : "When off, wBlock leaves this list at its current version."
+                        }
+                        return isOn
+                            ? "Updates automatically even while filter list automatic updates are off in Settings."
+                            : "Filter list automatic updates are off in Settings. Turn on to update only this list automatically."
+                    }()
                     InfoAutomaticUpdatesRow(
-                        isOn: liveFilter.updatesAutomatically,
-                        disabledDescription: "When off, wBlock leaves this list at its current version."
-                    ) { filterManager.setFilterList(liveFilter.id, updatesAutomatically: $0) }
+                        isOn: isOn,
+                        description: description
+                    ) { filterManager.setFilterList(liveFilter.id, autoUpdateToggle: $0, categoryEnabled: categoryEnabled) }
                 }
             }
             .zIndex(1)

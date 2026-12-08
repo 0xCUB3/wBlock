@@ -91,6 +91,9 @@ message FilterListData {
   // Subcategory a custom Annoyances list sits under (general, cookies, popups,
   // social). Absent means Other.
   optional string annoyance_topic = 21;
+  // Explicit per-list opt-in to update automatically even when filter list
+  // automatic updates are disabled globally (#1212).
+  bool auto_update_opt_in = 22;
 }
 
 // Filter list categories
@@ -143,6 +146,9 @@ message UserScriptData {
   optional string local_import_identity = 22;
   optional string metadata_author_override = 23;
   optional string metadata_homepage_override = 24;
+  // Explicit per-script opt-in to update automatically even when userscript
+  // automatic updates are disabled globally (#1212).
+  bool auto_update_opt_in = 25;
 }
 
 // Whitelist/disabled sites data
@@ -267,4 +273,8 @@ message AutoUpdateMetadata {
   // Apply skips scripts verified inside the auto-update interval so filters
   // being up to date does not still trigger a full userscript pass (#646).
   map<string, int64> script_last_checked = 19;
+  // Per-category automatic update opt-outs stored inverted so proto3 defaults
+  // (false) preserve existing behavior when upgrading (#1212).
+  bool filters_disabled = 20;
+  bool user_scripts_disabled = 21;
 }

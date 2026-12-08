@@ -63,12 +63,15 @@ enum AutoUpdateStateStore {
     }
 
     /// Strips volatile operational fields from `appData.autoUpdate` while
-    /// preserving synced settings (`enabled`, `intervalHours`,
-    /// `backgroundAgentDisabled`, `unknownFields`).
+    /// preserving synced settings (`enabled`, `filtersDisabled`,
+    /// `userScriptsDisabled`, `intervalHours`, `backgroundAgentDisabled`,
+    /// `unknownFields`).
     static func stripVolatileFields(from appData: inout Wblock_Data_AppData) {
         guard appData.hasAutoUpdate else { return }
         var stripped = State()
         stripped.enabled = appData.autoUpdate.enabled
+        stripped.filtersDisabled = appData.autoUpdate.filtersDisabled
+        stripped.userScriptsDisabled = appData.autoUpdate.userScriptsDisabled
         stripped.intervalHours = appData.autoUpdate.intervalHours
         stripped.backgroundAgentDisabled = appData.autoUpdate.backgroundAgentDisabled
         stripped.unknownFields = appData.autoUpdate.unknownFields

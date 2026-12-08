@@ -1525,11 +1525,29 @@ class AppFilterManager: ObservableObject {
         return true
     }
 
-    func setFilterList(_ id: UUID, updatesAutomatically: Bool) {
+    func setFilterList(_ id: UUID, updatesAutomatically: Bool, autoUpdateOptIn: Bool = false) {
+        let normalizedOptIn = updatesAutomatically && autoUpdateOptIn
         guard let index = filterListIndex(for: id),
-              filterLists[index].updatesAutomatically != updatesAutomatically else { return }
+              filterLists[index].updatesAutomatically != updatesAutomatically
+                || filterLists[index].autoUpdateOptIn != normalizedOptIn else { return }
         filterLists[index].updatesAutomatically = updatesAutomatically
+        filterLists[index].autoUpdateOptIn = normalizedOptIn
         saveFilterListsCoalesced()
+    }
+
+    func setFilterList(_ id: UUID, autoUpdateToggle enabled: Bool, categoryEnabled: Bool) {
+        guard let index = filterListIndex(for: id) else { return }
+        var updated = filterLists[index]
+        updated.applyAutoUpdateToggle(enabled, categoryEnabled: categoryEnabled)
+        guard updated.updatesAutomatically != filterLists[index].updatesAutomatically
+                || updated.autoUpdateOptIn != filterLists[index].autoUpdateOptIn else { return }
+        filterLists[index] = updated
+        saveFilterListsCoalesced()
+        if !categoryEnabled {
+            Task {
+                await SharedAutoUpdateManager.shared.resetScheduleAfterConfigurationChange()
+            }
+        }
     }
 
     func setExcludedSites(_ sites: [String], for id: UUID) {

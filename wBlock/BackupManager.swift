@@ -24,6 +24,8 @@ struct WBlockBackup: Codable, Sendable {
 
     /// App preferences (#629). Optional so backups from older builds still decode.
     var autoUpdateEnabled: Bool?
+    var autoUpdateFiltersDisabled: Bool?
+    var autoUpdateUserScriptsDisabled: Bool?
     var autoUpdateIntervalHours: Double?
     var lockPortraitOrientation: Bool?
     var appearance: String?
@@ -44,6 +46,7 @@ struct WBlockBackup: Codable, Sendable {
         var url: String
         var isSelected: Bool
         var updatesAutomatically: Bool?
+        var autoUpdateOptIn: Bool? = nil
     }
 
     struct CustomFilterEntry: Codable, Sendable {
@@ -53,6 +56,7 @@ struct WBlockBackup: Codable, Sendable {
         var isSelected: Bool
         var description: String
         var updatesAutomatically: Bool?
+        var autoUpdateOptIn: Bool? = nil
         var userProvidedName: Bool?
         var userProvidedDescription: Bool?
         var admittedSourceRuleCount: Int?
@@ -104,6 +108,7 @@ struct WBlockBackup: Codable, Sendable {
         var content: String
         var lastUpdated: Date?
         var updatesAutomatically: Bool
+        var autoUpdateOptIn: Bool? = nil
         /// Optional for compatibility with backups created before categories were exported.
         var category: String?
         /// Optional for backups created before stable local-import identities.
@@ -135,6 +140,7 @@ struct WBlockBackup: Codable, Sendable {
             content = userScript.content
             lastUpdated = userScript.lastUpdated
             updatesAutomatically = userScript.updatesAutomatically
+            autoUpdateOptIn = (userScript.updatesAutomatically && userScript.autoUpdateOptIn) ? true : nil
             category = userScript.category.rawValue
             localImportIdentity = userScript.localImportIdentity
             // An empty collection is authoritative; nil belongs only to legacy backups.
@@ -145,7 +151,7 @@ struct WBlockBackup: Codable, Sendable {
         private enum CodingKeys: String, CodingKey {
             case id, name, url, isEnabled, description, version, matches, excludeMatches
             case includes, excludes, runAt, injectInto, grant, require, resource, resourceContents
-            case noframes, isLocal, updateURL, downloadURL, content, lastUpdated, updatesAutomatically
+            case noframes, isLocal, updateURL, downloadURL, content, lastUpdated, updatesAutomatically, autoUpdateOptIn
             case category, localImportIdentity, disabledHosts, siteAccess
         }
 
@@ -174,6 +180,7 @@ struct WBlockBackup: Codable, Sendable {
             content = try container.decode(String.self, forKey: .content)
             lastUpdated = try container.decodeIfPresent(Date.self, forKey: .lastUpdated)
             updatesAutomatically = try container.decode(Bool.self, forKey: .updatesAutomatically)
+            autoUpdateOptIn = try container.decodeIfPresent(Bool.self, forKey: .autoUpdateOptIn)
             category = try container.decodeIfPresent(String.self, forKey: .category)
             localImportIdentity = try container.decodeIfPresent(String.self, forKey: .localImportIdentity)
             disabledHosts = try container.decodeIfPresent([String].self, forKey: .disabledHosts)
@@ -201,6 +208,7 @@ struct WBlockBackup: Codable, Sendable {
             script.downloadURL = script.isLocal ? nil : downloadURL
             script.lastUpdated = lastUpdated
             script.updatesAutomatically = updatesAutomatically
+            script.autoUpdateOptIn = updatesAutomatically && (autoUpdateOptIn ?? false)
             script.category = category.flatMap(FilterListCategory.init(rawValue:)) ?? .scripts
             script.localImportIdentity = localImportIdentity
             // Old backups predate the flag; the content always travels with the
@@ -226,6 +234,8 @@ struct WBlockBackup: Codable, Sendable {
         disabledZapperDomains: [String],
         userScripts: [UserScriptEntry],
         autoUpdateEnabled: Bool? = nil,
+        autoUpdateFiltersDisabled: Bool? = nil,
+        autoUpdateUserScriptsDisabled: Bool? = nil,
         autoUpdateIntervalHours: Double? = nil,
         lockPortraitOrientation: Bool? = nil,
         appearance: String? = nil,
@@ -255,6 +265,8 @@ struct WBlockBackup: Codable, Sendable {
         self.disabledZapperDomains = disabledZapperDomains
         self.userScripts = userScripts
         self.autoUpdateEnabled = autoUpdateEnabled
+        self.autoUpdateFiltersDisabled = autoUpdateFiltersDisabled
+        self.autoUpdateUserScriptsDisabled = autoUpdateUserScriptsDisabled
         self.autoUpdateIntervalHours = autoUpdateIntervalHours
         self.lockPortraitOrientation = lockPortraitOrientation
         self.appearance = appearance
@@ -274,7 +286,7 @@ struct WBlockBackup: Codable, Sendable {
         case version, createdAt, appVersion, filterSelections, customFilterLists
         case whitelistedDomains, filterDisabledDomains, noAutoplayEnabled, noAutoplayAllowedSites, noAutoplayBlockedSites
         case userScriptsDisabledSites, zapperRules, disabledZapperDomains, userScripts
-        case autoUpdateEnabled, autoUpdateIntervalHours, lockPortraitOrientation, appearance
+        case autoUpdateEnabled, autoUpdateFiltersDisabled, autoUpdateUserScriptsDisabled, autoUpdateIntervalHours, lockPortraitOrientation, appearance
         case cosmeticFilteringEnabled, cosmeticFilteringSites, tubeCleanerFeatures, tubeCleanerDeArrow, playerCleanerFeatures
         case darkReaderFollowsSystemAppearance, globalPrivacyControlEnabled
         case filtersShowEnabledOnly, userScriptsShowEnabledOnly, regexRedirectRules
@@ -297,6 +309,8 @@ struct WBlockBackup: Codable, Sendable {
         disabledZapperDomains = try container.decodeIfPresent([String].self, forKey: .disabledZapperDomains) ?? []
         userScripts = try container.decodeIfPresent([UserScriptEntry].self, forKey: .userScripts) ?? []
         autoUpdateEnabled = try container.decodeIfPresent(Bool.self, forKey: .autoUpdateEnabled)
+        autoUpdateFiltersDisabled = try container.decodeIfPresent(Bool.self, forKey: .autoUpdateFiltersDisabled)
+        autoUpdateUserScriptsDisabled = try container.decodeIfPresent(Bool.self, forKey: .autoUpdateUserScriptsDisabled)
         autoUpdateIntervalHours = try container.decodeIfPresent(Double.self, forKey: .autoUpdateIntervalHours)
         lockPortraitOrientation = try container.decodeIfPresent(Bool.self, forKey: .lockPortraitOrientation)
         appearance = try container.decodeIfPresent(String.self, forKey: .appearance)
@@ -465,6 +479,7 @@ enum BackupCustomFilterRestorer {
                 category: FilterListCategory(rawValue: entry.category) ?? .custom,
                 isCustom: true, isSelected: entry.isSelected,
                 updatesAutomatically: entry.updatesAutomatically ?? old?.updatesAutomatically ?? true,
+                autoUpdateOptIn: entry.autoUpdateOptIn ?? old?.autoUpdateOptIn ?? false,
                 description: entry.description,
                 version: inline ? "" : (old?.version ?? ""),
                 sourceRuleCount: inline ? entry.content.map(FilterList.countRules) : old?.sourceRuleCount,
@@ -558,7 +573,8 @@ enum BackupManager {
         let filterSelections = filterManager.filterLists
             .filter { !$0.isCustom }
             .map { WBlockBackup.FilterSelection(url: $0.url.absoluteString, isSelected: $0.isSelected,
-                                               updatesAutomatically: $0.updatesAutomatically) }
+                                               updatesAutomatically: $0.updatesAutomatically,
+                                               autoUpdateOptIn: ($0.updatesAutomatically && $0.autoUpdateOptIn) ? true : nil) }
 
         // Custom filter lists
         let customEntries = try filterManager.filterLists
@@ -583,6 +599,7 @@ enum BackupManager {
                     isSelected: filter.isSelected,
                     description: filter.description,
                     updatesAutomatically: filter.updatesAutomatically,
+                    autoUpdateOptIn: (filter.updatesAutomatically && filter.autoUpdateOptIn) ? true : nil,
                     userProvidedName: filter.hasUserProvidedName,
                     userProvidedDescription: filter.hasUserProvidedDescription,
                     admittedSourceRuleCount: filter.uniqueRuleCount,
@@ -626,6 +643,8 @@ enum BackupManager {
             disabledZapperDomains: disabledZapperDomains,
             userScripts: userScriptEntries,
             autoUpdateEnabled: filterManager.dataManager.autoUpdateEnabled,
+            autoUpdateFiltersDisabled: filterManager.dataManager.autoUpdateFiltersDisabled,
+            autoUpdateUserScriptsDisabled: filterManager.dataManager.autoUpdateUserScriptsDisabled,
             autoUpdateIntervalHours: filterManager.dataManager.autoUpdateIntervalHours,
             lockPortraitOrientation: PortraitOrientationLock.isEnabled,
             appearance: UserDefaults.standard.string(forKey: AppAppearance.storageKey),
@@ -687,7 +706,7 @@ enum BackupManager {
         // 1. Restore built-in filter selections by URL. A 3.2.3 backup names lists
         // by the address 3.2.3 used, so each address is canonicalized first.
         var handoverIDs: Set<UUID> = []
-        var withdrawnReplacements: [(name: String, updatesAutomatically: Bool?)] = []
+        var withdrawnReplacements: [(name: String, updatesAutomatically: Bool?, autoUpdateOptIn: Bool?)] = []
         for selection in backup.filterSelections {
             let url = FilterListLoader.canonicalFilterURLString(selection.url)
             if let index = lists.firstIndex(where: { !$0.isCustom && $0.url.absoluteString == url }) {
@@ -696,6 +715,7 @@ enum BackupManager {
                 if let enabled = selection.updatesAutomatically {
                     lists[index].updatesAutomatically = enabled
                 }
+                lists[index].autoUpdateOptIn = lists[index].updatesAutomatically && (selection.autoUpdateOptIn ?? false)
                 lists[index].uniqueRuleCount = nil
                 if (isPre4Backup || selection.url != url), lists[index].isSelected, FilterListLoader.isReplacedList(lists[index]) {
                     handoverIDs.insert(lists[index].id)
@@ -703,7 +723,7 @@ enum BackupManager {
             } else if selection.isSelected,
                       let replacements = FilterListLoader.withdrawnReplacementNames(forURL: selection.url) {
                 for name in replacements {
-                    withdrawnReplacements.append((name, selection.updatesAutomatically))
+                    withdrawnReplacements.append((name, selection.updatesAutomatically, selection.autoUpdateOptIn))
                 }
             } else if let customIdx = lists.firstIndex(where: {
                 $0.isCustom && preservedRetiredCustomIDs.contains($0.id)
@@ -713,6 +733,7 @@ enum BackupManager {
                 if let enabled = selection.updatesAutomatically {
                     lists[customIdx].updatesAutomatically = enabled
                 }
+                lists[customIdx].autoUpdateOptIn = lists[customIdx].updatesAutomatically && (selection.autoUpdateOptIn ?? false)
             }
         }
         // Apply withdrawn AdGuard replacements (Tracking Protection, Russian, Ukrainian, macOS Mobile)
@@ -721,6 +742,7 @@ enum BackupManager {
             if let index = lists.firstIndex(where: { !$0.isCustom && $0.name == item.name }) {
                 if !lists[index].isSelected, let auto = item.updatesAutomatically {
                     lists[index].updatesAutomatically = auto
+                    lists[index].autoUpdateOptIn = auto && (item.autoUpdateOptIn ?? false)
                 }
                 lists[index].isSelected = true
                 lists[index].uniqueRuleCount = nil
@@ -801,6 +823,12 @@ enum BackupManager {
         await ProtobufDataManager.shared.setAllUserScriptDisabledHosts(disabledHostsByScriptID)
 
         // 6. Restore app preferences when the backup carries them
+        if let filtersDisabled = backup.autoUpdateFiltersDisabled {
+            await filterManager.dataManager.setAutoUpdateFiltersDisabled(filtersDisabled)
+        }
+        if let scriptsDisabled = backup.autoUpdateUserScriptsDisabled {
+            await filterManager.dataManager.setAutoUpdateUserScriptsDisabled(scriptsDisabled)
+        }
         if let autoUpdateEnabled = backup.autoUpdateEnabled {
             await filterManager.dataManager.setAutoUpdateEnabled(autoUpdateEnabled)
         }

@@ -474,7 +474,7 @@ extension AppDelegate: NSApplicationDelegate {
     @MainActor private func reconcileMacOSLaunchAgentRegistration(reason: String) async {
         await ProtobufDataManager.shared.waitUntilLoaded()
         let dataManager = ProtobufDataManager.shared
-        let desired = dataManager.autoUpdateEnabled && !dataManager.backgroundAgentDisabled
+        let desired = dataManager.isAutoUpdateScheduleActive && !dataManager.backgroundAgentDisabled
         guard lastObservedLaunchAgentDesiredState != desired || reason == "Launch" else { return }
 
         let status = AutoUpdateLaunchAgentManager.shared.reconcileWithAutoUpdateSetting(desired)
@@ -705,7 +705,7 @@ extension AppDelegate: UIApplicationDelegate {
     private func scheduleBackgroundUpdate(request: BGTaskRequest, kind: AutoUpdateDiagnosticTaskKind) {
         let data = ProtobufDataManager.shared
         guard !data.isLoading else { return }
-        guard data.autoUpdateEnabled else {
+        guard data.isAutoUpdateScheduleActive else {
             BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: request.identifier)
             Task { await ConcurrentLogManager.shared.operation("background-cancel", fields: ["task": request.identifier, "reason": "auto-update-disabled"]) }
             return
@@ -945,7 +945,7 @@ extension AppDelegate: UIApplicationDelegate {
     private func rescheduleBackgroundTasks(reason: String) async {
         await ProtobufDataManager.shared.waitUntilLoaded()
 
-        let enabled = ProtobufDataManager.shared.autoUpdateEnabled
+        let enabled = ProtobufDataManager.shared.isAutoUpdateScheduleActive
         if !enabled {
             BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: backgroundTaskIdentifier)
             BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: backgroundProcessingIdentifier)

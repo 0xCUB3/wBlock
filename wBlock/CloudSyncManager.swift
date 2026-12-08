@@ -647,7 +647,7 @@ final class CloudSyncManager: ObservableObject {
                     stamp = "\(info.st_ino):\(info.st_size):\(info.st_mtimespec.tv_sec):\(info.st_mtimespec.tv_nsec)"
                 }
             }
-            return "\(list.url.absoluteString)|\(list.name)|\(list.description)|\(list.category.rawValue)|\(list.isSelected)|\(list.isCustom)|\(list.updatesAutomatically)|\(list.excludedSites.joined(separator: ","))|\(list.selectedSites.joined(separator: ","))|\(list.onlySelectedSites)|\(stamp)"
+            return "\(list.url.absoluteString)|\(list.name)|\(list.description)|\(list.category.rawValue)|\(list.isSelected)|\(list.isCustom)|\(list.updatesAutomatically)|\(list.autoUpdateOptIn)|\(list.excludedSites.joined(separator: ","))|\(list.selectedSites.joined(separator: ","))|\(list.onlySelectedSites)|\(stamp)"
         }.sorted().joined(separator: ";")
 
         let cosmeticSites = CosmeticFilteringPreference.sites()
@@ -664,6 +664,8 @@ final class CloudSyncManager: ObservableObject {
             dataManager.selectedBlockingLevel,
             String(dataManager.isBadgeCounterEnabled),
             String(dataManager.autoUpdateEnabled),
+            String(dataManager.autoUpdateFiltersDisabled),
+            String(dataManager.autoUpdateUserScriptsDisabled),
             String(dataManager.autoUpdateIntervalHours),
             String(dataManager.getUserScriptShowEnabledOnly()),
             String(dataManager.isBlockedRequestCountEnabled),
@@ -1051,9 +1053,21 @@ final class CloudSyncManager: ObservableObject {
         }
         _ = await applySetting(currentSettings.selectedBlockingLevel, settingsBaseline.selectedBlockingLevel, payload.settings.selectedBlockingLevel) { await dataManager.setSelectedBlockingLevel($0) }
         _ = await applySetting(currentSettings.isBadgeCounterEnabled, settingsBaseline.isBadgeCounterEnabled, payload.settings.isBadgeCounterEnabled) { await dataManager.setIsBadgeCounterEnabled($0) }
+        let autoFiltersDisabledChanged = await applySetting(
+            currentSettings.resolvedAutoUpdateFiltersDisabled,
+            settingsBaseline.resolvedAutoUpdateFiltersDisabled,
+            payload.settings.autoUpdateFiltersDisabled ?? currentSettings.resolvedAutoUpdateFiltersDisabled
+        ) { await dataManager.setAutoUpdateFiltersDisabled($0) }
+        let autoScriptsDisabledChanged = await applySetting(
+            currentSettings.resolvedAutoUpdateUserScriptsDisabled,
+            settingsBaseline.resolvedAutoUpdateUserScriptsDisabled,
+            payload.settings.autoUpdateUserScriptsDisabled ?? currentSettings.resolvedAutoUpdateUserScriptsDisabled
+        ) { await dataManager.setAutoUpdateUserScriptsDisabled($0) }
         let autoEnabledChanged = await applySetting(currentSettings.autoUpdateEnabled, settingsBaseline.autoUpdateEnabled, payload.settings.autoUpdateEnabled) { await dataManager.setAutoUpdateEnabled($0) }
         let autoIntervalChanged = await applySetting(currentSettings.autoUpdateIntervalHours, settingsBaseline.autoUpdateIntervalHours, payload.settings.autoUpdateIntervalHours) { await dataManager.setAutoUpdateIntervalHours($0) }
-        if autoEnabledChanged || autoIntervalChanged { await SharedAutoUpdateManager.shared.resetScheduleAfterConfigurationChange() }
+        if autoEnabledChanged || autoFiltersDisabledChanged || autoScriptsDisabledChanged || autoIntervalChanged {
+            await SharedAutoUpdateManager.shared.resetScheduleAfterConfigurationChange()
+        }
         _ = await applySetting(currentSettings.userScriptShowEnabledOnly, settingsBaseline.userScriptShowEnabledOnly, payload.settings.userScriptShowEnabledOnly) { dataManager.setUserScriptShowEnabledOnly($0) }
         if let remote = payload.settings.tubeCleanerFeatures {
             let current = TubeCleanerDeArrowPreference.features()
@@ -1414,6 +1428,12 @@ final class CloudSyncManager: ObservableObject {
             baseline: baselineFilters.automaticUpdates ?? [:],
             remote: filters.automaticUpdates ?? liveAutomaticUpdates
         )
+        let liveAutoUpdateOptIns = Self.builtInAutoUpdateOptIns(filterLists)
+        let autoUpdateOptIns = Self.mergeDictionary(
+            local: liveAutoUpdateOptIns,
+            baseline: baselineFilters.autoUpdateOptIns ?? [:],
+            remote: filters.autoUpdateOptIns ?? liveAutoUpdateOptIns
+        )
         let liveSiteScopes = Self.builtInSiteScopes(filterLists)
         let siteScopes = Self.mergeDictionary(
             local: liveSiteScopes,
@@ -1439,6 +1459,11 @@ final class CloudSyncManager: ObservableObject {
             let url = FilterListLoader.canonicalFilterURLString(filterLists[index].url.absoluteString)
             if let enabled = automaticUpdates[url], filterLists[index].updatesAutomatically != enabled {
                 filterLists[index].updatesAutomatically = enabled
+                updateSettingsChanged = true
+            }
+            let optIn = filterLists[index].updatesAutomatically && (autoUpdateOptIns[url] ?? false)
+            if filterLists[index].autoUpdateOptIn != optIn {
+                filterLists[index].autoUpdateOptIn = optIn
                 updateSettingsChanged = true
             }
             let scope = siteScopes[url] ?? .unscoped
@@ -1488,10 +1513,12 @@ final class CloudSyncManager: ObservableObject {
             }
             let category = remoteCustom.resolvedCategory
             var existingUpdatesAutomatically: Bool?
+            var existingAutoUpdateOptIn: Bool?
             if var index = filterLists.firstIndex(where: {
                 $0.isCustom && $0.url.absoluteString == remoteCustom.url
             }) {
                 existingUpdatesAutomatically = filterLists[index].updatesAutomatically
+                existingAutoUpdateOptIn = filterLists[index].autoUpdateOptIn
                 if let inlineID = Self.inlineUserListID(from: remoteCustom.url),
                    filterLists[index].id != inlineID
                 {
@@ -1505,6 +1532,18 @@ final class CloudSyncManager: ObservableObject {
                        filterLists[index].updatesAutomatically == (baselineCustomByURL[remoteCustom.url]?.resolvedUpdatesAutomatically ?? true),
                        filterLists[index].updatesAutomatically != enabled {
                         filterLists[index].updatesAutomatically = enabled
+                        updateSettingsChanged = true
+                    }
+                    if let optIn = remoteCustom.autoUpdateOptIn {
+                        let baselineOptIn = baselineCustomByURL[remoteCustom.url]?.resolvedAutoUpdateOptIn ?? false
+                        let desiredOptIn = filterLists[index].updatesAutomatically && optIn
+                        if filterLists[index].autoUpdateOptIn == baselineOptIn,
+                           filterLists[index].autoUpdateOptIn != desiredOptIn {
+                            filterLists[index].autoUpdateOptIn = desiredOptIn
+                            updateSettingsChanged = true
+                        }
+                    } else if !filterLists[index].updatesAutomatically && filterLists[index].autoUpdateOptIn {
+                        filterLists[index].autoUpdateOptIn = false
                         updateSettingsChanged = true
                     }
                     func assign<T: Equatable>(_ kp: WritableKeyPath<FilterList, T>, _ value: T) {
@@ -1532,7 +1571,8 @@ final class CloudSyncManager: ObservableObject {
             filterLists.append(remoteCustom.makeFilterList(
                 url: url,
                 isSelected: mayApplyRemoteSelection ? remoteCustom.isSelected : false,
-                updatesAutomatically: remoteCustom.updatesAutomatically ?? existingUpdatesAutomatically ?? true
+                updatesAutomatically: remoteCustom.updatesAutomatically ?? existingUpdatesAutomatically ?? true,
+                autoUpdateOptIn: remoteCustom.autoUpdateOptIn ?? existingAutoUpdateOptIn ?? false
             ))
             nonSelectionChanged = true
         }
@@ -1560,6 +1600,13 @@ final class CloudSyncManager: ObservableObject {
     private static func builtInAutomaticUpdates(_ filters: [FilterList]) -> [String: Bool] {
         Dictionary(
             filters.filter { !$0.isCustom }.map { (filterOrderKey($0), $0.updatesAutomatically) },
+            uniquingKeysWith: { _, latest in latest }
+        )
+    }
+
+    private static func builtInAutoUpdateOptIns(_ filters: [FilterList]) -> [String: Bool] {
+        Dictionary(
+            filters.filter { !$0.isCustom }.map { (filterOrderKey($0), $0.updatesAutomatically && $0.autoUpdateOptIn) },
             uniquingKeysWith: { _, latest in latest }
         )
     }
@@ -1632,6 +1679,7 @@ final class CloudSyncManager: ObservableObject {
         _ script: UserScript,
         isEnabled: Bool,
         updatesAutomatically: Bool,
+        autoUpdateOptIn: Bool = false,
         category: String?,
         name: String? = nil,
         description: String? = nil,
@@ -1660,6 +1708,7 @@ final class CloudSyncManager: ObservableObject {
         await userScriptManager.setUserScript(
             script,
             updatesAutomatically: updatesAutomatically,
+            autoUpdateOptIn: autoUpdateOptIn,
             origin: .remoteSync
         )
         guard userScriptManager.localMutationRevision == localMutationRevisionAtStart else { return }
@@ -1786,6 +1835,7 @@ final class CloudSyncManager: ObservableObject {
                     existing,
                     isEnabled: remote.isEnabled,
                     updatesAutomatically: remote.resolvedUpdatesAutomatically,
+                    autoUpdateOptIn: remote.resolvedAutoUpdateOptIn,
                     category: remote.category,
                     name: remote.name,
                     description: remote.description,
@@ -1815,6 +1865,7 @@ final class CloudSyncManager: ObservableObject {
                         added,
                         isEnabled: remote.isEnabled,
                         updatesAutomatically: remote.resolvedUpdatesAutomatically,
+                        autoUpdateOptIn: remote.resolvedAutoUpdateOptIn,
                         category: remote.category,
                         name: remote.name,
                         description: remote.description,
@@ -2129,7 +2180,8 @@ final class CloudSyncManager: ObservableObject {
                 filterLists.append(remoteCustom.makeFilterList(
                     url: url,
                     isSelected: mayApplyRemoteSelection ? remoteCustom.isSelected : false,
-                    updatesAutomatically: remoteCustom.resolvedUpdatesAutomatically
+                    updatesAutomatically: remoteCustom.resolvedUpdatesAutomatically,
+                    autoUpdateOptIn: remoteCustom.resolvedAutoUpdateOptIn
                 ))
                 existingCustomURLs.insert(remoteCustom.url)
                 changed = true
@@ -2153,6 +2205,7 @@ final class CloudSyncManager: ObservableObject {
                         added,
                         isEnabled: remote.isEnabled,
                         updatesAutomatically: remote.resolvedUpdatesAutomatically,
+                        autoUpdateOptIn: remote.resolvedAutoUpdateOptIn,
                         category: remote.category,
                         name: remote.name,
                         description: remote.description,
@@ -2275,7 +2328,9 @@ final class CloudSyncManager: ObservableObject {
             ),
             tubeCleanerDeArrow: TubeCleanerDeArrowPreference.settings(),
             playerCleanerFeatures: PlayerCleanerPreference.features(),
-            isBlockedRequestCountEnabled: dataManager.isBlockedRequestCountEnabled
+            isBlockedRequestCountEnabled: dataManager.isBlockedRequestCountEnabled,
+            autoUpdateFiltersDisabled: dataManager.autoUpdateFiltersDisabled,
+            autoUpdateUserScriptsDisabled: dataManager.autoUpdateUserScriptsDisabled
         )
 
         let filterLists = currentFilterLists()
@@ -2299,6 +2354,7 @@ final class CloudSyncManager: ObservableObject {
                 .map { FilterListLoader.syncAddress($0.url.absoluteString) }
         )
         var automaticUpdates = Self.builtInAutomaticUpdates(filterLists)
+        var autoUpdateOptIns = Self.builtInAutoUpdateOptIns(filterLists)
         var siteScopes = Self.builtInSiteScopes(filterLists)
 
         // Preserve platform-only built-ins (e.g. AdGuard Mobile Filter on macOS) and
@@ -2313,6 +2369,10 @@ final class CloudSyncManager: ObservableObject {
                 Dictionary($0.map { (FilterListLoader.canonicalFilterURLString($0.key), $0.value) },
                            uniquingKeysWith: { _, latest in latest })
             } ?? [:]
+            let baseAutoUpdateOptIns = baseFilters.autoUpdateOptIns.map {
+                Dictionary($0.map { (FilterListLoader.canonicalFilterURLString($0.key), $0.value) },
+                           uniquingKeysWith: { _, latest in latest })
+            } ?? [:]
             let baseSiteScopes = Self.canonicalSiteScopes(baseFilters.siteScopes) ?? [:]
             for url in preservedFromBaseURLs {
                 if baseKnown.contains(url) {
@@ -2324,6 +2384,9 @@ final class CloudSyncManager: ObservableObject {
                 if !localBuiltInCanonicalURLs.contains(url) {
                     if let enabled = baseAutoUpdates[url] {
                         automaticUpdates[url] = enabled
+                    }
+                    if let optIn = baseAutoUpdateOptIns[url] {
+                        autoUpdateOptIns[url] = optIn
                     }
                     if let scope = baseSiteScopes[url] {
                         siteScopes[url] = scope
@@ -2359,7 +2422,8 @@ final class CloudSyncManager: ObservableObject {
                     content: inlineContents[list.url.absoluteString],
                     languages: list.languages.isEmpty ? nil : list.languages,
                     annoyanceTopic: list.category == .annoyances ? list.annoyanceTopic : nil,
-                    siteScope: SyncPayload.SiteScope.of(list)
+                    siteScope: SyncPayload.SiteScope.of(list),
+                    autoUpdateOptIn: (list.updatesAutomatically && list.autoUpdateOptIn) ? true : nil
                 )
             }
             .sorted { $0.url < $1.url }
@@ -2375,7 +2439,8 @@ final class CloudSyncManager: ObservableObject {
             order: ListDisplayOrder.exportedKeys(
                 FilterListPresentation.ordered(filterLists, order: ListDisplayOrder.cleared),
                 order: ListDisplayOrder.saved(ListDisplayOrder.filtersKey), key: Self.filterOrderKey),
-            siteScopes: siteScopes
+            siteScopes: siteScopes,
+            autoUpdateOptIns: autoUpdateOptIns
         )
 
         let userScriptDisabledHosts = dataManager.getUserScriptDisabledHosts()
@@ -2399,7 +2464,8 @@ final class CloudSyncManager: ObservableObject {
                     disabledHosts: disabledHosts,
                     siteAccess: dataManager.userScriptSiteAccess(forScriptID: script.id.uuidString),
                     name: userScriptManager.isDefaultUserScript(script) ? nil : script.name,
-                    description: userScriptManager.isDefaultUserScript(script) ? nil : script.description
+                    description: userScriptManager.isDefaultUserScript(script) ? nil : script.description,
+                    autoUpdateOptIn: (script.updatesAutomatically && script.autoUpdateOptIn) ? true : nil
                 )
             }
             .sorted { $0.url < $1.url }
@@ -3047,6 +3113,11 @@ private struct SyncPayload: Codable, Sendable {
         var tubeCleanerDeArrow: TubeCleanerDeArrowPreference.Settings? = nil
         var playerCleanerFeatures: PlayerCleanerPreference.Features? = nil
         var isBlockedRequestCountEnabled: Bool? = nil
+        var autoUpdateFiltersDisabled: Bool? = nil
+        var autoUpdateUserScriptsDisabled: Bool? = nil
+
+        var resolvedAutoUpdateFiltersDisabled: Bool { autoUpdateFiltersDisabled ?? false }
+        var resolvedAutoUpdateUserScriptsDisabled: Bool { autoUpdateUserScriptsDisabled ?? false }
     }
 
     struct CustomFilterList: Codable, Sendable {
@@ -3066,8 +3137,10 @@ private struct SyncPayload: Codable, Sendable {
         var annoyanceTopic: String? = nil
         /// Nil from older clients, which leaves the local scope alone.
         var siteScope: SiteScope? = nil
+        var autoUpdateOptIn: Bool? = nil
 
         var resolvedUpdatesAutomatically: Bool { updatesAutomatically ?? true }
+        var resolvedAutoUpdateOptIn: Bool { resolvedUpdatesAutomatically && (autoUpdateOptIn ?? false) }
 
         var resolvedUserProvidedName: Bool {
             userProvidedName ?? true
@@ -3100,6 +3173,8 @@ private struct SyncPayload: Codable, Sendable {
         /// Site scope of each built-in list keyed by canonical URL. Only non-default
         /// scopes appear; nil from older clients, an empty map clears them.
         var siteScopes: [String: SiteScope]? = nil
+        /// Per-built-in-list explicit auto-update opt-ins keyed by canonical URL.
+        var autoUpdateOptIns: [String: Bool]? = nil
     }
 
     struct RemoteUserScript: Codable, Sendable {
@@ -3113,9 +3188,14 @@ private struct SyncPayload: Codable, Sendable {
         /// Display metadata for custom URL scripts; nil in legacy payloads and for built-ins.
         var name: String? = nil
         var description: String? = nil
+        var autoUpdateOptIn: Bool? = nil
 
         var resolvedUpdatesAutomatically: Bool {
             updatesAutomatically ?? true
+        }
+
+        var resolvedAutoUpdateOptIn: Bool {
+            resolvedUpdatesAutomatically && (autoUpdateOptIn ?? false)
         }
 
         var resolvedCategory: FilterListCategory {
@@ -3180,12 +3260,13 @@ private struct SyncPayload: Codable, Sendable {
 private extension SyncPayload.CustomFilterList {
     var resolvedCategory: FilterListCategory { FilterListCategory(rawValue: category ?? "") ?? .custom }
 
-    @MainActor func makeFilterList(url: URL, isSelected: Bool, updatesAutomatically: Bool) -> FilterList {
+    @MainActor func makeFilterList(url: URL, isSelected: Bool, updatesAutomatically: Bool, autoUpdateOptIn: Bool = false) -> FilterList {
         let id = (url.scheme?.lowercased() == "wblock" && url.host?.lowercased() == "userlist")
             ? (url.pathComponents.dropFirst().first.flatMap(UUID.init(uuidString:)) ?? UUID()) : UUID()
         var list = FilterList(
             id: id, name: name, url: url, category: resolvedCategory, isCustom: true, isSelected: isSelected,
-            updatesAutomatically: updatesAutomatically, description: resolvedDescription ?? "", sourceRuleCount: nil,
+            updatesAutomatically: updatesAutomatically, autoUpdateOptIn: autoUpdateOptIn,
+            description: resolvedDescription ?? "", sourceRuleCount: nil,
             languages: languages ?? [], annoyanceTopic: resolvedCategory == .annoyances ? annoyanceTopic : nil,
             hasUserProvidedName: resolvedUserProvidedName, hasUserProvidedDescription: resolvedUserProvidedDescription
         )

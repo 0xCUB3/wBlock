@@ -188,8 +188,18 @@ struct InfoURLMetadataRow: View {
 /// Automatic Updates toggle row styled to live inside `InfoMetadataList`.
 struct InfoAutomaticUpdatesRow: View {
     let isOn: Bool
-    let disabledDescription: LocalizedStringKey
+    let description: LocalizedStringKey?
     let onChange: (Bool) -> Void
+
+    init(
+        isOn: Bool,
+        description: LocalizedStringKey?,
+        onChange: @escaping (Bool) -> Void
+    ) {
+        self.isOn = isOn
+        self.description = description
+        self.onChange = onChange
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -200,8 +210,8 @@ struct InfoAutomaticUpdatesRow: View {
             }
             .settingsSwitch()
 
-            if !isOn {
-                Text(disabledDescription)
+            if let description {
+                Text(description)
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
