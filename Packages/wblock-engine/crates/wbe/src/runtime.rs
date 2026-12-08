@@ -591,7 +591,10 @@ impl Engine {
                 ParsedLine::Rule(Rule::Cosmetic(r)) => {
                     let call = match (r.body, r.matches_path) {
                         (CosmeticBody::Style(css), _) => vec!["wbe:css".into(), css],
-                        (CosmeticBody::Hide(selector), None) => vec!["wbe:hide".into(), selector],
+                        (CosmeticBody::Hide(selector), None) => match placeholder_hide_css(&selector) {
+                            Some(css) => vec!["wbe:css".into(), css],
+                            None => vec!["wbe:hide".into(), selector],
+                        },
                         (CosmeticBody::Hide(selector) | CosmeticBody::Procedural(selector), path) => {
                             let Ok(mut filter) = crate::parse::cosmetic::procedural(&selector) else { continue };
                             if path.is_none() {
@@ -1063,6 +1066,130 @@ fn plain_important_style(filter: &serde_json::Value) -> Option<String> {
         count += 1;
     }
     (count > 0).then(|| format!("{sel} {{ {decls} }}"))
+}
+
+/// WebKit ignores `display: none` on `::placeholder` (CSS Pseudo-Elements L4),
+/// so hides targeting `::placeholder` or `::-webkit-input-placeholder` lower to
+/// USER-origin CSS rules with properties WebKit honors (#1222). Mixed selector
+/// lists split cleanly so ordinary selectors keep `display: none !important;`.
+fn placeholder_hide_css(selector: &str) -> Option<String> {
+    if !selector.as_bytes().windows(2).any(|w| w == b"::") {
+        return None;
+    }
+    let mut normal = Vec::new();
+    let mut placeholder = Vec::new();
+    let mut start = 0;
+    let mut quote: Option<u8> = None;
+    let mut paren: usize = 0;
+    let mut bracket: usize = 0;
+    let bytes = selector.as_bytes();
+    let mut i = 0;
+    fn push_part<'a>(raw: &'a str, normal: &mut Vec<&'a str>, placeholder: &mut Vec<&'a str>) {
+        let part = raw.trim();
+        if part.is_empty() {
+            return;
+        }
+        if targets_placeholder_pseudo(part) {
+            placeholder.push(part);
+        } else {
+            normal.push(part);
+        }
+    }
+    while i < bytes.len() {
+        let b = bytes[i];
+        if let Some(q) = quote {
+            if b == b'\\' {
+                i += 2;
+                continue;
+            }
+            if b == q {
+                quote = None;
+            }
+            i += 1;
+            continue;
+        }
+        match b {
+            b'\\' => {
+                i += 2;
+                continue;
+            }
+            b'"' | b'\'' => quote = Some(b),
+            b'(' => paren += 1,
+            b')' => paren = paren.saturating_sub(1),
+            b'[' => bracket += 1,
+            b']' => bracket = bracket.saturating_sub(1),
+            b',' if paren == 0 && bracket == 0 => {
+                push_part(&selector[start..i], &mut normal, &mut placeholder);
+                start = i + 1;
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    push_part(&selector[start..], &mut normal, &mut placeholder);
+    if placeholder.is_empty() {
+        return None;
+    }
+    const PLACEHOLDER_DECLS: &str = "opacity: 0 !important; visibility: hidden !important; color: transparent !important;";
+    let mut rules = Vec::new();
+    if !normal.is_empty() {
+        rules.push(format!("{} {{ display: none !important; }}", normal.join(", ")));
+    }
+    rules.push(format!("{} {{ {PLACEHOLDER_DECLS} }}", placeholder.join(", ")));
+    Some(rules.join("\n"))
+}
+
+fn targets_placeholder_pseudo(selector: &str) -> bool {
+    let bytes = selector.as_bytes();
+    let mut quote: Option<u8> = None;
+    let mut paren: usize = 0;
+    let mut bracket: usize = 0;
+    let mut i = 0;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if let Some(q) = quote {
+            if b == b'\\' {
+                i += 2;
+                continue;
+            }
+            if b == q {
+                quote = None;
+            }
+            i += 1;
+            continue;
+        }
+        match b {
+            b'\\' => {
+                i += 2;
+                continue;
+            }
+            b'"' | b'\'' => quote = Some(b),
+            b'(' => paren += 1,
+            b')' => paren = paren.saturating_sub(1),
+            b'[' => bracket += 1,
+            b']' => bracket = bracket.saturating_sub(1),
+            b':' if paren == 0 && bracket == 0 && bytes.get(i + 1) == Some(&b':') => {
+                let name_start = i + 2;
+                let mut name_end = name_start;
+                while name_end < bytes.len()
+                    && (bytes[name_end].is_ascii_alphanumeric() || bytes[name_end] == b'-' || bytes[name_end] == b'_')
+                {
+                    name_end += 1;
+                }
+                let name = &selector[name_start..name_end];
+                if name.eq_ignore_ascii_case("placeholder")
+                    || name.eq_ignore_ascii_case("-webkit-input-placeholder")
+                {
+                    return true;
+                }
+                i = name_end;
+                continue;
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    false
 }
 
 #[cfg(test)]
@@ -1802,6 +1929,49 @@ top.example>>##+js(set, anc, 1)
                 call(&["set-constant", "g", "1"]),
                 call(&["set-constant", "c", "1"]),
             ]
+        );
+    }
+
+    #[test]
+    fn placeholder_hides_lower_to_user_stylesheets_with_exception_support() {
+        let text = "\
+amazon.com##input::placeholder
+amazon.com##input::-webkit-input-placeholder
+amazon.com##input::placeholder, .sponsored-box
+amazon.com##input[placeholder=\"::placeholder\"]
+amazon.com##input:placeholder-shown
+##textarea::placeholder
+safe.example#@#textarea::placeholder
+";
+        let output = crate::compile(
+            &[crate::ListInput { text, trusted: false }],
+            &crate::CompileOptions { safari: crate::webkit::SafariVersion::new(18, 0) },
+        );
+        let engine = Engine::deserialize(&Engine::build(&output.runtime).serialize()).unwrap();
+
+        let amazon = engine.lookup("https://www.amazon.com/");
+        assert!(
+            amazon.styles.contains(&"input::placeholder { opacity: 0 !important; visibility: hidden !important; color: transparent !important; }".to_string()),
+            "missing ::placeholder style in {:?}", amazon.styles
+        );
+        assert!(
+            amazon.styles.contains(&"input::-webkit-input-placeholder { opacity: 0 !important; visibility: hidden !important; color: transparent !important; }".to_string()),
+            "missing ::-webkit-input-placeholder style in {:?}", amazon.styles
+        );
+        assert!(
+            amazon.styles.contains(&".sponsored-box { display: none !important; }\ninput::placeholder { opacity: 0 !important; visibility: hidden !important; color: transparent !important; }".to_string()),
+            "missing mixed selector split in {:?}", amazon.styles
+        );
+        assert!(
+            amazon.styles.contains(&"textarea::placeholder { opacity: 0 !important; visibility: hidden !important; color: transparent !important; }".to_string()),
+            "missing generic textarea::placeholder in {:?}", amazon.styles
+        );
+        assert!(amazon.hide.is_empty(), "placeholder rules should not emit wbe:hide: {:?}", amazon.hide);
+
+        let safe = engine.lookup("https://safe.example/");
+        assert!(
+            !safe.styles.iter().any(|s| s.contains("textarea::placeholder")),
+            "#@# exception should cancel textarea::placeholder on safe.example: {:?}", safe.styles
         );
     }
 

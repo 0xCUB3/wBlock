@@ -379,6 +379,19 @@ describe('actions', () => {
     assert.match(sheet, /\]::after\{color: red !important\}/);
   });
 
+  test('hide on ::placeholder uses WebKit-compatible properties instead of display: none', () => {
+    const { document, api } = setup('<input id="q" placeholder="Search"><div id="b"></div>');
+    api.apply([
+      filt([op('matches-path', '/'), op('css-selector', 'input::placeholder')]),
+      filt([op('matches-path', '/'), op('css-selector', 'div#b::before')]),
+    ]);
+    const sheet = document.querySelector('style').textContent;
+    assert.equal(isMarked(document.getElementById('q')), true);
+    assert.equal(isMarked(document.getElementById('b')), true);
+    assert.match(sheet, /\]::placeholder\{opacity: 0 !important; visibility: hidden !important; color: transparent !important\}/);
+    assert.match(sheet, /\]::before\{display: none !important\}/);
+  });
+
   test('style with the same text reuses one rule', () => {
     const { document, api } = setup('<div class="s"></div><div class="s"></div>');
     api.apply([filt([op('css-selector', '.s')], act('style', 'color: red'))]);

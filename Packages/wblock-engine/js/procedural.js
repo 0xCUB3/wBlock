@@ -12,7 +12,9 @@
   'use strict';
 
   const DEFAULT_STYLE = 'display: none !important';
-  const PSEUDO_ELEMENT = /::?(?:before|after|marker|placeholder|selection|first-line|first-letter|backdrop|file-selector-button)$/i;
+  const PLACEHOLDER_HIDE_STYLE = 'opacity: 0 !important; visibility: hidden !important; color: transparent !important';
+  const PLACEHOLDER_PSEUDO = /^::(?:placeholder|-webkit-input-placeholder)$/i;
+  const PSEUDO_ELEMENT = /::?(?:before|after|marker|placeholder|-webkit-input-placeholder|selection|first-line|first-letter|backdrop|file-selector-button)$/i;
   const BAD_STYLE = /image-set\(|url\(|expression|\\|\/\s*\/|\/\*|[{}<>]/i;
   // Pseudo-classes that depend only on tree shape and the selectors they wrap.
   const STRUCTURAL = /^(?:not|is|where|has|matches|nth-(?:last-)?(?:child|of-type)|(?:first|last|only)-(?:child|of-type)|root|scope)$/;
@@ -418,7 +420,10 @@
 
   // Returns (el, mark) => void. Hide and style record a mark; the rest act immediately.
   const compileAction = (action, pseudo) => {
-    if (!action) return (el, mark) => mark(el, styleAttr(DEFAULT_STYLE));
+    if (!action) {
+      const css = pseudo && PLACEHOLDER_PSEUDO.test(pseudo) ? PLACEHOLDER_HIDE_STYLE : DEFAULT_STYLE;
+      return (el, mark) => mark(el, styleAttr(css, pseudo));
+    }
     const { type, arg } = action;
     switch (type) {
       case 'remove':
@@ -496,9 +501,12 @@
     // querySelectorAll never matches a pseudo-element, so a style on `a::before`
     // marks what `a` matches and styles the pseudo-element through the mark.
     const last = Array.isArray(selector) ? selector[selector.length - 1] : undefined;
-    const pseudo = action?.type === 'style' && last?.type === 'css-selector' && typeof last.arg === 'string'
+    const pseudo = (!action || action.type === 'style') && last?.type === 'css-selector' && typeof last.arg === 'string'
       ? PSEUDO_ELEMENT.exec(last.arg.trim())?.[0] : undefined;
-    if (pseudo) selector = [...selector.slice(0, -1), { ...last, arg: last.arg.trim().slice(0, -pseudo.length) }];
+    if (pseudo) {
+      const base = last.arg.trim().slice(0, -pseudo.length).trim();
+      selector = [...selector.slice(0, -1), { ...last, arg: base || '*' }];
+    }
     const compiled = { dead: false, run: compileSelector(selector), act: compileAction(action, pseudo) };
     // Record each shadow host prefix so the shadow poll inspects only hosts instead
     // of running a full procedural pass on every interval.

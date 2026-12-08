@@ -510,8 +510,14 @@ mod css {
         "before",
         "first-letter",
         "first-line",
-        "placeholder",
         "selection",
+    ];
+    /// Pseudo-elements Safari's `css-display-none` cannot hide (`display` does
+    /// not apply to `::placeholder` in WebKit, #1222), so they go to the runtime
+    /// as USER-origin CSS rules instead.
+    const JS_ELEMENTS: &[&str] = &[
+        "-webkit-input-placeholder",
+        "placeholder",
     ];
 
     /// The dialect, and whether a `Permissive`-only pseudo-class was accepted.
@@ -566,7 +572,10 @@ mod css {
             location: SourceLocation,
             name: CowRcStr<'i>,
         ) -> Result<PseudoElement, ParseError<'i, Self::Error>> {
-            if ELEMENTS.contains(&name.as_ref()) {
+            let js_only = self.0 == Dialect::Permissive
+                && JS_ELEMENTS.iter().any(|e| name.eq_ignore_ascii_case(e));
+            self.1.set(self.1.get() | js_only);
+            if js_only || ELEMENTS.iter().any(|e| name.eq_ignore_ascii_case(e)) {
                 Ok(PseudoElement(name.to_string()))
             } else {
                 Err(location.new_custom_error(
@@ -991,6 +1000,27 @@ mod tests {
     #[test]
     fn before_pseudo_element_is_native() {
         assert!(json(&[hide("a::before")]).contains("a::before"));
+    }
+
+    #[test]
+    fn placeholder_pseudo_element_goes_to_runtime_and_placeholder_shown_stays_native() {
+        let (out, runtime) = run(&[
+            hide("input::placeholder").on("amazon.com"),
+            exc("input::placeholder").on("sub.amazon.com"),
+            hide("input::-webkit-input-placeholder").on("amazon.com"),
+            hide("input:placeholder-shown").on("amazon.com"),
+        ]);
+        assert!(out.contains("input:placeholder-shown"), "got {out}");
+        assert!(!out.contains("::placeholder"), "got {out}");
+        assert!(!out.contains("::-webkit-input-placeholder"), "got {out}");
+        assert_eq!(
+            runtime,
+            vec![
+                "amazon.com##input::-webkit-input-placeholder",
+                "amazon.com##input::placeholder",
+                "sub.amazon.com#@#input::placeholder",
+            ]
+        );
     }
 
     #[test]
