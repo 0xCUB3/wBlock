@@ -40,6 +40,11 @@ struct UserScriptUpdateUnchangedSourceRegression {
             at: root.appendingPathComponent("userscripts"), withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
         UserScriptManager.scriptsDirectoryOverrideForTesting = root.appendingPathComponent("userscripts")
+        UserScriptManager.skipsStartupDownloadsForTesting = true
+        defer {
+            UserScriptManager.scriptsDirectoryOverrideForTesting = nil
+            UserScriptManager.skipsStartupDownloadsForTesting = false
+        }
         let store = ProtobufDataManager.makeIsolatedForTesting(dataDirectoryURL: root)
         await store.loadData()
         let manager = UserScriptManager.makeIsolatedForTesting(dataManager: store)

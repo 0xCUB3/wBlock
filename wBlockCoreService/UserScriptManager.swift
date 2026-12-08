@@ -207,6 +207,8 @@ public class UserScriptManager: ObservableObject {
     private var userScriptsChangeGeneration: UInt64 = 0
     private var lastExecutionRefreshState: ExecutionRefreshState?
     private var activePersistCount: Int = 0
+    private var isPersistInFlight = false
+    private var persistWaiters: [CheckedContinuation<Void, Never>] = []
     private var needsSyncAfterPersist = false
     private var nextUserScriptIntentRevision: UInt64 = 0
     private var userScriptIntentRevisions: [UUID: UInt64] = [:]
@@ -1034,7 +1036,19 @@ public class UserScriptManager: ObservableObject {
         dataManagerSyncTask = nil
         dataManagerSyncGeneration &+= 1
         activePersistCount += 1
+        if isPersistInFlight {
+            await withCheckedContinuation { continuation in
+                persistWaiters.append(continuation)
+            }
+        }
+        isPersistInFlight = true
         defer {
+            if persistWaiters.isEmpty {
+                isPersistInFlight = false
+            } else {
+                let next = persistWaiters.removeFirst()
+                next.resume()
+            }
             activePersistCount -= 1
             if activePersistCount == 0 && needsSyncAfterPersist {
                 scheduleSyncFromDataManager()
@@ -2359,8 +2373,10 @@ public class UserScriptManager: ObservableObject {
             return false
         }
         logger.info("💾 Saving \(self.userScripts.count) userscripts to ProtobufDataManager")
-        let records = userScripts.map(persistableUserScript)
         let persisted: Bool = await withActivePersist {
+            // Snapshot inside the serialized persist lock so a queued save always
+            // writes the latest in-memory state instead of clobbering newer updates.
+            let records = self.userScripts.map(self.persistableUserScript)
             if authoritative {
                 return await self.dataManager.replaceUserScripts(records)
             } else {
