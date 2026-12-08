@@ -9,7 +9,7 @@ import SwiftUI
 import wBlockCoreService
 import UniformTypeIdentifiers
 
-private extension FilterListCategory {
+extension FilterListCategory {
     static var userScriptCategories: [FilterListCategory] {
         [.scriptProtection, .scriptVideo, .scriptReading, .scriptExperimental, .scriptAppearance, .scriptOther]
     }
@@ -976,6 +976,9 @@ struct UserScriptInfoView: View {
     @ObservedObject var userScriptManager: UserScriptManager
     @ObservedObject private var dataManager = ProtobufDataManager.shared
     var initialTab: Tab = .info
+    /// Standard-mode Extras popovers show only core metadata (type, status, version,
+    /// source URL, author, homepage) without technical tabs or advanced toggles (#1215).
+    var isCompactMode: Bool = false
     /// Presents an action's sheet from the window instead of this view. A
     /// macOS popover would otherwise anchor the sheet to itself (#923).
     var onAction: ((UserScriptContextMenuAction) -> Void)? = nil
@@ -994,15 +997,17 @@ struct UserScriptInfoView: View {
         scriptId: UUID,
         userScriptManager: UserScriptManager,
         initialTab: Tab = .info,
+        isCompactMode: Bool = false,
         onAction: ((UserScriptContextMenuAction) -> Void)? = nil
     ) {
         self.scriptId = scriptId
         self.userScriptManager = userScriptManager
         self.initialTab = initialTab
+        self.isCompactMode = isCompactMode
         self.onAction = onAction
         let persisted = userScriptManager.userScript(withId: scriptId)
-        let hasPatterns = !(persisted?.matches.isEmpty ?? true)
-        let hasFallbacks = persisted.map { !Self.fallbackURLs(for: $0).isEmpty } ?? false
+        let hasPatterns = !isCompactMode && !(persisted?.matches.isEmpty ?? true)
+        let hasFallbacks = !isCompactMode && (persisted.map { !Self.fallbackURLs(for: $0).isEmpty } ?? false)
         let resolvedTab: Tab = switch initialTab {
         case .patterns where hasPatterns: .patterns
         case .fallbacks where hasFallbacks: .fallbacks
@@ -1035,8 +1040,8 @@ struct UserScriptInfoView: View {
     var body: some View {
         Group {
             if let script = liveScript {
-                let hasPatterns = !script.matches.isEmpty
-                let fallbackURLs = Self.fallbackURLs(for: script)
+                let hasPatterns = !isCompactMode && !script.matches.isEmpty
+                let fallbackURLs = isCompactMode ? [] : Self.fallbackURLs(for: script)
                 let hasFallbacks = !fallbackURLs.isEmpty
                 let tabOptions: [InfoSheetTabOption<Tab>] = [
                     InfoSheetTabOption("Info", value: .info),
@@ -1147,7 +1152,7 @@ struct UserScriptInfoView: View {
         )
         let liveScript = userScriptManager.userScript(withId: script.id) ?? script
         let hasAboutRows = (isDownloaded && !script.version.isEmpty)
-            || contentLength > 0
+            || (!isCompactMode && contentLength > 0)
             || (showsAllDetails && script.url != nil)
         let hasCreationRows = showsAllDetails && (metadata.author != nil || metadata.homepage != nil)
 
@@ -1178,7 +1183,7 @@ struct UserScriptInfoView: View {
                     }
                 }
                 if !script.isLocal { InfoMetadataRow.downloadStatus(isDownloaded) }
-                if liveScript.isEligibleForAutomaticUpdates && isDownloaded {
+                if !isCompactMode, liveScript.isEligibleForAutomaticUpdates && isDownloaded {
                     let categoryEnabled = dataManager.autoUpdateUserScriptsEnabled
                     let isOn = liveScript.effectivelyUpdatesAutomatically(categoryEnabled: categoryEnabled)
                     let description: LocalizedStringKey? = {
@@ -1212,7 +1217,7 @@ struct UserScriptInfoView: View {
                     if isDownloaded, !script.version.isEmpty {
                         InfoMetadataRow(title: "Version", value: script.version)
                     }
-                    if contentLength > 0 {
+                    if !isCompactMode, contentLength > 0 {
                         InfoMetadataRow(title: "Size", value: formatFileSize(contentLength))
                     }
                     if showsAllDetails, let url = script.url {

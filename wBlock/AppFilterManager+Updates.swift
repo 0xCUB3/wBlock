@@ -101,22 +101,28 @@ extension AppFilterManager {
         let totalUpdates = availableUpdates.count + availableScriptUpdates.count
         if totalUpdates > 0 {
             if autoApply {
-                let filtersToUpdate = availableUpdates
-                let scriptsToUpdate = availableScriptUpdates
-                await downloadAndApplySelectedUpdates(
-                    filters: filtersToUpdate,
-                    scripts: scriptsToUpdate,
-                    showProgressSheet: false
-                )
+                let filtersToUpdate = availableUpdates.filter(\.updatesAutomatically)
+                let scriptsToUpdate = availableScriptUpdates.filter(\.updatesAutomatically)
+                if filtersToUpdate.isEmpty && scriptsToUpdate.isEmpty {
+                    showBasicUpToDateBriefly()
+                } else {
+                    await downloadAndApplySelectedUpdates(
+                        filters: filtersToUpdate,
+                        scripts: scriptsToUpdate,
+                        showProgressSheet: false
+                    )
+                }
             } else {
                 applyProgressViewModel.presentReview()
                 showingApplyProgressSheet = true
                 Haptics.play(.found)
-                statusDescription = LocalizedStrings.format(
-                    "Found %d update(s) available.",
-                    comment: "Updates found status",
-                    totalUpdates
-                )
+                statusDescription = totalUpdates == 1
+                    ? LocalizedStrings.text("Found 1 update available.", comment: "Single update found status")
+                    : LocalizedStrings.format(
+                        "Found %d updates available.",
+                        comment: "Plural updates found status",
+                        totalUpdates
+                    )
             }
         } else {
             if autoApply {
@@ -193,10 +199,10 @@ extension AppFilterManager {
             self.statusDescription = downloadingStatus
             self.applyProgressViewModel.updateStageDescription(downloadingStatus)
 
-            let autoUpdatableScriptsCount = selectedScripts.filter { $0.canUpdateAutomatically }.count
-            if !selectedFilters.isEmpty || autoUpdatableScriptsCount > 0 {
+            let updatableScriptsCount = selectedScripts.filter { !$0.isLocal && $0.isEligibleForUpdateCheck }.count
+            if !selectedFilters.isEmpty || updatableScriptsCount > 0 {
                 self.applyProgressViewModel.updateFiltersChecked(0, total: selectedFilters.count)
-                self.applyProgressViewModel.updateScriptsChecked(0, total: autoUpdatableScriptsCount)
+                self.applyProgressViewModel.updateScriptsChecked(0, total: updatableScriptsCount)
             }
 
             var successfullyUpdatedFilters: [FilterList] = []
@@ -244,7 +250,7 @@ extension AppFilterManager {
                     await Self.allowProgressUIRefresh()
                 }
 
-                let failedCount = selectedScripts.filter { $0.canUpdateAutomatically }.count - successfullyUpdatedScripts.count
+                let failedCount = selectedScripts.filter { !$0.isLocal && $0.isEligibleForUpdateCheck }.count - successfullyUpdatedScripts.count
                 self.applyProgressViewModel.updateScriptsUpdateResult(
                     updated: successfullyUpdatedScripts.count,
                     failed: max(0, failedCount)

@@ -783,7 +783,7 @@ final class FilterListUpdater: @unchecked Sendable {
 
     /// Checks if a specific userscript has an update available
     private func hasScriptUpdate(for script: UserScript) async -> Bool {
-        guard !script.isLocal, script.isDownloaded, script.updatesAutomatically else {
+        guard !script.isLocal, script.isDownloaded, script.isEligibleForUpdateCheck else {
             return false
         }
 
@@ -866,7 +866,7 @@ final class FilterListUpdater: @unchecked Sendable {
             return []
         }
 
-        let scriptsToUpdate = selectedScripts.filter { $0.canUpdateAutomatically }
+        let scriptsToUpdate = selectedScripts.filter { !$0.isLocal && $0.isEligibleForUpdateCheck }
         guard !scriptsToUpdate.isEmpty else {
             await progressCallback(FilterRefreshProgress(completed: 0, total: 0))
             return []

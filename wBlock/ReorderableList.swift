@@ -45,57 +45,67 @@ struct ListTopicHeader: View {
 
 struct ListCategoryHeader: View {
     let title: LocalizedStringKey
+    var subtitle: LocalizedStringKey? = nil
     var isExpanded: Binding<Bool>? = nil
     var trailingActionTitle: LocalizedStringKey? = nil
     var trailingAction: (() -> Void)? = nil
     var trailingAnchorID: AnyHashable? = nil
 
     var body: some View {
-        HStack(spacing: 6) {
-            // macOS draws the disclosure where the other category titles start,
-            // with the title after it; iOS keeps the trailing chevron so every
-            // section header keeps the same chrome. The whole header toggles on
-            // either platform, which also gives the disclosure a real hit area.
-            // The glyph matches AppKit's disclosure triangle in size and sits
-            // tight against the title (#823).
-            #if os(macOS)
-            if let isExpanded {
-                Image(systemName: "chevron.right")
-                    .font(.caption2.weight(.bold))
-                    .foregroundStyle(.secondary)
-                    .rotationEffect(.degrees(isExpanded.wrappedValue ? 90 : 0))
-                    .frame(width: 10)
-                    .padding(.trailing, -2)
-                    .accessibilityHidden(true)
-            }
-            #endif
-            Text(title).foregroundStyle(.primary).textCase(.none)
-            if trailingActionTitle != nil || isExpanded != nil {
-                Spacer(minLength: 8)
-            }
-            if let trailingActionTitle, let trailingAction {
-                Button {
-                    Haptics.play(.tap)
-                    trailingAction()
-                } label: {
-                    Text(trailingActionTitle)
-                        .font(.footnote.weight(.medium))
-                        .foregroundStyle(Color.accentColor)
-                        .textCase(.none)
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 6) {
+                // macOS draws the disclosure where the other category titles start,
+                // with the title after it; iOS keeps the trailing chevron so every
+                // section header keeps the same chrome. The whole header toggles on
+                // either platform, which also gives the disclosure a real hit area.
+                // The glyph matches AppKit's disclosure triangle in size and sits
+                // tight against the title (#823).
+                #if os(macOS)
+                if let isExpanded {
+                    Image(systemName: "chevron.right")
+                        .font(.caption2.weight(.bold))
+                        .foregroundStyle(.secondary)
+                        .rotationEffect(.degrees(isExpanded.wrappedValue ? 90 : 0))
+                        .frame(width: 10)
+                        .padding(.trailing, -2)
+                        .accessibilityHidden(true)
                 }
-                .buttonStyle(.plain)
-                .noFocusRingCompat()
-                .infoPopoverAnchor(trailingAnchorID)
+                #endif
+                Text(title).foregroundStyle(.primary).textCase(.none)
+                if trailingActionTitle != nil || isExpanded != nil {
+                    Spacer(minLength: 8)
+                }
+                if let trailingActionTitle, let trailingAction {
+                    Button {
+                        Haptics.play(.tap)
+                        trailingAction()
+                    } label: {
+                        Text(trailingActionTitle)
+                            .font(.footnote.weight(.medium))
+                            .foregroundStyle(Color.accentColor)
+                            .textCase(.none)
+                    }
+                    .buttonStyle(.plain)
+                    .noFocusRingCompat()
+                    .infoPopoverAnchor(trailingAnchorID)
+                }
+                #if os(iOS)
+                if let isExpanded {
+                    Image(systemName: "chevron.down")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .rotationEffect(.degrees(isExpanded.wrappedValue ? 0 : -90))
+                        .accessibilityHidden(true)
+                }
+                #endif
             }
-            #if os(iOS)
-            if let isExpanded {
-                Image(systemName: "chevron.down")
-                    .font(.footnote.weight(.semibold))
+            if let subtitle {
+                Text(subtitle)
+                    .font(.caption)
                     .foregroundStyle(.secondary)
-                    .rotationEffect(.degrees(isExpanded.wrappedValue ? 0 : -90))
-                    .accessibilityHidden(true)
+                    .textCase(.none)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            #endif
         }
         .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
         #if os(macOS)

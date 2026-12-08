@@ -78,6 +78,14 @@ struct SiteOverridesView: View {
         let action: RemovalAction
     }
 
+    private struct EditingZapperRule: Identifiable {
+        let domain: String
+        let selector: String
+        var id: String { "\(domain):\(selector)" }
+    }
+
+    @State private var editingZapperRule: EditingZapperRule?
+
     private struct SiteEntry: Identifiable {
         let domain: String
         let lines: [OverrideLine]
@@ -165,8 +173,15 @@ struct SiteOverridesView: View {
                 .disabled(isMutationInFlight)
             })
             .sheet(isPresented: $showingAddSheet) {
-                AddSiteOverrideSheet { request in
+                AddSiteOverrideSheet(
+                    globalAutoplayAllowed: !dataManager.isNoAutoplayEnabled
+                ) { request in
                     addOverride(request)
+                }
+            }
+            .sheet(item: $editingZapperRule) { editing in
+                EditZapperRuleSheet(domain: editing.domain, selector: editing.selector) { updatedSelector in
+                    updateZapperRule(from: editing.selector, to: updatedSelector, on: editing.domain)
                 }
             }
             .task {
@@ -505,6 +520,22 @@ struct SiteOverridesView: View {
                         .foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 8)
+                if case .zapperRule(let selector) = line.action {
+                    Button {
+                        Haptics.play(.tap)
+                        editingZapperRule = EditingZapperRule(domain: entry.domain, selector: selector)
+                    } label: {
+                        Image(systemName: "pencil")
+                            .foregroundStyle(.secondary)
+                            .scaledSystemFont(size: 16)
+                            .frame(minWidth: 28, minHeight: 28)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .noFocusRingCompat()
+                    .accessibilityLabel("Edit")
+                    .accessibilityValue(line.title)
+                }
                 Button {
                     Haptics.play(.tap)
                     removeLine(line, on: entry.domain)
@@ -850,6 +881,39 @@ struct SiteOverridesView: View {
         }
     }
 
+    private func updateZapperRule(from oldSelector: String, to newSelector: String, on domain: String) {
+        let trimmed = newSelector.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed != oldSelector else { return }
+        mutate(domain: domain) {
+            let current = snapshot(for: domain)
+            var updatedRules = current.zapperRules
+            if let index = updatedRules.firstIndex(of: oldSelector) {
+                if updatedRules.contains(trimmed) {
+                    updatedRules.remove(at: index)
+                } else {
+                    updatedRules[index] = trimmed
+                }
+            }
+            let next = SiteOverrideSnapshot(
+                isWhitelisted: current.isWhitelisted,
+                isFilterDisabled: current.isFilterDisabled,
+                excludedFilterIDs: current.excludedFilterIDs,
+                selectedFilterIDs: current.selectedFilterIDs,
+                cosmeticExcluded: current.cosmeticExcluded,
+                cosmeticSelected: current.cosmeticSelected,
+                areUserScriptsDisabled: current.areUserScriptsDisabled,
+                disabledScriptIDs: current.disabledScriptIDs,
+                selectedScriptIDs: current.selectedScriptIDs,
+                scriptOnlySelectedIDs: current.scriptOnlySelectedIDs,
+                isZapperDisabled: current.isZapperDisabled,
+                zapperRules: updatedRules,
+                autoplayOverride: current.autoplayOverride
+            )
+            await apply(next, to: domain)
+            Haptics.play(.success)
+        }
+    }
+
     private func addOverride(_ request: AddSiteOverrideRequest) {
         let domain = request.domain
         mutate(domain: domain) {
@@ -899,41 +963,24 @@ private struct AddSiteOverrideRequest {
 }
 
 private struct AddSiteOverrideSheet: View {
-    enum AutoplayChoice: String, CaseIterable, Identifiable {
-        case `default`
-        case allow
-        case block
-
-        var id: String { rawValue }
-
-        var title: LocalizedStringKey {
-            switch self {
-            case .default: return "Default"
-            case .allow: return "Allow"
-            case .block: return "Block"
-            }
-        }
-
-        var overrideValue: Bool? {
-            switch self {
-            case .default: return nil
-            case .allow: return true
-            case .block: return false
-            }
-        }
-    }
-
+    let globalAutoplayAllowed: Bool
     let onAdd: (AddSiteOverrideRequest) -> Void
 
     @Environment(\.dismiss) private var dismiss
     @FocusState private var isDomainFocused: Bool
     @State private var domainInput = ""
-    @State private var disableAll = true
-    @State private var disableContentFiltering = false
-    @State private var disableCosmeticFiltering = false
-    @State private var disableUserScripts = false
-    @State private var disableZapper = false
-    @State private var autoplayChoice: AutoplayChoice = .default
+    @State private var wBlockEnabled = false
+    @State private var contentFilteringEnabled = true
+    @State private var cosmeticFilteringEnabled = true
+    @State private var userScriptsEnabled = true
+    @State private var zapperEnabled = true
+    @State private var autoplayAllowed: Bool
+
+    init(globalAutoplayAllowed: Bool, onAdd: @escaping (AddSiteOverrideRequest) -> Void) {
+        self.globalAutoplayAllowed = globalAutoplayAllowed
+        self.onAdd = onAdd
+        _autoplayAllowed = State(initialValue: globalAutoplayAllowed)
+    }
 
     private var trimmedInput: String {
         domainInput.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -944,13 +991,17 @@ private struct AddSiteOverrideSheet: View {
         return DisabledSitesNormalizer.normalizedDomain(trimmedInput)
     }
 
+    private var autoplayOverride: Bool? {
+        autoplayAllowed == globalAutoplayAllowed ? nil : autoplayAllowed
+    }
+
     private var hasSelectedOverride: Bool {
-        disableAll
-            || disableContentFiltering
-            || disableCosmeticFiltering
-            || disableUserScripts
-            || disableZapper
-            || autoplayChoice != .default
+        !wBlockEnabled
+            || !contentFilteringEnabled
+            || !cosmeticFilteringEnabled
+            || !userScriptsEnabled
+            || !zapperEnabled
+            || autoplayOverride != nil
     }
 
     private var canSubmit: Bool {
@@ -1003,37 +1054,33 @@ private struct AddSiteOverrideSheet: View {
                 }
 
                 Section {
-                    Toggle(isOn: $disableAll) {
+                    Toggle(isOn: $wBlockEnabled) {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("Disable wBlock")
-                            Text("Turns off all blocking and scripts on this site.")
+                            Text("wBlock")
+                            Text("Turn off to disable all blocking and scripts on this site.")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
                     }
                     .settingsSwitch()
 
-                    if !disableAll {
-                        Toggle("Disable Content Filtering", isOn: $disableContentFiltering)
+                    if wBlockEnabled {
+                        Toggle("Content Filtering", isOn: $contentFilteringEnabled)
                             .settingsSwitch()
-                        Toggle("Disable Cosmetic Filtering", isOn: $disableCosmeticFiltering)
+                        Toggle("Cosmetic Filtering", isOn: $cosmeticFilteringEnabled)
                             .settingsSwitch()
-                        Toggle("Disable Userscripts & Userstyles", isOn: $disableUserScripts)
+                        Toggle("Userscripts & Userstyles", isOn: $userScriptsEnabled)
                             .settingsSwitch()
-                        Toggle("Disable Element Zapper", isOn: $disableZapper)
+                        Toggle("Element Zapper", isOn: $zapperEnabled)
                             .settingsSwitch()
                     }
                 } header: {
-                    Text("Disable on This Site")
+                    Text("Features")
                 }
 
                 Section {
-                    Picker("Autoplay", selection: $autoplayChoice) {
-                        ForEach(AutoplayChoice.allCases) { option in
-                            Text(option.title).tag(option)
-                        }
-                    }
-                    .pickerStyle(.menu)
+                    Toggle("Autoplay", isOn: $autoplayAllowed)
+                        .settingsSwitch()
                 } header: {
                     Text("Autoplay")
                 }
@@ -1053,13 +1100,81 @@ private struct AddSiteOverrideSheet: View {
         guard let domain = normalizedDomain, hasSelectedOverride else { return }
         onAdd(AddSiteOverrideRequest(
             domain: domain,
-            disableAll: disableAll,
-            disableContentFiltering: !disableAll && disableContentFiltering,
-            disableCosmeticFiltering: !disableAll && disableCosmeticFiltering,
-            disableUserScripts: !disableAll && disableUserScripts,
-            disableZapper: !disableAll && disableZapper,
-            autoplayOverride: autoplayChoice.overrideValue
+            disableAll: !wBlockEnabled,
+            disableContentFiltering: wBlockEnabled && !contentFilteringEnabled,
+            disableCosmeticFiltering: wBlockEnabled && !cosmeticFilteringEnabled,
+            disableUserScripts: wBlockEnabled && !userScriptsEnabled,
+            disableZapper: wBlockEnabled && !zapperEnabled,
+            autoplayOverride: autoplayOverride
         ))
         dismiss()
+    }
+}
+
+private struct EditZapperRuleSheet: View {
+    let domain: String
+    let originalSelector: String
+    let onSave: (String) -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @FocusState private var isSelectorFocused: Bool
+    @State private var selectorInput: String
+
+    init(domain: String, selector: String, onSave: @escaping (String) -> Void) {
+        self.domain = domain
+        self.originalSelector = selector
+        self.onSave = onSave
+        _selectorInput = State(initialValue: selector)
+    }
+
+    private var trimmedSelector: String {
+        selectorInput.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var canSave: Bool {
+        !trimmedSelector.isEmpty && trimmedSelector != originalSelector
+    }
+
+    var body: some View {
+        FormActionSheet(
+            title: "Edit Element Zapper Rule",
+            submitTitle: "Save",
+            isSubmitDisabled: !canSave,
+            onCancel: { dismiss() },
+            onSubmit: {
+                onSave(trimmedSelector)
+                dismiss()
+            }
+        ) {
+            SettingsPage {
+                Section {
+                    TextField(
+                        "CSS selector",
+                        text: $selectorInput,
+                        prompt: Text(verbatim: ".ad-banner")
+                    )
+                    .labelsHidden()
+                    .font(.system(.body, design: .monospaced))
+                    .siteEntryField()
+                    .focused($isSelectorFocused)
+                    .onSubmit {
+                        if canSave {
+                            onSave(trimmedSelector)
+                            dismiss()
+                        }
+                    }
+                } header: {
+                    Text(verbatim: domain)
+                }
+            }
+        }
+        #if os(macOS)
+        .frame(minWidth: 420, minHeight: 200)
+        #endif
+        .onAppear {
+            DispatchQueue.main.async {
+                isSelectorFocused = true
+            }
+        }
     }
 }

@@ -37,11 +37,22 @@ struct ApplyChangesProgressView: View {
         Dictionary(grouping: filterManager.availableUpdates, by: \.category)
     }
 
-    private var visibleCategories: [FilterListCategory] {
-        FilterListCategory.allCases.filter { category in
-            filtersByCategory[category] != nil
-                || (category == .scripts && !filterManager.availableScriptUpdates.isEmpty)
+    private var scriptsByCategory: [FilterListCategory: [UserScript]] {
+        Dictionary(grouping: filterManager.availableScriptUpdates) { script in
+            script.category.normalizedUserScriptCategory
         }
+    }
+
+    private var visibleFilterCategories: [FilterListCategory] {
+        FilterListCategory.allCases.filter { filtersByCategory[$0] != nil }
+    }
+
+    private var visibleScriptCategories: [FilterListCategory] {
+        FilterListCategory.userScriptCategories.filter { scriptsByCategory[$0] != nil }
+    }
+
+    private var hasBothFilterAndScriptUpdates: Bool {
+        !visibleFilterCategories.isEmpty && !visibleScriptCategories.isEmpty
     }
 
     private var selectedUpdateCount: Int {
@@ -115,8 +126,12 @@ struct ApplyChangesProgressView: View {
         .onChangeCompat(of: viewModel.state.mode) { _, newMode in
             if newMode != .progress { displayedMode = newMode }
             if newMode == .review {
-                deselectedFilters = []
-                deselectedScripts = []
+                seedReviewSelection()
+            }
+        }
+        .onAppear {
+            if displayedMode == .review {
+                seedReviewSelection()
             }
         }
         #if os(macOS)
@@ -182,26 +197,28 @@ struct ApplyChangesProgressView: View {
 
     // MARK: - Review
 
+    private var availableUpdatesSummaryText: String {
+        if totalAvailableUpdateCount == 1 {
+            return NSLocalizedString("1 update available", comment: "Apply changes single review count")
+        }
+        return String.localizedStringWithFormat(
+            NSLocalizedString("%d updates available", comment: "Apply changes plural review count"),
+            totalAvailableUpdateCount
+        )
+    }
+
     private var reviewContent: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text(
-                String.localizedStringWithFormat(
-                    NSLocalizedString(
-                        "%d update(s) available",
-                        comment: "Apply changes review count"
-                    ),
-                    totalAvailableUpdateCount
-                )
-            )
+            Text(availableUpdatesSummaryText)
             .font(.subheadline)
             .foregroundStyle(.secondary)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, SheetDesign.contentHorizontalPadding)
-            .padding(.top, 8)
-            .padding(.bottom, 12)
+            .padding(.top, 0)
+            .padding(.bottom, 10)
 
             CompatibleGroupedForm {
-                ForEach(visibleCategories, id: \.self) { category in
+                ForEach(visibleFilterCategories, id: \.self) { category in
                     Section {
                         ForEach(filtersByCategory[category] ?? []) { filter in
                             updateToggle(
@@ -210,17 +227,21 @@ struct ApplyChangesProgressView: View {
                                 isOn: !deselectedFilters.contains(filter.id)
                             ) { toggleFilter(filter) }
                         }
-                        if category == .scripts {
-                            ForEach(filterManager.availableScriptUpdates) { script in
-                                updateToggle(
-                                    script.localizedDisplayName,
-                                    subtitle: script.localizedDisplayDescription,
-                                    isOn: !deselectedScripts.contains(script.id)
-                                ) { toggleScript(script) }
-                            }
+                    } header: {
+                        filterCategoryHeader(category)
+                    }
+                }
+                ForEach(visibleScriptCategories, id: \.self) { category in
+                    Section {
+                        ForEach(scriptsByCategory[category] ?? []) { script in
+                            updateToggle(
+                                script.localizedDisplayName,
+                                subtitle: script.localizedDisplayDescription,
+                                isOn: !deselectedScripts.contains(script.id)
+                            ) { toggleScript(script) }
                         }
                     } header: {
-                        categoryHeader(category)
+                        scriptCategoryHeader(category)
                     }
                 }
             }
@@ -257,13 +278,30 @@ struct ApplyChangesProgressView: View {
         }
     }
 
-    private func categoryHeader(_ category: FilterListCategory) -> some View {
-        let selected = isCategorySelected(category)
+    private func filterCategoryHeader(_ category: FilterListCategory) -> some View {
+        let selected = isFilterCategorySelected(category)
         return HStack {
             Text(category.localizedName)
             Spacer()
             Button(selected ? "Deselect All" : "Select All") {
-                setCategory(category, selected: !selected)
+                setFilterCategory(category, selected: !selected)
+            }
+            .buttonStyle(.borderless)
+            .font(.subheadline)
+        }
+        .textCase(nil)
+    }
+
+    private func scriptCategoryHeader(_ category: FilterListCategory) -> some View {
+        let selected = isScriptCategorySelected(category)
+        let title = hasBothFilterAndScriptUpdates
+            ? "\(NSLocalizedString("Userscripts", comment: "Userscripts review prefix")) · \(NSLocalizedString(category.userScriptCategoryName, comment: "Userscript category name"))"
+            : NSLocalizedString(category.userScriptCategoryName, comment: "Userscript category name")
+        return HStack {
+            Text(title)
+            Spacer()
+            Button(selected ? "Deselect All" : "Select All") {
+                setScriptCategory(category, selected: !selected)
             }
             .buttonStyle(.borderless)
             .font(.subheadline)
@@ -306,15 +344,14 @@ struct ApplyChangesProgressView: View {
             }
 
             if viewModel.state.scriptsFailedCount > 0 {
-                warningLink(
-                    String.localizedStringWithFormat(
-                        NSLocalizedString(
-                            "%d script update(s) failed",
-                            comment: "Apply changes script failure caption"
-                        ),
-                        viewModel.state.scriptsFailedCount
+                let failed = viewModel.state.scriptsFailedCount
+                let message = failed == 1
+                    ? NSLocalizedString("1 script update failed", comment: "Apply changes single script failure caption")
+                    : String.localizedStringWithFormat(
+                        NSLocalizedString("%d script updates failed", comment: "Apply changes plural script failure caption"),
+                        failed
                     )
-                )
+                warningLink(message)
             }
 
         }
@@ -431,25 +468,38 @@ struct ApplyChangesProgressView: View {
         }
     }
 
-    private func isCategorySelected(_ category: FilterListCategory) -> Bool {
-        if category == .scripts {
-            return !filterManager.availableScriptUpdates.isEmpty
-                && filterManager.availableScriptUpdates.allSatisfy { !deselectedScripts.contains($0.id) }
-        }
+    /// Items with per-item automatic updates disabled stay visible and counted in
+    /// Available Updates, but start unchecked so the user opts in explicitly (#1215).
+    private func seedReviewSelection() {
+        deselectedFilters = Set(filterManager.availableUpdates.filter { !$0.updatesAutomatically }.map(\.id))
+        deselectedScripts = Set(filterManager.availableScriptUpdates.filter { !$0.updatesAutomatically }.map(\.id))
+    }
+
+    private func isFilterCategorySelected(_ category: FilterListCategory) -> Bool {
         guard let filters = filtersByCategory[category], !filters.isEmpty else { return false }
         return filters.allSatisfy { !deselectedFilters.contains($0.id) }
     }
 
-    private func setCategory(_ category: FilterListCategory, selected: Bool) {
-        if category == .scripts {
-            deselectedScripts = selected ? [] : Set(filterManager.availableScriptUpdates.map(\.id))
-            return
-        }
+    private func setFilterCategory(_ category: FilterListCategory, selected: Bool) {
         let ids = Set((filtersByCategory[category] ?? []).map(\.id))
         if selected {
             deselectedFilters.subtract(ids)
         } else {
             deselectedFilters.formUnion(ids)
+        }
+    }
+
+    private func isScriptCategorySelected(_ category: FilterListCategory) -> Bool {
+        guard let scripts = scriptsByCategory[category], !scripts.isEmpty else { return false }
+        return scripts.allSatisfy { !deselectedScripts.contains($0.id) }
+    }
+
+    private func setScriptCategory(_ category: FilterListCategory, selected: Bool) {
+        let ids = Set((scriptsByCategory[category] ?? []).map(\.id))
+        if selected {
+            deselectedScripts.subtract(ids)
+        } else {
+            deselectedScripts.formUnion(ids)
         }
     }
 

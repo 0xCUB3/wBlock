@@ -992,10 +992,25 @@ struct ContentView: View {
             nil
         }
         return ListCategoryHeader(title: LocalizedStringKey(category.localizedName),
+                           subtitle: Self.categorySubtitle(for: category),
                            isExpanded: foreignExpansion(for: category),
                            trailingActionTitle: actionTitle,
                            trailingAction: action,
                            trailingAnchorID: pickerTitle == nil ? nil : category.id)
+    }
+
+    private static func categorySubtitle(for category: FilterListCategory) -> LocalizedStringKey? {
+        switch category {
+        case .ads: "Blocks most ads on websites and videos."
+        case .privacy: "Stops most trackers that follow you around the web and strips tracking from links."
+        case .security: "Blocks sites known to carry malware, scams, and phishing attempts."
+        case .annoyances: "Hides cookie banners, popups, social widgets, and other distractions."
+        case .foreign: "Language-specific ad and tracker lists for non-English websites."
+        case .multipurpose: "All-in-one lists combining ad, tracker, and malware blocking."
+        case .experimental: "Stricter or specialized lists that may break some sites."
+        case .custom: "Filter lists and custom rules you added yourself."
+        default: nil
+        }
     }
 
     // The Foreign section is the one collapsible category; its disclosure lives

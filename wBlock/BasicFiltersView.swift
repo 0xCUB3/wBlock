@@ -1057,26 +1057,6 @@ struct BasicBundlePeekView: View {
                     .fill(Color.primary.opacity(0.05))
             )
 
-            // 3 plain examples
-            VStack(alignment: .leading, spacing: 6) {
-                Text("What this blocks")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                    .textCase(.uppercase)
-
-                ForEach(bundle.examples, id: \.self) { example in
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Image(systemName: "checkmark")
-                            .font(.caption2.weight(.bold))
-                            .foregroundStyle(bundle.tint)
-                        Text(example)
-                            .font(.subheadline)
-                            .foregroundStyle(.primary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-            }
-
             Divider()
 
             VStack(alignment: .leading, spacing: 10) {

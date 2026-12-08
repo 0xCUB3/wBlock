@@ -509,7 +509,11 @@ private struct AddRegexRedirectSheet: View {
     private func presetRow(_ preset: RegexRedirectPreference.Preset) -> some View {
         let isAlreadyAdded = existingRules.contains { $0.matchesDefinition(of: preset.rule) }
         let isSelected = selectedPresetIDs.contains(preset.id)
-        return Button {
+        return SelectableRow(
+            title: Text(preset.title),
+            subtitle: preset.subtitle,
+            isSelected: isAlreadyAdded || isSelected
+        ) {
             guard !isAlreadyAdded else { return }
             Haptics.play(.toggle)
             if isSelected {
@@ -517,33 +521,10 @@ private struct AddRegexRedirectSheet: View {
             } else {
                 selectedPresetIDs.insert(preset.id)
             }
-        } label: {
-            HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(preset.title)
-                        .font(.body)
-                        .foregroundStyle(isAlreadyAdded ? .secondary : .primary)
-                    Text(preset.subtitle)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-
-                Spacer(minLength: 8)
-
-                if isAlreadyAdded {
-                    InfoTypeBadge(text: NSLocalizedString("Added", comment: "Preset already added badge"), tint: .green)
-                } else {
-                    Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-                        .font(.title3)
-                        .foregroundStyle(isSelected ? Color.accentColor : Color.secondary.opacity(0.6))
-                        .accessibilityHidden(true)
-                }
-            }
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .tint(isAlreadyAdded ? .green : .accentColor)
         .disabled(isAlreadyAdded)
+        .opacity(isAlreadyAdded ? 0.65 : 1)
     }
 
     private func submit() {
@@ -624,19 +605,30 @@ private struct RegexRedirectRuleEditorSheet: View {
         ) {
             SettingsPage {
                 SettingsGroup(header: "Redirect Rule") {
-                    TextField("Match pattern", text: $pattern)
-                        .font(.system(.body, design: .monospaced))
-                        .siteEntryField()
-                    TextField("Redirect to", text: $replacement)
-                        .font(.system(.body, design: .monospaced))
-                        .siteEntryField()
+                    TextField(
+                        "Match pattern",
+                        text: $pattern,
+                        prompt: Text("Match pattern")
+                    )
+                    .labelsHidden()
+                    .font(.system(.body, design: .monospaced))
+                    .siteEntryField()
+                    TextField(
+                        "Redirect to",
+                        text: $replacement,
+                        prompt: Text("Redirect to")
+                    )
+                    .labelsHidden()
+                    .font(.system(.body, design: .monospaced))
+                    .siteEntryField()
                     TextField(
                         "Exclude pattern",
                         text: $excludePattern,
                         prompt: Text("Exclude pattern (optional)")
                     )
-                        .font(.system(.body, design: .monospaced))
-                        .siteEntryField()
+                    .labelsHidden()
+                    .font(.system(.body, design: .monospaced))
+                    .siteEntryField()
                     Toggle("Pages only", isOn: $isDocumentOnly)
                         .settingsSwitch()
                     if let error {

@@ -153,6 +153,7 @@ struct BasicExtrasView: View {
                 UserScriptInfoView(
                     scriptId: script.id,
                     userScriptManager: userScriptManager,
+                    isCompactMode: true,
                     onAction: macOSWindowAction { action in
                         selectedScriptAction = ScriptActionSelection(id: script.id, action: action)
                     }
