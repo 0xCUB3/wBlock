@@ -291,9 +291,10 @@ public struct FilterList: Identifiable, Codable, Hashable, Sendable {
         let path = "/" + components.joined(separator: "/")
         if let filename = components.last {
             let suffix: String
-            if host == "filters.adtidy.org", components.count == 4,
-               components[0] == "extension", components[2] == "filters" {
-                // AdGuard Base is published without EasyList as 2_without_easylist.txt.
+            if host == "filters.adtidy.org",
+               (components.count == 4 && components[0] == "extension" && components[2] == "filters")
+               || (components.count == 3 && components[0] == "ios" && components[1] == "filters") {
+                // AdGuard Base is published without EasyList as 2_without_easylist.txt on the uBO build.
                 suffix = filename.hasSuffix("_without_easylist.txt") ? "_without_easylist.txt" : ".txt"
             } else if host == "raw.githubusercontent.com", components.count >= 7,
                       Array(components.prefix(4)) == ["AdguardTeam", "FiltersRegistry", "master", "platforms"],

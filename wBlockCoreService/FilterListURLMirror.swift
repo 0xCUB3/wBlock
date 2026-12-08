@@ -33,7 +33,13 @@ public enum FilterListURLMirror {
         let host = url.host?.lowercased()
         let lowerPath = path.lowercased()
         if host == "filters.adtidy.org" {
-            return ["/extension/safari/filters/", "/extension/ublock/filters/", "/ios/filters/", "/mac_v3/filters/"]
+            return [
+                "/extension/chromium/filters/",
+                "/extension/safari/filters/",
+                "/extension/ublock/filters/",
+                "/ios/filters/",
+                "/mac_v3/filters/",
+            ]
                 .contains { lowerPath.hasPrefix($0) } ? path : nil
         }
         guard (host == "raw.githubusercontent.com" && lowerPath.hasPrefix("/adguardteam/filtersregistry/"))
@@ -252,7 +258,8 @@ public enum FilterListURLMirror {
         guard let jsDelivr = jsDelivrComponents.url else { return [] }
         var result = [jsDelivr]
         // AdGuard publishes each registry platform at the same path on its own CDN.
-        let platforms = ["platforms/extension/safari/filters/": "extension/safari/filters/",
+        let platforms = ["platforms/extension/chromium/filters/": "extension/chromium/filters/",
+                         "platforms/extension/safari/filters/": "extension/safari/filters/",
                          "platforms/extension/ublock/filters/": "extension/ublock/filters/",
                          "platforms/ios/filters/": "ios/filters/",
                          "platforms/mac_v3/filters/": "mac_v3/filters/"]

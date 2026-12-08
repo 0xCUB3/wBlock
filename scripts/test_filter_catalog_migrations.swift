@@ -18,6 +18,8 @@ private final class TestLoader: FilterListLoader {
             ("https://filters.adtidy.org/extension/chromium/filters/2.txt", true),
             ("https://filters.adtidy.org/extension/ublock/filters/2_without_easylist.txt", true),
             ("https://filters.adtidy.org/extension/ublock/filters/4.txt", true),
+            ("https://filters.adtidy.org/ios/filters/20.txt", true),
+            ("https://filters.adtidy.org/ios/filters/101.txt", false),
             ("https://raw.githubusercontent.com/AdguardTeam/FiltersRegistry/master/platforms/extension/safari/filters/17_optimized.txt", true),
             ("https://raw.githubusercontent.com/AdguardTeam/AdguardFilters/master/BaseFilter/sections/general.txt", true),
             ("https://filters.adtidy.org/extension/chromium/filters/101.txt", false),
@@ -351,7 +353,7 @@ private final class TestLoader: FilterListLoader {
         }
         for id in replacedAdGuardIDs {
             let migrated = FilterListLoader.migratedURL(for: "\(registry)/extension/safari/filters/\(id)_optimized.txt")
-            precondition(migrated?.path.contains("/extension/ublock/filters/") == true, "replaced AdGuard \(id) must still load uBlock Origin's copy")
+            precondition(migrated?.path.contains("/extension/chromium/filters/") == true, "replaced AdGuard \(id) must load AdGuard's Chromium build")
         }
         // Tracking Protection's uBO copy compiles to over 50 MB, so a copy waiting to hand over keeps the Safari build.
         let trackingSafari = "\(registry)/extension/safari/filters/3_optimized.txt"
@@ -359,22 +361,31 @@ private final class TestLoader: FilterListLoader {
         precondition(FilterListLoader.migratedURL(for: "https://filters.adtidy.org/extension/ublock/filters/3.txt")?.absoluteString
                      == trackingSafari, "Tracking Protection's uBO copy must move back to the Safari build")
         let urlTracking = URL(string: "https://ublockorigin.github.io/uAssetsCDN/filters/privacy-removeparam.txt")!
-        let cookieNotices = URL(string: "https://filters.adtidy.org/extension/safari/filters/18.txt")!
+        let cookieNotices = URL(string: "https://filters.adtidy.org/extension/chromium/filters/18.txt")!
+        let mobileAppBanners = URL(string: "https://filters.adtidy.org/ios/filters/20.txt")!
         for list in defaults where list.name.hasPrefix("AdGuard ")
             && list.name != "AdGuard URL Tracking Protection Filter"
-            && list.name != "AdGuard Cookie Notices" {
-            precondition(list.url.host == "filters.adtidy.org" && list.url.path.contains("/extension/ublock/filters/"),
-                         "\(list.name) should load uBlock Origin's copy")
+            && list.name != "AdGuard Mobile App Banners" {
+            precondition(list.url.host == "filters.adtidy.org" && list.url.path.contains("/extension/chromium/filters/"),
+                         "\(list.name) should load AdGuard's Chromium build, got \(list.url)")
+            precondition(list.isTrustedSource, "\(list.name) must remain a trusted source")
         }
         // URL Tracking Protection is uBO's own fork, and the AdGuard copy moves to it.
         precondition(byName["AdGuard URL Tracking Protection Filter"]?.url == urlTracking)
         precondition(FilterListLoader.migratedURL(for: "https://filters.adtidy.org/extension/ublock/filters/17.txt") == urlTracking)
-        // Cookie Notices uses AdGuard's Safari build so trusted cookie scriptlets and paired hide rules stay intact.
+        // Cookie Notices and other AdGuard lists use AdGuard's Chromium build so trusted scriptlets and $redirect stay intact (#1226).
         precondition(byName["AdGuard Cookie Notices"]?.url == cookieNotices)
         precondition(byName["AdGuard Cookie Notices"]?.isTrustedSource == true)
         precondition(FilterListLoader.migratedURL(for: "https://filters.adtidy.org/extension/ublock/filters/18.txt") == cookieNotices)
+        precondition(FilterListLoader.migratedURL(for: "https://filters.adtidy.org/extension/safari/filters/18.txt") == cookieNotices)
         precondition(FilterListLoader.migratedURL(for: "\(registry)/extension/safari/filters/18_optimized.txt") == cookieNotices)
         precondition(FilterListLoader.migratedURL(for: cookieNotices.absoluteString) == nil)
+        // Mobile App Banners uses AdGuard's iOS build so mobile-only rules and trusted scriptlets are preserved (#1226).
+        precondition(byName["AdGuard Mobile App Banners"]?.url == mobileAppBanners)
+        precondition(byName["AdGuard Mobile App Banners"]?.isTrustedSource == true)
+        precondition(FilterListLoader.migratedURL(for: "https://filters.adtidy.org/extension/ublock/filters/20.txt") == mobileAppBanners)
+        precondition(FilterListLoader.migratedURL(for: "https://filters.adtidy.org/extension/ublock/filters/2_without_easylist.txt")?.absoluteString
+                     == "https://filters.adtidy.org/extension/chromium/filters/2.txt")
         // Payloads name the lists 3.x maps back by 3.x's address, and read it back as the catalog list.
         let catalogAddresses = Set(defaults.map(\.url.absoluteString))
         for (current, old) in FilterListLoader.threeXAddresses {
@@ -383,7 +394,7 @@ private final class TestLoader: FilterListLoader {
             precondition(FilterListLoader.syncAddress(current) == old && FilterListLoader.syncAddress(old) == old)
         }
         // 3.x saved AdGuard Mobile at its registry source address too, and any spelling of an old address migrates.
-        let mobileUBlockURL = URL(string: "https://filters.adtidy.org/extension/ublock/filters/11.txt")!
+        let mobileUBlockURL = URL(string: "https://filters.adtidy.org/extension/chromium/filters/11.txt")!
         precondition(FilterListLoader.migratedURL(
             for: "https://raw.githubusercontent.com/AdguardTeam/FiltersRegistry/master/filters/filter_11_Mobile/filter.txt")
             == mobileUBlockURL)
@@ -587,13 +598,13 @@ private final class TestLoader: FilterListLoader {
         precondition(FilterListLoader.isPurgedBuiltIn(mirrorCopy), "case-variant purged path must match")
         precondition(FilterListLoader.withdrawnReplacementNames(forURL: "\(registry)/extension/safari/filters/3_optimized.txt") == ["uBlock filters – Privacy", "EasyPrivacy"])
         precondition(FilterListLoader.withdrawnReplacementNames(forURL: "\(registry)/extension/safari/filters/1_optimized.txt") == ["RU AdList"])
-        // AdGuard Safari filter 20 resolves to the built-in uBlock build of AdGuard Mobile App Banners.
+        // AdGuard Safari filter 20 resolves to the built-in iOS build of AdGuard Mobile App Banners (#1226).
         let safari20 = "https://filters.adtidy.org/extension/safari/filters/20.txt"
         let migrated20 = FilterListLoader.migratedURL(for: safari20)
-        precondition(migrated20?.absoluteString == "https://filters.adtidy.org/extension/ublock/filters/20.txt",
-                     "AdGuard Safari 20.txt must resolve to built-in uBlock 20.txt, got \(String(describing: migrated20))")
+        precondition(migrated20?.absoluteString == "https://filters.adtidy.org/ios/filters/20.txt",
+                     "AdGuard Safari 20.txt must resolve to built-in iOS 20.txt, got \(String(describing: migrated20))")
         precondition(defaults.contains { FilterListURLSupport.isSameList($0.url, migrated20!) && $0.name == "AdGuard Mobile App Banners" },
-                     "built-in catalog must contain AdGuard Mobile App Banners at uBlock 20.txt")
+                     "built-in catalog must contain AdGuard Mobile App Banners at iOS 20.txt")
         // Log retention defaults to 7 days and includes 30 days (#1211).
         precondition(LogRetentionPeriod.defaultPeriod == .sevenDays, "default log retention must be 7 days")
         precondition(LogRetentionPeriod.thirtyDays.timeInterval == 30 * 24 * 3600, "30-day retention must equal 30 days")

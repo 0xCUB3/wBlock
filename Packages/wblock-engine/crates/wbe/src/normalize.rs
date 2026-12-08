@@ -35,32 +35,170 @@ pub fn adguard_to_ubo(line: &str) -> Cow<'_, str> {
     let Some((at, marker)) = find_marker_from(line, first) else {
         return Cow::Borrowed(line);
     };
-    let (domains, body) = (&line[..at], &line[at + marker.len()..]);
+    let (raw_domains, body) = (&line[..at], &line[at + marker.len()..]);
+    let (domains, path_mod, has_mod) = if raw_domains.starts_with("[$") {
+        let Some((d, p)) = parse_cosmetic_modifiers(raw_domains) else {
+            return Cow::Borrowed(line);
+        };
+        (Cow::Owned(d), p, true)
+    } else {
+        (Cow::Borrowed(raw_domains), None, false)
+    };
     let exception = marker.starts_with("#@") || marker.starts_with("$@");
     let prefix = if exception { "#@#" } else { "##" };
+    // uBO has no `:matches-path()` for scriptlets, so leave `$path=` scriptlets alone.
+    if path_mod.is_some() && matches!(marker, "#%#" | "#@%#" | "$$" | "$@$") {
+        return Cow::Borrowed(line);
+    }
+    let with_path = |sel: &str| match path_mod.as_deref() {
+        Some(path) => format!(":matches-path({path}) {sel}"),
+        None => sel.to_string(),
+    };
     // uBO translates a trailing `{ style }` under any marker.
     let styled = style_injection(body);
     let rewritten = match marker {
         "$$" | "$@$" => None,
-        "#%#" | "#@%#" => body
+        "#%#" | "#@%#" => match body
             .strip_prefix("//scriptlet(")
             .and_then(|s| s.strip_suffix(')'))
             .and_then(adg_scriptlet)
-            .map(|js| format!("{domains}{prefix}{js}")),
-        "#$#" | "#$?#" | "#@$#" | "#@$?#" => styled
-            .filter(|(sel, plain)| *plain || sel.ends_with(":remove()") || marker.contains('?'))
-            .map(|(sel, _)| format!("{domains}{prefix}{}", rewrite_ops(&sel, marker.contains('?')))),
+        {
+            Some(js) => Some(format!("{domains}{prefix}{js}")),
+            None if has_mod => Some(format!("{domains}{marker}{body}")),
+            None => None,
+        },
+        "#$#" | "#$?#" | "#@$#" | "#@$?#" => match styled
+            .filter(|(sel, plain)| *plain || sel.ends_with(":remove()") || marker.contains('?') || path_mod.is_some())
+        {
+            Some((sel, _)) => Some(format!("{domains}{prefix}{}", with_path(&rewrite_ops(&sel, marker.contains('?'))))),
+            None if has_mod => Some(format!("{domains}{marker}{body}")),
+            None => None,
+        },
         // uBO translates `##selector { style }` too (`isStyleInjectionFilter`).
         _ => {
             let ops = rewrite_ops(styled.as_ref().map_or(body, |(sel, _)| sel), marker.contains('?'));
-            if styled.is_some() || marker.contains('?') || matches!(ops, Cow::Owned(_)) {
-                Some(format!("{domains}{prefix}{ops}"))
+            if styled.is_some() || marker.contains('?') || matches!(ops, Cow::Owned(_)) || has_mod {
+                Some(format!("{domains}{prefix}{}", with_path(&ops)))
             } else {
                 None
             }
         }
     };
     rewritten.map_or(Cow::Borrowed(line), Cow::Owned)
+}
+
+/// Parses AdGuard's non-basic cosmetic modifier prefix `[$...]domains`,
+/// supporting `$domain=` and `$path=`. Returns `None` if any unsupported
+/// modifier (e.g. `$url=`, `$app=`) or malformed syntax is present so rules
+/// are never broadened.
+fn parse_cosmetic_modifiers(raw_domains: &str) -> Option<(String, Option<String>)> {
+    let bytes = raw_domains.as_bytes();
+    if !raw_domains.starts_with("[$") {
+        return None;
+    }
+    let mut depth = 1usize;
+    let mut i = 1usize;
+    let mut close = None;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\\' => i += 2,
+            b'[' => {
+                depth += 1;
+                i += 1;
+            }
+            b']' => {
+                depth -= 1;
+                if depth == 0 {
+                    close = Some(i);
+                    break;
+                }
+                i += 1;
+            }
+            _ => i += 1,
+        }
+    }
+    let close = close?;
+    let mods = &raw_domains[2..close];
+    let rest = raw_domains[close + 1..].trim();
+
+    let mut domains_out: Vec<String> = Vec::new();
+    let mut path_out: Option<String> = None;
+
+    // Split modifier list on unescaped commas outside `{...}` quantifiers.
+    let mod_bytes = mods.as_bytes();
+    let mut start = 0usize;
+    let mut brace = 0usize;
+    let mut j = 0usize;
+    let mut parts = Vec::new();
+    while j < mod_bytes.len() {
+        match mod_bytes[j] {
+            b'\\' => j += 2,
+            b'{' => {
+                brace += 1;
+                j += 1;
+            }
+            b'}' => {
+                brace = brace.saturating_sub(1);
+                j += 1;
+            }
+            b',' if brace == 0 => {
+                parts.push(&mods[start..j]);
+                start = j + 1;
+                j += 1;
+            }
+            _ => j += 1,
+        }
+    }
+    parts.push(&mods[start..]);
+
+    for part in parts {
+        let (key, val) = part.split_once('=')?;
+        let key = key.trim();
+        let val = unescape_modifier_commas(val.trim());
+        if val.is_empty() {
+            return None;
+        }
+        match key {
+            "domain" => {
+                if val.starts_with('/') && val.ends_with('/') && val.len() >= 2 {
+                    domains_out.push(val);
+                } else {
+                    for d in val.split('|') {
+                        let d = d.trim();
+                        if d.is_empty() {
+                            return None;
+                        }
+                        domains_out.push(d.to_string());
+                    }
+                }
+            }
+            "path" => {
+                if path_out.is_some() {
+                    return None;
+                }
+                path_out = Some(val);
+            }
+            _ => return None,
+        }
+    }
+    if !rest.is_empty() {
+        domains_out.push(rest.to_string());
+    }
+    Some((domains_out.join(","), path_out))
+}
+
+fn unescape_modifier_commas(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut chars = s.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\\' && chars.peek() == Some(&',') {
+            chars.next();
+            out.push(',');
+        } else {
+            out.push(c);
+        }
+    }
+    out
 }
 
 /// uBO's `translateStyleInjectionFilter`: `selector { style }` becomes the
@@ -594,5 +732,62 @@ mod tests {
             panic!("not a cosmetic rule");
         };
         assert!(matches!(c.body, CosmeticBody::Procedural(_)));
+    }
+
+    #[test]
+    fn adguard_cosmetic_modifiers_path_and_domain() {
+        check(&[
+            (
+                "[$path=/forum]heise.de##.ad",
+                "heise.de##:matches-path(/forum) .ad",
+            ),
+            (
+                r"[$path=/\/(search|tag)\//]www.nicovideo.jp#$#.ad { display: none !important; }",
+                r"www.nicovideo.jp##:matches-path(/\/(search|tag)\//) .ad",
+            ),
+            (
+                "[$path=/news]example.com#$#.box { color: red !important; }",
+                "example.com##:matches-path(/news) .box:style(color: red !important;)",
+            ),
+            (
+                r#"[$domain=/^(www\.)?dizibay\d+\.net$/]##div[class*="mobile-app-"]"#,
+                r#"/^(www\.)?dizibay\d+\.net$/##div[class*="mobile-app-"]"#,
+            ),
+            (
+                r#"[$domain=/r+[4-9]f[a-z]{4}rof\.com/]#$#div[id^="ad_"] { zoom: 4% !important; }"#,
+                r#"/r+[4-9]f[a-z]{4}rof\.com/#$#div[id^="ad_"] { zoom: 4% !important; }"#,
+            ),
+            (
+                "[$domain=a.com|b.com,path=/p]##.ad",
+                "a.com,b.com##:matches-path(/p) .ad",
+            ),
+            // Scriptlets with $path= stay untouched so the path guard is never dropped.
+            (
+                "[$path=/images]ya.ru#%#//scriptlet('abort-on-property-read', 'x')",
+                "[$path=/images]ya.ru#%#//scriptlet('abort-on-property-read', 'x')",
+            ),
+            // Unsupported or bare modifiers stay untouched.
+            (
+                "[$url=/^https:\\/\\/example\\.com\\//]##.ad",
+                "[$url=/^https:\\/\\/example\\.com\\//]##.ad",
+            ),
+            (
+                "[$path]fontanka.ru##.ad",
+                "[$path]fontanka.ru##.ad",
+            ),
+        ]);
+        for line in [
+            "[$path=/forum]heise.de##.ad",
+            r#"[$domain=/^(www\.)?dizibay\d+\.net$/]##div[class*="mobile-app-"]"#,
+            r#"[$domain=/r+[4-9]f[a-z]{4}rof\.com/]#$#div[id^="ad_"] { zoom: 4% !important; }"#,
+            "[$path=/news]example.com#$#.box { color: red !important; }",
+        ] {
+            let normalized = adguard_to_ubo(line);
+            let parsed = parse_line(&normalized, SourceRef::default());
+            assert!(
+                matches!(parsed, ParsedLine::Rule(Rule::Cosmetic(_))),
+                "{line} -> {normalized} -> {parsed:?}"
+            );
+        }
     }
 }

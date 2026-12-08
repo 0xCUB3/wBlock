@@ -45,12 +45,18 @@ import wBlockCoreService
         let wrongList = URL(string: "https://cdn.jsdelivr.net/gh/AdguardTeam/FiltersRegistry@master/platforms/extension/safari/filters/3_optimized.txt")!
         check(!FilterListURLMirror.allowsFallback(primary: safari, fallback: wrongList), "mirror keeps list identity")
         check(FilterListURLMirror.fallbackURLs(for: URL(string: "https://filters.adtidy.org/unknown.txt")!).isEmpty, "unknown CDN path has no inferred mirror")
-        // AdGuard's uBlock Origin builds fall back to the registry, and uAssets lists to uBO's mirrors (#1079).
+        // AdGuard's uBlock Origin and Chromium builds fall back to the registry (#1079, #1226).
         let ublockGerman = URL(string: "https://filters.adtidy.org/extension/ublock/filters/6.txt")!
         check(FilterListURLMirror.fallbackURLs(for: ublockGerman).map(\.absoluteString) == [
             "https://raw.githubusercontent.com/AdguardTeam/FiltersRegistry/master/platforms/extension/ublock/filters/6.txt",
             "https://cdn.jsdelivr.net/gh/AdguardTeam/FiltersRegistry@master/platforms/extension/ublock/filters/6.txt",
         ], "AdGuard uBO build mirrors")
+        let chromiumCookie = URL(string: "https://filters.adtidy.org/extension/chromium/filters/18.txt")!
+        check(FilterListURLMirror.fallbackURLs(for: chromiumCookie).map(\.absoluteString) == [
+            "https://raw.githubusercontent.com/AdguardTeam/FiltersRegistry/master/platforms/extension/chromium/filters/18.txt",
+            "https://cdn.jsdelivr.net/gh/AdguardTeam/FiltersRegistry@master/platforms/extension/chromium/filters/18.txt",
+        ], "AdGuard Chromium build mirrors")
+        check(FilterListURLMirror.adGuardFilterID(for: chromiumCookie) == 18, "Chromium build extracts filter ID")
         // uAssets lists fall back freshest first, uAssets sources before uAssetsCDN (#1087).
         let easyList = URL(string: "https://ublockorigin.github.io/uAssetsCDN/thirdparties/easylist.txt")!
         check(FilterListURLMirror.fallbackURLs(for: easyList).map(\.absoluteString) == [

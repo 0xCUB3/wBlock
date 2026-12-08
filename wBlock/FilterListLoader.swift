@@ -253,11 +253,12 @@ class FilterListLoader {
     private static let easyListSocialURL = URL(string: "https://ublockorigin.github.io/uAssetsCDN/thirdparties/easylist-social.txt")!
     private static let lanBlockURL = URL(string: "https://ublockorigin.github.io/uAssetsCDN/filters/lan-block.txt")!
 
-    /// AdGuard lists wBlock keeps. Each loads uBlock Origin's copy at
-    /// filters.adtidy.org instead of the registry, and any registry address of
-    /// one migrates there (migratedURL). Not Tracking Protection (3): uBO's copy
-    /// carries about 300,000 CNAME tracker hosts, over 50 MB compiled, so a 3.x
-    /// copy still waiting to hand over keeps its Safari build.
+    /// AdGuard-authored lists wBlock keeps. Each loads AdGuard's full trusted
+    /// build at filters.adtidy.org instead of the registry or uBO build, and
+    /// any registry/platform address of one migrates there (migratedURL). Not
+    /// Tracking Protection (3): its uBO copy carries ~300,000 CNAME tracker
+    /// hosts, over 50 MB compiled, so a 3.x copy waiting to hand over keeps its
+    /// Safari build.
     private static let adGuardUBlockIDs: Set<Int> = [
         1, 2, 4, 5, 6, 7, 8, 9, 11, 13, 16, 17, 18, 19, 20, 21, 22, 23, 26, 27, 224,
     ]
@@ -273,20 +274,23 @@ class FilterListLoader {
         #endif
     }()
 
-    /// uBlock Origin's copy of an AdGuard list. AdGuard Base uses the copy
-    /// without EasyList, as uBO does. URL Tracking Protection (17) is uBO's
-    /// own fork, which scopes per-site rules to the link's destination (`to=`).
-    /// Cookie Notices (18) uses AdGuard's Safari build because AdGuard's uBO
-    /// build strips `trusted-*` scriptlets and their paired hide rules while
-    /// keeping `#@#` un-hide exceptions (e.g. `cnn.com#@##onetrust-consent-sdk`).
+    /// Canonical source for an AdGuard-authored filter (#1226).
+    /// - URL Tracking Protection (17) stays on uBO's own fork (`to=` scoping).
+    /// - Mobile App Banners (20) uses AdGuard's iOS build (`ios/filters/20.txt`)
+    ///   because desktop Chromium/Safari builds strip ~1,370 `env_mobile` banner
+    ///   rules and 65 mobile-only `trusted-*` scriptlets (list 20 has 0 redirects).
+    /// - All other AdGuard-authored lists use AdGuard's Chromium build
+    ///   (`extension/chromium/filters/{id}.txt`), which keeps both `trusted-*`
+    ///   scriptlets and `#%#` JS rules (stripped from AdGuard's uBO build) and
+    ///   `$redirect` rules (dropped or replaced with `@@` allow rules in
+    ///   AdGuard's Safari build).
     private static func adGuardUBlockURL(_ id: Int) -> URL {
         if id == 17 { return urlTrackingURL }
-        if id == 18 { return adGuardCookieNoticesURL }
-        let file = id == 2 ? "2_without_easylist.txt" : "\(id).txt"
-        return URL(string: "https://filters.adtidy.org/extension/ublock/filters/\(file)")!
+        if id == 20 { return adGuardMobileAppBannersURL }
+        return URL(string: "https://filters.adtidy.org/extension/chromium/filters/\(id).txt")!
     }
 
-    private static let adGuardCookieNoticesURL = URL(string: "https://filters.adtidy.org/extension/safari/filters/18.txt")!
+    private static let adGuardMobileAppBannersURL = URL(string: "https://filters.adtidy.org/ios/filters/20.txt")!
 
     private static let ruAdListURL = URL(string: "https://cdn.jsdelivr.net/gh/dimisa-RUAdList/RUAdListCDN@main/lists/ruadlist.ubo.min.txt")!
     private static let ruAdListCountersURL = URL(string: "https://raw.githubusercontent.com/easylist/ruadlist/master/cntblock.txt")!
