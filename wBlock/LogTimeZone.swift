@@ -37,21 +37,28 @@ enum LogTimeZonePreference {
     }
 }
 
-/// Display preferences for in-app logs (#1192).
+/// Display preferences for in-app logs (#1192, #1211).
 enum LogDisplayPreference {
     static let showDateStorageKey = "logShowDate"
     static let defaultShowDate = true
+    static let loggingEnabledStorageKey = "logRecordingEnabled"
+    static let defaultLoggingEnabled = true
+
+    static var isLoggingEnabled: Bool {
+        UserDefaults.standard.object(forKey: loggingEnabledStorageKey) as? Bool ?? defaultLoggingEnabled
+    }
 }
 
-/// How long log entries are kept before automatic deletion (#1192).
+/// How long log entries are kept before automatic deletion (#1192, #1211).
 public enum LogRetentionPeriod: String, CaseIterable, Identifiable, Sendable {
     case sixHours = "6h"
     case oneDay = "1d"
     case sevenDays = "7d"
+    case thirtyDays = "30d"
     case never = "never"
 
     public static let storageKey = "logRetentionPeriod"
-    public static let defaultPeriod: LogRetentionPeriod = .never
+    public static let defaultPeriod: LogRetentionPeriod = .sevenDays
 
     public var id: String { rawValue }
 
@@ -60,6 +67,7 @@ public enum LogRetentionPeriod: String, CaseIterable, Identifiable, Sendable {
         case .sixHours: return 6 * 3600
         case .oneDay: return 24 * 3600
         case .sevenDays: return 7 * 24 * 3600
+        case .thirtyDays: return 30 * 24 * 3600
         case .never: return nil
         }
     }
@@ -69,6 +77,7 @@ public enum LogRetentionPeriod: String, CaseIterable, Identifiable, Sendable {
         case .sixHours: return "6 Hours"
         case .oneDay: return "1 Day"
         case .sevenDays: return "7 Days"
+        case .thirtyDays: return "30 Days"
         case .never: return "Never"
         }
     }

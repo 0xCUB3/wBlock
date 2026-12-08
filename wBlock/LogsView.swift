@@ -34,6 +34,7 @@ struct LogsView: View {
     @State private var showingClearConfirmation = false
     @AppStorage(LogTimeZonePreference.storageKey) private var logTimeZoneIdentifier = LogTimeZonePreference.deviceIdentifier
     @AppStorage(LogDisplayPreference.showDateStorageKey) private var showDate = LogDisplayPreference.defaultShowDate
+    @AppStorage(LogDisplayPreference.loggingEnabledStorageKey) private var loggingEnabled = LogDisplayPreference.defaultLoggingEnabled
     @AppStorage(LogRetentionPeriod.storageKey) private var retentionPeriodRawValue = LogRetentionPeriod.defaultPeriod.rawValue
     #if os(iOS)
     /// The export is written to a file first and the sheet is keyed on the
@@ -279,6 +280,8 @@ struct LogsView: View {
 
     private var optionsMenu: some View {
         Menu {
+            Toggle("Enable Logging", isOn: $loggingEnabled)
+            Divider()
             Toggle("Show Date", isOn: $showDate)
             timeZoneToggle
             Picker("Delete Entries After", selection: retentionBinding) {
@@ -358,16 +361,19 @@ struct LogsView: View {
     }
 
     private var emptyStateView: some View {
-        VStack(spacing: 12) {
-            Image(systemName: entries.isEmpty ? "doc.text.magnifyingglass" : "magnifyingglass")
+        let loggingOff = entries.isEmpty && !loggingEnabled
+        return VStack(spacing: 12) {
+            Image(systemName: loggingOff ? "doc.text" : (entries.isEmpty ? "doc.text.magnifyingglass" : "magnifyingglass"))
                 .scaledSystemFont(size: 44, relativeTo: .largeTitle)
                 .foregroundStyle(.secondary.opacity(0.6))
-            Text(entries.isEmpty ? "No logs found" : "No Matching Logs")
+            Text(loggingOff ? "Logging is Off" : (entries.isEmpty ? "No logs found" : "No Matching Logs"))
                 .font(.headline)
                 .foregroundStyle(.secondary)
-            Text(entries.isEmpty
-                 ? "Logs will appear here as the app runs"
-                 : "Try a different filter or search term.")
+            Text(loggingOff
+                 ? "Turn on Enable Logging in Log Options to record activity."
+                 : (entries.isEmpty
+                    ? "Logs will appear here as the app runs"
+                    : "Try a different filter or search term."))
                 .font(.body)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)

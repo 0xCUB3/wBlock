@@ -147,6 +147,7 @@ public actor ConcurrentLogManager {
         function: String = #function,
         line: Int = #line
     ) {
+        guard LogDisplayPreference.isLoggingEnabled else { return }
         var resolvedMetadata = metadata ?? [:]
         // Warnings and errors record where they came from so a report can be
         // traced back to code without guessing. Info rows stay quiet.
@@ -422,6 +423,7 @@ public actor ConcurrentLogManager {
 
     public func ingestSharedAutoUpdateLog() {
         guard let content = drainSharedLog(at: sharedAutoUpdateLogURL()) else { return }
+        guard LogDisplayPreference.isLoggingEnabled else { return }
 
         let lines = content.split(separator: "\n").map(String.init)
         for line in lines {
@@ -518,6 +520,7 @@ public actor ConcurrentLogManager {
 
     public func ingestSharedWebExtensionLog() {
         guard let content = drainSharedLog(at: sharedWebExtensionLogURL()) else { return }
+        guard LogDisplayPreference.isLoggingEnabled else { return }
 
         for line in content.split(separator: "\n").map(String.init) {
             if let parsed = parseSharedFieldsLine(line, prefix: "diagnostic ") {
