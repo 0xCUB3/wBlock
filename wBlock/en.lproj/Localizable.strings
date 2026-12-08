@@ -1346,3 +1346,21 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Apply Recommendations" = "Apply Recommendations";
 "Hides Google AI Overviews and other distractions." = "Hides Google AI Overviews and other distractions.";
 "Hides Google AI Overviews, promotions, copy restrictions, and other annoyances, from the AdGuard project." = "Hides Google AI Overviews, promotions, copy restrictions, and other annoyances, from the AdGuard project.";
+
+/* Settings strings added for localization (SettingsView) */
+"Applies the rules you made by zapping page elements." = "Applies the rules you made by zapping page elements.";
+"Blocks ads, trackers, and annoyances with your enabled filter lists." = "Blocks ads, trackers, and annoyances with your enabled filter lists.";
+"Diagnostics" = "Diagnostics";
+"Filter lists only" = "Filter lists only";
+"Hides ad placeholders and other page elements using CSS rules from your filter lists." = "Hides ad placeholders and other page elements using CSS rules from your filter lists.";
+"Hides elements on every site with rules that don't name one. Turning this off keeps site-specific hiding and makes pages lighter." = "Hides elements on every site with rules that don't name one. Turning this off keeps site-specific hiding and makes pages lighter.";
+"Regex Redirects" = "Regex Redirects";
+"Review or undo per-site overrides and Element Zapper rules in Site Overrides." = "Review or undo per-site overrides and Element Zapper rules in Site Overrides.";
+"Runs your enabled userscripts and userstyles." = "Runs your enabled userscripts and userstyles.";
+"Site Overrides" = "Site Overrides";
+"Sync & Backup" = "Sync & Backup";
+"Sync Regex Redirects" = "Sync Regex Redirects";
+"These defaults apply to every website. To make an exception for one site, open it in Safari and use the wBlock button." = "These defaults apply to every website. To make an exception for one site, open it in Safari and use the wBlock button.";
+"Turns every protection component on or off. The Pause button in the toolbar does the same thing." = "Turns every protection component on or off. The Pause button in the toolbar does the same thing.";
+"Userscripts only" = "Userscripts only";
+"When on, regex redirect rules sync through iCloud. Turn this off to keep redirects on this device." = "When on, regex redirect rules sync through iCloud. Turn this off to keep redirects on this device.";

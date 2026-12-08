@@ -1346,3 +1346,21 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Apply Recommendations" = "おすすめを適用";
 "Hides Google AI Overviews and other distractions." = "Google AI Overviewsやその他の邪魔な要素を非表示にします。";
 "Hides Google AI Overviews, promotions, copy restrictions, and other annoyances, from the AdGuard project." = "Google AI Overviews、プロモーション、コピー制限、その他の迷惑要素を非表示にします（AdGuardプロジェクト提供）。";
+
+/* Settings strings added for localization (SettingsView) */
+"Applies the rules you made by zapping page elements." = "ページ要素をブロックして作成したルールを適用します。";
+"Blocks ads, trackers, and annoyances with your enabled filter lists." = "有効にしたフィルターリストを使って、広告やトラッカー、煩わしい要素をブロックします。";
+"Diagnostics" = "診断";
+"Filter lists only" = "フィルターリストのみ";
+"Hides ad placeholders and other page elements using CSS rules from your filter lists." = "フィルターリストのCSSルールを使って、広告のプレースホルダーやその他のページ要素を非表示にします。";
+"Hides elements on every site with rules that don't name one. Turning this off keeps site-specific hiding and makes pages lighter." = "サイトを指定しないルールで、すべてのサイトの要素を非表示にします。オフにするとサイト固有の非表示だけが残り、ページが軽くなります。";
+"Regex Redirects" = "正規表現リダイレクト";
+"Review or undo per-site overrides and Element Zapper rules in Site Overrides." = "サイトごとの上書き設定と要素ブロックのルールは、「サイト別の上書き設定」で確認や取り消しができます。";
+"Runs your enabled userscripts and userstyles." = "有効にしたユーザースクリプトとユーザースタイルを実行します。";
+"Site Overrides" = "サイト別の上書き設定";
+"Sync & Backup" = "同期とバックアップ";
+"Sync Regex Redirects" = "正規表現リダイレクトを同期";
+"These defaults apply to every website. To make an exception for one site, open it in Safari and use the wBlock button." = "これらのデフォルト設定はすべてのウェブサイトに適用されます。特定のサイトだけ例外にしたい場合は、Safariでそのサイトを開き、wBlockボタンをご利用ください。";
+"Turns every protection component on or off. The Pause button in the toolbar does the same thing." = "すべての保護機能をまとめてオン／オフにします。ツールバーの一時停止ボタンでも同じ操作ができます。";
+"Userscripts only" = "ユーザースクリプトのみ";
+"When on, regex redirect rules sync through iCloud. Turn this off to keep redirects on this device." = "オンにすると、正規表現リダイレクトのルールがiCloud経由で同期されます。オフにすると、このデバイス上だけに保存されます。";
