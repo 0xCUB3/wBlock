@@ -1321,3 +1321,21 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Apply Recommendations" = "Применить рекомендации";
 "Hides Google AI Overviews and other distractions." = "Скрывает Google AI Overviews и другие отвлекающие элементы.";
 "Hides Google AI Overviews, promotions, copy restrictions, and other annoyances, from the AdGuard project." = "Скрывает Google AI Overviews, промоакции, запреты копирования и другие раздражающие элементы, от проекта AdGuard.";
+
+/* Settings strings added for localization (SettingsView) */
+"Applies the rules you made by zapping page elements." = "Применяет правила, созданные с помощью инструмента скрытия элементов.";
+"Blocks ads, trackers, and annoyances with your enabled filter lists." = "Блокирует рекламу, трекеры и раздражающие элементы с помощью включённых списков фильтров.";
+"Diagnostics" = "Диагностика";
+"Filter lists only" = "Только списки фильтров";
+"Hides ad placeholders and other page elements using CSS rules from your filter lists." = "Скрывает пустые блоки от рекламы и другие элементы страницы с помощью CSS-правил из ваших списков фильтров.";
+"Hides elements on every site with rules that don't name one. Turning this off keeps site-specific hiding and makes pages lighter." = "Скрывает элементы на всех сайтах с помощью общих правил без привязки к домену. Отключение сохраняет скрытие для конкретных сайтов и облегчает страницы.";
+"Regex Redirects" = "Regex-перенаправления";
+"Review or undo per-site overrides and Element Zapper rules in Site Overrides." = "Просматривайте или отменяйте исключения для сайтов и правила скрытия элементов в разделе «Исключения сайтов».";
+"Runs your enabled userscripts and userstyles." = "Запускает включённые пользовательские скрипты и стили.";
+"Site Overrides" = "Исключения сайтов";
+"Sync & Backup" = "Синхронизация и резервное копирование";
+"Sync Regex Redirects" = "Синхронизировать Regex-перенаправления";
+"These defaults apply to every website. To make an exception for one site, open it in Safari and use the wBlock button." = "Эти настройки по умолчанию действуют для всех сайтов. Чтобы добавить исключение для одного сайта, откройте его в Safari и нажмите кнопку wBlock.";
+"Turns every protection component on or off. The Pause button in the toolbar does the same thing." = "Включает или выключает все компоненты защиты. Кнопка паузы на панели инструментов делает то же самое.";
+"Userscripts only" = "Только пользовательские скрипты";
+"When on, regex redirect rules sync through iCloud. Turn this off to keep redirects on this device." = "Когда включено, правила Regex-перенаправлений синхронизируются через iCloud. Выключите, чтобы хранить их только на этом устройстве.";

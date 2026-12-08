@@ -1321,3 +1321,21 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Apply Recommendations" = "Εφαρμογή προτάσεων";
 "Hides Google AI Overviews and other distractions." = "Αποκρύπτει τις επισκοπήσεις Google AI Overviews και άλλους περισπασμούς.";
 "Hides Google AI Overviews, promotions, copy restrictions, and other annoyances, from the AdGuard project." = "Αποκρύπτει τις επισκοπήσεις Google AI Overviews, προωθήσεις, περιορισμούς αντιγραφής και άλλες ενοχλήσεις, από το έργο AdGuard.";
+
+/* Settings strings added for localization (SettingsView) */
+"Applies the rules you made by zapping page elements." = "Εφαρμόζει τους κανόνες που δημιουργήσατε με το Εργαλείο απόκρυψης στοιχείων.";
+"Blocks ads, trackers, and annoyances with your enabled filter lists." = "Αποκλείει διαφημίσεις, ιχνηλάτες και ενοχλήσεις με τις ενεργοποιημένες λίστες φίλτρων σας.";
+"Diagnostics" = "Διαγνωστικά";
+"Filter lists only" = "Μόνο λίστες φίλτρων";
+"Hides ad placeholders and other page elements using CSS rules from your filter lists." = "Αποκρύπτει κενά διαφημίσεων και άλλα στοιχεία σελίδας χρησιμοποιώντας κανόνες CSS από τις λίστες φίλτρων σας.";
+"Hides elements on every site with rules that don't name one. Turning this off keeps site-specific hiding and makes pages lighter." = "Αποκρύπτει στοιχεία σε κάθε ιστότοπο με γενικούς κανόνες. Η απενεργοποίηση διατηρεί την απόκρυψη ανά ιστότοπο και κάνει τις σελίδες πιο ελαφριές.";
+"Regex Redirects" = "Ανακατευθύνσεις Regex";
+"Review or undo per-site overrides and Element Zapper rules in Site Overrides." = "Ελέγξτε ή αναιρέστε τις παρακάμψεις ανά ιστότοπο και τους κανόνες του Εργαλείου απόκρυψης στοιχείων στις Παρακάμψεις ιστοτόπων.";
+"Runs your enabled userscripts and userstyles." = "Εκτελεί τους ενεργοποιημένους κώδικες χρήστη και τα στυλ χρήστη σας.";
+"Site Overrides" = "Παρακάμψεις ιστοτόπων";
+"Sync & Backup" = "Συγχρονισμός & Αντίγραφα ασφαλείας";
+"Sync Regex Redirects" = "Συγχρονισμός ανακατευθύνσεων Regex";
+"These defaults apply to every website. To make an exception for one site, open it in Safari and use the wBlock button." = "Αυτές οι προεπιλογές ισχύουν για κάθε ιστότοπο. Για να ορίσετε εξαίρεση σε έναν ιστότοπο, ανοίξτε τον στο Safari και χρησιμοποιήστε το κουμπί wBlock.";
+"Turns every protection component on or off. The Pause button in the toolbar does the same thing." = "Ενεργοποιεί ή απενεργοποιεί όλα τα στοιχεία προστασίας. Το κουμπί παύσης στη γραμμή εργαλείων κάνει το ίδιο.";
+"Userscripts only" = "Μόνο κώδικες χρήστη";
+"When on, regex redirect rules sync through iCloud. Turn this off to keep redirects on this device." = "Όταν είναι ενεργό, οι κανόνες ανακατεύθυνσης Regex συγχρονίζονται μέσω iCloud. Απενεργοποιήστε το για να μείνουν μόνο σε αυτή τη συσκευή.";

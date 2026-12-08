@@ -1321,3 +1321,21 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Apply Recommendations" = "应用推荐";
 "Hides Google AI Overviews and other distractions." = "隐藏 Google AI Overviews 和其他干扰元素。";
 "Hides Google AI Overviews, promotions, copy restrictions, and other annoyances, from the AdGuard project." = "来自 AdGuard 项目，隐藏 Google AI Overviews、推广内容、复制限制和其他干扰元素。";
+
+/* Settings strings added for localization (SettingsView) */
+"Applies the rules you made by zapping page elements." = "应用你通过元素清除器创建的规则。";
+"Blocks ads, trackers, and annoyances with your enabled filter lists." = "使用已启用的过滤列表拦截广告、跟踪器和烦人元素。";
+"Diagnostics" = "诊断";
+"Filter lists only" = "仅过滤列表";
+"Hides ad placeholders and other page elements using CSS rules from your filter lists." = "使用过滤列表中的 CSS 规则隐藏广告占位符及其他页面元素。";
+"Hides elements on every site with rules that don't name one. Turning this off keeps site-specific hiding and makes pages lighter." = "使用不指定域名的通用规则在所有网站上隐藏元素。关闭此项会保留针对特定网站的隐藏规则，并让页面更轻量。";
+"Regex Redirects" = "正则重定向";
+"Review or undo per-site overrides and Element Zapper rules in Site Overrides." = "在“网站覆盖”中查看或撤销各网站的单独设置及元素清除器规则。";
+"Runs your enabled userscripts and userstyles." = "运行已启用的用户脚本和用户样式。";
+"Site Overrides" = "网站覆盖";
+"Sync & Backup" = "同步与备份";
+"Sync Regex Redirects" = "同步正则重定向";
+"These defaults apply to every website. To make an exception for one site, open it in Safari and use the wBlock button." = "这些默认设置适用于所有网站。如需为某个网站单独设置例外，请在 Safari 中打开该网站并使用 wBlock 按钮。";
+"Turns every protection component on or off. The Pause button in the toolbar does the same thing." = "开启或关闭所有保护组件。工具栏中的暂停按钮具有相同作用。";
+"Userscripts only" = "仅用户脚本";
+"When on, regex redirect rules sync through iCloud. Turn this off to keep redirects on this device." = "开启后，正则重定向规则将通过 iCloud 同步。关闭则仅保留在此设备上。";

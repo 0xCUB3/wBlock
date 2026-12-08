@@ -1321,3 +1321,21 @@ Per riattivarli, disattiva altri filtri grandi e applica di nuovo le modifiche."
 "Apply Recommendations" = "Applica consigli";
 "Hides Google AI Overviews and other distractions." = "Nasconde Google AI Overviews e altre distrazioni.";
 "Hides Google AI Overviews, promotions, copy restrictions, and other annoyances, from the AdGuard project." = "Nasconde Google AI Overviews, promozioni, blocchi alla copia e altri fastidi, dal progetto AdGuard.";
+
+/* Settings strings added for localization (SettingsView) */
+"Applies the rules you made by zapping page elements." = "Applica le regole create con Rimozione elementi.";
+"Blocks ads, trackers, and annoyances with your enabled filter lists." = "Blocca annunci, tracker ed elementi fastidiosi con gli elenchi filtri abilitati.";
+"Diagnostics" = "Diagnostica";
+"Filter lists only" = "Solo elenchi filtri";
+"Hides ad placeholders and other page elements using CSS rules from your filter lists." = "Nasconde gli spazi pubblicitari e altri elementi della pagina usando le regole CSS dei tuoi elenchi filtri.";
+"Hides elements on every site with rules that don't name one. Turning this off keeps site-specific hiding and makes pages lighter." = "Nasconde elementi su tutti i siti usando regole generiche. Disattivando questa opzione rimane il nascondimento specifico per sito e le pagine risultano più leggere.";
+"Regex Redirects" = "Reindirizzamenti Regex";
+"Review or undo per-site overrides and Element Zapper rules in Site Overrides." = "Rivedi o annulla le eccezioni per sito e le regole di Rimozione elementi in Eccezioni siti.";
+"Runs your enabled userscripts and userstyles." = "Esegue gli userscript e gli userstyle abilitati.";
+"Site Overrides" = "Eccezioni siti";
+"Sync & Backup" = "Sincronizzazione e backup";
+"Sync Regex Redirects" = "Sincronizza reindirizzamenti Regex";
+"These defaults apply to every website. To make an exception for one site, open it in Safari and use the wBlock button." = "Queste impostazioni predefinite si applicano a tutti i siti web. Per creare un’eccezione per un singolo sito, aprilo in Safari e usa il pulsante wBlock.";
+"Turns every protection component on or off. The Pause button in the toolbar does the same thing." = "Attiva o disattiva tutti i componenti di protezione. Il pulsante Pausa nella barra degli strumenti ha lo stesso effetto.";
+"Userscripts only" = "Solo userscript";
+"When on, regex redirect rules sync through iCloud. Turn this off to keep redirects on this device." = "Se attivo, le regole di reindirizzamento Regex vengono sincronizzate tramite iCloud. Disattivalo per mantenerle solo su questo dispositivo.";

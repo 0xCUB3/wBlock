@@ -1321,3 +1321,21 @@ Az újbóli engedélyezésükhöz tilts le más nagy szűrőket, majd alkalmazd 
 "Apply Recommendations" = "Ajánlások alkalmazása";
 "Hides Google AI Overviews and other distractions." = "Elrejti a Google AI Overviews összefoglalókat és más zavaró elemeket.";
 "Hides Google AI Overviews, promotions, copy restrictions, and other annoyances, from the AdGuard project." = "Elrejti a Google AI Overviews összefoglalókat, promóciókat, másolási korlátozásokat és más zavaró elemeket, az AdGuard projekttől.";
+
+/* Settings strings added for localization (SettingsView) */
+"Applies the rules you made by zapping page elements." = "Alkalmazza az Elemzapperrel létrehozott szabályokat.";
+"Blocks ads, trackers, and annoyances with your enabled filter lists." = "Blokkolja a hirdetéseket, nyomkövetőket és zavaró elemeket az engedélyezett szűrőlistáiddal.";
+"Diagnostics" = "Diagnosztika";
+"Filter lists only" = "Csak szűrőlisták";
+"Hides ad placeholders and other page elements using CSS rules from your filter lists." = "Elrejti a hirdetési helyőrzőket és más oldalelemeket a szűrőlistáid CSS-szabályaival.";
+"Hides elements on every site with rules that don't name one. Turning this off keeps site-specific hiding and makes pages lighter." = "Minden webhelyen elrejt elemeket az általános szabályokkal. Kikapcsolva megmarad a webhelyspecifikus elrejtés, és könnyebben töltődnek be az oldalak.";
+"Regex Redirects" = "Regex átirányítások";
+"Review or undo per-site overrides and Element Zapper rules in Site Overrides." = "Tekintsd át vagy vond vissza a webhelyenkénti felülbírálásokat és Elemzapper-szabályokat a Webhely-felülbírálások menüben.";
+"Runs your enabled userscripts and userstyles." = "Futtatja az engedélyezett felhasználói szkriptjeidet és stílusaidat.";
+"Site Overrides" = "Webhely-felülbírálások";
+"Sync & Backup" = "Szinkronizálás és biztonsági mentés";
+"Sync Regex Redirects" = "Regex átirányítások szinkronizálása";
+"These defaults apply to every website. To make an exception for one site, open it in Safari and use the wBlock button." = "Ezek az alapértelmezett beállítások minden webhelyre érvényesek. Kivétel megadásához nyisd meg a webhelyet a Safariban, és használd a wBlock gombot.";
+"Turns every protection component on or off. The Pause button in the toolbar does the same thing." = "Minden védelmi összetevőt be- vagy kikapcsol. Az eszköztáron lévő Szünet gomb ugyanezt teszi.";
+"Userscripts only" = "Csak felhasználói szkriptek";
+"When on, regex redirect rules sync through iCloud. Turn this off to keep redirects on this device." = "Bekapcsolva a regex átirányítási szabályok szinkronizálódnak az iCloudon keresztül. Kikapcsolva csak ezen az eszközön maradnak meg.";

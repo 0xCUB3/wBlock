@@ -1321,3 +1321,21 @@ Aby włączyć je ponownie, wyłącz inne duże filtry i ponownie zastosuj zmian
 "Apply Recommendations" = "Zastosuj zalecenia";
 "Hides Google AI Overviews and other distractions." = "Ukrywa Google AI Overviews i inne rozpraszacze.";
 "Hides Google AI Overviews, promotions, copy restrictions, and other annoyances, from the AdGuard project." = "Ukrywa Google AI Overviews, promocje, blokady kopiowania i inne irytujące elementy, z projektu AdGuard.";
+
+/* Settings strings added for localization (SettingsView) */
+"Applies the rules you made by zapping page elements." = "Stosuje reguły utworzone za pomocą Usuwacza elementów.";
+"Blocks ads, trackers, and annoyances with your enabled filter lists." = "Blokuje reklamy, elementy śledzące i uciążliwe elementy przy użyciu włączonych list filtrów.";
+"Diagnostics" = "Diagnostyka";
+"Filter lists only" = "Tylko listy filtrów";
+"Hides ad placeholders and other page elements using CSS rules from your filter lists." = "Ukrywa miejsca po reklamach i inne elementy strony za pomocą reguł CSS z Twoich list filtrów.";
+"Hides elements on every site with rules that don't name one. Turning this off keeps site-specific hiding and makes pages lighter." = "Ukrywa elementy na wszystkich witrynach za pomocą ogólnych reguł. Wyłączenie tej opcji zachowuje ukrywanie dla konkretnych witryn i przyspiesza działanie stron.";
+"Regex Redirects" = "Przekierowania Regex";
+"Review or undo per-site overrides and Element Zapper rules in Site Overrides." = "Przejrzyj lub cofnij wyjątki dla witryn oraz reguły Usuwacza elementów w sekcji Wyjątki witryn.";
+"Runs your enabled userscripts and userstyles." = "Uruchamia włączone skrypty użytkownika i style użytkownika.";
+"Site Overrides" = "Wyjątki witryn";
+"Sync & Backup" = "Synchronizacja i kopia zapasowa";
+"Sync Regex Redirects" = "Synchronizuj przekierowania Regex";
+"These defaults apply to every website. To make an exception for one site, open it in Safari and use the wBlock button." = "Te ustawienia domyślne dotyczą każdej witryny. Aby dodać wyjątek dla jednej witryny, otwórz ją w Safari i użyj przycisku wBlock.";
+"Turns every protection component on or off. The Pause button in the toolbar does the same thing." = "Włącza lub wyłącza wszystkie składniki ochrony. Przycisk Pauza na pasku narzędzi działa tak samo.";
+"Userscripts only" = "Tylko skrypty użytkownika";
+"When on, regex redirect rules sync through iCloud. Turn this off to keep redirects on this device." = "Gdy ta opcja jest włączona, reguły przekierowań Regex są synchronizowane przez iCloud. Wyłącz ją, aby zachować przekierowania tylko na tym urządzeniu.";

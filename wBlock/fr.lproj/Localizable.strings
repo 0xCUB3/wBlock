@@ -1321,3 +1321,21 @@ Pour les réactiver, désactivez d’autres gros filtres puis appliquez à nouve
 "Apply Recommendations" = "Appliquer les recommandations";
 "Hides Google AI Overviews and other distractions." = "Masque les aperçus Google AI Overviews et d’autres distractions.";
 "Hides Google AI Overviews, promotions, copy restrictions, and other annoyances, from the AdGuard project." = "Masque les aperçus Google AI Overviews, les promotions, les restrictions de copie et d’autres éléments gênants, du projet AdGuard.";
+
+/* Settings strings added for localization (SettingsView) */
+"Applies the rules you made by zapping page elements." = "Applique les règles créées avec le Zappeur d’éléments.";
+"Blocks ads, trackers, and annoyances with your enabled filter lists." = "Bloque les publicités, les traqueurs et les nuisances grâce à vos listes de filtres activées.";
+"Diagnostics" = "Diagnostics";
+"Filter lists only" = "Listes de filtres uniquement";
+"Hides ad placeholders and other page elements using CSS rules from your filter lists." = "Masque les espaces publicitaires et d’autres éléments de page à l’aide des règles CSS de vos listes de filtres.";
+"Hides elements on every site with rules that don't name one. Turning this off keeps site-specific hiding and makes pages lighter." = "Masque des éléments sur tous les sites grâce aux règles génériques. Désactiver cette option conserve le masquage spécifique à chaque site et allège les pages.";
+"Regex Redirects" = "Redirections Regex";
+"Review or undo per-site overrides and Element Zapper rules in Site Overrides." = "Consultez ou annulez les exceptions par site et les règles du Zappeur d’éléments dans Exceptions par site.";
+"Runs your enabled userscripts and userstyles." = "Exécute vos scripts utilisateur et styles utilisateur activés.";
+"Site Overrides" = "Exceptions par site";
+"Sync & Backup" = "Synchronisation et sauvegarde";
+"Sync Regex Redirects" = "Synchroniser les redirections Regex";
+"These defaults apply to every website. To make an exception for one site, open it in Safari and use the wBlock button." = "Ces réglages par défaut s’appliquent à tous les sites web. Pour créer une exception pour un site, ouvrez-le dans Safari et utilisez le bouton wBlock.";
+"Turns every protection component on or off. The Pause button in the toolbar does the same thing." = "Active ou désactive tous les composants de protection. Le bouton Pause de la barre d’outils fait la même chose.";
+"Userscripts only" = "Scripts utilisateur uniquement";
+"When on, regex redirect rules sync through iCloud. Turn this off to keep redirects on this device." = "Lorsque cette option est activée, les règles de redirection Regex sont synchronisées via iCloud. Désactivez-la pour conserver les redirections sur cet appareil uniquement.";

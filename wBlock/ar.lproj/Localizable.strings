@@ -1321,3 +1321,21 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Apply Recommendations" = "تطبيق التوصيات";
 "Hides Google AI Overviews and other distractions." = "يخفي ملخصات Google AI Overviews وعوامل التشتيت الأخرى.";
 "Hides Google AI Overviews, promotions, copy restrictions, and other annoyances, from the AdGuard project." = "يخفي ملخصات Google AI Overviews والعروض الترويجية وقيود النسخ وغيرها من العناصر المزعجة، من مشروع AdGuard.";
+
+/* Settings strings added for localization (SettingsView) */
+"Applies the rules you made by zapping page elements." = "يطبق القواعد التي أنشأتها عبر إخفاء عناصر الصفحات.";
+"Blocks ads, trackers, and annoyances with your enabled filter lists." = "يحظر الإعلانات وأدوات التتبع والعناصر المزعجة باستخدام قوائم الفلاتر المفعّلة.";
+"Diagnostics" = "التشخيص";
+"Filter lists only" = "قوائم الفلاتر فقط";
+"Hides ad placeholders and other page elements using CSS rules from your filter lists." = "يخفي مساحات الإعلانات وعناصر الصفحة الأخرى باستخدام قواعد CSS من قوائم الفلاتر.";
+"Hides elements on every site with rules that don't name one. Turning this off keeps site-specific hiding and makes pages lighter." = "يخفي العناصر في كل موقع باستخدام القواعد العامة غير المحددة لموقع معين. إيقاف هذا الخيار يُبقي الإخفاء المخصص لكل موقع ويجعل الصفحات أخف.";
+"Regex Redirects" = "إعادة توجيه Regex";
+"Review or undo per-site overrides and Element Zapper rules in Site Overrides." = "راجع أو تراجع عن الاستثناءات لكل موقع وقواعد أداة إخفاء العناصر في استثناءات المواقع.";
+"Runs your enabled userscripts and userstyles." = "يشغّل سكربتات المستخدم وأنماط المستخدم المفعّلة.";
+"Site Overrides" = "استثناءات المواقع";
+"Sync & Backup" = "المزامنة والنسخ الاحتياطي";
+"Sync Regex Redirects" = "مزامنة إعادة توجيه Regex";
+"These defaults apply to every website. To make an exception for one site, open it in Safari and use the wBlock button." = "تنطبق هذه الإعدادات الافتراضية على كل موقع ويب. لإضافة استثناء لموقع واحد، افتحه في Safari واستخدم زر wBlock.";
+"Turns every protection component on or off. The Pause button in the toolbar does the same thing." = "يشغّل أو يوقف جميع مكونات الحماية. زر الإيقاف المؤقت في شريط الأدوات يؤدي الوظيفة نفسها.";
+"Userscripts only" = "سكربتات المستخدم فقط";
+"When on, regex redirect rules sync through iCloud. Turn this off to keep redirects on this device." = "عند التفعيل، تتم مزامنة قواعد إعادة توجيه Regex عبر iCloud. أوقف هذا الخيار للاحتفاظ بها على هذا الجهاز فقط.";

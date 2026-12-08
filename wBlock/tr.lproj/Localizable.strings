@@ -1330,3 +1330,21 @@ Bu filtreleri yeniden etkinleştirmek için diğer büyük filtreleri devre dı�
 "Apply Recommendations" = "Önerileri Uygula";
 "Hides Google AI Overviews and other distractions." = "Google AI Overviews ve diğer dikkat dağıtıcı öğeleri gizler.";
 "Hides Google AI Overviews, promotions, copy restrictions, and other annoyances, from the AdGuard project." = "AdGuard projesinden; Google AI Overviews, promosyonlar, kopyalama kısıtlamaları ve diğer rahatsız edici öğeleri gizler.";
+
+/* Settings strings added for localization (SettingsView) */
+"Applies the rules you made by zapping page elements." = "Öğe gizleyici ile oluşturduğunuz kuralları uygular.";
+"Blocks ads, trackers, and annoyances with your enabled filter lists." = "Etkin filtre listelerinizle reklamları, izleyicileri ve rahatsız edici öğeleri engeller.";
+"Diagnostics" = "Tanılama";
+"Filter lists only" = "Yalnızca filtre listeleri";
+"Hides ad placeholders and other page elements using CSS rules from your filter lists." = "Filtre listelerinizdeki CSS kurallarını kullanarak reklam yer tutucularını ve diğer sayfa öğelerini gizler.";
+"Hides elements on every site with rules that don't name one. Turning this off keeps site-specific hiding and makes pages lighter." = "Belirli bir site adı içermeyen genel kurallarla her sitedeki öğeleri gizler. Bunu kapatmak siteye özel gizlemeyi korur ve sayfaları hafifletir.";
+"Regex Redirects" = "Regex yönlendirmeleri";
+"Review or undo per-site overrides and Element Zapper rules in Site Overrides." = "Siteye özel geçersiz kılmaları ve Öğe gizleyici kurallarını Site Geçersiz Kılmaları bölümünde inceleyin veya geri alın.";
+"Runs your enabled userscripts and userstyles." = "Etkin kullanıcı betiklerinizi ve kullanıcı stillerini çalıştırır.";
+"Site Overrides" = "Site Geçersiz Kılmaları";
+"Sync & Backup" = "Eşitleme ve Yedekleme";
+"Sync Regex Redirects" = "Regex yönlendirmelerini eşitle";
+"These defaults apply to every website. To make an exception for one site, open it in Safari and use the wBlock button." = "Bu varsayılanlar her web sitesi için geçerlidir. Tek bir site için istisna oluşturmak üzere siteyi Safari'de açın ve wBlock düğmesini kullanın.";
+"Turns every protection component on or off. The Pause button in the toolbar does the same thing." = "Tüm koruma bileşenlerini açar veya kapatır. Araç çubuğundaki Duraklat düğmesi de aynı işlemi yapar.";
+"Userscripts only" = "Yalnızca kullanıcı betikleri";
+"When on, regex redirect rules sync through iCloud. Turn this off to keep redirects on this device." = "Açıkken regex yönlendirme kuralları iCloud üzerinden eşitlenir. Yönlendirmeleri yalnızca bu aygıtta tutmak için bunu kapatın.";

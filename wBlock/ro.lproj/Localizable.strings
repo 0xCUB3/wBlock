@@ -1321,3 +1321,21 @@ Pentru a le reactiva, dezactivează alte filtre mari și aplică din nou modific
 "Apply Recommendations" = "Aplică recomandările";
 "Hides Google AI Overviews and other distractions." = "Ascunde Google AI Overviews și alte distrageri.";
 "Hides Google AI Overviews, promotions, copy restrictions, and other annoyances, from the AdGuard project." = "Ascunde Google AI Overviews, promoții, restricții de copiere și alte elemente deranjante, din proiectul AdGuard.";
+
+/* Settings strings added for localization (SettingsView) */
+"Applies the rules you made by zapping page elements." = "Aplică regulile create cu Eliminatorul de elemente.";
+"Blocks ads, trackers, and annoyances with your enabled filter lists." = "Blochează reclamele, trackerele și elementele deranjante folosind listele de filtre activate.";
+"Diagnostics" = "Diagnosticare";
+"Filter lists only" = "Doar liste de filtre";
+"Hides ad placeholders and other page elements using CSS rules from your filter lists." = "Ascunde spațiile pentru reclame și alte elemente ale paginii folosind regulile CSS din listele de filtre.";
+"Hides elements on every site with rules that don't name one. Turning this off keeps site-specific hiding and makes pages lighter." = "Ascunde elemente pe toate site-urile cu reguli generice. Dezactivarea păstrează ascunderea specifică fiecărui site și face paginile mai ușoare.";
+"Regex Redirects" = "Redirecționări Regex";
+"Review or undo per-site overrides and Element Zapper rules in Site Overrides." = "Verifică sau anulează excepțiile pe site și regulile Eliminatorului de elemente în Excepții site-uri.";
+"Runs your enabled userscripts and userstyles." = "Rulează scripturile de utilizator și stilurile de utilizator activate.";
+"Site Overrides" = "Excepții site-uri";
+"Sync & Backup" = "Sincronizare și backup";
+"Sync Regex Redirects" = "Sincronizează redirecționările Regex";
+"These defaults apply to every website. To make an exception for one site, open it in Safari and use the wBlock button." = "Aceste setări implicite se aplică tuturor site-urilor web. Pentru a face o excepție pentru un site, deschide-l în Safari și folosește butonul wBlock.";
+"Turns every protection component on or off. The Pause button in the toolbar does the same thing." = "Activează sau dezactivează toate componentele de protecție. Butonul Pauză din bara de instrumente face același lucru.";
+"Userscripts only" = "Doar scripturi de utilizator";
+"When on, regex redirect rules sync through iCloud. Turn this off to keep redirects on this device." = "Când este activat, regulile de redirecționare Regex se sincronizează prin iCloud. Dezactivează pentru a păstra redirecționările doar pe acest dispozitiv.";

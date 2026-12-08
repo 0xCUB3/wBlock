@@ -1330,3 +1330,21 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Apply Recommendations" = "اعمال پیشنهادها";
 "Hides Google AI Overviews and other distractions." = "خلاصه‌های Google AI Overviews و سایر عوامل حواس‌پرتی را پنهان می‌کند.";
 "Hides Google AI Overviews, promotions, copy restrictions, and other annoyances, from the AdGuard project." = "خلاصه‌های Google AI Overviews، تبلیغ‌ها، محدودیت‌های کپی و سایر موارد آزاردهنده را پنهان می‌کند، از پروژهٔ AdGuard.";
+
+/* Settings strings added for localization (SettingsView) */
+"Applies the rules you made by zapping page elements." = "قوانینی را که با حذف‌کنندهٔ عنصر ساخته‌اید اعمال می‌کند.";
+"Blocks ads, trackers, and annoyances with your enabled filter lists." = "تبلیغات، ردیاب‌ها و عناصر مزاحم را با فهرست‌های فیلتر فعال‌شده مسدود می‌کند.";
+"Diagnostics" = "عیب‌یابی";
+"Filter lists only" = "فقط فهرست‌های فیلتر";
+"Hides ad placeholders and other page elements using CSS rules from your filter lists." = "فضاهای خالی تبلیغات و سایر عناصر صفحه را با قوانین CSS فهرست‌های فیلتر شما پنهان می‌کند.";
+"Hides elements on every site with rules that don't name one. Turning this off keeps site-specific hiding and makes pages lighter." = "عناصر را در همهٔ سایت‌ها با قوانین عمومی پنهان می‌کند. خاموش کردن این گزینه پنهان‌سازی اختصاصی هر سایت را حفظ کرده و صفحات را سبک‌تر می‌کند.";
+"Regex Redirects" = "تغییرمسیرهای Regex";
+"Review or undo per-site overrides and Element Zapper rules in Site Overrides." = "استثناهای هر سایت و قوانین حذف‌کنندهٔ عنصر را در تنظیمات اختصاصی سایت بررسی یا لغو کنید.";
+"Runs your enabled userscripts and userstyles." = "اسکریپت‌های کاربر و استایل‌های کاربر فعال‌شده را اجرا می‌کند.";
+"Site Overrides" = "تنظیمات اختصاصی سایت";
+"Sync & Backup" = "همگام‌سازی و پشتیبان‌گیری";
+"Sync Regex Redirects" = "همگام‌سازی تغییرمسیرهای Regex";
+"These defaults apply to every website. To make an exception for one site, open it in Safari and use the wBlock button." = "این پیش‌فرض‌ها برای همهٔ وب‌سایت‌ها اعمال می‌شوند. برای ایجاد استثنا در یک سایت، آن را در Safari باز کنید و از دکمهٔ wBlock استفاده کنید.";
+"Turns every protection component on or off. The Pause button in the toolbar does the same thing." = "همهٔ بخش‌های محافظت را روشن یا خاموش می‌کند. دکمهٔ توقف موقت در نوار ابزار همین کار را انجام می‌دهد.";
+"Userscripts only" = "فقط اسکریپت‌های کاربر";
+"When on, regex redirect rules sync through iCloud. Turn this off to keep redirects on this device." = "در صورت روشن بودن، قوانین تغییرمسیر Regex از طریق iCloud همگام‌سازی می‌شوند. برای نگه داشتن آن‌ها فقط در این دستگاه، آن را خاموش کنید.";

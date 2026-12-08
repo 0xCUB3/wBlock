@@ -1321,3 +1321,21 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Apply Recommendations" = "추천 항목 적용";
 "Hides Google AI Overviews and other distractions." = "Google AI Overviews 및 기타 방해 요소를 숨깁니다.";
 "Hides Google AI Overviews, promotions, copy restrictions, and other annoyances, from the AdGuard project." = "AdGuard 프로젝트에서 제공하는 목록으로 Google AI Overviews, 프로모션, 복사 제한 및 기타 방해 요소를 숨깁니다.";
+
+/* Settings strings added for localization (SettingsView) */
+"Applies the rules you made by zapping page elements." = "요소 제거기로 만든 규칙을 적용합니다.";
+"Blocks ads, trackers, and annoyances with your enabled filter lists." = "활성화된 필터 목록으로 광고, 추적기 및 방해 요소를 차단합니다.";
+"Diagnostics" = "진단";
+"Filter lists only" = "필터 목록만";
+"Hides ad placeholders and other page elements using CSS rules from your filter lists." = "필터 목록의 CSS 규칙을 사용해 광고 자리 표시자와 기타 페이지 요소를 숨깁니다.";
+"Hides elements on every site with rules that don't name one. Turning this off keeps site-specific hiding and makes pages lighter." = "특정 사이트를 지정하지 않은 일반 규칙으로 모든 사이트의 요소를 숨깁니다. 끄면 사이트별 숨김만 유지되어 페이지가 더 가벼워집니다.";
+"Regex Redirects" = "정규식 리디렉션";
+"Review or undo per-site overrides and Element Zapper rules in Site Overrides." = "사이트별 재정의 및 요소 제거기 규칙은 사이트 재정의에서 확인하거나 되돌릴 수 있습니다.";
+"Runs your enabled userscripts and userstyles." = "활성화된 유저스크립트와 유저스타일을 실행합니다.";
+"Site Overrides" = "사이트 재정의";
+"Sync & Backup" = "동기화 및 백업";
+"Sync Regex Redirects" = "정규식 리디렉션 동기화";
+"These defaults apply to every website. To make an exception for one site, open it in Safari and use the wBlock button." = "이 기본 설정은 모든 웹사이트에 적용됩니다. 특정 사이트에 예외를 적용하려면 Safari에서 해당 사이트를 열고 wBlock 버튼을 사용하세요.";
+"Turns every protection component on or off. The Pause button in the toolbar does the same thing." = "모든 보호 구성 요소를 켜거나 끕니다. 도구 막대의 일시 중지 버튼과 동일하게 작동합니다.";
+"Userscripts only" = "유저스크립트만";
+"When on, regex redirect rules sync through iCloud. Turn this off to keep redirects on this device." = "켜면 정규식 리디렉션 규칙이 iCloud를 통해 동기화됩니다. 이 기기에만 보관하려면 끄세요.";
