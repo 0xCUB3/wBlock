@@ -6,6 +6,12 @@ import wBlockCoreService
 
 @MainActor
 private var disabledSitesApplyRetryTask: Task<Void, Never>?
+@MainActor
+private var activeDNRRefreshTask: Task<Bool, Never>?
+@MainActor
+private var dnrRefreshNeedsRerun = false
+@MainActor
+private var dnrRefreshPendingDisabledSites: [String]?
 
 extension AppFilterManager {
     /// Sets up an observer to automatically rebuild content blockers when disabled sites change
@@ -53,29 +59,62 @@ extension AppFilterManager {
     }
 
     /// Rewrites the DNR rule files from the lists already on disk, so a
-    /// blocked-request count or disabled-site change applies before the next apply.
-    func refreshDNRRules(disabledSites overrideDisabledSites: [String]? = nil) async {
-        guard !BlockingPauseStore.isPaused(.filters) else { return }
-        let selectedFilters = filterLists.filter { $0.isSelected }
-        let disabledSites = overrideDisabledSites ?? effectiveFilterDisabledSites()
-        let blockedCount = dataManager.isBlockedRequestCountEnabled
-        await Task.detached(priority: .userInitiated) {
-            _ = try? RemoveParamDNRRuleGenerator.saveRules(
-                for: selectedFilters,
-                disabledSites: disabledSites,
-                blockedCount: blockedCount,
-                groupIdentifier: GroupIdentifier.shared.value
-            )
-        }.value
-        #if os(macOS)
-        if SafariProcessAvailability.isSafariOrTechnologyPreviewRunning {
-            SFSafariApplication.dispatchMessage(
-                withName: "wblock:dnrRulesChanged",
-                toExtensionWithIdentifier: "skula.wBlock.wBlock-Scripts",
-                userInfo: ["action": "wblock:dnrRulesChanged"]
-            ) { _ in }
+    /// blocked-request count, disabled-site, or regex redirect change applies before the next apply.
+    @discardableResult
+    func refreshDNRRules(disabledSites overrideDisabledSites: [String]? = nil) async -> Bool {
+        guard !BlockingPauseStore.isPaused(.filters) else { return false }
+        if let active = activeDNRRefreshTask {
+            dnrRefreshNeedsRerun = true
+            if let overrideDisabledSites {
+                dnrRefreshPendingDisabledSites = overrideDisabledSites
+            }
+            return await active.value
         }
-        #endif
+
+        var nextOverride = overrideDisabledSites
+        let task = Task<Bool, Never> { @MainActor [weak self] in
+            guard let self else { return false }
+            var lastSaved = false
+            while true {
+                dnrRefreshNeedsRerun = false
+                let overrideForPass = nextOverride
+                nextOverride = nil
+                guard !BlockingPauseStore.isPaused(.filters) else {
+                    lastSaved = false
+                    break
+                }
+                let selectedFilters = self.filterLists.filter { $0.isSelected }
+                let disabledSites = overrideForPass ?? self.effectiveFilterDisabledSites()
+                let blockedCount = self.dataManager.isBlockedRequestCountEnabled
+                lastSaved = await Task.detached(priority: .userInitiated) {
+                    (try? RemoveParamDNRRuleGenerator.saveRules(
+                        for: selectedFilters,
+                        disabledSites: disabledSites,
+                        blockedCount: blockedCount,
+                        groupIdentifier: GroupIdentifier.shared.value
+                    )) != nil
+                }.value
+                #if os(macOS)
+                if lastSaved, SafariProcessAvailability.isSafariOrTechnologyPreviewRunning {
+                    SFSafariApplication.dispatchMessage(
+                        withName: "wblock:dnrRulesChanged",
+                        toExtensionWithIdentifier: "skula.wBlock.wBlock-Scripts",
+                        userInfo: ["action": "wblock:dnrRulesChanged"]
+                    ) { _ in }
+                }
+                #endif
+                if !dnrRefreshNeedsRerun { break }
+                nextOverride = dnrRefreshPendingDisabledSites
+                dnrRefreshPendingDisabledSites = nil
+            }
+            return lastSaved
+        }
+        activeDNRRefreshTask = task
+        let result = await task.value
+        if activeDNRRefreshTask == task {
+            activeDNRRefreshTask = nil
+        }
+        return result
     }
 
     /// Checks for changes in disabled sites and triggers fast rebuild if needed
@@ -171,7 +210,7 @@ extension AppFilterManager {
 
         // Refresh DNR rules alongside the content blocker update so Site Settings
         // changes do not leave removeparam or blocked-count DNR rules stale.
-        async let dnrRefresh: Void = refreshDNRRules(disabledSites: disabledSites)
+        async let dnrRefresh = refreshDNRRules(disabledSites: disabledSites)
 
         // Get all platform targets that need updating
         let currentPlatform = self.currentPlatform

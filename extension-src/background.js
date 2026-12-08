@@ -895,8 +895,15 @@
     includeContent: true,
     maxInlineContentBytes: 512 * 1024
   });
+  const TOP_FRAME_DNR_CHECK_INTERVAL_MS = 3000;
+  let lastTopFrameDNRCheck = 0;
   browser.tabs.onUpdated?.addListener((_id, change) => {
     if (change.url && /^https?:\/\//i.test(change.url)) {
+      const now = Date.now();
+      if (now - lastTopFrameDNRCheck >= TOP_FRAME_DNR_CHECK_INTERVAL_MS) {
+        lastTopFrameDNRCheck = now;
+        void scheduleInstallRemoveParamDNRRules(true);
+      }
       // Warm the top-frame lookup while the HTML response is still in flight
       // so InitContentScript hits memory with zero native hops.
       void getConfiguration(
@@ -904,6 +911,11 @@
         change.url,
         undefined
       ).catch(() => {});
+    }
+  });
+  browser.windows?.onFocusChanged?.addListener(windowId => {
+    if (windowId !== browser.windows?.WINDOW_ID_NONE) {
+      void scheduleInstallRemoveParamDNRRules(true);
     }
   });
   // Native configuration and site state for one frame. Page loads and bfcache
@@ -1771,6 +1783,9 @@
           && pauseReply && pauseReply.paused === false;
         if (resumeCompleted) {
           sawPausedBlocking = false;
+        }
+        if (nativeRequest.action === "getPopupState") {
+          void scheduleInstallRemoveParamDNRRules(true);
         }
         if (resumeCompleted || ["syncZapperRules", "setSiteZapperDisabled", "pauseBlocking",
           "resumeBlocking", "setAllSiteComponentsDisabled", "setSiteDisabledState",
