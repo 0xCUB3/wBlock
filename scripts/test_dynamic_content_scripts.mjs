@@ -16,6 +16,7 @@ import {
   repoRoot,
   resDir,
   settle,
+  withMockEnv,
 } from "./helpers/extension-harness.mjs";
 
 const suite = createSuite("dynamic content script checks");
@@ -29,18 +30,22 @@ function loadDynamicBg({
   source,
   canRegister = true,
   dynamicState = defaultDynamicState,
+  storage = {},
   tabs = [],
   initialRegisteredScripts = [],
   rejectHostMatches = false,
   rejectMatchOriginAsFallback = false,
   rejectUserscriptRegister = false,
+  removeParamHandler = null,
   nativeHandler = null,
 }) {
   let cur = { ...defaultDynamicState, ...dynamicState };
   const h = makeBackgroundHarness({
     source,
     canRegister,
+    storage,
     tabs,
+    removeParamHandler,
     tabsGet: (id) => tabs.find((t) => t.id === id) || { id, url: "https://example.com/" },
     initialRegisteredScripts,
     isAllowedIncognito: true,
@@ -118,6 +123,36 @@ for (const [label, bgPath] of BACKGROUND_FILES) {
     await settle(20);
     check(`[${label}] turning off userscripts and zapper unregisters both`,
       !h.getRegistered().some((s) => s.id === "wblock-userscripts" || s.id === "wblock-zapper"));
+
+    await withMockEnv(async () => {
+      const hCached = loadDynamicBg({
+        source,
+        removeParamHandler: () => ({ ok: true, version: "test", count: 0, rules: [], unchanged: true, ruleIdBase: 1500000, ruleIdLimit: 1650000 }),
+        nativeHandler: (m) => m.action === "getBlockedCountDNRRules"
+          ? { ok: true, enabled: false, version: "", count: 0, rules: [], unchanged: true }
+          : undefined,
+        storage: {
+          "wblock.zapperHasRules.v1": false,
+          wblockRemoveParamDNRVersion: {
+            version: "test",
+            count: 0,
+            countVersion: "false:",
+            countCount: 0,
+            runtimeKey: "30000:18.4",
+            installedRedirects: 0,
+          },
+          wblockRedirectDNRStatusReportV2: {
+            installedRedirects: 0,
+            hostAccess: true,
+            privateAccess: true,
+            at: Date.now(),
+          },
+        },
+      });
+      await settle(20);
+      check(`[${label}] cold wake with cached zapperHasRules=false performs 0 storage.local.set writes`,
+        hCached.storageCalls.set === 0 && hCached.storage["wblock.zapperHasRules.v1"] === false);
+    });
   }
 
   // 3. Host pattern rejection falls back to <all_urls> without re-register thrashing

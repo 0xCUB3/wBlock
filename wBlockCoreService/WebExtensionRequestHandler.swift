@@ -350,6 +350,9 @@ public enum WebExtensionRequestHandler {
             case "getDynamicScriptsState":
                 handleGetDynamicScriptsState(context: context)
                 return
+            case "getExtensionStartupState":
+                handleGetExtensionStartupState(message: message!, context: context)
+                return
 
             case "setNoAutoplayEnabled":
                 handleSetNoAutoplayEnabled(message: message!, context: context)
@@ -2338,76 +2341,140 @@ public enum WebExtensionRequestHandler {
         }
     }
 
+    @MainActor
+    private static func dynamicScriptsStatePayload(manager: ProtobufDataManager) -> [String: Any] {
+        let userScriptsPaused = BlockingPauseStore.isPaused(.userScripts)
+        let userScripts: [UserScript]
+        if userScriptsPaused {
+            userScripts = []
+        } else {
+            #if DEBUG
+            if let override = userScriptManagerOverrideForTesting {
+                userScripts = override.userScripts
+            } else {
+                userScripts = manager.getUserScripts(includePersistedContent: false)
+            }
+            #else
+            userScripts = manager.getUserScripts(includePersistedContent: false)
+            #endif
+        }
+        let hasEnabledUserScripts = userScripts.contains(where: \.isEnabled)
+
+        var redirectGuardActive = false
+        var redirectGuardOnlySelected = false
+        var redirectGuardAllowedHosts: [String] = []
+        var redirectGuardExcludedHosts: [String] = []
+        if BuiltInUserScripts.supportsNavigationAPI,
+           let redirectGuardScript = userScripts.first(where: {
+               $0.isEnabled && !$0.isLocal && $0.url?.absoluteString == BuiltInUserScripts.redirectGuardURL
+           }) {
+            let siteAccess = manager.userScriptSiteAccess(forScriptID: redirectGuardScript.id.uuidString)
+            let disabledHosts = manager.getUserScriptDisabledHosts()[redirectGuardScript.id.uuidString] ?? []
+            let combinedExcluded = Set(
+                (disabledHosts + manager.userScriptsDisabledSites + manager.disabledSites)
+                    .compactMap { DisabledSitesNormalizer.normalizedDomain($0) }
+            )
+            redirectGuardExcludedHosts = Array(combinedExcluded).sorted()
+            redirectGuardOnlySelected = siteAccess.onlySelectedSites
+            if siteAccess.onlySelectedSites {
+                redirectGuardAllowedHosts = Array(Set(
+                    siteAccess.hosts.compactMap { DisabledSitesNormalizer.normalizedDomain($0) }
+                )).sorted()
+                redirectGuardActive = !redirectGuardAllowedHosts.isEmpty
+            } else {
+                redirectGuardActive = true
+            }
+        }
+
+        let zapperPaused = BlockingPauseStore.isPaused(.elementZapper)
+        let activeZapperHosts: [String]
+        if zapperPaused {
+            activeZapperHosts = []
+        } else {
+            activeZapperHosts = Array(Set(
+                manager.getActiveZapperRulesByHost().keys
+                    .map { ZapperContentBlockerRuleGenerator.scope(forHost: $0) }
+                    .filter { !$0.isEmpty }
+            )).sorted()
+        }
+        let hasAnyZapperHostState = !manager.getZapperDomains().isEmpty
+        return [
+            "ok": true,
+            "userScriptsActive": hasEnabledUserScripts,
+            "redirectGuardActive": redirectGuardActive,
+            "redirectGuardOnlySelected": redirectGuardOnlySelected,
+            "redirectGuardAllowedHosts": redirectGuardAllowedHosts,
+            "redirectGuardExcludedHosts": redirectGuardExcludedHosts,
+            "zapperActive": !activeZapperHosts.isEmpty,
+            "zapperHosts": activeZapperHosts,
+            "zapperPaused": zapperPaused,
+            "hasAnyZapperHostState": hasAnyZapperHostState,
+        ]
+    }
+
     private static func handleGetDynamicScriptsState(context: NSExtensionContext) {
         Task { @MainActor in
             let manager = await freshDataManager()
-            let userScriptsPaused = BlockingPauseStore.isPaused(.userScripts)
-            let userScripts: [UserScript]
-            if userScriptsPaused {
-                userScripts = []
-            } else {
-                #if DEBUG
-                if let override = userScriptManagerOverrideForTesting {
-                    userScripts = override.userScripts
-                } else {
-                    userScripts = manager.getUserScripts(includePersistedContent: false)
-                }
-                #else
-                userScripts = manager.getUserScripts(includePersistedContent: false)
-                #endif
-            }
-            let hasEnabledUserScripts = userScripts.contains(where: \.isEnabled)
+            reply(context, dynamicScriptsStatePayload(manager: manager).mapValues { Optional($0) })
+        }
+    }
 
-            var redirectGuardActive = false
-            var redirectGuardOnlySelected = false
-            var redirectGuardAllowedHosts: [String] = []
-            var redirectGuardExcludedHosts: [String] = []
-            if BuiltInUserScripts.supportsNavigationAPI,
-               let redirectGuardScript = userScripts.first(where: {
-                   $0.isEnabled && !$0.isLocal && $0.url?.absoluteString == BuiltInUserScripts.redirectGuardURL
-               }) {
-                let siteAccess = manager.userScriptSiteAccess(forScriptID: redirectGuardScript.id.uuidString)
-                let disabledHosts = manager.getUserScriptDisabledHosts()[redirectGuardScript.id.uuidString] ?? []
-                let combinedExcluded = Set(
-                    (disabledHosts + manager.userScriptsDisabledSites + manager.disabledSites)
-                        .compactMap { DisabledSitesNormalizer.normalizedDomain($0) }
-                )
-                redirectGuardExcludedHosts = Array(combinedExcluded).sorted()
-                redirectGuardOnlySelected = siteAccess.onlySelectedSites
-                if siteAccess.onlySelectedSites {
-                    redirectGuardAllowedHosts = Array(Set(
-                        siteAccess.hosts.compactMap { DisabledSitesNormalizer.normalizedDomain($0) }
-                    )).sorted()
-                    redirectGuardActive = !redirectGuardAllowedHosts.isEmpty
-                } else {
-                    redirectGuardActive = true
-                }
-            }
+    private static func handleGetExtensionStartupState(message: [String: Any?], context: NSExtensionContext) {
+        let knownRPVersion = message["knownRemoveParamVersion"] as? String
+        let knownBCVersion = message["knownBlockedCountVersion"] as? String
+        let includeBlockedCount = message["includeBlockedCount"] as? Bool ?? false
+        let rpLimit = message["removeParamLimit"] as? Int ?? 250
+        let bcLimit = message["blockedCountLimit"] as? Int ?? 1000
+        let groupIdentifier = GroupIdentifier.shared.value
+        Task { @MainActor in
+            let manager = await freshDataManager()
+            let dynamicScripts = dynamicScriptsStatePayload(manager: manager)
+            let noAutoplay = noAutoplayStatePayload(for: "", manager: manager)
+            let globalPrivacyControl: [String: Any] = [
+                "enabled": manager.isGlobalPrivacyControlEnabled && !ProtobufDataManager.safariHasGlobalPrivacyControl,
+            ]
+            let filtersPaused = BlockingPauseStore.isPaused(.filters)
+            let bcEnabled = manager.isBlockedRequestCountEnabled && !filtersPaused
 
-            let zapperPaused = BlockingPauseStore.isPaused(.elementZapper)
-            let activeZapperHosts: [String]
-            if zapperPaused {
-                activeZapperHosts = []
-            } else {
-                activeZapperHosts = Array(Set(
-                    manager.getActiveZapperRulesByHost().keys
-                        .map { ZapperContentBlockerRuleGenerator.scope(forHost: $0) }
-                        .filter { !$0.isEmpty }
-                )).sorted()
+            let dnrTask = Task.detached(priority: .userInitiated) { () -> (removeParam: [String: Any], blockedCount: [String: Any]?) in
+                let rpPayload: [String: Any]
+                if filtersPaused {
+                    rpPayload = RemoveParamDNRRuleGenerator.emptyRulesPayload(
+                        offset: 0,
+                        limit: rpLimit,
+                        knownVersion: knownRPVersion
+                    )
+                } else {
+                    rpPayload = RemoveParamDNRRuleGenerator.loadRulesPayload(
+                        groupIdentifier: groupIdentifier,
+                        offset: 0,
+                        limit: rpLimit,
+                        knownVersion: knownRPVersion
+                    )
+                }
+                let bcPayload = includeBlockedCount
+                    ? RemoveParamDNRRuleGenerator.loadBlockedCountRulesPayload(
+                        groupIdentifier: groupIdentifier,
+                        enabled: bcEnabled,
+                        offset: 0,
+                        limit: bcLimit,
+                        knownVersion: knownBCVersion
+                    )
+                    : nil
+                return (rpPayload, bcPayload)
             }
-            let hasAnyZapperHostState = !manager.getZapperDomains().isEmpty
-            reply(context, [
+            let dnrPayloads = await dnrTask.value
+            var result: [String: Any?] = [
                 "ok": true,
-                "userScriptsActive": hasEnabledUserScripts,
-                "redirectGuardActive": redirectGuardActive,
-                "redirectGuardOnlySelected": redirectGuardOnlySelected,
-                "redirectGuardAllowedHosts": redirectGuardAllowedHosts,
-                "redirectGuardExcludedHosts": redirectGuardExcludedHosts,
-                "zapperActive": !activeZapperHosts.isEmpty,
-                "zapperHosts": activeZapperHosts,
-                "zapperPaused": zapperPaused,
-                "hasAnyZapperHostState": hasAnyZapperHostState,
-            ])
+                "dynamicScripts": dynamicScripts,
+                "noAutoplay": noAutoplay,
+                "globalPrivacyControl": globalPrivacyControl,
+                "removeParamDNR": dnrPayloads.removeParam,
+            ]
+            if let bcPayload = dnrPayloads.blockedCount {
+                result["blockedCountDNR"] = bcPayload
+            }
+            reply(context, result)
         }
     }
 

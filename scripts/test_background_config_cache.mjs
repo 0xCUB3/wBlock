@@ -171,6 +171,22 @@ const loadBg = (opts = {}) => makeBackgroundHarness({ source: bundleSource, tabs
     firstRun.cssInserted.some((i) => String(i.css).includes("#first-run"))
       && firstRun.nativeMessages.filter((m) => m?.payload?.url === firstRunUrl).length === 1
       && !firstRun.nativeMessages.some((m) => m?.action === "getBlockingState"));
+
+  const skipWarmupOnInit = loadBg({
+    nativeHandler: (m) => ({ payload: makeConfig([], m?.payload?.url === WARMUP_URL ? 1 : 9) }),
+  });
+  await skipWarmupOnInit.onMessage({ type: "InitContentScript" }, topFrameSender("https://early-init.example/"));
+  await settle();
+  check("warm-up lookup is skipped when InitContentScript starts first",
+    !skipWarmupOnInit.nativeMessages.some((m) => m?.payload?.url === WARMUP_URL));
+
+  const skipWarmupOnNav = loadBg({
+    nativeHandler: (m) => ({ payload: makeConfig([], m?.payload?.url === WARMUP_URL ? 1 : 9) }),
+  });
+  skipWarmupOnNav.events.onTabUpdated.emit(7, { url: "https://early-nav.example/" }, { id: 7, url: "https://early-nav.example/" });
+  await settle();
+  check("warm-up lookup is skipped when tabs.onUpdated navigation starts first",
+    !skipWarmupOnNav.nativeMessages.some((m) => m?.payload?.url === WARMUP_URL));
 }
 
 // 4. Coalescing, detached refresh error safety, and normalized site-disabled coalescing.

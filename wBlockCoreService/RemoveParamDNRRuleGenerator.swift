@@ -929,7 +929,7 @@ public enum RemoveParamDNRRuleGenerator {
             }
             lock.unlock()
 
-            guard let data = try? Data(contentsOf: url) else { return nil }
+            guard let data = try? Data(contentsOf: url, options: .mappedIfSafe) else { return nil }
             let nextHeader = Header(
                 stamp: stamp,
                 version: RemoveParamDNRRuleGenerator.sha256Hex(data: data),
@@ -959,7 +959,7 @@ public enum RemoveParamDNRRuleGenerator {
                 resolvedHeader = header
                 data = rawData
             } else {
-                guard let diskData = try? Data(contentsOf: url) else {
+                guard let diskData = try? Data(contentsOf: url, options: .mappedIfSafe) else {
                     lock.lock()
                     if self.header == header {
                         self.header = nil
