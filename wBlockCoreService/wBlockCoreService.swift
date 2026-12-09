@@ -169,7 +169,8 @@ private struct StoredTargetSourceRuleProvenance: Codable, Equatable {
     // 18: disable $redirect stand-in shims on adblock-tester.com/checkadblock.ru so native blocks score 100/100 instead of 99/100.
     // 19: disable $redirect stand-in shims on adblock.turtlecute.org so native blocks score 100% (130/130) instead of 96% (125/130).
     // 20: block Fox News / Fox Business Admiral rotating scripts and fallback modal (#1197).
-    public static let embeddedCompatibilityRulesVersion = "20"
+    // 21: block Admiral rotating CDN domains (maptensor.com, landsizes.com) globally and extend Admiral scriptlet/modal fallbacks to wwmt.com and ABC affiliate sites (#1238).
+    public static let embeddedCompatibilityRulesVersion = "21"
     /// The engine and Safari level outputs are compiled for; see SafariVersionDetection.
     public static var compilerIdentity: String { SafariVersionDetection.compilerIdentity }
     public static var upgradeSignature: String {
@@ -237,16 +238,17 @@ topspeed.com,polygon.com,howtogeek.com,pocket-lint.com,cbr.com,thegamer.com,coll
 topspeed.com,polygon.com,howtogeek.com,pocket-lint.com,cbr.com,thegamer.com,collider.com,xda-developers.com,gamerant.com,screenrant.com,makeuseof.com,androidpolice.com,fextralife.com#$#body { overflow: auto !important; }
 topspeed.com,polygon.com,howtogeek.com,pocket-lint.com,cbr.com,thegamer.com,collider.com,xda-developers.com,gamerant.com,screenrant.com,makeuseof.com,androidpolice.com,fextralife.com#%#//scriptlet('prevent-fetch', 'adsbygoogle.js')
 
-! Fox News / Fox Business Admiral anti-adblock compatibility (#1197)
+! Admiral anti-adblock compatibility (#1197, #1238)
 ! uBO Privacy blocks Admiral's rotating CDN domains with header=/ipaddress=,
 ! which Safari Content Blocker cannot express, and EasyPrivacy's aeld/nostif
 ! patterns break when Admiral rotates minified variable names.
-||landsizes.com^$script,domain=foxnews.com|foxbusiness.com
-||succeedscene.com^$script,important,domain=foxnews.com|foxbusiness.com
-foxnews.com,foxbusiness.com##+js(acis, setTimeout, adblockerDisabled)
-foxnews.com,foxbusiness.com##+js(aeld, /load|error/, /\\,[a-zA-Z]=null\\)\\,clearTimeout\\([a-zA-Z]\\)\\,!/)
-foxnews.com,foxbusiness.com##+js(nostif, /\\,[a-zA-Z]=null\\)\\,clearTimeout\\([a-zA-Z]\\)\\,!/)
-foxnews.com,foxbusiness.com##body > div:not(#wrapper):has(a[href*="getadmiral.com"]):remove()
+||landsizes.com^$script,3p
+||maptensor.com^$script,3p
+||succeedscene.com^$script,important,domain=foxnews.com|foxbusiness.com|wwmt.com|wzzm13.com|abcnews4.com|abc6onyourside.com|abc7amarillo.com|abc3340.com|abc45.com|abc10.com
+foxnews.com,foxbusiness.com,wwmt.com,wzzm13.com,abcnews4.com,abc6onyourside.com,abc7amarillo.com,abc3340.com,abc45.com,abc10.com##+js(acis, setTimeout, adblockerDisabled)
+foxnews.com,foxbusiness.com,wwmt.com,wzzm13.com,abcnews4.com,abc6onyourside.com,abc7amarillo.com,abc3340.com,abc45.com,abc10.com##+js(aeld, /load|error/, /\\,[a-zA-Z]=null\\)\\,clearTimeout\\([a-zA-Z]\\)\\,!/)
+foxnews.com,foxbusiness.com,wwmt.com,wzzm13.com,abcnews4.com,abc6onyourside.com,abc7amarillo.com,abc3340.com,abc45.com,abc10.com##+js(nostif, /\\,[a-zA-Z]=null\\)\\,clearTimeout\\([a-zA-Z]\\)\\,!/)
+foxnews.com,foxbusiness.com,wwmt.com,wzzm13.com,abcnews4.com,abc6onyourside.com,abc7amarillo.com,abc3340.com,abc45.com,abc10.com##body > div:not(#wrapper):not(#__next):not(#root):not([class*="pageLayout"]):has(a[href*="getadmiral.com"]):remove()
 foxnews.com,foxbusiness.com##body > div:not(#wrapper):has(button:has-text(/Allow Ads on Fox/i)):remove()
 
 ! Pornhub mobile: the page pads #mobileContainer while the top ad slot exists,
