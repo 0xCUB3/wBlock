@@ -199,6 +199,24 @@ The recommended defaults cover most ads and trackers. Additional general-purpose
 </details>
 
 <details>
+<summary>How do filter list subscribe links work?</summary>
+<br>
+
+wBlock has one-click filter list support for Adblock Plus, uBlock Origin, and AdGuard subscribe links. Links clicked in Safari bring up a sheet with the filter list URL and optional title filled out. Outside Safari on macOS and iOS, clicking `abp:`, `ubo:`, or `wblockapp:` subscribe links opens wBlock directly, though userscript URLs are ignored.
+
+You can also paste any subscribe link into the Add Filter List URL field. Pass a URL-encoded `http` or `https` list URL in `location`, and include a `title` if you wish. Use the `https://subscribe.adblockplus.org/` format on sites like GitHub that strip custom URL schemes from Markdown so clicks still work in Safari.
+
+```text
+# Custom schemes (abp:, ubo:, wblockapp://; adguard: also works in Safari)
+abp:subscribe?location=https%3A%2F%2Fexample.com%2Ffilters.txt&title=My%20Filter%20List
+
+# Markdown-safe link for GitHub and similar sites (intercepted in Safari)
+https://subscribe.adblockplus.org/?location=https%3A%2F%2Fexample.com%2Ffilters.txt&title=My%20Filter%20List
+```
+
+</details>
+
+<details>
 <summary>Why doesn't wBlock offer HaGeZi's blocklists?</summary>
 <br>
 
