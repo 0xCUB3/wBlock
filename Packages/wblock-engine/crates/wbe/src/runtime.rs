@@ -8,6 +8,7 @@
 //! already dropped untrusted `trusted-*` scriptlets.
 
 use crate::ast::{CosmeticBody, DomainList, DomainMatcher, ExceptionScope, NetworkAction, NetworkRule, ParsedLine, Party, Rule};
+use regex_automata::{meta, util::syntax, Input, MatchKind, PatternSet};
 use serde::Serialize;
 use std::cmp::Ordering;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -21,9 +22,31 @@ pub struct Engine {
     popups: Scriptlets,
     /// Page exceptions, as `page_exception` writes them.
     pages: Scriptlets,
-    /// Popup and page call regexes, compiled when a URL first contains their literal.
-    popup_regexes: RefCell<FxHashMap<u32, Option<regex::bytes::Regex>>>,
-    page_regexes: RefCell<FxHashMap<u32, Option<regex::bytes::Regex>>>,
+    /// Popup and page call regexes, compiled when a URL first contains their
+    /// literal. Each entry holds a single `meta::Cache` created for that regex
+    /// instead of `regex`'s per-thread `Pool`, since `Engine` is `!Sync` and
+    /// serialized by callers (#1242).
+    popup_regexes: RefCell<FxHashMap<u32, Option<CachedRegex>>>,
+    page_regexes: RefCell<FxHashMap<u32, Option<CachedRegex>>>,
+}
+
+struct CachedRegex {
+    regex: meta::Regex,
+    cache: meta::Cache,
+}
+
+impl CachedRegex {
+    fn new(pattern: &str, case_insensitive: bool) -> Result<Self, meta::BuildError> {
+        let regex = build_regex(pattern, case_insensitive)?;
+        let cache = regex.create_cache();
+        Ok(Self { regex, cache })
+    }
+
+    fn is_match(&mut self, haystack: &[u8]) -> bool {
+        self.regex
+            .search_half_with(&mut self.cache, &Input::new(haystack).earliest(true))
+            .is_some()
+    }
 }
 
 /// Cosmetic actions for one page URL.
@@ -59,7 +82,9 @@ struct Scriptlets {
     patterns: Vec<String>,
     /// Compiled on the first lookup that needs it, so opening an engine that
     /// answers no regex domain compiles no DFAs.
-    regexes: OnceLock<regex::bytes::RegexSet>,
+    regexes: OnceLock<Option<meta::Regex>>,
+    /// Single reusable match cache for `regexes`, avoiding per-thread pool growth.
+    regex_cache: RefCell<Option<meta::Cache>>,
     // Global calls are consulted on every lookup; their scopes are indexed on
     // the first, so an engine that only answers pages never decodes popups'.
     generic_rules: OnceLock<GenericIndex>,
@@ -76,24 +101,39 @@ struct GenericIndex {
     excluded_by_key: FxHashMap<String, Box<[u32]>>,
 }
 
-fn build_regex(pattern: &str, case_insensitive: bool) -> Result<regex::bytes::Regex, regex::Error> {
-    regex::bytes::RegexBuilder::new(pattern)
-        .case_insensitive(case_insensitive)
-        .unicode(false)
-        .build()
-        .or_else(|_| regex::bytes::RegexBuilder::new(pattern).case_insensitive(case_insensitive).build())
+fn build_regex(pattern: &str, case_insensitive: bool) -> Result<meta::Regex, meta::BuildError> {
+    let build = |unicode: bool| {
+        meta::Builder::new()
+            .configure(meta::Config::new().utf8_empty(false))
+            .syntax(
+                syntax::Config::new()
+                    .utf8(false)
+                    .unicode(unicode)
+                    .case_insensitive(case_insensitive),
+            )
+            .build(pattern)
+    };
+    build(false).or_else(|_| build(true))
 }
 
 impl Scriptlets {
-    fn regexes(&self) -> &regex::bytes::RegexSet {
+    fn regexes(&self) -> Option<&meta::Regex> {
         // The patterns were validated when the engine was built.
-        self.regexes.get_or_init(|| {
-            regex::bytes::RegexSetBuilder::new(&self.patterns)
-                .unicode(false)
-                .build()
-                .or_else(|_| regex::bytes::RegexSet::new(&self.patterns))
-                .unwrap_or_else(|_| regex::bytes::RegexSet::empty())
-        })
+        self.regexes
+            .get_or_init(|| {
+                let build = |unicode: bool| {
+                    meta::Builder::new()
+                        .configure(
+                            meta::Config::new()
+                                .match_kind(MatchKind::All)
+                                .utf8_empty(false),
+                        )
+                        .syntax(syntax::Config::new().utf8(false).unicode(unicode))
+                        .build_many(&self.patterns)
+                };
+                build(false).or_else(|_| build(true)).ok()
+            })
+            .as_ref()
     }
 }
 
@@ -179,6 +219,7 @@ impl ScriptletRules {
             ancestors,
             patterns: self.regexes.into_iter().collect(),
             regexes: OnceLock::new(),
+            regex_cache: RefCell::new(None),
             calls: Table::encode(self.calls.iter().map(|call| {
                 let mut value = Vec::new();
                 put_strs(&mut value, call);
@@ -383,8 +424,13 @@ impl Scriptlets {
     /// Appends `/regex/` keys for each regex domain `host` matches into `keys`.
     fn extend_regex_keys(&self, host: &str, keys: &mut Vec<String>) {
         if !self.patterns.is_empty() {
-            let regexes = self.regexes();
-            keys.extend(regexes.matches(host.as_bytes()).iter().map(|i| format!("/{}/", regexes.patterns()[i])));
+            if let Some(regexes) = self.regexes() {
+                let mut patset = PatternSet::new(regexes.pattern_len());
+                let mut slot = self.regex_cache.borrow_mut();
+                let cache = slot.get_or_insert_with(|| regexes.create_cache());
+                regexes.which_overlapping_matches_with(cache, &Input::new(host.as_bytes()), &mut patset);
+                keys.extend(patset.iter().map(|i| format!("/{}/", self.patterns[i.as_usize()])));
+            }
         }
     }
 
@@ -703,13 +749,28 @@ impl Engine {
                 None => return Err("engine: truncated".into()),
             };
             at += 1;
-            Ok(Scriptlets { calls, generic_rules: OnceLock::new(), ancestors, rules, exceptions, patterns, regexes: OnceLock::new() })
+            Ok(Scriptlets {
+                calls,
+                generic_rules: OnceLock::new(),
+                ancestors,
+                rules,
+                exceptions,
+                patterns,
+                regexes: OnceLock::new(),
+                regex_cache: RefCell::new(None),
+            })
         };
         let (scriptlets, popups, pages) = (index()?, index()?, index()?);
         if at != bytes.len() {
             return Err("engine: trailing bytes".into());
         }
-        Ok(Self { scriptlets, popups, pages, popup_regexes: Default::default(), page_regexes: Default::default() })
+        Ok(Self {
+            scriptlets,
+            popups,
+            pages,
+            popup_regexes: Default::default(),
+            page_regexes: Default::default(),
+        })
     }
 
     /// The scopes of the page exceptions that apply to the page at `url`.
@@ -731,8 +792,8 @@ impl Engine {
             if !to.is_empty() && !to.split('\n').any(has) || !not_to.is_empty() && not_to.split('\n').any(has) { continue; }
             if pattern != ".*" {
                 if !needle.split_first().is_none_or(|(first, rest)| memchr::memchr_iter(*first, lowered.as_bytes()).any(|i| lowered.as_bytes()[i + 1..].starts_with(rest))) { continue; }
-                let regex = regexes.entry(id).or_insert_with(|| build_regex(pattern, case != b"1").ok());
-                if !regex.as_ref().is_some_and(|r| r.is_match(url.as_bytes())) { continue; }
+                let regex = regexes.entry(id).or_insert_with(|| CachedRegex::new(pattern, case != b"1").ok());
+                if !regex.as_mut().is_some_and(|r| r.is_match(url.as_bytes())) { continue; }
             }
             scope |= bits;
         }
@@ -821,8 +882,8 @@ impl Engine {
             // nearly all of them first.
             if !party_ok || !needle.split_first().is_none_or(|(first, rest)| memchr::memchr_iter(*first, lowered.as_bytes()).any(|i| lowered.as_bytes()[i + 1..].starts_with(rest))) { continue; }
             let Some(pattern) = call.str() else { continue };
-            let regex = regexes.entry(id).or_insert_with(|| build_regex(pattern, match_case != b'1').ok());
-            if !regex.as_ref().is_some_and(|r| r.is_match(target.as_bytes())) { continue; }
+            let regex = regexes.entry(id).or_insert_with(|| CachedRegex::new(pattern, match_case != b'1').ok());
+            if !regex.as_mut().is_some_and(|r| r.is_match(target.as_bytes())) { continue; }
             match (allows == b'1', important == b'1') {
                 (false, false) => block |= !(genericblock && generic == b'1'),
                 (true, false) => allow = true,
@@ -861,9 +922,47 @@ impl PopupRule {
 }
 
 /// The longest literal, lowercased, that every match of `pattern` contains.
-/// `pattern` is `url_filter` output, WebKit's subset without alternation;
-/// anything this does not follow yields `""`, which every URL contains.
+/// `pattern` is `url_filter` output, joined with `|` when a trailing `^`
+/// compiles to `X[sep]|X$`. Each top-level branch is scanned on its own and
+/// a literal contained in every branch is kept; anything this does not follow
+/// yields `""`, which every URL contains.
 fn required_literal(pattern: &str) -> String {
+    let literals: Vec<String> = top_level_branches(pattern).into_iter().map(branch_literal).collect();
+    let Some(shortest) = literals.iter().min_by_key(|l| l.len()) else {
+        return String::new();
+    };
+    if !shortest.is_empty() && literals.iter().all(|l| l.contains(shortest.as_str())) {
+        shortest.clone()
+    } else {
+        String::new()
+    }
+}
+
+/// `pattern` split at each `|` outside an escape, a character class, or a group.
+fn top_level_branches(pattern: &str) -> Vec<&str> {
+    let (mut out, mut start, mut depth, mut class) = (Vec::new(), 0, 0usize, false);
+    let mut chars = pattern.char_indices();
+    while let Some((i, c)) = chars.next() {
+        match c {
+            '\\' => { chars.next(); }
+            '[' if !class => {
+                class = true;
+                if matches!(chars.clone().next(), Some((_, '^'))) { chars.next(); }
+                // The first character of a class is literal, `]` included.
+                if matches!(chars.clone().next(), Some((_, c)) if c != '\\') { chars.next(); }
+            }
+            ']' if class => class = false,
+            '(' if !class => depth += 1,
+            ')' if !class => depth = depth.saturating_sub(1),
+            '|' if !class && depth == 0 => { out.push(&pattern[start..i]); start = i + 1; }
+            _ => {}
+        }
+    }
+    out.push(&pattern[start..]);
+    out
+}
+
+fn branch_literal(pattern: &str) -> String {
     let (mut best, mut run) = (String::new(), String::new());
     let mut depth = 0usize;
     let mut chars = pattern.chars();
@@ -890,7 +989,8 @@ fn required_literal(pattern: &str) -> String {
             }
             '(' => { depth += 1; None }
             ')' => { depth = depth.saturating_sub(1); None }
-            '|' => return String::new(),
+            '|' if depth == 0 => return String::new(),
+            '|' => None,
             // The character before an optional quantifier is not required.
             '*' | '?' => { run.pop(); None }
             '{' => {
@@ -1974,6 +2074,34 @@ safe.example#@#textarea::placeholder
             !safe.styles.iter().any(|s| s.contains("textarea::placeholder")),
             "#@# exception should cancel textarea::placeholder on safe.example: {:?}", safe.styles
         );
+    }
+
+    #[test]
+    fn required_literal_survives_trailing_separator_alternation() {
+        let trailing = r"^[a-z]+://([a-z0-9._-]+\.)?mcloud\.to/embed[^a-zA-Z0-9_.%-]|^[a-z]+://([a-z0-9._-]+\.)?mcloud\.to/embed$";
+        assert_eq!(required_literal(trailing), "mcloud.to/embed");
+        assert_eq!(required_literal(r"^https?://(www|m)\.example\.com/ads"), ".example.com/ads");
+        assert_eq!(required_literal(r"foo\.example/a|bar\.example/b"), "");
+        assert_eq!(required_literal(r"^[a-z]+://[]|a]example\.com/path$"), "example.com/path");
+
+        let engine = Engine::deserialize(&Engine::build(&lines(
+            "||mcloud.to/embed^$popup\n||other.invalid/path^$popup\n",
+        )).serialize()).unwrap();
+        // Unrelated popup target must not compile the trailing-separator rules.
+        assert!(!engine.lookup("wbe-popup-https://opener.example/#https://unrelated.example/page").popup_blocked.unwrap());
+        assert_eq!(engine.popup_regexes.borrow().len(), 0);
+        // Matching target compiles only the rule whose literal matched.
+        assert!(engine.lookup("wbe-popup-https://opener.example/#https://mcloud.to/embed").popup_blocked.unwrap());
+        assert!(engine.lookup("wbe-popup-https://opener.example/#https://mcloud.to/embed?x=1").popup_blocked.unwrap());
+        assert_eq!(engine.popup_regexes.borrow().len(), 1);
+
+        // Mixing literal-only and hybrid-DFA regexes must work without cache-reset mismatches.
+        let mixed = Engine::deserialize(&Engine::build(&lines(
+            "@@/(foo1|bar1)/$generichide\n@@/complex_[a-z0-9]+_(?:a|b|c)/$generichide\n",
+        )).serialize()).unwrap();
+        assert!(!mixed.lookup("https://example.com/nope").generichide);
+        assert!(mixed.lookup("https://example.com/complex_x9_b").generichide);
+        assert!(mixed.lookup("https://example.com/bar1").generichide);
     }
 
 }

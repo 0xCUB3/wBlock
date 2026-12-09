@@ -570,6 +570,7 @@ dependencies = [
  "memmap2",
  "precomputed-hash",
  "regex",
+ "regex-automata",
  "rustc-hash",
  "selectors",
  "serde",
