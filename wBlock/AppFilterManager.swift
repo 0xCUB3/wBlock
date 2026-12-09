@@ -770,6 +770,8 @@ class AppFilterManager: ObservableObject {
         CloudSyncManager.shared.resetLocalSyncState()
         await dataManager.resetToDefaultData(preservingOnboardingCompletion: true)
         await resetForOnboarding()
+        await ZapperRuleManager.shared.refreshNow()
+        ZapperRuleManager.notifySafariRulesChanged()
         await UserScriptManager.shared.simulateFreshInstall()
         await SharedAutoUpdateManager.shared.resetScheduleAfterConfigurationChange()
         _ = await dataManager.setHasCompletedOnboarding(false)
@@ -802,6 +804,11 @@ class AppFilterManager: ObservableObject {
         // whole reset.
         suppressBlockingOverlay = true
         defer { suppressBlockingOverlay = false }
+        cancelQueuedBasicAutoApply()
+        BlockingPauseStore.setPausedComponents([])
+        pausedComponents = []
+        isBlockingPaused = false
+        UserScriptManager.invalidateDocumentStartExecutionCache()
         isLoading = true
         statusDescription = LocalizedStrings.text("Resetting…", comment: "Filter manager reset status")
         markCurrentStateApplied()

@@ -1223,12 +1223,17 @@ struct SettingsView: View {
                 .onAppear {
                     let isAdvanced = (appMode == .advanced)
                     showAllListsSwitch = isAdvanced
-                    cosmeticFilteringEnabled = CosmeticFilteringPreference.isEnabled()
-                    cosmeticIncludesGeneric = CosmeticFilteringPreference.sites().includesGeneric
+                    syncCosmeticFilteringState()
                     #if os(iOS)
                     showsStatusPills = isAdvanced
                     deferStatusPillsSyncOnModeChange = false
                     #endif
+                }
+                .onChangeCompat(of: dataManager.hasCompletedOnboarding) { _, completed in
+                    syncCosmeticFilteringState()
+                    if !completed {
+                        isCosmeticFilteringExpanded = false
+                    }
                 }
                 .onReceive(NotificationCenter.default.publisher(for: .wBlockOpenSiteOverridesRequest)) { note in
                     deepLinkedSiteOverridesHost = note.object as? String
@@ -1462,6 +1467,9 @@ extension SettingsView {
             #if os(iOS)
             PortraitOrientationLock.apply()
             #endif
+            await MainActor.run {
+                syncCosmeticFilteringState()
+            }
             await SharedAutoUpdateManager.shared.resetScheduleAfterConfigurationChange()
             // Apply straight away instead of asking for a manual Apply tap (#630).
             // The Apply sheet reports progress; an alert here would race it for the presenter.
@@ -1483,10 +1491,20 @@ extension SettingsView {
             }
             await filterManager.completeResetForOnboarding()
             await MainActor.run {
+                syncCosmeticFilteringState()
+                isCosmeticFilteringExpanded = false
                 nextScheduleLine = String(localized: "Waiting")
                 nextUpdateValue = String(localized: "Waiting")
             }
             await updateScheduleLine()
+        }
+    }
+
+    private func syncCosmeticFilteringState() {
+        cosmeticFilteringEnabled = CosmeticFilteringPreference.isEnabled()
+        cosmeticIncludesGeneric = CosmeticFilteringPreference.sites().includesGeneric
+        if !cosmeticFilteringEnabled {
+            isCosmeticFilteringExpanded = false
         }
     }
 
@@ -1847,14 +1865,17 @@ struct PauseBlockingBanner: View {
                         .font(.caption.weight(.semibold))
                 }
             }
-            .buttonStyle(.borderedProminent)
-            .modifier(CapsuleButtonShapeCompat())
-            .tint(.orange)
             #if os(iOS)
+            .buttonStyle(.borderedProminent)
+            .tint(.orange)
             .controlSize(.mini)
             #else
+            // Inside macOS 26 Liquid Glass, a prominent orange bezel double-vibrances into
+            // washed-out yellow behind white text (#1232). Keep a neutral capsule bezel.
+            .buttonStyle(.bordered)
             .controlSize(.small)
             #endif
+            .modifier(CapsuleButtonShapeCompat())
             .fixedSize()
             .disabled(filterManager.isReloadBusy)
             .accessibilityLabel("Resume Blocking")
