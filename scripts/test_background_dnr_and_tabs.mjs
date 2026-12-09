@@ -391,8 +391,8 @@ const emptyPayload = { payload: { css: [], procedural: [], scriptlets: [], engin
 
       const hCold = makeBackgroundHarness({ source, passAllNative: true, storage: h.storage, dynamicRules: h.getInstalledRules(), nativeHandler });
       await settle(25);
-      check(`[${label}] Cold wake hits Fast Path 2 (1x getDynamicRules, 0 regex/updates)`,
-        hCold.getDynamicRulesCalls.filter((a) => a.length === 0).length === 1
+      check(`[${label}] Cold wake trusts storedState (0 unfiltered getDynamicRules, 0 regex/updates)`,
+        hCold.getDynamicRulesCalls.filter((a) => a.length === 0).length === 0
           && hCold.nativeMessages.filter((m) => m.action === "getRemoveParamDNRRules").length === 1
           && hCold.isRegexSupportedCalls === 0 && hCold.dnrUpdates.length === 0);
 
@@ -401,8 +401,11 @@ const emptyPayload = { payload: { css: [], procedural: [], scriptlets: [], engin
 
       const hLost = makeBackgroundHarness({ source, passAllNative: true, storage: h.storage, dynamicRules: [], nativeHandler });
       await settle(25);
-      check(`[${label}] Cold wake recovers when Safari lost rules`,
-        hLost.nativeMessages.some((m) => m.action === "getRemoveParamDNRRules" && m.offset === 0 && !m.knownVersion)
+      hLost.events.onStartup.emit();
+      await settle(25);
+      check(`[${label}] onStartup reconciles and recovers when Safari lost rules`,
+        hLost.getDynamicRulesCalls.some((a) => a.length === 0)
+          && hLost.nativeMessages.some((m) => m.action === "getRemoveParamDNRRules" && m.offset === 0 && !m.knownVersion)
           && hLost.getInstalledRules().filter((r) => r.id >= 1500000 && r.id < 1650000).length === 300
           && hLost.getInstalledRules().filter((r) => r.id >= 1660000 && r.id < 1700000).length === 2);
 
@@ -467,6 +470,64 @@ const emptyPayload = { payload: { css: [], procedural: [], scriptlets: [], engin
       check(`[${label}] onInstalled mid-flight forces fresh DNR & GPC verification`,
         raced.getDynamicRulesCalls.some((a) => a.length === 0)
           && raced.getDynamicRulesCalls.some((a) => a.length === 1 && a[0]?.ruleIds?.[0] === 1700000));
+    });
+
+    // 3e. Combined getExtensionStartupState collapses startup IPCs and skips getDynamicRules()
+    await withMockEnv(async () => {
+      const rpRule = makeRule(1500000);
+      const startupHandler = (m) => {
+        if (m.action === "getExtensionStartupState") {
+          return {
+            ok: true,
+            dynamicScripts: { userScriptsActive: false, zapperActive: false, zapperHosts: [], zapperPaused: false, hasAnyZapperHostState: false },
+            noAutoplay: { active: false },
+            globalPrivacyControl: { enabled: false },
+            removeParamDNR: { ok: true, version: "rp-combo", count: 1, rules: [], unchanged: true, ruleIdBase: 1500000, ruleIdLimit: 1650000 },
+            blockedCountDNR: { ok: true, enabled: false, version: "", count: 0, rules: [], unchanged: true },
+          };
+        }
+        return fallbackDnrReply(m);
+      };
+      const hCombo = makeBackgroundHarness({
+        source,
+        passAllNative: true,
+        dynamicRules: [rpRule],
+        storage: {
+          "wblock.zapperHasRules.v1": false,
+          wblockRemoveParamDNRVersion: {
+            version: "rp-combo",
+            count: 1,
+            countVersion: "false:",
+            countCount: 0,
+            runtimeKey: "30000:18.4",
+            installedRedirects: 0,
+          },
+          wblockRedirectDNRStatusReportV2: {
+            installedRedirects: 0,
+            hostAccess: true,
+            privateAccess: false,
+            at: Date.now(),
+          },
+        },
+        nativeHandler: startupHandler,
+      });
+      await settle(25);
+      const startupReqs = hCombo.nativeMessages.filter((m) => m.action === "getExtensionStartupState");
+      const splitStartupActions = new Set([
+        "getDynamicScriptsState",
+        "getNoAutoplayState",
+        "getGlobalPrivacyControlState",
+        "getRemoveParamDNRRules",
+        "getBlockedCountDNRRules",
+      ]);
+      const splitReqs = hCombo.nativeMessages.filter((m) => splitStartupActions.has(m.action));
+      check(`[${label}] getExtensionStartupState collapses startup syncs into 1 IPC with 0 unfiltered getDynamicRules calls`,
+        startupReqs.length === 1
+          && startupReqs[0].knownRemoveParamVersion === "rp-combo"
+          && startupReqs[0].knownBlockedCountVersion === "false:"
+          && splitReqs.length === 0
+          && hCombo.getDynamicRulesCalls.filter((a) => a.length === 0).length === 0
+          && hCombo.storageCalls.set === 0);
     });
   }
 }

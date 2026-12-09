@@ -569,6 +569,7 @@
   // zapper rules, userscripts): identical reads share one native answer.
   const CONFIG_REVALIDATE_INTERVAL_MS = 5000;
   const NATIVE_WARMUP_URL = "https://warmup.wblock.invalid/";
+  let realPageNativeRequestStarted = false;
   const configValidatedAt = new Map();
   const recentNativeReads = new Map();
   const recentHostBlockingState = new Map();
@@ -742,6 +743,9 @@
   const cacheKey = (url, topUrl) => `${url}#${topUrl ?? ''}`;
   // Native lookup also refreshes the bounded configuration cache.
   const requestConfiguration = async (request, url, topUrl) => {
+    if (typeof url === "string" && url !== NATIVE_WARMUP_URL && /^https?:\/\//i.test(url)) {
+      realPageNativeRequestStarted = true;
+    }
     const generation = configurationGeneration;
     const epoch = nativeStateEpoch;
     // Prepare the request payload.
@@ -1280,11 +1284,15 @@
   // Mirrors the controller's state sources: a cached enabled flag counts
   // before migration and whenever native cannot answer. null means unknown,
   // so the current setup is left as it is.
-  const isNoAutoplayActive = async () => {
-    const stored = await browser.storage.local.get(["wblock.noAutoplay.enabled.v1", "wblock.noAutoplay.nativeMigrated.v1"]);
-    const cachedEnabled = !!stored && stored["wblock.noAutoplay.enabled.v1"] === true;
-    if (cachedEnabled && stored["wblock.noAutoplay.nativeMigrated.v1"] !== true) return true;
-    const response = await readNativeRecently({ action: "getNoAutoplayState" }).catch(() => null);
+  const NO_AUTOPLAY_ENABLED_KEY = "wblock.noAutoplay.enabled.v1";
+  const NO_AUTOPLAY_NATIVE_MIGRATED_KEY = "wblock.noAutoplay.nativeMigrated.v1";
+  const isNoAutoplayActive = async (preloadedResponse = null, preloadedStorage = null) => {
+    const stored = preloadedStorage || await browser.storage.local.get([NO_AUTOPLAY_ENABLED_KEY, NO_AUTOPLAY_NATIVE_MIGRATED_KEY]);
+    const cachedEnabled = !!stored && stored[NO_AUTOPLAY_ENABLED_KEY] === true;
+    if (cachedEnabled && stored[NO_AUTOPLAY_NATIVE_MIGRATED_KEY] !== true) return true;
+    const response = preloadedResponse && typeof preloadedResponse.active === "boolean"
+      ? preloadedResponse
+      : await readNativeRecently({ action: "getNoAutoplayState" }).catch(() => null);
     if (response && typeof response.active === "boolean") return response.active;
     return cachedEnabled || null;
   };
@@ -1298,11 +1306,12 @@
   // first one seen is not a change, or every wake would inject into all tabs.
   // A forced (popup) sync always backfills, since the popup may have woken it.
   let noAutoplayLoaded = null;
-  const syncNoAutoplayScripts = (force = false) => {
-    if (!force && Date.now() - lastNoAutoplaySync < FEATURE_SYNC_REVALIDATE_INTERVAL_MS) return noAutoplaySync;
+  const syncNoAutoplayScripts = (force = false, preloaded = null) => {
+    if (!force && !preloaded && Date.now() - lastNoAutoplaySync < FEATURE_SYNC_REVALIDATE_INTERVAL_MS) return noAutoplaySync;
     lastNoAutoplaySync = Date.now();
     noAutoplaySync = noAutoplaySync.then(async () => {
-      const active = await isNoAutoplayActive();
+      const data = preloaded ? await preloaded : null;
+      const active = await isNoAutoplayActive(data?.response ?? null, data?.storage ?? null);
       if (active === null) return;
       const ids = [NO_AUTOPLAY_SCRIPT.id];
       const installedScripts = canRegisterNoAutoplay
@@ -1419,15 +1428,22 @@
       }
     }), () => {});
   };
-  const syncDynamicContentScripts = (force = false) => {
-    if (!force && Date.now() - lastDynamicScriptsSync < FEATURE_SYNC_REVALIDATE_INTERVAL_MS) return dynamicScriptsSync;
+  const syncDynamicContentScripts = (force = false, preloaded = null) => {
+    if (!force && !preloaded && Date.now() - lastDynamicScriptsSync < FEATURE_SYNC_REVALIDATE_INTERVAL_MS) return dynamicScriptsSync;
     lastDynamicScriptsSync = Date.now();
+    const epoch = dynamicScriptsSyncEpoch;
+    const mutationEpoch = dynamicMutationEpoch;
     dynamicScriptsSync = dynamicScriptsSync.then(async () => {
-      const epoch = dynamicScriptsSyncEpoch;
-      const mutationEpoch = dynamicMutationEpoch;
-      const response = await (force
-        ? sendPriorityNativeMessage({ action: "getDynamicScriptsState" })
-        : readNativeRecently({ action: "getDynamicScriptsState" })).catch(() => null);
+      const data = preloaded ? await preloaded : null;
+      if (epoch !== dynamicScriptsSyncEpoch) return;
+      const preloadedResponse = data?.response;
+      const response = preloadedResponse
+        && typeof preloadedResponse.userScriptsActive === "boolean"
+        && typeof preloadedResponse.zapperActive === "boolean"
+        ? preloadedResponse
+        : await (force
+          ? sendPriorityNativeMessage({ action: "getDynamicScriptsState" })
+          : readNativeRecently({ action: "getDynamicScriptsState" })).catch(() => null);
       if (!response || typeof response.userScriptsActive !== "boolean" || typeof response.zapperActive !== "boolean") {
         scheduleDynamicScriptsRetry();
         return;
@@ -1477,6 +1493,16 @@
       if (zapperPaused) sawPausedBlocking = true;
       if (mutationEpoch === dynamicMutationEpoch) {
         dynamicStateEpoch = mutationEpoch;
+      }
+      if (lastPersistedZapperHasRules === null) {
+        if (typeof data?.storedZapperHasRules === "boolean") {
+          lastPersistedZapperHasRules = data.storedZapperHasRules;
+        } else if (browser.storage?.local?.get) {
+          const storedZapper = await browser.storage.local.get(ZAPPER_HAS_RULES_CACHE_KEY).catch(() => null);
+          if (storedZapper && typeof storedZapper[ZAPPER_HAS_RULES_CACHE_KEY] === "boolean") {
+            lastPersistedZapperHasRules = storedZapper[ZAPPER_HAS_RULES_CACHE_KEY];
+          }
+        }
       }
       if (lastPersistedZapperHasRules !== zapperActive && browser.storage?.local?.set) {
         lastPersistedZapperHasRules = zapperActive;
@@ -1657,14 +1683,18 @@
     }
     return Array.isArray(rules) ? rules.find(rule => rule && rule.id === id) : undefined;
   };
-  const syncGlobalPrivacyControl = () => {
+  const syncGlobalPrivacyControl = (preloaded = null) => {
     const dnr = browser.declarativeNetRequest;
     if (!canRegisterNoAutoplay || !dnr || typeof dnr.getDynamicRules !== "function") return gpcSync;
-    if (Date.now() - lastGPCSync < FEATURE_SYNC_REVALIDATE_INTERVAL_MS) return gpcSync;
+    if (!preloaded && Date.now() - lastGPCSync < FEATURE_SYNC_REVALIDATE_INTERVAL_MS) return gpcSync;
     lastGPCSync = Date.now();
+    const epoch = gpcSyncEpoch;
     gpcSync = gpcSync.then(async () => {
-      const epoch = gpcSyncEpoch;
-      const response = await readNativeRecently({ action: "getGlobalPrivacyControlState" }).catch(() => null);
+      const preloadedResponse = preloaded ? await preloaded : null;
+      if (epoch !== gpcSyncEpoch) return;
+      const response = preloadedResponse && typeof preloadedResponse.enabled === "boolean"
+        ? preloadedResponse
+        : await readNativeRecently({ action: "getGlobalPrivacyControlState" }).catch(() => null);
       if (!response || typeof response.enabled !== "boolean") return;
       if (epoch !== gpcSyncEpoch) return;
       if (lastSyncedGPCEnabled === response.enabled) return;
@@ -2891,6 +2921,7 @@
         if (changeInfo && changeInfo.url) {
           void checkPopup(tabId, changeInfo.url);
           if (/^https?:\/\//i.test(changeInfo.url)) {
+            realPageNativeRequestStarted = true;
             void scheduleInstallRemoveParamDNRRules(false);
             // Warm the top-frame lookup while the HTML response is still in flight
             // so InitContentScript hits memory with zero native hops.
@@ -2967,6 +2998,7 @@
   const REDIRECT_DNR_STATUS_REPORT_THROTTLE_MS = 6 * 60 * 60 * 1000;
   let removeParamDNRInstallPromise = null;
   let removeParamDNRInstallRerun = false;
+  let removeParamDNRInstallReconcile = false;
   let removeParamDNRRulesCache = null;
   let removeParamDNRVersion = "";
   let lastRemoveParamDNRCheck = 0;
@@ -3006,14 +3038,7 @@
     return Math.max(1, domains) + excluded;
   };
   let blockedCountDNRRulesCache = null;
-  const probeBlockedCountDNRHeader = async (knownCountVersion = null) => {
-    const request = {
-      action: "getBlockedCountDNRRules",
-      offset: 0,
-      limit: BLOCKED_COUNT_DNR_CHUNK_SIZE
-    };
-    if (knownCountVersion) request.knownVersion = knownCountVersion;
-    const chunk = await sendQueuedNativeMessage(request);
+  const parseBlockedCountDNRHeader = chunk => {
     if (!chunk || chunk.ok !== true) {
       throw new Error(chunk && chunk.error ? chunk.error : "Failed to load blocked-count DNR rules at 0");
     }
@@ -3028,6 +3053,15 @@
       unchanged: chunk.unchanged === true,
       firstChunkRules: Array.isArray(chunk.rules) ? chunk.rules : []
     };
+  };
+  const probeBlockedCountDNRHeader = async (knownCountVersion = null) => {
+    const request = {
+      action: "getBlockedCountDNRRules",
+      offset: 0,
+      limit: BLOCKED_COUNT_DNR_CHUNK_SIZE
+    };
+    if (knownCountVersion) request.knownVersion = knownCountVersion;
+    return parseBlockedCountDNRHeader(await sendQueuedNativeMessage(request));
   };
   const loadBlockedCountDNRRules = async (initialHeader = null) => {
     const isCached = h => blockedCountDNRRulesCache
@@ -3070,14 +3104,7 @@
     blockedCountDNRRulesCache = { enabled: header.enabled, version: header.version, count: header.count, rules };
     return blockedCountDNRRulesCache;
   };
-  const probeRemoveParamDNRHeader = async (knownVersion = null) => {
-    const request = {
-      action: "getRemoveParamDNRRules",
-      offset: 0,
-      limit: REMOVE_PARAM_DNR_CHUNK_SIZE
-    };
-    if (knownVersion) request.knownVersion = knownVersion;
-    const firstChunk = await sendQueuedNativeMessage(request);
+  const parseRemoveParamDNRHeader = firstChunk => {
     if (!firstChunk || firstChunk.ok !== true) {
       throw new Error(firstChunk && firstChunk.error ? firstChunk.error : "Failed to load removeparam DNR rules");
     }
@@ -3089,6 +3116,15 @@
       unchanged: firstChunk.unchanged === true,
       firstChunkRules: Array.isArray(firstChunk.rules) ? firstChunk.rules : []
     };
+  };
+  const probeRemoveParamDNRHeader = async (knownVersion = null) => {
+    const request = {
+      action: "getRemoveParamDNRRules",
+      offset: 0,
+      limit: REMOVE_PARAM_DNR_CHUNK_SIZE
+    };
+    if (knownVersion) request.knownVersion = knownVersion;
+    return parseRemoveParamDNRHeader(await sendQueuedNativeMessage(request));
   };
   const loadRemoveParamDNRRules = async (initialHeader = null) => {
     const isCached = h => removeParamDNRRulesCache
@@ -3264,7 +3300,7 @@
     }
     return { prepared: checked, reportedLimit: modernConditionSupport ? Math.floor(reported) : REMOVE_PARAM_DNR_OLD_SAFARI_FALLBACK_LIMIT };
   };
-  const installRemoveParamDNRRules = async () => {
+  const installRemoveParamDNRRules = async ({ forceReconcile = false, preloaded = null } = {}) => {
     if (!browser.declarativeNetRequest || typeof browser.declarativeNetRequest.updateDynamicRules !== "function") {
       return;
     }
@@ -3279,21 +3315,44 @@
       blockedCountDNRRulesCache = null;
       await reportRedirectDNRStatus(installedRedirects);
     };
-    const stored = await browser.storage.local.get(REMOVE_PARAM_DNR_STORAGE_KEY);
-    const storedState = stored && stored[REMOVE_PARAM_DNR_STORAGE_KEY];
+    let storedState;
+    if (preloaded && Object.hasOwn(preloaded, "storedState")) {
+      storedState = preloaded.storedState;
+    } else {
+      const stored = await browser.storage.local.get(REMOVE_PARAM_DNR_STORAGE_KEY);
+      storedState = stored && stored[REMOVE_PARAM_DNR_STORAGE_KEY];
+    }
     const knownRPVersion = (verifiedDNRInstall && verifiedDNRInstall.version)
       || (storedState && typeof storedState === "object" && typeof storedState.version === "string" ? storedState.version : null);
-    const rpHeader = await probeRemoveParamDNRHeader(knownRPVersion);
+    let rpHeader = null;
+    if (preloaded && preloaded.rpResponse) {
+      try {
+        rpHeader = parseRemoveParamDNRHeader(preloaded.rpResponse);
+      } catch {
+        rpHeader = null;
+      }
+    }
+    if (!rpHeader) rpHeader = await probeRemoveParamDNRHeader(knownRPVersion);
     let bcHeader = null;
     if (canDisplayActionCount && Number(browser.declarativeNetRequest.MAX_NUMBER_OF_DYNAMIC_AND_SESSION_RULES) > 0) {
       const knownCountVersion = (verifiedDNRInstall && verifiedDNRInstall.countVersion)
         || (storedState && typeof storedState === "object" && typeof storedState.countVersion === "string" ? storedState.countVersion : null);
-      bcHeader = await probeBlockedCountDNRHeader(knownCountVersion).catch(error => {
-        console.warn("[wBlock] Failed to load blocked-count DNR rules:", error);
-        return null;
-      });
+      if (preloaded && preloaded.bcResponse) {
+        try {
+          bcHeader = parseBlockedCountDNRHeader(preloaded.bcResponse);
+        } catch {
+          bcHeader = null;
+        }
+      }
+      if (!bcHeader) {
+        bcHeader = await probeBlockedCountDNRHeader(knownCountVersion).catch(error => {
+          console.warn("[wBlock] Failed to load blocked-count DNR rules:", error);
+          return null;
+        });
+      }
     }
-    if (verifiedDNRInstall
+    if (!forceReconcile
+      && verifiedDNRInstall
       && verifiedDNRInstall.runtimeKey === runtimeKey
       && verifiedDNRInstall.version === rpHeader.version
       && storedState && typeof storedState === "object" && storedState.version === rpHeader.version
@@ -3301,25 +3360,42 @@
       await reportRedirectDNRStatus(verifiedDNRInstall.installedRedirects);
       return;
     }
-    const dynamicRules = typeof browser.declarativeNetRequest.getDynamicRules === "function"
-      ? await browser.declarativeNetRequest.getDynamicRules()
-      : [];
-    const trackedRules = dynamicRules.filter(rule => rule && rule.id >= rpHeader.ruleIdBase && rule.id < rpHeader.ruleIdLimit);
-    const trackedCountRules = dynamicRules.filter(rule => rule && rule.id >= BLOCKED_COUNT_DNR_ID_BASE && rule.id < BLOCKED_COUNT_DNR_ID_LIMIT);
+    const setActionCountDisplay = enabled => browser.declarativeNetRequest.setExtensionActionOptions({
+      displayActionCountAsBadgeText: enabled
+    }).catch(error => console.warn("[wBlock] Failed to set action count display:", error));
     const storedMatchesHeaders = storedState && typeof storedState === "object"
       && storedState.version === rpHeader.version
       && typeof storedState.count === "number"
       && storedState.runtimeKey === runtimeKey
       && (!bcHeader || (storedState.countVersion === bcHeader.countVersion && typeof storedState.countCount === "number"));
+    if (!forceReconcile
+      && storedMatchesHeaders
+      && rpHeader.unchanged
+      && (!bcHeader || bcHeader.unchanged)
+      && typeof storedState.installedRedirects === "number") {
+      if (bcHeader) await setActionCountDisplay(bcHeader.enabled);
+      await finishVerified(
+        rpHeader.version,
+        bcHeader ? bcHeader.countVersion : storedState.countVersion,
+        storedState.installedRedirects
+      );
+      return;
+    }
+    const dynamicRules = typeof browser.declarativeNetRequest.getDynamicRules === "function"
+      ? await browser.declarativeNetRequest.getDynamicRules()
+      : [];
+    const trackedRules = dynamicRules.filter(rule => rule && rule.id >= rpHeader.ruleIdBase && rule.id < rpHeader.ruleIdLimit);
+    const trackedCountRules = dynamicRules.filter(rule => rule && rule.id >= BLOCKED_COUNT_DNR_ID_BASE && rule.id < BLOCKED_COUNT_DNR_ID_LIMIT);
     if (storedMatchesHeaders
       && trackedRules.length === storedState.count
       && (!bcHeader || trackedCountRules.length === storedState.countCount)) {
-      if (bcHeader) {
-        await browser.declarativeNetRequest.setExtensionActionOptions({
-          displayActionCountAsBadgeText: bcHeader.enabled
-        }).catch(error => console.warn("[wBlock] Failed to set action count display:", error));
-      }
+      if (bcHeader) await setActionCountDisplay(bcHeader.enabled);
       const installedRedirects = countExtensionPathRedirects(trackedRules);
+      if (storedState.installedRedirects !== installedRedirects) {
+        await browser.storage.local.set({
+          [REMOVE_PARAM_DNR_STORAGE_KEY]: { ...storedState, installedRedirects }
+        }).catch(() => {});
+      }
       await finishVerified(rpHeader.version, bcHeader ? bcHeader.countVersion : storedState.countVersion, installedRedirects);
       return;
     }
@@ -3402,16 +3478,12 @@
       && storedState.countVersion === countVersion
       && storedState.countCount === installCountRules.length
       && trackedCountRules.length === installCountRules.length);
-    if (blockedCount) {
-      await browser.declarativeNetRequest.setExtensionActionOptions({
-        displayActionCountAsBadgeText: blockedCount.enabled
-      }).catch(error => console.warn("[wBlock] Failed to set action count display:", error));
-    }
+    if (blockedCount) await setActionCountDisplay(blockedCount.enabled);
     if (removeParamCurrent && countCurrent) {
       const installedRedirects = countExtensionPathRedirects(trackedRules);
-      if (storedState && storedState.runtimeKey !== runtimeKey) {
+      if (storedState && (storedState.runtimeKey !== runtimeKey || storedState.installedRedirects !== installedRedirects)) {
         await browser.storage.local.set({
-          [REMOVE_PARAM_DNR_STORAGE_KEY]: { ...storedState, runtimeKey }
+          [REMOVE_PARAM_DNR_STORAGE_KEY]: { ...storedState, runtimeKey, installedRedirects }
         });
       }
       await finishVerified(version, blockedCount ? countVersion : storedState && storedState.countVersion, installedRedirects);
@@ -3466,36 +3538,48 @@
       omitted: rules.length - actual.length, regexRules: actual.filter(rule => rule.condition?.regexFilter).length,
       runtimeLimit: reportedLimit, version });
     const persistedCountVersion = countVersion !== null ? countVersion : storedState && storedState.countVersion;
+    const installedRedirects = countExtensionPathRedirects(installRules);
     await browser.storage.local.set({
       [REMOVE_PARAM_DNR_STORAGE_KEY]: {
         version,
         count: installRules.length,
         countVersion: persistedCountVersion,
         countCount: installCountRules.length,
-        runtimeKey
+        runtimeKey,
+        installedRedirects
       }
     });
-    await finishVerified(version, persistedCountVersion, countExtensionPathRedirects(installRules));
+    await finishVerified(version, persistedCountVersion, installedRedirects);
   };
-  const runRemoveParamDNRInstall = () => installRemoveParamDNRRules().catch(error => {
+  const runRemoveParamDNRInstall = options => installRemoveParamDNRRules(options).catch(error => {
     const errorMessage = String(error && error.message || error);
     console.error(`[wBlock] Failed to install removeparam DNR rules: ${errorMessage}`, error);
     logSupportDiagnostic({ event: "dnr_install_failed", error: errorMessage });
   });
-  const scheduleInstallRemoveParamDNRRules = (force = false) => {
+  const scheduleInstallRemoveParamDNRRules = (force = false, { reconcile = false, preloaded = null } = {}) => {
     const now = Date.now();
-    if (!force && now - lastRemoveParamDNRCheck < REMOVE_PARAM_DNR_CHECK_INTERVAL_MS) {
+    if (!force && !reconcile && !preloaded && now - lastRemoveParamDNRCheck < REMOVE_PARAM_DNR_CHECK_INTERVAL_MS) {
       return removeParamDNRInstallPromise || Promise.resolve();
     }
     lastRemoveParamDNRCheck = now;
+    if (reconcile) removeParamDNRInstallReconcile = true;
     if (removeParamDNRInstallPromise) {
-      if (force) removeParamDNRInstallRerun = true;
+      if (force || reconcile) removeParamDNRInstallRerun = true;
       return removeParamDNRInstallPromise;
     }
+    let pendingPreloaded = preloaded;
     removeParamDNRInstallPromise = (async () => {
       do {
+        const dnrEpoch = dnrVerifyEpoch;
+        const preloadedData = pendingPreloaded ? await pendingPreloaded : null;
+        pendingPreloaded = null;
         removeParamDNRInstallRerun = false;
-        await runRemoveParamDNRInstall();
+        const forceReconcile = removeParamDNRInstallReconcile;
+        removeParamDNRInstallReconcile = false;
+        await runRemoveParamDNRInstall({
+          forceReconcile,
+          preloaded: dnrEpoch === dnrVerifyEpoch ? preloadedData : null
+        });
       } while (removeParamDNRInstallRerun);
     })().finally(() => {
       removeParamDNRInstallPromise = null;
@@ -3519,7 +3603,7 @@
     warmScriptletRegistry.reset();
     warmProceduralRegistry.reset();
     verifiedDNRInstall = null;
-    scheduleInstallRemoveParamDNRRules(true);
+    scheduleInstallRemoveParamDNRRules(true, { reconcile: true });
     syncGlobalPrivacyControl();
     syncDynamicContentScripts(true);
   };
@@ -3566,20 +3650,83 @@
    * native engineTimestamp can validate (or drop) the restored cache.
    */
   const warmUpNativeHost = async () => {
+    if (realPageNativeRequestStarted) return;
     try {
       await requestConfigurationCoalesced({}, NATIVE_WARMUP_URL, undefined);
     } catch (error) {
       console.warn("[wBlock] Native host warm-up failed:", error);
     }
   };
+  const syncExtensionStartupState = () => {
+    const includeBlockedCount = canDisplayActionCount
+      && Number(browser.declarativeNetRequest?.MAX_NUMBER_OF_DYNAMIC_AND_SESSION_RULES) > 0;
+
+    const startupFetch = (async () => {
+      const storage = browser.storage?.local?.get
+        ? await browser.storage.local.get([
+          REMOVE_PARAM_DNR_STORAGE_KEY,
+          ZAPPER_HAS_RULES_CACHE_KEY,
+          NO_AUTOPLAY_ENABLED_KEY,
+          NO_AUTOPLAY_NATIVE_MIGRATED_KEY
+        ]).catch(() => ({}))
+        : {};
+      const storedDNRState = storage?.[REMOVE_PARAM_DNR_STORAGE_KEY];
+      const knownRPVersion = storedDNRState && typeof storedDNRState === "object"
+        && typeof storedDNRState.version === "string"
+        ? storedDNRState.version
+        : null;
+      const knownBCVersion = includeBlockedCount
+        && storedDNRState && typeof storedDNRState === "object"
+        && typeof storedDNRState.countVersion === "string"
+        ? storedDNRState.countVersion
+        : null;
+      const raw = await sendPriorityNativeMessage({
+        action: "getExtensionStartupState",
+        includeBlockedCount,
+        removeParamLimit: REMOVE_PARAM_DNR_CHUNK_SIZE,
+        blockedCountLimit: BLOCKED_COUNT_DNR_CHUNK_SIZE,
+        ...(knownRPVersion ? { knownRemoveParamVersion: knownRPVersion } : {}),
+        ...(knownBCVersion ? { knownBlockedCountVersion: knownBCVersion } : {})
+      }).catch(() => null);
+      const valid = raw && raw.ok === true
+        && raw.dynamicScripts && typeof raw.dynamicScripts === "object"
+        && raw.noAutoplay && typeof raw.noAutoplay === "object"
+        && raw.globalPrivacyControl && typeof raw.globalPrivacyControl === "object"
+        && raw.removeParamDNR && typeof raw.removeParamDNR === "object";
+      return {
+        storage,
+        storedDNRState,
+        response: valid ? raw : null
+      };
+    })();
+
+    scheduleInstallRemoveParamDNRRules(true, {
+      preloaded: startupFetch.then(({ storedDNRState, response }) => ({
+        storedState: storedDNRState,
+        rpResponse: response ? response.removeParamDNR : null,
+        bcResponse: response && includeBlockedCount ? response.blockedCountDNR : null
+      }))
+    });
+    syncNoAutoplayScripts(false, startupFetch.then(({ storage, response }) => ({
+      storage,
+      response: response ? response.noAutoplay : null
+    })));
+    syncGlobalPrivacyControl(startupFetch.then(({ response }) => (response ? response.globalPrivacyControl : null)));
+    syncDynamicContentScripts(false, startupFetch.then(({ storage, response }) => ({
+      storedZapperHasRules: typeof storage?.[ZAPPER_HAS_RULES_CACHE_KEY] === "boolean"
+        ? storage[ZAPPER_HAS_RULES_CACHE_KEY]
+        : undefined,
+      response: response ? response.dynamicScripts : null
+    })));
+  };
   configCacheHydration.then(warmUpNativeHost);
-  scheduleInstallRemoveParamDNRRules(true);
   refreshActionStateForActiveTabs();
   // Start handling messages from content scripts.
-  syncNoAutoplayScripts();
-  syncGlobalPrivacyControl();
-  syncDynamicContentScripts();
+  syncExtensionStartupState();
   browser.runtime.onMessage.addListener((request, sender, sendResponse) => {
+    if (request && request.type === MessageType.InitContentScript) {
+      realPageNativeRequestStarted = true;
+    }
     scheduleInstallRemoveParamDNRRules(false);
     syncNoAutoplayScripts();
     syncGlobalPrivacyControl();

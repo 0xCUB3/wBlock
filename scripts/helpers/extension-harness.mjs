@@ -178,7 +178,7 @@ export function makeBackgroundHarness({
   };
 
   const state = {
-    storage: storeObj.data, nativeMessages: [], cssInserted: [], executed: [],
+    storage: storeObj.data, storageCalls: storeObj.calls, nativeMessages: [], cssInserted: [], executed: [],
     tabQueries: 0, tabMessages: [], tabsCreated: [], tabsRemoved: [], tabUpdates: [],
     dnrUpdates: [], getDynamicRulesCalls: [], getRegisteredScriptsCalls: [], isRegexSupportedCalls: 0,
     onMessage: null, messageListener: null, nativePortMessage: null, dnrLimit, timers, events, actionState,
