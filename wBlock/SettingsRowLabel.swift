@@ -24,10 +24,10 @@ enum SettingsRowAccessory {
 
 struct SettingsRowLabel: View {
     let title: LocalizedStringKey
-    let systemImage: String
+    let systemImage: String?
     let accessory: SettingsRowAccessory
 
-    init(_ title: LocalizedStringKey, systemImage: String, accessory: SettingsRowAccessory) {
+    init(_ title: LocalizedStringKey, systemImage: String? = nil, accessory: SettingsRowAccessory) {
         self.title = title
         self.systemImage = systemImage
         self.accessory = accessory
@@ -36,11 +36,15 @@ struct SettingsRowLabel: View {
     var body: some View {
         #if os(macOS)
         HStack {
-            Label {
+            if let systemImage {
+                Label {
+                    Text(title)
+                } icon: {
+                    Image(systemName: systemImage)
+                        .frame(width: 20)
+                }
+            } else {
                 Text(title)
-            } icon: {
-                Image(systemName: systemImage)
-                    .frame(width: 20)
             }
             Spacer(minLength: 12)
             if accessory != .push {
@@ -53,20 +57,32 @@ struct SettingsRowLabel: View {
         #else
         // iOS lists draw disclosure chevrons for NavigationLink only, so a
         // sheet-presenting button borrows one to read the same way.
-        if accessory == .popover {
-            Label {
-                HStack {
-                    Text(title)
-                    Spacer()
-                    Image(systemName: "chevron.right")
-                        .font(.footnote.weight(.semibold))
-                        .foregroundStyle(.tertiary)
+        if let systemImage {
+            if accessory == .popover {
+                Label {
+                    HStack {
+                        Text(title)
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(.tertiary)
+                    }
+                } icon: {
+                    Image(systemName: systemImage)
                 }
-            } icon: {
-                Image(systemName: systemImage)
+            } else {
+                Label(title, systemImage: systemImage)
+            }
+        } else if accessory == .popover {
+            HStack {
+                Text(title)
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.tertiary)
             }
         } else {
-            Label(title, systemImage: systemImage)
+            Text(title)
         }
         #endif
     }

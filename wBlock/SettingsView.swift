@@ -491,7 +491,12 @@ struct SettingsView: View {
                 )
             }
             .disabled(filterManager.isReloadBusy)
+        } header: {
+            sectionHeader(.protection)
+        }
+        .settingsAnchor(.protection)
 
+        Section {
             Toggle(isOn: componentEnabledBinding(.filters)) {
                 rowLabel(
                     "Content Filtering",
@@ -539,8 +544,6 @@ struct SettingsView: View {
                     )
                 }
             }
-        } header: {
-            sectionHeader(.protection)
         } footer: {
             Text("These defaults apply to every website. To make an exception for one site, open it in Safari and use the wBlock button.")
         }
@@ -601,7 +604,7 @@ struct SettingsView: View {
                 RegexRedirectsView(filterManager: filterManager)
                     .swipeBackNavigationCompat()
             } label: {
-                SettingsRowLabel("Regex Redirects", systemImage: "arrow.triangle.turn.up.right.circle", accessory: .push)
+                SettingsRowLabel("Regex Redirects", accessory: .push)
             }
         } header: {
             sectionHeader(.websites)
@@ -614,8 +617,11 @@ struct SettingsView: View {
     private var siteOverridesRowLabel: some View {
         let count = siteOverrideCount
         HStack {
-            SettingsRowLabel("Site Overrides", systemImage: "globe", accessory: .push)
+            SettingsRowLabel("Site Overrides", accessory: .push)
             if count > 0 {
+                #if !os(macOS)
+                Spacer()
+                #endif
                 Text("\(count)")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
@@ -1320,7 +1326,7 @@ struct SettingsView: View {
     @ViewBuilder
     private var settingsSections: some View {
         generalSection.settingsAnchor(.general)
-        protectionSection.settingsAnchor(.protection)
+        protectionSection
         websitesSection.settingsAnchor(.websites)
         autoUpdateSection.settingsAnchor(.autoUpdate)
         syncSection.settingsAnchor(.sync)
