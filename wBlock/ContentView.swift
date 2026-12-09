@@ -139,7 +139,7 @@ struct ContentView: View {
 
     private var safariCapacityFraction: Double {
         guard !filtersPaused, hasAppliedFilters else { return 0 }
-        return max(filterManager.safariRuleCapacityFraction, filterManager.maxSafariByteCapacityFraction)
+        return max(filterManager.safariRuleCapacityFraction, filterManager.safariByteCapacityFraction)
     }
 
     private var applyChangesSymbolName: String {
@@ -938,7 +938,7 @@ struct ContentView: View {
         let capacityFraction = safariCapacityFraction
         let isUnapplied = !filtersPaused && enabledListsCount > 0 && !hasAppliedFilters
         let warningColor: Color? = (!filtersPaused && hasAppliedFilters)
-            ? (capacityFraction >= 0.9 ? .red : (capacityFraction >= 0.8 ? .orange : nil))
+            ? (capacityFraction >= 0.99 ? .red : (capacityFraction >= 0.95 ? .orange : nil))
             : nil
 
         let rulesValueText: String = filtersPaused
@@ -2767,13 +2767,13 @@ struct RuleCapacityPopoverView: View {
     }
 
     private var worstCapacityFraction: Double {
-        filtersPaused ? 0 : max(capacityFraction, filterManager.maxSafariByteCapacityFraction)
+        filtersPaused ? 0 : max(capacityFraction, filterManager.safariByteCapacityFraction)
     }
 
     private var capacityPercentColor: Color {
         if filtersPaused || isUnapplied { return .secondary }
-        if worstCapacityFraction >= 0.9 { return .red }
-        if worstCapacityFraction >= 0.8 { return .orange }
+        if worstCapacityFraction >= 0.99 { return .red }
+        if worstCapacityFraction >= 0.95 { return .orange }
         return .secondary
     }
 
@@ -2916,10 +2916,10 @@ struct RuleCapacityPopoverView: View {
                         let slotHiding = filtersPaused ? 0 : (filterManager.appliedRuleCounts?.elementHidingByTarget[target.bundleIdentifier] ?? 0)
                         let slotBytes = (filtersPaused || count == 0) ? 0 : (filterManager.appliedRuleCounts?.jsonBytesByTarget[target.bundleIdentifier] ?? 0)
                         let sizeFraction = sizeLimit > 0 ? min(Double(slotBytes) / Double(sizeLimit), 1.0) : 0
-                        let isByteApproaching = !filtersPaused && sizeLimit > 0
-                            && (sizeFraction >= 0.8 || filterManager.extensionsApproachingLimit.contains(target.bundleIdentifier))
                         let ruleColor: Color = (!filtersPaused && count >= ContentBlockerService.safariContentBlockerRuleLimit) ? .red : .secondary
-                        let sizeColor: Color = sizeFraction >= 0.9 ? .red : (isByteApproaching ? .orange : .secondary)
+                        let sizeColor: AnyShapeStyle = (!filtersPaused && sizeFraction >= 0.99)
+                            ? AnyShapeStyle(.red)
+                            : ((!filtersPaused && sizeFraction >= 0.95) ? AnyShapeStyle(.orange) : AnyShapeStyle(.tertiary))
 
                         VStack(alignment: .leading, spacing: 3) {
                             HStack(spacing: 4) {
@@ -2938,7 +2938,7 @@ struct RuleCapacityPopoverView: View {
                             )
                             .frame(height: 4)
 
-                            if !isUnapplied && sizeLimit > 0 {
+                            if !isUnapplied && sizeLimit > 0 && sizeFraction >= 0.85 {
                                 HStack {
                                     Spacer()
                                     Text("\(Self.formattedMegabytes(slotBytes)) / \(AppFilterManager.megabytes(sizeLimit)) MB")

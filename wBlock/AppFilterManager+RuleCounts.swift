@@ -13,21 +13,20 @@ extension AppFilterManager {
         return capacity > 0 ? min(Double(lastRuleCount) / Double(capacity), 1.0) : 0.0
     }
 
-    /// Highest per-slot JSON byte-budget fill fraction on platforms with a Safari
-    /// byte cap (iOS). Always 0 on macOS where `safariContentBlockerJSONSizeLimit == 0`.
-    var maxSafariByteCapacityFraction: Double {
-        let sizeLimit = Double(ContentBlockerService.safariContentBlockerJSONSizeLimit)
+    /// Overall JSON byte-budget fill fraction across all content blocker slots on
+    /// platforms with a Safari byte cap (iOS). Always 0 on macOS where
+    /// `safariContentBlockerJSONSizeLimit == 0`.
+    var safariByteCapacityFraction: Double {
+        let sizeLimit = ContentBlockerService.safariContentBlockerJSONSizeLimit
         guard sizeLimit > 0 else { return 0 }
         let targets = ContentBlockerTargetManager.shared.allTargets(forPlatform: currentPlatform)
-        let maxBytes = targets.map { target -> Int in
-            guard (ruleCountsByExtension[target.bundleIdentifier] ?? 0) > 0 else { return 0 }
-            return appliedRuleCounts?.jsonBytesByTarget[target.bundleIdentifier] ?? 0
-        }.max() ?? 0
-        let sizeFraction = min(Double(maxBytes) / sizeLimit, 1.0)
-        if sizeFraction < 0.8 && !extensionsApproachingLimit.isEmpty {
-            return 0.8
+        let totalCapacity = targets.count * sizeLimit
+        guard totalCapacity > 0 else { return 0 }
+        let totalBytes = targets.reduce(0) { sum, target in
+            guard (ruleCountsByExtension[target.bundleIdentifier] ?? 0) > 0 else { return sum }
+            return sum + (appliedRuleCounts?.jsonBytesByTarget[target.bundleIdentifier] ?? 0)
         }
-        return sizeFraction
+        return min(Double(totalBytes) / Double(totalCapacity), 1.0)
     }
 
     /// Counted here, off the main thread, from the blocker files on disk, so Rule
