@@ -51,9 +51,23 @@
     && a.length === b.length && a.every((value, index) => value === b[index]);
   const WARM_SCRIPTLET_PREFIX = 'wblock-early-';
   const WARM_SCRIPTLET_LIMIT = 32;
-  const WARM_SCRIPTLET_LEASE_MS = 30 * 60 * 1000;
+  const WARM_SCRIPTLET_LEASE_MS = 7 * 24 * 60 * 60 * 1000;
   const warmScriptletFiles = new Map();
+  let warmScriptletHydrated = false;
   let warmScriptletSync = Promise.resolve();
+  const hydrateWarmScriptletFiles = async () => {
+    if (warmScriptletHydrated) return;
+    if (typeof browser.scripting?.getRegisteredContentScripts === 'function') {
+      const scripts = await browser.scripting.getRegisteredContentScripts().catch(() => []);
+      for (const script of scripts || []) {
+        if (script && typeof script.id === 'string' && script.id.startsWith(WARM_SCRIPTLET_PREFIX)) {
+          const signature = Array.isArray(script.js) ? script.js.join('\0') : '';
+          warmScriptletFiles.set(script.id, signature);
+        }
+      }
+    }
+    warmScriptletHydrated = true;
+  };
   const warmOriginFromUrl = url => {
     if (typeof url !== 'string' || isCloudflareChallengeURL(url)) return null;
     try {
@@ -68,16 +82,21 @@
     }
   };
   const syncWarmScriptlets = (url, uboCalls) => {
-    if (!(browser.scripting && typeof browser.scripting.registerContentScripts === 'function')) return;
+    if (!(browser.scripting && typeof browser.scripting.registerContentScripts === 'function')) return null;
     const target = warmOriginFromUrl(url);
-    if (!target) return;
+    if (!target) return null;
     const names = [...new Set(uboCalls.map(([name]) => name).filter(name => typeof name === 'string' && name && !name.startsWith('trusted-')))];
     const { id, match } = target;
     const js = names.length > 0 ? ['early/warm-scriptlets.js', ...names.map(name => `scriptlets/${name}.js`)] : [];
     const signature = js.join('\0');
-    if (warmScriptletFiles.get(id) === signature) return;
-    if (js.length === 0 && !warmScriptletFiles.has(id)) return;
+    if (warmScriptletHydrated) {
+      if (warmScriptletFiles.get(id) === signature) return null;
+      if (js.length === 0 && !warmScriptletFiles.has(id)) return null;
+    }
     warmScriptletSync = warmScriptletSync.then(async () => {
+      await hydrateWarmScriptletFiles();
+      if (warmScriptletFiles.get(id) === signature) return;
+      if (js.length === 0 && !warmScriptletFiles.has(id)) return;
       if (js.length === 0) {
         warmScriptletFiles.delete(id);
         await browser.scripting.unregisterContentScripts({ ids: [id] }).catch(() => {});
@@ -87,16 +106,20 @@
       if (existing.length > 0) {
         await browser.scripting.unregisterContentScripts({ ids: [id] }).catch(() => {});
       }
-      await browser.scripting.registerContentScripts([{
+      const spec = {
         id,
         matches: [match],
         excludeMatches: CLOUDFLARE_CHALLENGE_EXCLUDES,
         js,
         runAt: 'document_start',
         world: 'MAIN',
-        allFrames: true,
-        persistAcrossSessions: false
-      }]);
+        allFrames: true
+      };
+      try {
+        await browser.scripting.registerContentScripts([{ ...spec, persistAcrossSessions: true }]);
+      } catch (_) {
+        await browser.scripting.registerContentScripts([{ ...spec, persistAcrossSessions: false }]);
+      }
       warmScriptletFiles.delete(id);
       warmScriptletFiles.set(id, signature);
       while (warmScriptletFiles.size > WARM_SCRIPTLET_LIMIT) {
@@ -105,9 +128,11 @@
         await browser.scripting.unregisterContentScripts({ ids: [oldestId] }).catch(() => {});
       }
     }).catch(() => {});
+    return warmScriptletSync;
   };
   const clearWarmScriptlets = () => {
     warmScriptletFiles.clear();
+    warmScriptletHydrated = true;
     if (!(browser.scripting && typeof browser.scripting.getRegisteredContentScripts === 'function'
       && typeof browser.scripting.unregisterContentScripts === 'function')) return Promise.resolve();
     warmScriptletSync = warmScriptletSync.then(async () => {
@@ -283,7 +308,7 @@
     const warmCalls = isTopFrame
       ? ubo.filter(([name]) => typeof name === 'string' && name && !name.startsWith('trusted-'))
       : [];
-    if (isTopFrame && url) syncWarmScriptlets(url, warmCalls);
+    const warmRegistration = isTopFrame && url ? syncWarmScriptlets(url, warmCalls) : null;
     const pending = adguard.map(async call => {
       const [result] = await runAdguardCalls(target, [call]);
       return result ? [] : [call];
@@ -298,6 +323,11 @@
         const names = Array.isArray(queued.result)
           ? queued.result
           : [...new Set(ubo.map(([name]) => name))];
+        // Ensure dynamic document_start registration finishes before any reload
+        // scriptlet (e.g. set-cookie-reload) reloads the page.
+        if (warmRegistration && names.some(name => name.endsWith('-reload'))) {
+          await warmRegistration;
+        }
         for (const name of names) {
           const result = await executeInFrame({ target, world: 'MAIN', injectImmediately: true, files: [`scriptlets/${name}.js`] });
           pending.push(result ? [] : ubo.filter(call => call[0] === name));

@@ -168,7 +168,8 @@ private struct StoredTargetSourceRuleProvenance: Codable {
     // 17: cover youtube-nocookie.com embeds with YouTube player response/request rules.
     // 18: disable $redirect stand-in shims on adblock-tester.com/checkadblock.ru so native blocks score 100/100 instead of 99/100.
     // 19: disable $redirect stand-in shims on adblock.turtlecute.org so native blocks score 100% (130/130) instead of 96% (125/130).
-    public static let embeddedCompatibilityRulesVersion = "19"
+    // 20: block Fox News / Fox Business Admiral rotating scripts and fallback modal (#1197).
+    public static let embeddedCompatibilityRulesVersion = "20"
     /// The engine and Safari level outputs are compiled for; see SafariVersionDetection.
     public static var compilerIdentity: String { SafariVersionDetection.compilerIdentity }
     public static var upgradeSignature: String {
@@ -235,6 +236,18 @@ urbandictionary.com#%#//scriptlet('trusted-replace-argument', 'eval', '0', 'repl
 topspeed.com,polygon.com,howtogeek.com,pocket-lint.com,cbr.com,thegamer.com,collider.com,xda-developers.com,gamerant.com,screenrant.com,makeuseof.com,androidpolice.com,fextralife.com#$?#.adblock { remove: true; }
 topspeed.com,polygon.com,howtogeek.com,pocket-lint.com,cbr.com,thegamer.com,collider.com,xda-developers.com,gamerant.com,screenrant.com,makeuseof.com,androidpolice.com,fextralife.com#$#body { overflow: auto !important; }
 topspeed.com,polygon.com,howtogeek.com,pocket-lint.com,cbr.com,thegamer.com,collider.com,xda-developers.com,gamerant.com,screenrant.com,makeuseof.com,androidpolice.com,fextralife.com#%#//scriptlet('prevent-fetch', 'adsbygoogle.js')
+
+! Fox News / Fox Business Admiral anti-adblock compatibility (#1197)
+! uBO Privacy blocks Admiral's rotating CDN domains with header=/ipaddress=,
+! which Safari Content Blocker cannot express, and EasyPrivacy's aeld/nostif
+! patterns break when Admiral rotates minified variable names.
+||landsizes.com^$script,domain=foxnews.com|foxbusiness.com
+||succeedscene.com^$script,important,domain=foxnews.com|foxbusiness.com
+foxnews.com,foxbusiness.com##+js(acis, setTimeout, adblockerDisabled)
+foxnews.com,foxbusiness.com##+js(aeld, /load|error/, /\\,[a-zA-Z]=null\\)\\,clearTimeout\\([a-zA-Z]\\)\\,!/)
+foxnews.com,foxbusiness.com##+js(nostif, /\\,[a-zA-Z]=null\\)\\,clearTimeout\\([a-zA-Z]\\)\\,!/)
+foxnews.com,foxbusiness.com##body > div:not(#wrapper):has(a[href*="getadmiral.com"]):remove()
+foxnews.com,foxbusiness.com##body > div:not(#wrapper):has(button:has-text(/Allow Ads on Fox/i)):remove()
 
 ! Pornhub mobile: the page pads #mobileContainer while the top ad slot exists,
 ! so hiding the slot leaves an empty block. Removing it drops the padding.
