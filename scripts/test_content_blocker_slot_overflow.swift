@@ -85,7 +85,7 @@ struct Main {
                 let outcome = try compile(lone, lone, slot, among: [slot])
                 fail("converter overflow was not rejected on attempt \(attempt), truncated \(outcome.truncatedRuleCount)")
             } catch {
-                if !"\(error)".contains("exceeds content blocker budgets") { fail("unexpected error on attempt \(attempt): \(error)") }
+                if !"\(error)".contains("exceeds content blocker budget") { fail("unexpected error on attempt \(attempt): \(error)") }
             }
             if try Data(contentsOf: container.appendingPathComponent(slot.rulesFilename)) != saved {
                 fail("rejected overflow changed the saved blocker on attempt \(attempt)")
