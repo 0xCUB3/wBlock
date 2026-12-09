@@ -1,6 +1,3 @@
-"Edit Element Rule" = "Elemszabály szerkesztése";
-"CSS Selector" = "CSS-szelektor";
-"The rule could not be saved. It may have changed or already exist." = "A szabály nem menthető. Lehet, hogy megváltozott vagy már létezik.";
 
 "Apply on" = "Alkalmazás itt";
 "All matching sites" = "Minden illeszkedő webhelyen";
@@ -22,8 +19,6 @@
 "%@ %@" = "%@ %@";
 "%@ %@, %@" = "%@ %@, %@";
 "%@ entries" = "%@ bejegyzés";
-"%@%" = "%@%";
-"%@)%" = "%@)%";
 "%@." = "%@.";
 "%@: %@" = "%@: %@";
 "%d entries" = "%d bejegyzések";
@@ -31,26 +26,17 @@
 "%d lists off" = "%d lista kikapcsolva";
 "%d rule" = "%d szabály";
 "%d rules" = "%d szabály";
-"%d script off" = "%d szkript kikapcsolva";
 "%d script update(s) failed" = "%d script update(s) failed";
-"%d scripts off" = "%d szkript kikapcsolva";
-"%d update(s) available" = "%d update(s) available";
-"%d update(s) found" = "%d update(s) found";
-"%d userscripts selected" = "%d felhasználói szkript kiválasztva";
 "%d." = "%d.";
 "%d/%d" = "%d/%d";
 "(%@ rules)" = "(%@ szabály)";
-"(%@ source → %@ expanded rules)" = "(%@ forrásszabály → %@ kibontott szabály)";
 "%@ rules" = "%@ szabály";
-"%@ source → %@ expanded rules" = "%@ forrásszabály → %@ kibontott szabály";
-"(%@) source rules)" = "(%@) forrásszabály)";
 "(\\(sourceCount.formatted()) source rules)" = "(\\(sourceCount.formatted()) forrásszabály)";
 "(pending)" = "(függőben)";
 "1." = "1.";
 "1h" = "1h";
 "2." = "2.";
 "7d" = "7d";
-"Autoplay on" = "Automatikus lejátszás be";
 "\\(filteredEntries.count) entries" = "\\(filteredEntries.count) bejegyzés";
 "\\(index + 1)." = "\\(index + 1).";
 "\\(Int(refreshProgress * 100))%" = "\\(Int(refreshProgress * 100))%";
@@ -117,7 +103,6 @@
 "Anti-Adblock List" = "Anti-Adblock List";
 "Applied" = "Alkalmazva";
 "Applied Rules" = "Alkalmazott szabályok";
-"Applies To (%d)" = "Érvényes erre: (%d)";
 "Apply" = "Alkalmaz";
 "Apply & Finish" = "Alkalmazás és befejezés";
 "Apply already in progress." = "Apply already in progress.";
@@ -126,12 +111,10 @@
 "Apply Changes and Quit" = "Alkalmazza a módosításokat és lépjen ki";
 "Apply Failed" = "Apply Failed";
 "Try Again" = "Try Again";
-"Apply rules on this site" = "Szabályok alkalmazása ezen a webhelyen";
 "Apply your pending changes" = "Függő módosítások alkalmazása";
 "Applying filters..." = "Szűrők alkalmazása...";
 "Applying filters...\n(This may take a while)" = "Szűrők alkalmazása...\n(Ez eltarthat egy ideig)";
 "Auto Update" = "Automatikus frissítés";
-"Auto-Update Filters" = "Szűrők automatikus frissítése";
 "Automatic Updates" = "Automatic Updates";
 "AutoUpdate" = "Automatikus frissítés";
 "Available Updates" = "Elérhető frissítések";
@@ -150,11 +133,8 @@
 "Beta" = "Beta";
 "BGAppRefresh" = "Háttér alkalmazás frissítése";
 "BGProcessing" = "Háttérfeldolgozás";
-"Blocked requests (%d)" = "Blokkolt kérések (%d)";
-"Blocked: %d" = "Blokkolva: %d";
 "Blocking" = "Blokkolás";
 "Blocking is paused" = "A blokkolás szünetelve";
-"Blocking Level: %@" = "Blokkolási szint: %@";
 "Blocking paused" = "Blokkolás szünetelve";
 "Blocking resumed" = "Blokkolás folytatva";
 "Blocks ads and trackers on various Macedonian websites." = "Blokkolja a hirdetéseket és a nyomkövetőket különböző macedón webhelyeken.";
@@ -176,16 +156,13 @@
 "Cancel" = "Mégse";
 "Category" = "Kategória";
 "Subcategory" = "Alkategória";
-"Element Zapper changes take full effect after the next apply." = "Az Elemeltávolító módosításai a következő alkalmazás után lépnek teljesen életbe.";
 "Check for Updates" = "Frissítések keresése";
 "Checked %@" = "Ellenőrizve: %@";
 "Checked %@ ago" = "Ellenőrizve %@ ezelőtt";
 "Checking background agent…" = "Háttérügynök ellenőrzése…";
 "Checking for Updates" = "Frissítések keresése";
 "Checking for updates..." = "Frissítések keresése";
-"Checking for updates... (%d/%d)" = "Frissítések keresése (%d/%d)";
 "Checking for script updates..." = "Szkriptfrissítések keresése";
-"Checking for script updates... (%d/%d)" = "Szkriptfrissítések keresése (%d/%d)";
 "Checks for wBlock filter updates and applies them when available." = "Ellenőrzi a wBlock szűrőfrissítéseit, és ha elérhetők, alkalmazza őket.";
 "Clear" = "Törlés";
 "close" = "bezárás";
@@ -200,9 +177,7 @@
 "Copy URL" = "URL másolása";
 "Copied" = "Másolva";
 "Could not resolve URL from dropped item." = "Nem sikerült feloldani az URL-t az ejtett elemből.";
-"Country: %@" = "Ország: %@";
 "current match" = "aktuális találat";
-"Current Safari rules: %@ (near limit)" = "A Safari jelenlegi szabályai: %@ (közel a határértékhez)";
 "Custom" = "Egyéni";
 "Custom Filter" = "Egyéni szűrő";
 "Custom filter with URL already exists" = "Már létezik egyéni szűrő ezzel az URL-lel";
@@ -225,7 +200,6 @@
 "Downloaded %d update" = "%d frissítés letöltve";
 "Downloaded %d updates" = "%d frissítés letöltve";
 "Downloaded updates before applying" = "Frissítések letöltve az alkalmazás előtt";
-"Downloading %d update(s)..." = "%d frissítés(ek) letöltése...";
 "Downloading selected scripts..." = "Downloading selected scripts...";
 "Downloading selected updates..." = "Downloading selected updates...";
 "due now" = "most esedékes";
@@ -242,14 +216,12 @@
 "Edit" = "Szerkesztés";
 "Editor" = "Editor";
 "Use Editor" = "Szerkesztő használata";
-"Element zapper" = "Elemeltávolító";
 "Enable" = "Engedélyezés";
 "Enable 'wBlock Scripts' → Always Allow on Every Website" = "Engedélyezd a 'wBlock Scripts' bővítményt → Mindig engedélyezve minden webhelyen";
 "Enable all 5 Content Blocker extensions" = "Engedélyezd mind az 5 tartalomblokkoló bővítményt";
 "Enable Beta Userscript?" = "Beta userscript engedélyezése?";
 "Enable the Safari extensions so wBlock can block ads and run userscripts." = "Engedélyezd a Safari-bővítményeket, hogy a wBlock blokkolhassa a hirdetéseket és futtathasson userscripteket.";
 "Enabled" = "Engedélyezve";
-"Enabled Lists" = "Engedélyezett listák";
 "Error" = "Hiba";
 "Error checking update for script" = "Hiba a szkript frissítésének ellenőrzésekor";
 "Error fetching filter" = "Hiba a szűrő lekérésekor";
@@ -258,8 +230,6 @@
 "Every %d days" = "%d naponta";
 "Every %d hours" = "%d óránként";
 "Every %dd %dh" = "Minden %dd %dh";
-"Every 1 day" = "Naponta";
-"Every 1 hour" = "1 óránként";
 "example.com" = "example.com";
 "Execution: %@" = "Végrehajtás: %@";
 "Existing filter lists will be skipped." = "A meglévő szűrőlisták átugrásra kerülnek.";
@@ -270,9 +240,7 @@
 "The contents of local filter list \"%@\" are unavailable. Recover the list on the original device and create a new backup." = "A helyi „%@” szűrőlista tartalma nem érhető el. Állítsa helyre a listát az eredeti eszközön, és készítsen új biztonsági mentést.";
 "The backup has no usable contents for these lists. They will be skipped when restoring. %@" = "A biztonsági mentés nem tartalmaz használható tartalmat ezekhez a listákhoz. A visszaállítás során kimaradnak. %@";
 "Export Settings…" = "Beállítások exportálása…";
-"Extension Slots" = "Bővítményhelyek";
 "Rule Types" = "Szabálytípusok";
-"Network and element hiding rules count toward Safari's limit. wBlock Scripts applies its rules on its own, and URL parameter rules have a separate limit of %@." = "A hálózati és elemelrejtő szabályok beleszámítanak a Safari korlátjába. A wBlock Scripts saját maga alkalmazza a szabályait, az URL-paraméter-szabályokra pedig külön %@ korlát vonatkozik.";
 "Extensions" = "Bővítmények";
 "Failed" = "Sikertelen";
 "Failed saving user list" = "A felhasználói lista mentése sikertelen";
@@ -302,7 +270,6 @@
 "Failed to save downloaded filter" = "A letöltött szűrő mentése sikertelen";
 "Failed to save user list." = "Nem sikerült menteni a felhasználói listát.";
 "Failed to start disabled sites monitor" = "Nem sikerült elindítani a letiltott webhelyek figyelését";
-"Failed to update %d script(s)." = "Failed to update %d script(s).";
 "Failed to update script" = "A szkript frissítése sikertelen";
 "Fanboy's Annoyances Filter" = "Fanboy's Annoyances Filter";
 "Fanboy's Anti-AI Suggestions" = "Fanboy's Anti-AI Suggestions";
@@ -330,7 +297,6 @@
 "FilterApply" = "Szűrő Alkalmaz";
 "Filtering off" = "Szűrés kikapcsolva";
 "Filters" = "Szűrők";
-"Filters: %d / Userscripts: %d" = "Szűrők: %d / Felhasználói szkriptek: %d";
 "Filters Auto-Disabled" = "Szűrők automatikusan letiltva";
 "Filters update in the background, but timing is approximate. Force-quitting wBlock from the app switcher may prevent background updates until you reopen the app." = "A szűrők a háttérben frissülnek, de az időzítés nem pontos. Ha kényszerítve bezárod a wBlockot az alkalmazásváltóban, a háttérfrissítések elmaradhatnak, amíg újra meg nem nyitod az appot.";
 "FilterUpdate" = "Szűrő frissítése";
@@ -338,7 +304,6 @@
 "Finnish ad blocking filter list." = "Finn hirdetésblokkoló szűrőlista.";
 "Foreground Catch-up" = "Előtérbeli felzárkózás";
 "Foreign" = "Nemzetközi";
-"Found %d update(s) available." = "Elérhető %d frissítés(ek)et találtunk.";
 "Frellwit's Swedish Filter" = "Frellwit's Swedish Filter";
 "go" = "Ugrás";
 "Go to line" = "Ugrás sorra";
@@ -373,7 +338,6 @@
 "Invalid URL provided: %@" = "Érvénytelen URL-cím: %@";
 "KAD - Anti-Scam" = "KAD - Anti-Scam";
 "Keep All" = "Összes megtartása";
-"Keeps filters updating when wBlock isn't running. Turn off to avoid a persistent login item; updates will then only run while wBlock is open." = "Naprakészen tartja a szűrőket akkor is, amikor a wBlock nem fut. Kapcsolja ki, ha nem szeretne állandó bejelentkezési elemet; a frissítések ekkor csak a wBlock megnyitása alatt futnak.";
 "Keeps the app in portrait even if the device is rotated." = "Álló helyzetben tartja az appot akkor is, ha elforgatod a készüléket.";
 "Languages: %@" = "Nyelvek: %@";
 "Languages: \\(languageSummary)" = "Nyelvek: \\(languageSummary)";
@@ -397,7 +361,6 @@
 "Multipurpose" = "Többcélú";
 "N/A" = "N/A";
 "Name" = "Név";
-"Near Safari limit: %@" = "Közel a Safari korlátjához: %@";
 "Network" = "Hálózat";
 "never" = "soha";
 "Next" = "Következő";
@@ -414,7 +377,6 @@
 "No logs found" = "Nem találhatók naplók";
 "No matching extensions for selected filters." = "Nincsenek megfelelő bővítmények a kiválasztott szűrőknek.";
 "No matching userscripts" = "Nincs egyező felhasználói szkript";
-"No Site Settings" = "Nincsenek webhelybeállítások";
 "No submit attempt yet" = "Még nem történt beküldési kísérlet";
 "No updates available" = "Nincsenek elérhető frissítések";
 "No updates available." = "Nincsenek frissítések.";
@@ -427,7 +389,6 @@
 "on line" = "a(z) sorban";
 "$1 of $2" = "$1 / $2";
 "Online Security Filter" = "Online Security Filter";
-"Only community-maintained lists are available for %@. Enable them if you're comfortable." = "%@ esetén csak közösség által karbantartott listák érhetők el. Engedélyezd őket, ha ez számodra megfelelő.";
 "Only pasted user lists can be edited." = "Csak a beillesztett felhasználói listák szerkeszthetők.";
 "Open Login Items" = "Bejelentkezési elemek megnyitása";
 "Open Safari Extension Settings" = "Safari bővítménybeállítások megnyitása";
@@ -436,8 +397,6 @@
 "Paste" = "Beillesztés";
 "Paste one or more filter URLs, one per line." = "Illesszen be egy vagy több szűrő URL-t, soronként egyet.";
 "Pause Blocking" = "Blokkolás szüneteltetése";
-"Enabled Userscripts & Userstyles" = "Engedélyezett felhasználói szkriptek és stílusok";
-"Pause Blocking is on while any selected component is paused. Resume restores all components." = "A blokkolás szünetel, amíg legalább egy kiválasztott összetevő szüneteltetve van. A folytatás minden összetevőt visszaállít.";
 "Pausing blocking..." = "Blokkolás szüneteltetése…";
 "Peter Lowe's Blocklist" = "Peter Lowe's Blocklist";
 "Dandelion Sprout's Anti-Malware List" = "Dandelion Sprout's Anti-Malware List";
@@ -458,12 +417,10 @@
 "Ready" = "Kész";
 "Ready." = "Kész.";
 "Received %@, %@ %@" = "Fogadva %@, %@ %@";
-"Received %@, waiting for completion" = "Fogadva %@, befejezésre vár";
 "Recommended" = "Ajánlott";
 "Recorded" = "Rögzítve";
 "Refresh" = "Frissítés";
 "Regional" = "Regionális";
-"Regional filters: %@" = "Regionális szűrők: %@";
 "Registered" = "Regisztrálva";
 "Registration: %@" = "Regisztráció: %@";
 "Reload phase had failures; continuing with advanced rules processing" = "Az újratöltési fázis hibákat tartalmazott; folytatódik a speciális szabályok feldolgozása";
@@ -499,8 +456,6 @@
 "Romanian ad blocking filter subscription." = "Román hirdetésblokkoló szűrő előfizetés.";
 "Rule limit exceeded for blocker" = "A blokkoló szabálykorlátja túllépve";
 "Rules" = "Szabályok";
-"Run on this site" = "Futtatás ezen a webhelyen";
-"Safari allows 150,000 rules per content blocker. wBlock fills as few as it can, since each one in use makes Safari slower." = "A Safari tartalomblokkolónként 150 000 szabályt enged. A wBlock a lehető legkevesebbet tölti meg, mert minden használt blokkoló lassítja a Safarit.";
 "Safari Rule Capacity" = "Safari szabálykapacitás";
 "Safari Rules" = "Safari szabályok";
 "Safari → Settings → Extensions" = "Safari → Beállítások → Bővítmények";
@@ -522,8 +477,6 @@
 "Settings → Apps → Safari → Extensions" = "Beállítások → Alkalmazások → Safari → Bővítmények";
 "Setup Instructions" = "Beállítási útmutató";
 "Show Enabled Only" = "Csak az engedélyezettek";
-"Showing preview (%@ of %@)" = "Előnézet megjelenítése (%@/%@)";
-"Showing preview (%@) of %@))" = "Előnézet megjelenítése (%@) / %@))";
 "Showing preview (\\(formatFileSize(previewLength)) of \\(formatFileSize(script.content.count)))" = "Előnézet megjelenítése (\\(formatFileSize(previewLength)) / \\(formatFileSize(script.content.count)))";
 "Site Settings" = "Webhelybeállítások";
 "Size:" = "Méret:";
@@ -576,7 +529,6 @@
 "Auto-update: %@" = "Automatikus frissítés: %@";
 "That doesn't look like a filter list." = "Ez nem úgy néz ki, mint egy szűrőlista.";
 "That name is already used by another filter list." = "Ezt a nevet már használja egy másik szűrőlista.";
-"The %@ userscript requires the %@" = "A(z) %@ felhasználói szkripthez szükséges ez: %@";
 "The \\(bypassScript.name) userscript requires the \\(filterName)" = "A(z) \\(bypassScript.name) felhasználói szkripthez szükséges ez: \\(filterName)";
 "The following filters were automatically disabled:
 
@@ -590,8 +542,6 @@ Az újbóli engedélyezésükhöz tilts le más nagy szűrőket, majd alkalmazd 
 "The following filters were automatically disabled:\\n\\n%@\\n\\nTo re-enable these filters, disable other large filters and apply changes again." = "A következő szűrőket a rendszer automatikusan letiltotta:\\n\\n%@\\n\\nA szűrők újbóli engedélyezéséhez tiltsa le a többi nagy szűrőt, és alkalmazza újra a módosításokat.";
 "This list covers websites for Norway, Denmark, Iceland, Danish territories, and the Sami indigenous population." = "Ez a lista Norvégia, Dánia, Izland, dán területek és a számi bennszülött lakosság webhelyeit tartalmazza.";
 "This may take a while" = "Ez eltarthat egy ideig";
-"This removes all settings for %@." = "Ez eltávolítja %@ összes beállítását.";
-"This removes the whitelist entry, userscript exceptions, and zapper rules for %@." = "Ez eltávolítja %@ engedélyezőlista-bejegyzését, felhasználói szkript kivételeit és elemeltávolító szabályait.";
 "This will remove all filters, userscripts, and preferences, then relaunch the onboarding flow." = "Ez eltávolít minden szűrőt, felhasználói szkriptet és beállítást, majd újraindítja a kezdő beállítási folyamatot.";
 "Timed out" = "Időtúllépés";
 "tinyShield helps block ads reinserted by Ad-Shield on matching sites." = "A tinyShield segít blokkolni az Ad-Shield által a megfelelő oldalakra újra beillesztett hirdetéseket.";
@@ -599,9 +549,7 @@ Az újbóli engedélyezésükhöz tilts le más nagy szűrőket, majd alkalmazd 
 "Title" = "Cím";
 "Title is required." = "A név megadása kötelező.";
 "Too many pending tasks" = "Túl sok függő feladat";
-"Total Capacity" = "Teljes kapacitás";
 "Trace" = "Nyomkövetés";
-"Trust: %@" = "Megbízhatóság: %@";
 "Trust: \\(trust.capitalized)" = "Megbízhatóság: \\(trust.capitalized)";
 "Unable to access shared container" = "Nem érhető el a megosztott konténer";
 "Unapplied Filter Changes" = "Nem alkalmazott szűrőmódosítások";
@@ -609,8 +557,6 @@ Az újbóli engedélyezésükhöz tilts le más nagy szűrőket, majd alkalmazd 
 "Undo" = "Visszavonás";
 "Redo" = "Újra";
 "Element Zapper" = "Elemzapper";
-"No Element Zapper Rules" = "Nincsenek elemzapper-szabályok";
-"Use the element zapper in the wBlock popup in Safari to hide page elements." = "A Safari wBlock felugró ablakában az elemzapperrel elrejtheted az oldal elemeit.";
 "Update" = "Frissítés";
 "Update Filters" = "Update Filters";
 "Update Interval" = "Frissítési időköz";
@@ -624,8 +570,6 @@ Az újbóli engedélyezésükhöz tilts le más nagy szűrőket, majd alkalmazd 
 "Updating disabled sites..." = "Letiltott webhelyek frissítése...";
 "Updating…" = "Frissítés…";
 "URL" = "URL";
-"URL Patterns (%@)" = "URL minták (%@)";
-"URL Patterns (%d)" = "URL-minták (%d)";
 "URL Patterns (\\(script.matches.count))" = "URL minták (\\(script.matches.count))";
 "URLs" = "URL-ek";
 "Use existing iCloud setup?" = "Meglévő iCloud-beállítás használata?";
@@ -635,7 +579,6 @@ Az újbóli engedélyezésükhöz tilts le más nagy szűrőket, majd alkalmazd 
 "User list is empty." = "A felhasználói lista üres.";
 "User list not found." = "Felhasználói lista nem található.";
 "User list updated. Apply changes to enable it." = "Felhasználói lista frissítve. Alkalmazza a módosításokat az engedélyezéséhez.";
-"User list." = "Felhasználói lista.";
 "Userscript" = "Felhasználói szkript";
 "UserScript" = "Felhasználói szkript";
 "Userscripts" = "Felhasználói szkriptek";
@@ -658,18 +601,10 @@ Az újbóli engedélyezésükhöz tilts le más nagy szűrőket, majd alkalmazd 
 "Warning" = "Figyelmeztetés";
 "wBlock" = "wBlock";
 "wBlock filter update started." = "wBlock filter update started.";
-"wBlock Scripts must be enabled and set to 'Always Allow on All Websites' for userscripts and advanced blocking." = "A userscriptekhez és a fejlett blokkoláshoz a wBlock Scripts-et engedélyezni kell, és „Mindig engedélyezés minden webhelyen” értékre kell állítani.";
 "wBlock will fetch and enable the script automatically." = "A wBlock automatikusan letölti és engedélyezi a szkriptet.";
-"We don't have language data for %@. Try enabling filters manually if you see regional ads." = "Nincs nyelvi adatunk ehhez: %@. Ha regionális hirdetéseket látsz, próbáld kézzel engedélyezni a szűrőket.";
-"We don't have regional filters for %@." = "Nincsenek regionális szűrőink ehhez: %@.";
-"We found an existing wBlock configuration in iCloud (%@). You can skip onboarding and use that instead." = "Találtunk egy meglévő wBlock konfigurációt az iCloudban (%@). Kihagyhatod a kezdő beállítást, és ezt használhatod.";
 "We found an existing wBlock configuration in iCloud (\\(remoteConfigUpdatedAtText)). You can skip onboarding and use that instead." = "Találtunk egy meglévő wBlock konfigurációt az iCloudban (\\(remoteConfigUpdatedAtText)). Kihagyhatod a kezdő beállítást, és ezt használhatod.";
 "Web extension %@" = "Webes kiterjesztés %@";
-"Get Started" = "Kezdés";
-"The end of Safari ad-blocking B.S." = "Vége a Safari reklámblokkolási ostobaságainak";
-"Welcome to wBlock!" = "Üdvözli a wBlock!";
 "Whitelist" = "Engedélyezőlista";
-"Whitelist a site here, or adjust userscripts per site from the wBlock popup in Safari." = "Tegyél itt engedélyezőlistára egy webhelyet, vagy állítsd be webhelyenként a felhasználói szkripteket a wBlock Safari felugró ablakában.";
 "Whitelisted" = "Engedélyezőlistán";
 "Wrap Lines" = "Sortördelés";
 "On" = "Be";
@@ -677,7 +612,6 @@ Az újbóli engedélyezésükhöz tilts le más nagy szűrőket, majd alkalmazd 
 "You're already using the latest filters." = "Már a legújabb szűrőket használod.";
 "You have unapplied filter changes in wBlock. Tap to apply them now!" = "Nem alkalmazott szűrőmódosításaid vannak a wBlockban. Koppints most az alkalmazáshoz!";
 "You have unapplied filter changes. Do you want to apply them before quitting?" = "Nem alkalmazott szűrőmódosítások vannak. Alkalmazni szeretné őket a kilépés előtt?";
-"Zapper rules (%d)" = "Elemeltávolító szabályok (%d)";
 "·" = "·";
 "×%d" = "×%d";
 "Auto-update: overdue (will run on next trigger)" = "Automatikus frissítés: késésben (a következő indításkor lefut)";
@@ -701,8 +635,6 @@ Az újbóli engedélyezésükhöz tilts le más nagy szűrőket, majd alkalmazd 
 
 /* Auto-update controls */
 "Auto-Update" = "Automatikus frissítés";
-"Auto-Update Filters & Userscripts" = "Szűrők és felhasználói szkriptek automatikus frissítése";
-"Update Now" = "Frissítés most";
 
 /* Add mode controls */
 "Text" = "Szöveg";
@@ -714,9 +646,7 @@ Az újbóli engedélyezésükhöz tilts le más nagy szűrőket, majd alkalmazd 
 /* Issue 508 UI */
 "Disable Essential Filter?" = "Letiltja az alapvető szűrőt?";
 "Replace Existing Content?" = "Lecseréli a meglévő tartalmat?";
-"Clear Element Zapper Rules?" = "Törli az Element Zapper szabályait?";
 "Pasting will replace the existing content." = "A beillesztés lecseréli a meglévő tartalmat.";
-"Clear Element Zapper Rules" = "Element Zapper-szabályok törlése";
 "Advanced" = "Speciális";
 "FAQ" = "Gyakori kérdések";
 "Report Issues" = "Probléma bejelentése";
@@ -769,7 +699,6 @@ Az újbóli engedélyezésükhöz tilts le más nagy szűrőket, majd alkalmazd 
 "1 Update Applied" = "1 frissítés alkalmazva";
 "%d Updates Applied" = "%d frissítés alkalmazva";
 "Cosmetic Filtering" = "Kozmetikai szűrés";
-"Hides ad placeholders and other page elements with CSS. Turning this off leaves only network blocking, which uses fewer rules and less CPU." = "CSS-sel elrejti a hirdetéshelyeket és más oldalelemeket. Kikapcsolva csak a hálózati blokkolás marad, amely kevesebb szabályt és kevesebb CPU-t használ.";
 "Replace Titles" = "Címek cseréje";
 "Replace Thumbnails" = "Bélyegképek cseréje";
 "Random Frame When No Thumbnail" = "Véletlen képkocka bélyegkép nélkül";
@@ -787,7 +716,6 @@ Az újbóli engedélyezésükhöz tilts le más nagy szűrőket, majd alkalmazd 
 "All extensions reloaded." = "Minden bővítmény újratöltve.";
 "%@ still failed to reload. Safari may need a restart." = "%@ továbbra sem töltődik újra. A Safarit talán újra kell indítani.";
 "Apply Without Checking for Updates" = "Alkalmazás frissítések keresése nélkül";
-"(%@ rules, %@ unique)" = "(%@ szabály, %@ egyedi)";
 "Features: All" = "Funkciók: Mind";
 "Features: %d off" = "Funkciók: %d kikapcsolva";
 "Chapters" = "Fejezetek";
@@ -815,7 +743,6 @@ Az újbóli engedélyezésükhöz tilts le más nagy szűrőket, majd alkalmazd 
 "Last Successful Update" = "Utolsó sikeres frissítés";
 
 
-"Pause All Components" = "Összes összetevő szüneteltetése";
 
 "Blocks clickbait titles and thumbnails on YouTube and replaces them with accurate ones from the DeArrow community." = "Letiltja a kattintásvadász címeket és bélyegképeket a YouTube-on, és a DeArrow közösség pontos változataira cseréli őket.";
 
@@ -852,7 +779,6 @@ Az újbóli engedélyezésükhöz tilts le más nagy szűrőket, majd alkalmazd 
 "%@ applied" = "%@ alkalmazva";
 
 
-"Source rules submitted to the converter at last apply, not Safari’s final rule count." = "Az utolsó alkalmazáskor az átalakítónak elküldött forrásszabályok, nem a Safari végleges szabályszáma.";
 
 
 
@@ -869,8 +795,6 @@ Az újbóli engedélyezésükhöz tilts le más nagy szűrőket, majd alkalmazd 
 "Edit Info" = "Adatok szerkesztése";
 
 "Autoplay" = "Automatikus lejátszás";
-"Autoplay off" = "Automatikus lejátszás ki";
-"Userscripts off" = "Userscriptek ki";
 "Websites" = "Webhelyek";
 "Next update: %@" = "Következő frissítés: %@";
 "Next update" = "Következő frissítés";
@@ -917,7 +841,6 @@ Az újbóli engedélyezésükhöz tilts le más nagy szűrőket, majd alkalmazd 
 /* Shown under a sync setting while a sync is running */
 "Available when the current sync finishes." = "Az aktuális szinkronizálás befejezése után érhető el.";
 "Generic Rules" = "Általános szabályok";
-"Hides elements on every site with rules that don't name one. Turning this off keeps site-specific hiding and makes pages lighter, especially busy web apps." = "Minden webhelyen elrejt elemeket olyan szabályokkal, amelyek nem neveznek meg webhelyet. Kikapcsolva a webhelyekre szabott elrejtés megmarad, az oldalak pedig könnyebbek lesznek, főleg az összetett webalkalmazások.";
 "This filter blocks tracking pixels in email clients." = "Ez a szűrő blokkolja a követő pixeleket az email kliensekben.";
 
 /* Add Filter List: Find */
@@ -941,7 +864,6 @@ Az újbóli engedélyezésükhöz tilts le más nagy szűrőket, majd alkalmazd 
 "Export…" = "Exportálás…";
 "Import…" = "Importálás…";
 "Excluded Sites" = "Kizárt webhelyek";
-"Cosmetic filtering applies only on these sites." = "A kozmetikai szűrés csak ezeken a webhelyeken érvényes.";
 
 "uBlock filters – Ads" = "uBlock filters – Ads";
 "uBlock filters – Privacy" = "uBlock filters – Privacy";
@@ -1085,7 +1007,6 @@ Az újbóli engedélyezésükhöz tilts le más nagy szűrőket, majd alkalmazd 
 "Gets past paywalls on English-language news sites, and some in other languages." = "Megkerüli a fizetősfal-védelmet az angol nyelvű hírportálokon, és néhányon más nyelveken is.";
 "Blocks Twitch ads." = "Blokkolja a Twitch-hirdetéseket.";
 "Content Filtering" = "Tartalomszűrés";
-"Each site includes its subdomains." = "Minden webhely tartalmazza az aldomainjeit.";
 "Keeps filters updating while wBlock is closed. Turn off to update only while wBlock is open." = "Akkor is frissíti a szűrőket, ha a wBlock be van zárva. Kapcsolja ki, ha csak a wBlock megnyitása alatt szeretné frissíteni őket.";
 "About Dark Reader" = "A Dark Readerről";
 "Donate to Dark Reader" = "Támogasd a Dark Readert";
@@ -1096,16 +1017,13 @@ Az újbóli engedélyezésükhöz tilts le más nagy szűrőket, majd alkalmazd 
 "Opens the publisher's regular page instead of its AMP version, from the AdGuard project." = "A kiadó normál oldalát nyitja meg az AMP-változat helyett. Az AdGuard projekt szkriptje.";
 "Disable AMP" = "Disable AMP";
 "wBlock on this site" = "wBlock ezen a webhelyen";
-"Autoplay on this site" = "Automatikus lejátszás ezen a webhelyen";
 "AdGuard URL Tracking Protection Filter" = "AdGuard/uBO – URL Tracking Protection";
 "When off, wBlock leaves this list at its current version." = "Kikapcsolva a wBlock megtartja a lista jelenlegi verzióját.";
 "When off, wBlock leaves this script at its current version." = "Kikapcsolva a wBlock megtartja a szkript jelenlegi verzióját.";
 "No sites selected, so this list is off." = "Nincs kiválasztott webhely, így ez a lista ki van kapcsolva.";
 "No sites selected, so this script is off." = "Nincs kiválasztott webhely, így ez a szkript ki van kapcsolva.";
-"No sites selected, so cosmetic filtering is off." = "Nincs kiválasztott webhely, így a kozmetikai szűrés ki van kapcsolva.";
 "This list skips these sites." = "Ez a lista kihagyja ezeket a webhelyeket.";
 "This script skips these sites, even selected ones." = "Ez a szkript kihagyja ezeket a webhelyeket, a kiválasztottakat is.";
-"Cosmetic filtering skips these sites. Network blocking still applies." = "A kozmetikai szűrés kihagyja ezeket a webhelyeket. A hálózati blokkolás továbbra is érvényes.";
 "Sites include their subdomains. Use * for any top-level domain, as in amazon.*." = "A webhelyek az aldomainjeiket is tartalmazzák. A * bármely legfelső szintű domaint jelöli, például amazon.*.";
 "Sites include their subdomains. Use * for any top-level domain, as in amazon.*. Reload the page after a change." = "A webhelyek az aldomainjeiket is tartalmazzák. A * bármely legfelső szintű domaint jelöli, például amazon.*. Módosítás után töltsd újra az oldalt.";
 "Status" = "Állapot";
@@ -1118,10 +1036,7 @@ Az újbóli engedélyezésükhöz tilts le más nagy szűrőket, majd alkalmazd 
 /* 4.0 upgrade notice */
 "Welcome to wBlock 4.0" = "Üdvözlünk a wBlock 4.0-ban";
 "Got It" = "OK";
-"Why things changed" = "Miért változott minden";
-"wBlock used AdGuard's converter to turn filter lists into Safari rules. It skips rules written only for uBlock Origin. That meant many uBO lists didn't work fully in wBlock." = "A wBlock az AdGuard konverterét használta a szűrőlisták Safari-szabályokká alakításához. Kihagyta azokat a szabályokat, amelyeket csak az uBlock Origin-hez írtak, így sok uBO-lista nem működött teljesen a wBlockban.";
 "A new engine" = "Új motor";
-"wBlock's new engine reads lists like uBlock Origin. Your enabled AdGuard lists were swapped for matching uBO lists." = "A wBlock új motorja úgy olvassa a listákat, mint az uBlock Origin. A bekapcsolt AdGuard-listáidat a megfelelő uBO-listákra cserélték.";
 "What stays the same" = "Ami nem változik";
 "Your custom lists, userscripts, Element Zapper rules, and site settings stay with you, aside from a few retired lists removed for compatibility. Most AdGuard lists remain available under Show All Lists if you want them back." = "A saját listáid, szkriptjeid, Element Zapper szabályaid és webhelybeállításaid megmaradnak, néhány kompatibilitási okból eltávolított elavult lista kivételével. A legtöbb AdGuard lista továbbra is elérhető az Összes lista megjelenítése nézetben.";
 "Resuming blocking timed out. Try again." = "A blokkolás folytatása időtúllépés miatt nem sikerült. Próbáld újra.";
@@ -1136,7 +1051,6 @@ Az újbóli engedélyezésükhöz tilts le más nagy szűrőket, majd alkalmazd 
 /* Basic / Advanced mode (#404) */
 "Basic" = "Egyszerű";
 "Mode" = "Mód";
-"Switching modes keeps all your current settings active." = "A váltás megőrzi az összes bekapcsolt beállítást.";
 "Blocks video and audio from starting automatically until you interact with the page. Off uses Safari's default behavior." = "Megakadályozza a videók és hangok automatikus elindulását, amíg nem lépsz interakcióba az oldallal. Kikapcsolva a Safari alapértelmezett viselkedését használja.";
 "Extras" = "Extrák";
 "Blocks most ads on websites and videos." = "Blokkolja a bannereket, a videóhirdetéseket és a háttérben nyíló ablakokat.";
@@ -1172,11 +1086,8 @@ Az újbóli engedélyezésükhöz tilts le más nagy szűrőket, majd alkalmazd 
 "Hides AI summaries on search pages" = "MI-összefoglaló dobozok és keresési áttekintések";
 "Hides AI chat and assistant buttons on sites" = "Oldalon belüli MI-asszisztens gombok és felhívások";
 "Removes AI sidebars and widgets" = "MI által generált oldalsávok és javaslatok";
-"Partly on" = "Részben bekapcsolva";
 "More" = "Továbbiak";
 "%d lists" = "%d lista";
-"What this blocks" = "Mit blokkol ez";
-"Active lists" = "Aktív listák";
 "Reset to Recommended" = "Ajánlottak visszaállítása";
 "All %d lists" = "Mind a(z) %d lista";
 "Turn on wBlock in Safari" = "Kapcsold be a wBlockot a Safariban";
@@ -1186,8 +1097,6 @@ Az újbóli engedélyezésükhöz tilts le más nagy szűrőket, majd alkalmazd 
 "Allow wBlock Scripts" = "wBlock Scripts engedélyezése";
 "Extras and some ad blocking need the wBlock Scripts extension enabled." = "Az Extrákhoz és egyes hirdetésblokkolókhoz ez a Safari-bővítmény szükséges.";
 "Protection Paused" = "Védelem szüneteltetve";
-"Blocking is paused right now; you can toggle it again to resume blocking." = "Jelenleg semmi nincs blokkolva.";
-"Some blocking is paused right now; you can toggle it again to resume." = "A védelem egy része jelenleg ki van kapcsolva.";
 "Too many filters on" = "Túl sok szűrő van bekapcsolva";
 "Safari has reached its rule limit so some rules won't be loaded; try turning off a category." = "A Safari korlátja miatt néhány szabály kimarad. Kapcsolj ki egy kategóriát a javításhoz.";
 "Applying Filters…" = "Szűrők alkalmazása…";
@@ -1206,18 +1115,9 @@ Az újbóli engedélyezésükhöz tilts le más nagy szűrőket, majd alkalmazd 
 "Safari Extensions" = "Safari-bővítmények";
 "Check in Safari Settings" = "Ellenőrzés a Safari beállításaiban";
 "Filter Lists" = "Szűrőlisták";
-"Not updated yet" = "Még nem frissítve";
 "Video" = "Videó";
 "Reading" = "Olvasás";
-"Manage All Userscripts" = "Összes userscript kezelése";
 "Enable Beta Feature?" = "Bekapcsolod a béta funkciót?";
-"Select which setup suits you." = "Válaszd ki, hogyan szeretnéd beállítani a wBlockot.";
-"Set it up for me" = "Állítsd be nekem";
-"Simple on/off switches, with preconfigured sets of filter lists." = "Egyszerű kapcsolók. A wBlock kiválasztja a listákat és alkalmazza a módosításokat.";
-"I'll choose filter lists myself" = "Magam választom ki a szűrőlistákat";
-"You configure your own filter lists by name, add custom ones, and see rule counts." = "Minden lista, szabályszámok és kézi alkalmazás.";
-"You can switch to Advanced or Basic at any time in Settings." = "A Beállításokban bármikor válthatsz.";
-"Here are your selected starting options (change later)." = "Ellenőrizd az alapértelmezéseket. Később bármit megváltoztathatsz.";
 "Safari is ready" = "A Safari készen áll";
 "Cookie Notices is recommended by default. The other filters can sometimes break parts of a website." = "Alapértelmezés szerint a Cookie-értesítések ajánlottak. A többi szűrő néha elronthatja a webhelyek egyes részeit.";
 "Stricter Blocking" = "Szigorúbb blokkolás";
@@ -1230,22 +1130,9 @@ Az újbóli engedélyezésükhöz tilts le más nagy szűrőket, majd alkalmazd 
 "%d custom lists" = "%d egyéni lista";
 "1 list" = "1 lista";
 "Basic and Advanced modes" = "Alap és Haladó mód";
-"Basic is wBlock's new simpler view, alongside the full Advanced interface. You stayed in Advanced so nothing moved, and you can switch anytime in Settings or try Basic below." = "Az Alap mód a wBlock új, egyszerűbb nézete a teljes Haladó felület mellett. Haladó módban maradtál, így semmi sem mozdult el, és bármikor válthatsz a Beállításokban vagy kipróbálhatod lent az Alap módot.";
 "This upgrade replaces the AdGuard converter with wBlock's own engine built for uBlock Origin rules, so more rules work in Safari. Your enabled AdGuard lists are swapped for matching uBO lists once downloaded." = "Ez a frissítés az AdGuard konvertert a wBlock saját, uBlock Origin szabályokra épülő motorjára cseréli, így több szabály működik a Safariban. A bekapcsolt AdGuard listák letöltés után megfelelő uBO listákra cserélődnek.";
-"Try Basic Mode" = "Alap mód kipróbálása";
 "Standard" = "Normál";
-"Same engine and filter lists either way. You can switch anytime in Settings." = "Mindkét esetben ugyanaz a motor és szűrőlisták működnek. A Beállításokban bármikor válthatsz.";
-"Choose filter lists myself" = "Magam választom ki a szűrőlistákat";
-"wBlock sets up recommended blocking for you." = "A wBlock beállítja számodra az ajánlott blokkolást.";
 "A simpler wBlock" = "Egyszerűbb wBlock";
-"wBlock now opens in Standard mode, with a few switches in place of the long list. It uses the same engine, and every list and userscript you had on is still on. If you want the full list view, switch to Advanced below or anytime in Settings." = "A wBlock mostantól Normál módban nyílik meg, néhány kapcsolóval a hosszú lista helyett. Ugyanazt a motort használja, és minden bekapcsolt listád és szkripted aktív maradt. Ha a teljes listanézetet szeretnéd, válts Haladóra lent vagy a Beállításokban.";
-"Standard and Advanced modes" = "Normál és Haladó mód";
-"wBlock has a new Standard mode with a few switches in place of the long list. You have custom lists or userscripts, so you stayed in Advanced and nothing moved. Standard blocks the same things. Try it below or anytime in Settings." = "A wBlock új Normál móddal érkezik, amely néhány kapcsolóval váltja ki a hosszú listát. Egyéni listáid vagy szkriptjeid vannak, ezért Haladó módban maradtál és semmi nem változott. A Normál mód ugyanazt blokkolja. Próbáld ki lent vagy a Beállításokban.";
-"Use Advanced Mode" = "Haladó mód használata";
-"Try Standard Mode" = "Normál mód kipróbálása";
-"Standard is best for most people. Both modes block the same things, and switching never changes your filters. Advanced adds manual control of lists and userscripts." = "A Normál mód a legtöbb felhasználónak ideális. Mindkét mód ugyanazt blokkolja, és a váltás sosem módosítja a szűrőidet. A Haladó mód kézi vezérlést ad a listákhoz és szkriptekhez.";
-"Switch to Advanced Mode" = "Váltás Haladó módra";
-"Here are your starting options. You can change any of them later." = "Íme a kezdő beállításaid. Bármelyiket módosíthatod később.";
 "Protection" = "Védelem";
 "Works alongside EasyList." = "Az EasyList mellett működik.";
 "Recommended for iPhone." = "iPhone-ra ajánlott.";
@@ -1267,7 +1154,6 @@ Az újbóli engedélyezésükhöz tilts le más nagy szűrőket, majd alkalmazd 
 "Discord" = "Discord";
 "Show All Lists" = "Összes lista megjelenítése";
 "Shows every filter list and userscript, with search, reordering, custom lists, and a manual Apply button." = "Minden szűrőlistát és felhasználói szkriptet megjelenít, kereséssel, átrendezéssel, egyéni listákkal és kézi Alkalmaz gombbal.";
-"Show All Userscripts" = "Összes felhasználói szkript megjelenítése";
 "Welcome to wBlock" = "Üdvözöljük a wBlockban";
 "Recommended blocking is ready. Change anything now or later." = "Az ajánlott blokkolás készen áll. Bármit módosíthatsz most vagy később.";
 "Choose Filter Lists Myself" = "Szűrőlisták kiválasztása saját kezűleg";
@@ -1345,9 +1231,6 @@ Az újbóli engedélyezésükhöz tilts le más nagy szűrőket, majd alkalmazd 
 "Userscripts & Userstyles" = "Userscriptek és Userstyle-ok";
 "All blocking features are paused." = "Minden blokkolási funkció szünetel.";
 "Paused: %@." = "Szüneteltetve: %@.";
-"Use View > Pause Blocking to pause specific components." = "Egyes összetevők szüneteltetéséhez használd a Nézet > Blokkolás szüneteltetése menüpontot.";
-"Turn on Show All Lists in Settings, then hold the Pause button to pause specific components." = "Kapcsold be az Összes lista megjelenítése opciót a Beállításokban, majd tartsd lenyomva a Szünet gombot egyes összetevők szüneteltetéséhez.";
-"Hold the Pause button to pause specific components." = "Tartsd lenyomva a Szünet gombot egyes összetevők szüneteltetéséhez.";
 "Block Ads" = "Hirdetések blokkolása";
 "Block Trackers" = "Nyomkövetők blokkolása";
 "Block Malware & Scams" = "Kártevők és átverések blokkolása";

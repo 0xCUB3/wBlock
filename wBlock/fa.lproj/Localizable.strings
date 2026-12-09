@@ -1,6 +1,3 @@
-"Edit Element Rule" = "ویرایش قانون عنصر";
-"CSS Selector" = "انتخاب‌گر CSS";
-"The rule could not be saved. It may have changed or already exist." = "قانون ذخیره نشد. ممکن است تغییر کرده باشد یا از قبل وجود داشته باشد.";
 
 "Apply on" = "اعمال روی";
 "All matching sites" = "همهٔ سایت‌های منطبق";
@@ -22,8 +19,6 @@
 "%@ %@" = "%@ %@";
 "%@ %@, %@" = "%@ %@، %@";
 "%@ entries" = "%@ ورودی";
-"%@%" = "%@%";
-"%@)%" = "%@)%";
 "%@." = "%@.";
 "%@: %@" = "%@: %@";
 "%d entries" = "%d ورودی";
@@ -31,26 +26,17 @@
 "%d lists off" = "%d فهرست غیرفعال";
 "%d rule" = "%d قانون";
 "%d rules" = "%d قانون";
-"%d script off" = "%d اسکریپت غیرفعال";
 "%d script update(s) failed" = "به‌روزرسانی %d اسکریپت ناموفق بود";
-"%d scripts off" = "%d اسکریپت غیرفعال";
-"%d update(s) available" = "%d به‌روزرسانی موجود است";
-"%d update(s) found" = "%d به‌روزرسانی یافت شد";
-"%d userscripts selected" = "%d اسکریپت کاربر انتخاب‌شده";
 "%d." = "%d.";
 "%d/%d" = "%d/%d";
 "(%@ rules)" = "(%@ قانون)";
-"(%@ source → %@ expanded rules)" = "(%@ منبع → %@ قانون گسترش‌یافته)";
 "%@ rules" = "%@ قانون";
-"%@ source → %@ expanded rules" = "%@ منبع → %@ قانون گسترش‌یافته";
-"(%@) source rules)" = "(%@) قانون منبع)";
 "(\\(sourceCount.formatted()) source rules)" = "\U200F(\\(sourceCount.formatted()) قانون منبع)";
 "(pending)" = "(در انتظار)";
 "1." = "1.";
 "1h" = "1h";
 "2." = "2.";
 "7d" = "7d";
-"Autoplay on" = "پخش خودکار روشن";
 "\\(filteredEntries.count) entries" = "\U200F\\(filteredEntries.count) ورودی";
 "\\(index + 1)." = "\\(index + 1).";
 "\\(Int(refreshProgress * 100))%" = "\\(Int(refreshProgress * 100))%";
@@ -117,7 +103,6 @@
 "Anti-Adblock List" = "Anti-Adblock List";
 "Applied" = "اعمال‌شده";
 "Applied Rules" = "قوانین اعمال‌شده";
-"Applies To (%d)" = "اعمال روی (%d)";
 "Apply" = "اعمال";
 "Apply & Finish" = "اعمال و پایان";
 "Apply already in progress." = "عملیات اعمال از قبل در حال انجام است.";
@@ -126,12 +111,10 @@
 "Apply Changes and Quit" = "اعمال تغییرات و خروج";
 "Apply Failed" = "اعمال ناموفق بود";
 "Try Again" = "تلاش مجدد";
-"Apply rules on this site" = "اعمال قوانین روی این سایت";
 "Apply your pending changes" = "تغییرات در انتظار خود را اعمال کنید";
 "Applying filters..." = "در حال اعمال فیلترها...";
 "Applying filters...\n(This may take a while)" = "در حال اعمال فیلترها...\n(ممکن است کمی طول بکشد)";
 "Auto Update" = "به‌روزرسانی خودکار";
-"Auto-Update Filters" = "به‌روزرسانی خودکار فیلترها";
 "Automatic Updates" = "به‌روزرسانی‌های خودکار";
 "AutoUpdate" = "به‌روزرسانی خودکار";
 "Available Updates" = "به‌روزرسانی‌های موجود";
@@ -150,11 +133,8 @@
 "Beta" = "Beta";
 "BGAppRefresh" = "BGAppRefresh";
 "BGProcessing" = "BGProcessing";
-"Blocked requests (%d)" = "درخواست‌های مسدودشده (%d)";
-"Blocked: %d" = "مسدودشده: %d";
 "Blocking" = "مسدودسازی";
 "Blocking is paused" = "مسدودسازی متوقف شده است";
-"Blocking Level: %@" = "سطح مسدودسازی: %@";
 "Blocking paused" = "مسدودسازی متوقف شد";
 "Blocking resumed" = "مسدودسازی از سر گرفته شد";
 "Blocks ads and trackers on various Macedonian websites." = "تبلیغات و ردیاب‌ها را در وب‌سایت‌های مختلف مقدونیه‌ای مسدود می‌کند.";
@@ -176,16 +156,13 @@
 "Cancel" = "لغو";
 "Category" = "دسته‌بندی";
 "Subcategory" = "زیرمجموعه";
-"Element Zapper changes take full effect after the next apply." = "تغییرات حذف‌کنندهٔ عنصر پس از اعمال بعدی به‌طور کامل اثرگذار خواهند بود.";
 "Check for Updates" = "بررسی به‌روزرسانی‌ها";
 "Checked %@" = "بررسی‌شده در %@";
 "Checked %@ ago" = "%@ پیش بررسی شد";
 "Checking background agent…" = "در حال بررسی عامل پس‌زمینه…";
 "Checking for Updates" = "در حال بررسی به‌روزرسانی‌ها";
 "Checking for updates..." = "در حال بررسی به‌روزرسانی‌ها";
-"Checking for updates... (%d/%d)" = "در حال بررسی به‌روزرسانی‌ها (%d/%d)";
 "Checking for script updates..." = "در حال بررسی به‌روزرسانی‌های اسکریپت";
-"Checking for script updates... (%d/%d)" = "در حال بررسی به‌روزرسانی‌های اسکریپت (%d/%d)";
 "Checks for wBlock filter updates and applies them when available." = "به‌روزرسانی‌های فیلتر wBlock را بررسی کرده و در صورت وجود، آن‌ها را اعمال می‌کند.";
 "Clear" = "پاک کردن";
 "close" = "بستن";
@@ -200,9 +177,7 @@
 "Copy URL" = "کپی URL";
 "Copied" = "کپی شد";
 "Could not resolve URL from dropped item." = "تشخیص URL از مورد رهاشده امکان‌پذیر نبود.";
-"Country: %@" = "کشور: %@";
 "current match" = "تطابق فعلی";
-"Current Safari rules: %@ (near limit)" = "قوانین فعلی Safari: %@ (نزدیک به حد مجاز)";
 "Custom" = "سفارشی";
 "Custom Filter" = "فیلتر سفارشی";
 "Custom filter with URL already exists" = "فیلتر سفارشی با این URL از قبل وجود دارد";
@@ -225,7 +200,6 @@
 "Downloaded %d update" = "%d به‌روزرسانی دانلود شد";
 "Downloaded %d updates" = "%d به‌روزرسانی دانلود شد";
 "Downloaded updates before applying" = "به‌روزرسانی‌ها پیش از اعمال دانلود شدند";
-"Downloading %d update(s)..." = "در حال دانلود %d به‌روزرسانی...";
 "Downloading selected scripts..." = "در حال دانلود اسکریپت‌های انتخاب‌شده...";
 "Downloading selected updates..." = "در حال دانلود به‌روزرسانی‌های انتخاب‌شده...";
 "due now" = "موعد فرا رسیده";
@@ -242,14 +216,12 @@
 "Edit" = "ویرایش";
 "Editor" = "ویرایشگر";
 "Use Editor" = "استفاده از ویرایشگر";
-"Element zapper" = "حذف‌کنندهٔ عنصر";
 "Enable" = "فعال کردن";
 "Enable 'wBlock Scripts' → Always Allow on Every Website" = "فعال کردن «wBlock Scripts» → Always Allow on Every Website";
 "Enable all 5 Content Blocker extensions" = "فعال کردن هر ۵ افزونهٔ مسدودکنندهٔ محتوا";
 "Enable Beta Userscript?" = "اسکریپت کاربر بتا فعال شود؟";
 "Enable the Safari extensions so wBlock can block ads and run userscripts." = "افزونه‌های Safari را فعال کنید تا wBlock بتواند تبلیغات را مسدود کند و اسکریپت‌های کاربر را اجرا کند.";
 "Enabled" = "فعال";
-"Enabled Lists" = "فهرست‌های فعال";
 "Error" = "خطا";
 "Error checking update for script" = "خطا در بررسی به‌روزرسانی اسکریپت";
 "Error fetching filter" = "خطا در دریافت فیلتر";
@@ -258,8 +230,6 @@
 "Every %d days" = "هر %d روز";
 "Every %d hours" = "هر %d ساعت";
 "Every %dd %dh" = "هر %dd %dh";
-"Every 1 day" = "هر 1 روز";
-"Every 1 hour" = "هر 1 ساعت";
 "example.com" = "example.com";
 "Execution: %@" = "اجرا: %@";
 "Existing filter lists will be skipped." = "از فهرست‌های فیلتر موجود صرف‌نظر خواهد شد.";
@@ -270,9 +240,7 @@
 "The contents of local filter list \"%@\" are unavailable. Recover the list on the original device and create a new backup." = "محتوای فهرست فیلتر محلی \U2068\"%@\"\U2069 در دسترس نیست. فهرست را در دستگاه اصلی بازیابی کنید و یک نسخهٔ پشتیبان جدید بسازید.";
 "The backup has no usable contents for these lists. They will be skipped when restoring. %@" = "نسخهٔ پشتیبان هیچ محتوای قابل استفاده‌ای برای این فهرست‌ها ندارد. هنگام بازیابی از آن‌ها صرف‌نظر خواهد شد. %@";
 "Export Settings…" = "برون‌بری تنظیمات…";
-"Extension Slots" = "جایگاه‌های افزونه";
 "Rule Types" = "انواع قوانین";
-"Network and element hiding rules count toward Safari's limit. wBlock Scripts applies its rules on its own, and URL parameter rules have a separate limit of %@." = "قوانین شبکه و پنهان‌سازی عناصر در محدودیت Safari شمرده می‌شوند. wBlock Scripts قوانین خود را جداگانه اعمال می‌کند و قوانین پارامترهای URL محدودیت جداگانه‌ای برابر %@ دارند.";
 "Extensions" = "افزونه‌ها";
 "Failed" = "ناموفق";
 "Failed saving user list" = "ذخیرهٔ فهرست کاربر ناموفق بود";
@@ -302,7 +270,6 @@
 "Failed to save downloaded filter" = "ذخیرهٔ فیلتر دانلودشده ناموفق بود";
 "Failed to save user list." = "ذخیرهٔ فهرست کاربر ناموفق بود.";
 "Failed to start disabled sites monitor" = "راه‌اندازی ناظر سایت‌های غیرفعال ناموفق بود";
-"Failed to update %d script(s)." = "به‌روزرسانی %d اسکریپت ناموفق بود.";
 "Failed to update script" = "به‌روزرسانی اسکریپت ناموفق بود";
 "Fanboy's Annoyances Filter" = "Fanboy's Annoyances Filter";
 "Fanboy's Anti-AI Suggestions" = "Fanboy's Anti-AI Suggestions";
@@ -330,7 +297,6 @@
 "FilterApply" = "اعمال فیلتر";
 "Filtering off" = "فیلتر کردن خاموش است";
 "Filters" = "فیلترها";
-"Filters: %d / Userscripts: %d" = "فیلترها: %d / اسکریپت‌های کاربر: %d";
 "Filters Auto-Disabled" = "فیلترها به‌طور خودکار غیرفعال شدند";
 "Filters update in the background, but timing is approximate. Force-quitting wBlock from the app switcher may prevent background updates until you reopen the app." = "فیلترها در پس‌زمینه به‌روزرسانی می‌شوند، اما زمان‌بندی تقریبی است. بستن اجباری wBlock از جابه‌جاکنندهٔ برنامه‌ها ممکن است تا زمانی که برنامه را دوباره باز نکنید، از به‌روزرسانی‌های پس‌زمینه جلوگیری کند.";
 "FilterUpdate" = "به‌روزرسانی فیلتر";
@@ -338,7 +304,6 @@
 "Finnish ad blocking filter list." = "فهرست فیلتر مسدودسازی تبلیغات فنلاندی.";
 "Foreground Catch-up" = "به‌روزرسانی جبرانی در پیش‌زمینه";
 "Foreign" = "خارجی";
-"Found %d update(s) available." = "%d به‌روزرسانی موجود یافت شد.";
 "Frellwit's Swedish Filter" = "Frellwit's Swedish Filter";
 "go" = "برو";
 "Go to line" = "رفتن به سطر";
@@ -373,7 +338,6 @@
 "Invalid URL provided: %@" = "نشانی URL ارائه‌شده نامعتبر است: \U2068%@\U2069";
 "KAD - Anti-Scam" = "KAD - Anti-Scam";
 "Keep All" = "نگه‌داشتن همه";
-"Keeps filters updating when wBlock isn't running. Turn off to avoid a persistent login item; updates will then only run while wBlock is open." = "هنگامی که wBlock در حال اجرا نیست، فیلترها را به‌روز نگه می‌دارد. برای جلوگیری از داشتن یک Login Item دائمی، آن را خاموش کنید؛ در این صورت به‌روزرسانی‌ها فقط هنگام باز بودن wBlock اجرا می‌شوند.";
 "Keeps the app in portrait even if the device is rotated." = "برنامه را حتی در صورت چرخاندن دستگاه در حالت عمودی نگه می‌دارد.";
 "Languages: %@" = "زبان‌ها: %@";
 "Languages: \\(languageSummary)" = "زبان‌ها: \\(languageSummary)";
@@ -397,7 +361,6 @@
 "Multipurpose" = "چندمنظوره";
 "N/A" = "نامشخص";
 "Name" = "نام";
-"Near Safari limit: %@" = "نزدیک به محدودیت Safari: %@";
 "Network" = "شبکه";
 "never" = "هرگز";
 "Next" = "بعدی";
@@ -414,7 +377,6 @@
 "No logs found" = "هیچ گزارشی یافت نشد";
 "No matching extensions for selected filters." = "هیچ افزونهٔ منطبقی برای فیلترهای انتخاب‌شده وجود ندارد.";
 "No matching userscripts" = "هیچ اسکریپت کاربر منطبقی وجود ندارد";
-"No Site Settings" = "بدون تنظیمات سایت";
 "No submit attempt yet" = "هنوز تلاشی برای ارسال ثبت نشده است";
 "No updates available" = "به‌روزرسانی در دسترس نیست";
 "No updates available." = "به‌روزرسانی در دسترس نیست.";
@@ -427,7 +389,6 @@
 "on line" = "در خط";
 "$1 of $2" = "$1 از $2";
 "Online Security Filter" = "Online Security Filter";
-"Only community-maintained lists are available for %@. Enable them if you're comfortable." = "تنها فهرست‌های نگهداری‌شده توسط جامعه برای %@ در دسترس هستند. در صورت تمایل آن‌ها را فعال کنید.";
 "Only pasted user lists can be edited." = "فقط فهرست‌های چسبانده‌شده توسط کاربر قابل ویرایش هستند.";
 "Open Login Items" = "باز کردن Login Items";
 "Open Safari Extension Settings" = "باز کردن تنظیمات افزونه‌های Safari";
@@ -456,12 +417,10 @@
 "Ready" = "آماده";
 "Ready." = "آماده.";
 "Received %@, %@ %@" = "دریافت شد: %@، %@ %@";
-"Received %@, waiting for completion" = "دریافت شد: %@، در انتظار تکمیل";
 "Recommended" = "توصیه‌شده";
 "Recorded" = "ثبت‌شده";
 "Refresh" = "تازه‌سازی";
 "Regional" = "منطقه‌ای";
-"Regional filters: %@" = "فیلترهای منطقه‌ای: %@";
 "Registered" = "ثبت‌شده";
 "Registration: %@" = "ثبت: %@";
 "Reload phase had failures; continuing with advanced rules processing" = "مرحلهٔ بارگیری مجدد با شکست مواجه شد؛ ادامه با پردازش قوانین پیشرفته";
@@ -497,8 +456,6 @@
 "Romanian ad blocking filter subscription." = "اشتراک فیلتر مسدودکنندهٔ تبلیغات رومانیایی.";
 "Rule limit exceeded for blocker" = "تعداد قوانین از حد مجاز مسدودکننده فراتر رفته است";
 "Rules" = "قوانین";
-"Run on this site" = "اجرا در این سایت";
-"Safari allows 150,000 rules per content blocker. wBlock fills as few as it can, since each one in use makes Safari slower." = "Safari برای هر مسدودکنندهٔ محتوا 150,000 قانون مجاز می‌داند. wBlock تا جای ممکن تعداد کمتری را پر می‌کند، چون هر مسدودکنندهٔ فعال Safari را کندتر می‌کند.";
 "Safari Rule Capacity" = "ظرفیت قوانین Safari";
 "Safari Rules" = "قوانین Safari";
 "Safari → Settings → Extensions" = "Safari → Settings → Extensions";
@@ -520,8 +477,6 @@
 "Settings → Apps → Safari → Extensions" = "Settings → Apps → Safari → Extensions";
 "Setup Instructions" = "دستورالعمل‌های راه‌اندازی";
 "Show Enabled Only" = "نمایش فقط موارد فعال";
-"Showing preview (%@ of %@)" = "در حال نمایش پیش‌نمایش (%@ از %@)";
-"Showing preview (%@) of %@))" = "در حال نمایش پیش‌نمایش (%@) از %@))";
 "Showing preview (\\(formatFileSize(previewLength)) of \\(formatFileSize(script.content.count)))" = "در حال نمایش پیش‌نمایش (\\(formatFileSize(previewLength)) از \\(formatFileSize(script.content.count)))";
 "Site Settings" = "تنظیمات سایت";
 "Size:" = "اندازه:";
@@ -574,7 +529,6 @@
 "Auto-update: %@" = "به‌روزرسانی خودکار: %@";
 "That doesn't look like a filter list." = "این شبیه یک فهرست فیلتر نیست.";
 "That name is already used by another filter list." = "این نام از قبل توسط یک فهرست فیلتر دیگر استفاده شده است.";
-"The %@ userscript requires the %@" = "اسکریپت کاربر %@ به %@ نیاز دارد";
 "The \\(bypassScript.name) userscript requires the \\(filterName)" = "اسکریپت کاربر \\(bypassScript.name) به \\(filterName) نیاز دارد";
 "The following filters were automatically disabled:
 
@@ -588,8 +542,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "The following filters were automatically disabled:\\n\\n%@\\n\\nTo re-enable these filters, disable other large filters and apply changes again." = "فیلترهای زیر به‌طور خودکار غیرفعال شدند:\\n\\n%@\\n\\nبرای فعال‌سازی دوبارهٔ این فیلترها، فیلترهای بزرگ دیگر را غیرفعال کرده و تغییرات را دوباره اعمال کنید.";
 "This list covers websites for Norway, Denmark, Iceland, Danish territories, and the Sami indigenous population." = "این فهرست، وب‌سایت‌های نروژ، دانمارک، ایسلند، قلمروهای دانمارک و جمعیت بومی سامی را پوشش می‌دهد.";
 "This may take a while" = "این ممکن است کمی طول بکشد";
-"This removes all settings for %@." = "این کار همهٔ تنظیمات را برای %@ حذف می‌کند.";
-"This removes the whitelist entry, userscript exceptions, and zapper rules for %@." = "این کار ورودی فهرست مجاز، استثناهای اسکریپت کاربر و قوانین حذف‌کننده را برای %@ حذف می‌کند.";
 "This will remove all filters, userscripts, and preferences, then relaunch the onboarding flow." = "این کار همهٔ فیلترها، اسکریپت‌های کاربر و اولویت‌ها را حذف کرده و سپس فرایند آشنایی اولیه را دوباره راه‌اندازی می‌کند.";
 "Timed out" = "مهلت زمانی تمام شد";
 "tinyShield helps block ads reinserted by Ad-Shield on matching sites." = "در سایت‌های منطبق، tinyShield به مسدود کردن تبلیغات دوباره درج‌شده توسط Ad-Shield کمک می‌کند.";
@@ -597,9 +549,7 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Title" = "عنوان";
 "Title is required." = "نام الزامی است.";
 "Too many pending tasks" = "کارهای در انتظار بسیار زیاد است";
-"Total Capacity" = "ظرفیت کل";
 "Trace" = "ردیابی";
-"Trust: %@" = "اعتماد: %@";
 "Trust: \\(trust.capitalized)" = "اعتماد: \\(trust.capitalized)";
 "Unable to access shared container" = "دسترسی به محفظهٔ مشترک امکان‌پذیر نیست";
 "Unapplied Filter Changes" = "تغییرات اعمال‌نشدهٔ فیلتر";
@@ -607,8 +557,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Undo" = "واگرد";
 "Redo" = "بازانجام";
 "Element Zapper" = "حذف‌کنندهٔ عنصر";
-"No Element Zapper Rules" = "هیچ قانونی برای حذف‌کنندهٔ عنصر وجود ندارد";
-"Use the element zapper in the wBlock popup in Safari to hide page elements." = "برای پنهان کردن عناصر صفحه، از حذف‌کنندهٔ عنصر در پنجرهٔ بازشوی wBlock در Safari استفاده کنید.";
 "Update" = "به‌روزرسانی";
 "Update Filters" = "به‌روزرسانی فیلترها";
 "Update Interval" = "فاصلهٔ زمانی به‌روزرسانی";
@@ -622,8 +570,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Updating disabled sites..." = "در حال به‌روزرسانی سایت‌های غیرفعال...";
 "Updating…" = "در حال به‌روزرسانی…";
 "URL" = "URL";
-"URL Patterns (%@)" = "الگوهای URL (%@)";
-"URL Patterns (%d)" = "الگوهای URL (%d)";
 "URL Patterns (\\(script.matches.count))" = "الگوهای URL (\\(script.matches.count))";
 "URLs" = "نشانی‌های URL";
 "Use existing iCloud setup?" = "از راه‌اندازی موجود iCloud استفاده شود؟";
@@ -633,7 +579,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "User list is empty." = "فهرست کاربر خالی است.";
 "User list not found." = "فهرست کاربر یافت نشد.";
 "User list updated. Apply changes to enable it." = "فهرست کاربر به‌روزرسانی شد. برای فعال‌سازی آن تغییرات را اعمال کنید.";
-"User list." = "فهرست کاربر.";
 "Userscript" = "اسکریپت کاربر";
 "UserScript" = "اسکریپت کاربر";
 "Userscripts" = "اسکریپت‌های کاربر";
@@ -656,18 +601,10 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Warning" = "هشدار";
 "wBlock" = "wBlock";
 "wBlock filter update started." = "به‌روزرسانی فیلتر wBlock آغاز شد.";
-"wBlock Scripts must be enabled and set to 'Always Allow on All Websites' for userscripts and advanced blocking." = "برای اسکریپت‌های کاربر و مسدودسازی پیشرفته، باید wBlock Scripts فعال باشد و روی «Always Allow on All Websites» تنظیم شود.";
 "wBlock will fetch and enable the script automatically." = "اسکریپت را wBlock به‌طور خودکار دریافت و فعال خواهد کرد.";
-"We don't have language data for %@. Try enabling filters manually if you see regional ads." = "ما داده‌های زبانی برای %@ نداریم. اگر تبلیغات منطقه‌ای را می‌بینید، فیلترها را به‌صورت دستی فعال کنید.";
-"We don't have regional filters for %@." = "ما فیلترهای منطقه‌ای برای %@ نداریم.";
-"We found an existing wBlock configuration in iCloud (%@). You can skip onboarding and use that instead." = "ما یک پیکربندی موجود wBlock در iCloud (%@) پیدا کردیم. می‌توانید از آشنایی اولیه صرف‌نظر کرده و در عوض از آن استفاده کنید.";
 "We found an existing wBlock configuration in iCloud (\\(remoteConfigUpdatedAtText)). You can skip onboarding and use that instead." = "ما یک پیکربندی موجود wBlock در iCloud (\\(remoteConfigUpdatedAtText)) پیدا کردیم. می‌توانید از آشنایی اولیه صرف‌نظر کرده و در عوض از آن استفاده کنید.";
 "Web extension %@" = "افزونهٔ وب %@";
-"Get Started" = "شروع کنید";
-"The end of Safari ad-blocking B.S." = "پایان دردسرهای مسدودسازی تبلیغات در Safari.";
-"Welcome to wBlock!" = "به wBlock خوش آمدید!";
 "Whitelist" = "فهرست مجاز";
-"Whitelist a site here, or adjust userscripts per site from the wBlock popup in Safari." = "یک سایت را اینجا در فهرست مجاز قرار دهید، یا اسکریپت‌های کاربر را برای هر سایت از پنجرهٔ بازشوی wBlock در Safari تنظیم کنید.";
 "Whitelisted" = "در فهرست مجاز";
 "Wrap Lines" = "شکستن خطوط";
 "On" = "روشن";
@@ -675,7 +612,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "You're already using the latest filters." = "شما از قبل از جدیدترین فیلترها استفاده می‌کنید.";
 "You have unapplied filter changes in wBlock. Tap to apply them now!" = "شما تغییرات فیلتر اعمال‌نشده در wBlock دارید. برای اعمال آن‌ها هم‌اکنون ضربه بزنید!";
 "You have unapplied filter changes. Do you want to apply them before quitting?" = "شما تغییرات فیلتر اعمال‌نشده دارید. آیا می‌خواهید قبل از خروج آن‌ها را اعمال کنید؟";
-"Zapper rules (%d)" = "قوانین حذف‌کننده (%d)";
 "·" = "·";
 "×%d" = "×%d";
 "Auto-update: overdue (will run on next trigger)" = "به‌روزرسانی خودکار: موعد گذشته (در راه‌انداز بعدی اجرا خواهد شد)";
@@ -699,8 +635,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 
 /* Auto-update controls */
 "Auto-Update" = "به‌روزرسانی خودکار";
-"Auto-Update Filters & Userscripts" = "به‌روزرسانی خودکار فیلترها و اسکریپت‌های کاربر";
-"Update Now" = "به‌روزرسانی اکنون";
 
 /* Add mode controls */
 "Text" = "متن";
@@ -712,9 +646,7 @@ To re-enable these filters, disable other large filters and apply changes again.
 /* Issue 508 UI */
 "Disable Essential Filter?" = "غیرفعال کردن فیلتر ضروری؟";
 "Replace Existing Content?" = "جایگزینی محتوای موجود؟";
-"Clear Element Zapper Rules?" = "پاک کردن قوانین حذف‌کنندهٔ عنصر؟";
 "Pasting will replace the existing content." = "جای‌گذاری، محتوای موجود را جایگزین خواهد کرد.";
-"Clear Element Zapper Rules" = "پاک کردن قوانین حذف‌کنندهٔ عنصر";
 "Advanced" = "پیشرفته";
 "FAQ" = "پرسش‌های متداول";
 "Report Issues" = "گزارش مشکلات";
@@ -732,8 +664,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 /* Userscript display categories */
 "Functionality" = "عملکرد";
 "Appearance" = "ظاهر";
-"Enabled Userscripts & Userstyles" = "اسکریپت‌ها و استایل‌های کاربر فعال‌شده";
-"Pause Blocking is on while any selected component is paused. Resume restores all components." = "وقتی هر یک از بخش‌های انتخاب‌شده موقتاً متوقف شده باشد، «توقف مسدودسازی» روشن است. ازسرگیری همهٔ بخش‌ها را بازیابی می‌کند.";
 
 /* Userstyle compiler diagnostics */
 "Choose a .user.js, .js, .user.css, .less, or .styl file." = "یک فایل \U2068.user.js\U2069، \U2068.js\U2069، \U2068.user.css\U2069، \U2068.less\U2069 یا \U2068.styl\U2069 انتخاب کنید.";
@@ -768,7 +698,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "1 Update Applied" = "۱ به‌روزرسانی اعمال شد";
 "%d Updates Applied" = "%d به‌روزرسانی اعمال شد";
 "Cosmetic Filtering" = "فیلتر کردن ظاهری";
-"Hides ad placeholders and other page elements with CSS. Turning this off leaves only network blocking, which uses fewer rules and less CPU." = "جای‌نماهای تبلیغات و سایر عناصر صفحه را با CSS پنهان می‌کند. خاموش کردن این گزینه تنها مسدود کردن شبکه را باقی می‌گذارد که از قوانین کمتر و CPU کمتری استفاده می‌کند.";
 "Replace Titles" = "جایگزینی عنوان‌ها";
 "Replace Thumbnails" = "جایگزینی تصاویر بندانگشتی";
 "Random Frame When No Thumbnail" = "فریم تصادفی در صورت نبود تصویر بندانگشتی";
@@ -786,7 +715,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "All extensions reloaded." = "همهٔ افزونه‌ها دوباره بارگذاری شدند.";
 "%@ still failed to reload. Safari may need a restart." = "بارگذاری مجدد %@ همچنان ناموفق بود. ممکن است Safari نیاز به راه‌اندازی مجدد داشته باشد.";
 "Apply Without Checking for Updates" = "اعمال بدون بررسی به‌روزرسانی‌ها";
-"(%@ rules, %@ unique)" = "(%@ قانون، %@ یکتا)";
 "Features: All" = "قابلیت‌ها: همه";
 "Features: %d off" = "قابلیت‌ها: %d مورد خاموش";
 "Chapters" = "فصل‌ها";
@@ -814,7 +742,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Last Successful Update" = "آخرین به‌روزرسانی موفق";
 
 
-"Pause All Components" = "توقف موقت همهٔ بخش‌ها";
 
 "Blocks clickbait titles and thumbnails on YouTube and replaces them with accurate ones from the DeArrow community." = "عنوان‌ها و تصاویر بندانگشتی فریبنده را در YouTube مسدود می‌کند و آن‌ها را با نمونه‌های دقیق از جامعهٔ DeArrow جایگزین می‌کند.";
 
@@ -861,7 +788,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "%@ applied" = "%@ اعمال‌شده";
 
 
-"Source rules submitted to the converter at last apply, not Safari’s final rule count." = "قوانین مبدأ در آخرین اعمال به تبدیل‌کننده ارسال شدند، نه تعداد نهایی قوانین Safari.";
 
 
 
@@ -878,8 +804,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Edit Info" = "ویرایش اطلاعات";
 
 "Autoplay" = "پخش خودکار";
-"Autoplay off" = "پخش خودکار خاموش";
-"Userscripts off" = "اسکریپت‌های کاربر خاموش";
 "Websites" = "وب‌سایت‌ها";
 "Next update: %@" = "به‌روزرسانی بعدی: %@";
 "Next update" = "به‌روزرسانی بعدی";
@@ -926,7 +850,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 /* Shown under a sync setting while a sync is running */
 "Available when the current sync finishes." = "پس از اتمام همگام‌سازی فعلی در دسترس خواهد بود.";
 "Generic Rules" = "قوانین عمومی";
-"Hides elements on every site with rules that don't name one. Turning this off keeps site-specific hiding and makes pages lighter, especially busy web apps." = "عناصر را در همهٔ سایت‌ها با قوانینی که نام سایت مشخصی را ذکر نمی‌کنند پنهان می‌کند. خاموش کردن این گزینه پنهان‌سازی ویژهٔ سایت را حفظ کرده و صفحات، به‌ویژه برنامه‌های وب شلوغ، را سبک‌تر می‌کند.";
 "This filter blocks tracking pixels in email clients." = "این فیلتر پیکسل‌های ردیابی را در کلاینت‌های ایمیل مسدود می‌کند.";
 
 /* Add Filter List: Find */
@@ -950,7 +873,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Export…" = "برون‌بری…";
 "Import…" = "درون‌ریزی…";
 "Excluded Sites" = "سایت‌های مستثنا";
-"Cosmetic filtering applies only on these sites." = "فیلتر کردن ظاهری فقط در این سایت‌ها اعمال می‌شود.";
 
 "uBlock filters – Ads" = "uBlock filters – Ads";
 "uBlock filters – Privacy" = "uBlock filters – Privacy";
@@ -1094,7 +1016,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Gets past paywalls on English-language news sites, and some in other languages." = "از پیوارهای وب‌سایت‌های خبری انگلیسی‌زبان و برخی به زبان‌های دیگر عبور می‌کند.";
 "Blocks Twitch ads." = "تبلیغات Twitch را مسدود می‌کند.";
 "Content Filtering" = "فیلترکردن محتوا";
-"Each site includes its subdomains." = "هر سایت زیردامنه‌های خود را نیز شامل می‌شود.";
 "Keeps filters updating while wBlock is closed. Turn off to update only while wBlock is open." = "وقتی wBlock بسته است هم فیلترها را به‌روز نگه می‌دارد. برای به‌روزرسانی فقط هنگام باز بودن wBlock، آن را خاموش کنید.";
 "About Dark Reader" = "درباره Dark Reader";
 "Donate to Dark Reader" = "کمک مالی به Dark Reader";
@@ -1105,16 +1026,13 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Opens the publisher's regular page instead of its AMP version, from the AdGuard project." = "به‌جای نسخهٔ AMP، صفحهٔ معمولی ناشر را باز می‌کند. از پروژه AdGuard.";
 "Disable AMP" = "Disable AMP";
 "wBlock on this site" = "wBlock on this site";
-"Autoplay on this site" = "Autoplay on this site";
 "AdGuard URL Tracking Protection Filter" = "AdGuard/uBO – URL Tracking Protection";
 "When off, wBlock leaves this list at its current version." = "When off, wBlock leaves this list at its current version.";
 "When off, wBlock leaves this script at its current version." = "When off, wBlock leaves this script at its current version.";
 "No sites selected, so this list is off." = "No sites selected, so this list is off.";
 "No sites selected, so this script is off." = "No sites selected, so this script is off.";
-"No sites selected, so cosmetic filtering is off." = "No sites selected, so cosmetic filtering is off.";
 "This list skips these sites." = "This list skips these sites.";
 "This script skips these sites, even selected ones." = "This script skips these sites, even selected ones.";
-"Cosmetic filtering skips these sites. Network blocking still applies." = "Cosmetic filtering skips these sites. Network blocking still applies.";
 "Sites include their subdomains. Use * for any top-level domain, as in amazon.*." = "Sites include their subdomains. Use * for any top-level domain, as in amazon.*.";
 "Sites include their subdomains. Use * for any top-level domain, as in amazon.*. Reload the page after a change." = "Sites include their subdomains. Use * for any top-level domain, as in amazon.*. Reload the page after a change.";
 "Status" = "وضعیت";
@@ -1127,10 +1045,7 @@ To re-enable these filters, disable other large filters and apply changes again.
 /* 4.0 upgrade notice */
 "Welcome to wBlock 4.0" = "به wBlock 4.0 خوش آمدید";
 "Got It" = "تأیید";
-"Why things changed" = "چرا چیزها تغییر کردند";
-"wBlock used AdGuard's converter to turn filter lists into Safari rules. It skips rules written only for uBlock Origin. That meant many uBO lists didn't work fully in wBlock." = "wBlock از مبدل AdGuard برای تبدیل فهرست‌های فیلتر به قوانین Safari استفاده می‌کرد. قوانینی را که فقط برای uBlock Origin نوشته شده بودند نادیده می‌گرفت، به همین دلیل بسیاری از فهرست‌های uBO در wBlock کامل کار نمی‌کردند.";
 "A new engine" = "یک موتور جدید";
-"wBlock's new engine reads lists like uBlock Origin. Your enabled AdGuard lists were swapped for matching uBO lists." = "موتور جدید wBlock فهرست‌ها را مانند uBlock Origin می‌خواند. فهرست‌های فعال AdGuard شما با فهرست‌های متناظر uBO جایگزین شدند.";
 "What stays the same" = "آنچه ثابت مانده";
 "Your custom lists, userscripts, Element Zapper rules, and site settings stay with you, aside from a few retired lists removed for compatibility. Most AdGuard lists remain available under Show All Lists if you want them back." = "فهرست‌های سفارشی، اسکریپت‌های کاربری، قواعد Element Zapper و تنظیمات سایت‌های شما حفظ می‌شوند، به‌جز چند فهرست منسوخ که برای سازگاری حذف شدند. بیشتر فهرست‌های AdGuard همچنان در بخش نمایش همه فهرست‌ها در دسترس هستند.";
 "Resuming blocking timed out. Try again." = "زمان ادامهٔ مسدودسازی به پایان رسید. دوباره امتحان کنید.";
@@ -1145,7 +1060,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 /* Basic / Advanced mode (#404) */
 "Basic" = "ساده";
 "Mode" = "حالت";
-"Switching modes keeps all your current settings active." = "تغییر حالت تمام مواردی را که روشن کرده‌اید حفظ می‌کند.";
 "Blocks video and audio from starting automatically until you interact with the page. Off uses Safari's default behavior." = "از شروع خودکار ویدیو و صدا تا زمانی که با صفحه تعامل کنید جلوگیری می‌کند. در حالت خاموش از رفتار پیش‌فرض Safari استفاده می‌شود.";
 "Extras" = "امکانات اضافی";
 "Blocks most ads on websites and videos." = "بنرها، تبلیغات ویدیویی و پنجره‌های پس‌زمینه را مسدود می‌کند.";
@@ -1181,11 +1095,8 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Hides AI summaries on search pages" = "جعبه‌های خلاصه و نمای کلی هوش مصنوعی";
 "Hides AI chat and assistant buttons on sites" = "دکمه‌ها و پیام‌های دستیار هوش مصنوعی در صفحات";
 "Removes AI sidebars and widgets" = "نوارهای کناری و پیشنهادهای تولیدشده با هوش مصنوعی";
-"Partly on" = "تا حدی روشن";
 "More" = "بیشتر";
 "%d lists" = "%d فهرست";
-"What this blocks" = "موارد مسدودشده";
-"Active lists" = "فهرست‌های فعال";
 "Reset to Recommended" = "بازنشانی به پیشنهادی";
 "All %d lists" = "همه %d فهرست";
 "Turn on wBlock in Safari" = "wBlock را در Safari روشن کنید";
@@ -1195,8 +1106,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Allow wBlock Scripts" = "اجازه به wBlock Scripts";
 "Extras and some ad blocking need the wBlock Scripts extension enabled." = "امکانات اضافی و بخشی از مسدودسازی تبلیغات به این افزونه Safari نیاز دارند.";
 "Protection Paused" = "محافظت متوقف شد";
-"Blocking is paused right now; you can toggle it again to resume blocking." = "در حال حاضر هیچ موردی مسدود نمی‌شود.";
-"Some blocking is paused right now; you can toggle it again to resume." = "بخشی از محافظت فعلاً خاموش است.";
 "Too many filters on" = "تعداد فیلترهای روشن زیاد است";
 "Safari has reached its rule limit so some rules won't be loaded; try turning off a category." = "Safari محدودیت دارد و برخی قوانین نادیده گرفته شدند. برای رفع مشکل یک دسته را خاموش کنید.";
 "Applying Filters…" = "در حال اعمال فیلترها…";
@@ -1215,18 +1124,9 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Safari Extensions" = "افزونه‌های Safari";
 "Check in Safari Settings" = "بررسی در تنظیمات Safari";
 "Filter Lists" = "فهرست‌های فیلتر";
-"Not updated yet" = "هنوز به‌روزرسانی نشده";
 "Video" = "ویدیو";
 "Reading" = "مطالعه";
-"Manage All Userscripts" = "مدیریت همه اسکریپت‌ها";
 "Enable Beta Feature?" = "ویژگی آزمایشی فعال شود؟";
-"Select which setup suits you." = "نحوه راه‌اندازی wBlock را انتخاب کنید.";
-"Set it up for me" = "خودکار برایم تنظیم کن";
-"Simple on/off switches, with preconfigured sets of filter lists." = "کلیدهای ساده. wBlock فهرست‌ها را انتخاب کرده و تغییرات را برایتان اعمال می‌کند.";
-"I'll choose filter lists myself" = "فهرست‌های فیلتر را خودم انتخاب می‌کنم";
-"You configure your own filter lists by name, add custom ones, and see rule counts." = "همه فهرست‌ها، تعداد قوانین و اعمال دستی.";
-"You can switch to Advanced or Basic at any time in Settings." = "هر زمان می‌توانید در تنظیمات تغییر دهید.";
-"Here are your selected starting options (change later)." = "پیش‌فرض‌ها را بررسی کنید. بعداً می‌توانید هر کدام را تغییر دهید.";
 "Safari is ready" = "Safari آماده است";
 "Cookie Notices is recommended by default. The other filters can sometimes break parts of a website." = "اعلان‌های کوکی به صورت پیش‌فرض توصیه می‌شود. فیلترهای دیگر گاهی ممکن است بخشی از وب‌سایت را مختل کنند.";
 "Stricter Blocking" = "مسدودسازی سخت‌گیرانه‌تر";
@@ -1239,22 +1139,9 @@ To re-enable these filters, disable other large filters and apply changes again.
 "%d custom lists" = "%d فهرست سفارشی";
 "1 list" = "۱ فهرست";
 "Basic and Advanced modes" = "حالت‌های پایه و پیشرفته";
-"Basic is wBlock's new simpler view, alongside the full Advanced interface. You stayed in Advanced so nothing moved, and you can switch anytime in Settings or try Basic below." = "حالت پایه نمای ساده‌تر جدید wBlock در کنار رابط کامل پیشرفته است. شما در حالت پیشرفته مانده‌اید تا چیزی جابه‌جا نشود و هر زمان بخواهید می‌توانید از تنظیمات تغییر دهید یا حالت پایه را در پایین امتحان کنید.";
 "This upgrade replaces the AdGuard converter with wBlock's own engine built for uBlock Origin rules, so more rules work in Safari. Your enabled AdGuard lists are swapped for matching uBO lists once downloaded." = "این به‌روزرسانی مبدل AdGuard را با موتور اختصاصی wBlock برای قواعد uBlock Origin جایگزین می‌کند تا قواعد بیشتری در Safari کار کنند. فهرست‌های فعال AdGuard شما پس از بارگیری با فهرست‌های مشابه uBO جایگزین می‌شوند.";
-"Try Basic Mode" = "امتحان حالت پایه";
 "Standard" = "استاندارد";
-"Same engine and filter lists either way. You can switch anytime in Settings." = "در هر دو حالت از همان موتور و فهرست‌های فیلتر استفاده می‌شود. هر زمان می‌توانید از تنظیمات تغییر دهید.";
-"Choose filter lists myself" = "فهرست‌های فیلتر را خودم انتخاب می‌کنم";
-"wBlock sets up recommended blocking for you." = "wBlock مسدودسازی پیشنهادی را برای شما تنظیم می‌کند.";
 "A simpler wBlock" = "یک wBlock ساده‌تر";
-"wBlock now opens in Standard mode, with a few switches in place of the long list. It uses the same engine, and every list and userscript you had on is still on. If you want the full list view, switch to Advanced below or anytime in Settings." = "wBlock اکنون در حالت استاندارد با چند کلید به جای فهرست طولانی باز می‌شود. از همان موتور استفاده می‌کند و هر فهرست و اسکریپتی که فعال داشتید همچنان فعال است. اگر نمای کامل فهرست‌ها را می‌خواهید، در پایین یا از تنظیمات به پیشرفته بروید.";
-"Standard and Advanced modes" = "حالت‌های استاندارد و پیشرفته";
-"wBlock has a new Standard mode with a few switches in place of the long list. You have custom lists or userscripts, so you stayed in Advanced and nothing moved. Standard blocks the same things. Try it below or anytime in Settings." = "wBlock حالت استاندارد جدیدی با چند کلید به جای فهرست طولانی دارد. چون فهرست‌ها یا اسکریپت‌های سفارشی دارید، در حالت پیشرفته ماندید و چیزی تغییر نکرد. حالت استاندارد همان موارد را مسدود می‌کند. در پایین یا از تنظیمات امتحانش کنید.";
-"Use Advanced Mode" = "استفاده از حالت پیشرفته";
-"Try Standard Mode" = "امتحان حالت استاندارد";
-"Standard is best for most people. Both modes block the same things, and switching never changes your filters. Advanced adds manual control of lists and userscripts." = "حالت استاندارد برای بیشتر افراد بهترین است. هر دو حالت موارد یکسانی را مسدود می‌کنند و جابه‌جایی هرگز فیلترهای شما را تغییر نمی‌دهد. حالت پیشرفته کنترل دستی فهرست‌ها و اسکریپت‌ها را اضافه می‌کند.";
-"Switch to Advanced Mode" = "تغییر به حالت پیشرفته";
-"Here are your starting options. You can change any of them later." = "این‌ها گزینه‌های اولیه شما هستند. هر کدام را بعداً می‌توانید تغییر دهید.";
 "Protection" = "محافظت";
 "Works alongside EasyList." = "در کنار EasyList کار می‌کند.";
 "Recommended for iPhone." = "توصیه‌شده برای iPhone.";
@@ -1276,7 +1163,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Discord" = "Discord";
 "Show All Lists" = "نمایش همه فهرست‌ها";
 "Shows every filter list and userscript, with search, reordering, custom lists, and a manual Apply button." = "همه فهرست‌های فیلتر و اسکریپت‌های کاربری را همراه با جستجو، مرتب‌سازی، فهرست‌های سفارشی و دکمه اعمال دستی نمایش می‌دهد.";
-"Show All Userscripts" = "نمایش همه اسکریپت‌های کاربری";
 "Welcome to wBlock" = "به wBlock خوش آمدید";
 "Recommended blocking is ready. Change anything now or later." = "مسدودسازی توصیه‌شده آماده است. می‌توانید هر موردی را اکنون یا بعداً تغییر دهید.";
 "Choose Filter Lists Myself" = "انتخاب فهرست‌های فیلتر توسط خودم";
@@ -1354,9 +1240,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Userscripts & Userstyles" = "اسکریپت‌ها و استایل‌های کاربری";
 "All blocking features are paused." = "همه ویژگی‌های مسدودسازی موقتاً متوقف شده‌اند.";
 "Paused: %@." = "متوقف‌شده: %@.";
-"Use View > Pause Blocking to pause specific components." = "برای توقف موقت بخش‌های خاص از View > Pause Blocking استفاده کنید.";
-"Turn on Show All Lists in Settings, then hold the Pause button to pause specific components." = "«نمایش همه فهرست‌ها» را در تنظیمات روشن کنید، سپس دکمه توقف موقت را نگه دارید تا بخش‌های خاص را متوقف کنید.";
-"Hold the Pause button to pause specific components." = "دکمه توقف موقت را نگه دارید تا بخش‌های خاص را متوقف کنید.";
 "Block Ads" = "مسدود کردن تبلیغات";
 "Block Trackers" = "مسدود کردن ردیاب‌ها";
 "Block Malware & Scams" = "مسدود کردن بدافزار و کلاهبرداری";

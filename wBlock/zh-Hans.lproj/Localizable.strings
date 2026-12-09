@@ -1,6 +1,3 @@
-"Edit Element Rule" = "编辑元素规则";
-"CSS Selector" = "CSS 选择器";
-"The rule could not be saved. It may have changed or already exist." = "无法保存规则。规则可能已更改或已存在。";
 
 "Apply on" = "应用范围";
 "All matching sites" = "所有匹配的网站";
@@ -22,8 +19,6 @@
 "%@ %@" = "%@ %@";
 "%@ %@, %@" = "%@ %@，%@";
 "%@ entries" = "%@ 个条目";
-"%@%" = "%@%";
-"%@)%" = "%@)%";
 "%@." = "%@.";
 "%@: %@" = "%@: %@";
 "%d entries" = "%d 个条目";
@@ -31,26 +26,17 @@
 "%d lists off" = "%d 个列表已关闭";
 "%d rule" = "%d 条规则";
 "%d rules" = "%d 条规则";
-"%d script off" = "%d 个脚本已关闭";
 "%d script update(s) failed" = "%d 个脚本更新失败";
-"%d scripts off" = "%d 个脚本已关闭";
-"%d update(s) available" = "%d 个可用更新";
-"%d update(s) found" = "发现 %d 个更新";
-"%d userscripts selected" = "已选择 %d 个用户脚本";
 "%d." = "%d.";
 "%d/%d" = "%d/%d";
 "(%@ rules)" = "（%@ 条规则）";
-"(%@ source → %@ expanded rules)" = "（%@ 条源规则 → %@ 条展开规则）";
 "%@ rules" = "%@ 条规则";
-"%@ source → %@ expanded rules" = "%@ 条源规则 → %@ 条展开规则";
-"(%@) source rules)" = "(%@) 条源规则)";
 "(\\(sourceCount.formatted()) source rules)" = "(\\(sourceCount.formatted()) 条源规则)";
 "(pending)" = "(待处理)";
 "1." = "1.";
 "1h" = "1小时";
 "2." = "2.";
 "7d" = "7天";
-"Autoplay on" = "自动播放已开启";
 "\\(filteredEntries.count) entries" = "\\(filteredEntries.count) 个条目";
 "\\(index + 1)." = "\\(index + 1).";
 "\\(Int(refreshProgress * 100))%" = "\\(Int(refreshProgress * 100))%";
@@ -117,7 +103,6 @@
 "Anti-Adblock List" = "Anti-Adblock List";
 "Applied" = "已应用";
 "Applied Rules" = "已应用规则";
-"Applies To (%d)" = "适用于 (%d)";
 "Apply" = "应用";
 "Apply & Finish" = "应用并完成";
 "Apply already in progress." = "应用已在进行中。";
@@ -126,12 +111,10 @@
 "Apply Changes and Quit" = "应用更改并退出";
 "Apply Failed" = "应用失败";
 "Try Again" = "重试";
-"Apply rules on this site" = "在此网站应用规则";
 "Apply your pending changes" = "应用待处理更改";
 "Applying filters..." = "正在应用过滤器...";
 "Applying filters...\n(This may take a while)" = "正在应用过滤器...\n（这可能需要一段时间）";
 "Auto Update" = "自动更新";
-"Auto-Update Filters" = "自动更新过滤器";
 "Automatic Updates" = "自动更新";
 "AutoUpdate" = "自动更新";
 "Available Updates" = "可用更新";
@@ -150,11 +133,8 @@
 "Beta" = "Beta";
 "BGAppRefresh" = "后台应用程序刷新";
 "BGProcessing" = "后台处理";
-"Blocked requests (%d)" = "已拦截请求 (%d)";
-"Blocked: %d" = "已拦截：%d";
 "Blocking" = "拦截";
 "Blocking is paused" = "拦截已暂停";
-"Blocking Level: %@" = "拦截级别：%@";
 "Blocking paused" = "拦截已暂停";
 "Blocking resumed" = "拦截已恢复";
 "Blocks ads and trackers on various Macedonian websites." = "拦截各种马其顿网站上的广告和跟踪器。";
@@ -176,16 +156,13 @@
 "Cancel" = "取消";
 "Category" = "类别";
 "Subcategory" = "子类别";
-"Element Zapper changes take full effect after the next apply." = "元素清除器的更改会在下次应用后完全生效。";
 "Check for Updates" = "检查更新";
 "Checked %@" = "已检查 %@";
 "Checked %@ ago" = "%@ 前已检查";
 "Checking background agent…" = "正在检查后台代理…";
 "Checking for Updates" = "正在检查更新";
 "Checking for updates..." = "正在检查更新";
-"Checking for updates... (%d/%d)" = "正在检查更新 (%d/%d)";
 "Checking for script updates..." = "正在检查脚本更新";
-"Checking for script updates... (%d/%d)" = "正在检查脚本更新 (%d/%d)";
 "Checks for wBlock filter updates and applies them when available." = "检查 wBlock 过滤器更新，并在有可用更新时应用。";
 "Clear" = "清除";
 "close" = "关闭";
@@ -200,9 +177,7 @@
 "Copy URL" = "复制 URL";
 "Copied" = "已复制";
 "Could not resolve URL from dropped item." = "无法从拖放的项目解析 URL。";
-"Country: %@" = "国家：%@";
 "current match" = "当前匹配";
-"Current Safari rules: %@ (near limit)" = "当前 Safari 规则：%@（接近限制）";
 "Custom" = "自定义";
 "Custom Filter" = "自定义过滤器";
 "Custom filter with URL already exists" = "具有该 URL 的自定义过滤器已存在";
@@ -225,7 +200,6 @@
 "Downloaded %d update" = "已下载 %d 个更新";
 "Downloaded %d updates" = "已下载 %d 个更新";
 "Downloaded updates before applying" = "应用前已下载更新";
-"Downloading %d update(s)..." = "正在下载 %d 个更新...";
 "Downloading selected scripts..." = "正在下载所选脚本...";
 "Downloading selected updates..." = "正在下载所选更新...";
 "due now" = "现在到期";
@@ -242,14 +216,12 @@
 "Edit" = "编辑";
 "Editor" = "编辑器";
 "Use Editor" = "使用编辑器";
-"Element zapper" = "元素清除器";
 "Enable" = "启用";
 "Enable 'wBlock Scripts' → Always Allow on Every Website" = "启用 'wBlock Scripts' → 在每个网站上始终允许";
 "Enable all 5 Content Blocker extensions" = "启用全部 5 个内容拦截扩展";
 "Enable Beta Userscript?" = "启用 Beta 用户脚本？";
 "Enable the Safari extensions so wBlock can block ads and run userscripts." = "启用 Safari 扩展，以便 wBlock 可以拦截广告并运行用户脚本。";
 "Enabled" = "已启用";
-"Enabled Lists" = "已启用列表";
 "Error" = "错误";
 "Error checking update for script" = "检查脚本更新时出错";
 "Error fetching filter" = "获取过滤器时出错";
@@ -258,8 +230,6 @@
 "Every %d days" = "每 %d 天";
 "Every %d hours" = "每 %d 小时";
 "Every %dd %dh" = "每 %d 天 %d 小时";
-"Every 1 day" = "每 1 天";
-"Every 1 hour" = "每 1 小时";
 "example.com" = "example.com";
 "Execution: %@" = "执行：%@";
 "Existing filter lists will be skipped." = "已存在的过滤器列表将被跳过。";
@@ -270,9 +240,7 @@
 "The contents of local filter list \"%@\" are unavailable. Recover the list on the original device and create a new backup." = "无法获取本地过滤器列表“%@”的内容。请在原设备上恢复该列表，然后创建新的备份。";
 "The backup has no usable contents for these lists. They will be skipped when restoring. %@" = "备份中没有这些列表的可用内容。恢复时将跳过它们。%@";
 "Export Settings…" = "导出设置…";
-"Extension Slots" = "扩展槽位";
 "Rule Types" = "规则类型";
-"Network and element hiding rules count toward Safari's limit. wBlock Scripts applies its rules on its own, and URL parameter rules have a separate limit of %@." = "网络规则和元素隐藏规则计入 Safari 的上限。wBlock Scripts 会自行应用其规则，URL 参数规则另有 %@ 条的上限。";
 "Extensions" = "扩展";
 "Failed" = "失败";
 "Failed saving user list" = "保存用户列表失败";
@@ -302,7 +270,6 @@
 "Failed to save downloaded filter" = "保存已下载的过滤器失败";
 "Failed to save user list." = "保存用户列表失败。";
 "Failed to start disabled sites monitor" = "无法启动停用网站监视器";
-"Failed to update %d script(s)." = "%d 个脚本更新失败。";
 "Failed to update script" = "更新脚本失败";
 "Fanboy's Annoyances Filter" = "Fanboy's Annoyances Filter";
 "Fanboy's Anti-AI Suggestions" = "Fanboy's Anti-AI Suggestions";
@@ -330,7 +297,6 @@
 "FilterApply" = "应用过滤器";
 "Filtering off" = "过滤已关闭";
 "Filters" = "过滤器";
-"Filters: %d / Userscripts: %d" = "过滤器：%d / 用户脚本：%d";
 "Filters Auto-Disabled" = "过滤器已自动禁用";
 "Filters update in the background, but timing is approximate. Force-quitting wBlock from the app switcher may prevent background updates until you reopen the app." = "过滤器会在后台更新，但时间只能大致保证。从应用切换器强制退出 wBlock 可能会阻止后台更新，直到你重新打开应用。";
 "FilterUpdate" = "过滤器更新";
@@ -338,7 +304,6 @@
 "Finnish ad blocking filter list." = "芬兰广告拦截过滤器列表。";
 "Foreground Catch-up" = "前台补跑";
 "Foreign" = "外语";
-"Found %d update(s) available." = "发现 %d 个可用更新。";
 "Frellwit's Swedish Filter" = "Frellwit's Swedish Filter";
 "go" = "跳转";
 "Go to line" = "跳转到行";
@@ -373,7 +338,6 @@
 "Invalid URL provided: %@" = "提供的 URL 无效：%@";
 "KAD - Anti-Scam" = "KAD - Anti-Scam";
 "Keep All" = "全部保留";
-"Keeps filters updating when wBlock isn't running. Turn off to avoid a persistent login item; updates will then only run while wBlock is open." = "在 wBlock 未运行时也保持过滤器更新。关闭可避免常驻登录项；此后更新仅在 wBlock 打开时运行。";
 "Keeps the app in portrait even if the device is rotated." = "即使旋转设备，也保持应用为竖屏。";
 "Languages: %@" = "语言：%@";
 "Languages: \\(languageSummary)" = "语言：\\(languageSummary)";
@@ -397,7 +361,6 @@
 "Multipurpose" = "多用途";
 "N/A" = "N/A";
 "Name" = "名称";
-"Near Safari limit: %@" = "接近 Safari 限制：%@";
 "Network" = "网络";
 "never" = "从不";
 "Next" = "下一步";
@@ -414,7 +377,6 @@
 "No logs found" = "未找到日志";
 "No matching extensions for selected filters." = "所选过滤器没有匹配的扩展。";
 "No matching userscripts" = "没有匹配的用户脚本";
-"No Site Settings" = "没有网站设置";
 "No submit attempt yet" = "尚未尝试提交";
 "No updates available" = "没有可用更新";
 "No updates available." = "没有可用的更新。";
@@ -427,7 +389,6 @@
 "on line" = "在第";
 "$1 of $2" = "第 $1 个，共 $2 个";
 "Online Security Filter" = "Online Security Filter";
-"Only community-maintained lists are available for %@. Enable them if you're comfortable." = "仅有适用于 %@ 的社区维护列表。若你能接受，请启用它们。";
 "Only pasted user lists can be edited." = "只能编辑粘贴的用户列表。";
 "Open Login Items" = "打开登录项";
 "Open Safari Extension Settings" = "打开 Safari 扩展设置";
@@ -456,12 +417,10 @@
 "Ready" = "就绪";
 "Ready." = "就绪。";
 "Received %@, %@ %@" = "已收到 %@，%@ %@";
-"Received %@, waiting for completion" = "已收到 %@，等待完成";
 "Recommended" = "推荐";
 "Recorded" = "已记录";
 "Refresh" = "刷新";
 "Regional" = "地区";
-"Regional filters: %@" = "地区过滤器：%@";
 "Registered" = "已注册";
 "Registration: %@" = "注册：%@";
 "Reload phase had failures; continuing with advanced rules processing" = "重新加载阶段出现失败；继续处理高级规则";
@@ -497,8 +456,6 @@
 "Romanian ad blocking filter subscription." = "罗马尼亚广告拦截过滤器订阅。";
 "Rule limit exceeded for blocker" = "拦截器的规则上限已超出";
 "Rules" = "规则";
-"Run on this site" = "在此网站运行";
-"Safari allows 150,000 rules per content blocker. wBlock fills as few as it can, since each one in use makes Safari slower." = "Safari 允许每个内容拦截器包含 150,000 条规则。每多用一个都会让 Safari 变慢，所以 wBlock 会尽量少用。";
 "Safari Rule Capacity" = "Safari 规则容量";
 "Safari Rules" = "Safari 规则";
 "Safari → Settings → Extensions" = "Safari → 设置 → 扩展";
@@ -520,8 +477,6 @@
 "Settings → Apps → Safari → Extensions" = "设置 → 应用 → Safari → 扩展";
 "Setup Instructions" = "设置说明";
 "Show Enabled Only" = "仅显示已启用项";
-"Showing preview (%@ of %@)" = "显示预览（%@ / %@）";
-"Showing preview (%@) of %@))" = "显示预览 (%@) / %@))";
 "Showing preview (\\(formatFileSize(previewLength)) of \\(formatFileSize(script.content.count)))" = "显示预览 (\\(formatFileSize(previewLength)) / \\(formatFileSize(script.content.count)))";
 "Site Settings" = "网站设置";
 "Size:" = "大小：";
@@ -574,7 +529,6 @@
 "Auto-update: %@" = "自动更新：%@";
 "That doesn't look like a filter list." = "这看起来不像一个过滤器列表。";
 "That name is already used by another filter list." = "该名称已被其他过滤器列表使用。";
-"The %@ userscript requires the %@" = "%@ 用户脚本需要 %@";
 "The \\(bypassScript.name) userscript requires the \\(filterName)" = "\\(bypassScript.name) 用户脚本需要 \\(filterName)";
 "The following filters were automatically disabled:
 
@@ -588,8 +542,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "The following filters were automatically disabled:\\n\\n%@\\n\\nTo re-enable these filters, disable other large filters and apply changes again." = "以下过滤器已自动禁用：\\n\\n%@\\n\\n要重新启用这些过滤器，请禁用其他大型过滤器并再次应用更改。";
 "This list covers websites for Norway, Denmark, Iceland, Danish territories, and the Sami indigenous population." = "该列表涵盖挪威、丹麦、冰岛、丹麦领土和萨米原住民的网站。";
 "This may take a while" = "这可能需要一些时间";
-"This removes all settings for %@." = "这将移除 %@ 的所有设置。";
-"This removes the whitelist entry, userscript exceptions, and zapper rules for %@." = "这会移除 %@ 的允许列表条目、用户脚本例外和元素清除器规则。";
 "This will remove all filters, userscripts, and preferences, then relaunch the onboarding flow." = "这将移除所有过滤器、用户脚本和偏好设置，然后重新启动引导流程。";
 "Timed out" = "超时";
 "tinyShield helps block ads reinserted by Ad-Shield on matching sites." = "tinyShield 可帮助拦截 Ad-Shield 在匹配站点上重新插入的广告。";
@@ -597,9 +549,7 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Title" = "标题";
 "Title is required." = "必须填写名称。";
 "Too many pending tasks" = "待处理任务过多";
-"Total Capacity" = "总容量";
 "Trace" = "跟踪";
-"Trust: %@" = "信任度：%@";
 "Trust: \\(trust.capitalized)" = "信任度：\\(trust.capitalized)";
 "Unable to access shared container" = "无法访问共享容器";
 "Unapplied Filter Changes" = "未应用的过滤器更改";
@@ -607,8 +557,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Undo" = "撤销";
 "Redo" = "重做";
 "Element Zapper" = "元素清除器";
-"No Element Zapper Rules" = "没有元素清除器规则";
-"Use the element zapper in the wBlock popup in Safari to hide page elements." = "在 Safari 的 wBlock 弹出窗口中使用元素清除器来隐藏页面元素。";
 "Update" = "更新";
 "Update Filters" = "更新过滤器";
 "Update Interval" = "更新间隔";
@@ -622,8 +570,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Updating disabled sites..." = "正在更新已禁用的网站...";
 "Updating…" = "正在更新…";
 "URL" = "URL";
-"URL Patterns (%@)" = "URL 模式 (%@)";
-"URL Patterns (%d)" = "URL 模式 (%d)";
 "URL Patterns (\\(script.matches.count))" = "URL 模式 (\\(script.matches.count))";
 "URLs" = "URL";
 "Use existing iCloud setup?" = "使用现有的 iCloud 设置？";
@@ -633,7 +579,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "User list is empty." = "用户列表为空。";
 "User list not found." = "未找到用户列表。";
 "User list updated. Apply changes to enable it." = "用户列表已更新。应用更改以启用它。";
-"User list." = "用户列表。";
 "Userscript" = "用户脚本";
 "UserScript" = "用户脚本";
 "Userscripts" = "用户脚本";
@@ -656,18 +601,10 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Warning" = "警告";
 "wBlock" = "wBlock";
 "wBlock filter update started." = "wBlock 过滤器更新已开始。";
-"wBlock Scripts must be enabled and set to 'Always Allow on All Websites' for userscripts and advanced blocking." = "要使用用户脚本和高级拦截，必须启用 wBlock Scripts 并将其设置为“在所有网站上始终允许”。";
 "wBlock will fetch and enable the script automatically." = "wBlock 会自动获取并启用该脚本。";
-"We don't have language data for %@. Try enabling filters manually if you see regional ads." = "我们没有 %@ 的语言数据。如果你看到地区性广告，请尝试手动启用过滤器。";
-"We don't have regional filters for %@." = "我们没有适用于 %@ 的地区过滤器。";
-"We found an existing wBlock configuration in iCloud (%@). You can skip onboarding and use that instead." = "我们在 iCloud (%@) 中找到现有的 wBlock 配置。你可以跳过引导并直接使用它。";
 "We found an existing wBlock configuration in iCloud (\\(remoteConfigUpdatedAtText)). You can skip onboarding and use that instead." = "我们在 iCloud (\\(remoteConfigUpdatedAtText)) 中找到现有的 wBlock 配置。你可以跳过引导并直接使用它。";
 "Web extension %@" = "网页扩展 %@";
-"Get Started" = "开始使用";
-"The end of Safari ad-blocking B.S." = "告别 Safari 广告拦截的糟心事";
-"Welcome to wBlock!" = "欢迎使用 wBlock！";
 "Whitelist" = "允许列表";
-"Whitelist a site here, or adjust userscripts per site from the wBlock popup in Safari." = "在这里将网站加入允许列表，或从 Safari 中的 wBlock 弹出窗口按网站调整用户脚本。";
 "Whitelisted" = "已允许";
 "Wrap Lines" = "自动换行";
 "On" = "开";
@@ -675,7 +612,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "You're already using the latest filters." = "你已经在使用最新的过滤器。";
 "You have unapplied filter changes in wBlock. Tap to apply them now!" = "你在 wBlock 中有未应用的过滤器更改。点按立即应用！";
 "You have unapplied filter changes. Do you want to apply them before quitting?" = "你有未应用的过滤器更改。要在退出前应用它们吗？";
-"Zapper rules (%d)" = "元素清除器规则 (%d)";
 "·" = "·";
 "×%d" = "×%d";
 "Auto-update: overdue (will run on next trigger)" = "自动更新：已逾期（将在下次触发时运行）";
@@ -699,8 +635,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 
 /* Auto-update controls */
 "Auto-Update" = "自动更新";
-"Auto-Update Filters & Userscripts" = "自动更新过滤器和用户脚本";
-"Update Now" = "立即更新";
 
 /* Add mode controls */
 "Text" = "文本";
@@ -712,9 +646,7 @@ To re-enable these filters, disable other large filters and apply changes again.
 /* Issue 508 UI */
 "Disable Essential Filter?" = "要停用必要过滤器吗？";
 "Replace Existing Content?" = "要替换现有内容吗？";
-"Clear Element Zapper Rules?" = "要清除元素清除器规则吗？";
 "Pasting will replace the existing content." = "粘贴会替换现有内容。";
-"Clear Element Zapper Rules" = "清除元素清除器规则";
 "Advanced" = "高级";
 "FAQ" = "常见问题";
 "Report Issues" = "报告问题";
@@ -733,8 +665,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 /* Userscript display categories */
 "Functionality" = "功能";
 "Appearance" = "外观";
-"Enabled Userscripts & Userstyles" = "已启用的用户脚本和用户样式";
-"Pause Blocking is on while any selected component is paused. Resume restores all components." = "只要有选定组件处于暂停状态，暂停拦截就会开启。恢复后将还原所有组件。";
 
 /* Userstyle compiler diagnostics */
 "Choose a .user.js, .js, .user.css, .less, or .styl file." = "选择一个 .user.js、.js、.user.css、.less 或 .styl 文件。";
@@ -769,7 +699,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "1 Update Applied" = "已应用 1 项更新";
 "%d Updates Applied" = "已应用 %d 项更新";
 "Cosmetic Filtering" = "外观过滤";
-"Hides ad placeholders and other page elements with CSS. Turning this off leaves only network blocking, which uses fewer rules and less CPU." = "使用 CSS 隐藏广告占位符和其他页面元素。关闭后仅保留网络拦截，规则更少，占用 CPU 也更少。";
 "Replace Titles" = "替换标题";
 "Replace Thumbnails" = "替换缩略图";
 "Random Frame When No Thumbnail" = "无缩略图时使用随机画面";
@@ -787,7 +716,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "All extensions reloaded." = "所有扩展已重新加载。";
 "%@ still failed to reload. Safari may need a restart." = "%@ 仍然无法重新加载。可能需要重启 Safari。";
 "Apply Without Checking for Updates" = "不检查更新直接应用";
-"(%@ rules, %@ unique)" = "（%@ 条规则，%@ 条独有）";
 "Features: All" = "功能：全部";
 "Features: %d off" = "功能：%d 项已关闭";
 "Chapters" = "章节";
@@ -815,7 +743,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Last Successful Update" = "上次成功更新";
 
 
-"Pause All Components" = "暂停所有组件";
 
 "Blocks clickbait titles and thumbnails on YouTube and replaces them with accurate ones from the DeArrow community." = "屏蔽 YouTube 上的标题党标题和缩略图，并换成 DeArrow 社区提供的准确版本。";
 
@@ -852,7 +779,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "%@ applied" = "已应用 %@ 条";
 
 
-"Source rules submitted to the converter at last apply, not Safari’s final rule count." = "上次应用时提交给转换器的源规则，而非 Safari 的最终规则数量。";
 
 
 
@@ -869,8 +795,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Edit Info" = "编辑信息";
 
 "Autoplay" = "自动播放";
-"Autoplay off" = "自动播放已关闭";
-"Userscripts off" = "用户脚本已关闭";
 "Websites" = "网站";
 "Next update: %@" = "下次更新：%@";
 "Next update" = "下次更新";
@@ -917,7 +841,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 /* Shown under a sync setting while a sync is running */
 "Available when the current sync finishes." = "当前同步完成后可用。";
 "Generic Rules" = "通用规则";
-"Hides elements on every site with rules that don't name one. Turning this off keeps site-specific hiding and makes pages lighter, especially busy web apps." = "使用未指定网站的规则在所有网站上隐藏元素。关闭后仍保留针对特定网站的隐藏，并让页面更轻快，尤其是复杂的网页应用。";
 "This filter blocks tracking pixels in email clients." = "此过滤器用于拦截邮件客户端中的跟踪像素。";
 
 /* Add Filter List: Find */
@@ -941,7 +864,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Export…" = "导出…";
 "Import…" = "导入…";
 "Excluded Sites" = "排除的网站";
-"Cosmetic filtering applies only on these sites." = "外观过滤仅在这些网站上应用。";
 
 "uBlock filters – Ads" = "uBlock filters – Ads";
 "uBlock filters – Privacy" = "uBlock filters – Privacy";
@@ -1085,7 +1007,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Gets past paywalls on English-language news sites, and some in other languages." = "绕过英语新闻网站的付费墙，以及部分其他语言网站的付费墙。";
 "Blocks Twitch ads." = "拦截 Twitch 广告。";
 "Content Filtering" = "内容过滤";
-"Each site includes its subdomains." = "每个网站都包括其子域名。";
 "Keeps filters updating while wBlock is closed. Turn off to update only while wBlock is open." = "wBlock 关闭时仍保持过滤器更新。关闭后仅在 wBlock 打开时更新。";
 "About Dark Reader" = "关于 Dark Reader";
 "Donate to Dark Reader" = "向 Dark Reader 捐赠";
@@ -1096,16 +1017,13 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Opens the publisher's regular page instead of its AMP version, from the AdGuard project." = "打开发布者的常规页面，而不是 AMP 版本，来自 AdGuard 项目。";
 "Disable AMP" = "Disable AMP";
 "wBlock on this site" = "在此网站上启用 wBlock";
-"Autoplay on this site" = "在此网站自动播放";
 "AdGuard URL Tracking Protection Filter" = "AdGuard/uBO – URL Tracking Protection";
 "When off, wBlock leaves this list at its current version." = "关闭后，wBlock 会让此列表保持当前版本。";
 "When off, wBlock leaves this script at its current version." = "关闭后，wBlock 会让此脚本保持当前版本。";
 "No sites selected, so this list is off." = "未选择任何网站，因此此列表已关闭。";
 "No sites selected, so this script is off." = "未选择任何网站，因此此脚本已关闭。";
-"No sites selected, so cosmetic filtering is off." = "未选择任何网站，因此元素隐藏过滤已关闭。";
 "This list skips these sites." = "此列表会跳过这些网站。";
 "This script skips these sites, even selected ones." = "此脚本会跳过这些网站，即使已选中。";
-"Cosmetic filtering skips these sites. Network blocking still applies." = "元素隐藏过滤会跳过这些网站。网络拦截仍然生效。";
 "Sites include their subdomains. Use * for any top-level domain, as in amazon.*." = "网站包含其子域名。使用 * 匹配任意顶级域名，例如 amazon.*。";
 "Sites include their subdomains. Use * for any top-level domain, as in amazon.*. Reload the page after a change." = "网站包含其子域名。使用 * 匹配任意顶级域名，例如 amazon.*。更改后请重新加载页面。";
 "Status" = "状态";
@@ -1118,10 +1036,7 @@ To re-enable these filters, disable other large filters and apply changes again.
 /* 4.0 upgrade notice */
 "Welcome to wBlock 4.0" = "欢迎使用 wBlock 4.0";
 "Got It" = "好";
-"Why things changed" = "为什么会有这些改变";
-"wBlock used AdGuard's converter to turn filter lists into Safari rules. It skips rules written only for uBlock Origin. That meant many uBO lists didn't work fully in wBlock." = "wBlock 过去使用 AdGuard 的转换器，把过滤列表转换为 Safari 规则。转换器会跳过只为 uBlock Origin 编写的规则，所以很多 uBO 列表在 wBlock 中无法完整生效。";
 "A new engine" = "全新引擎";
-"wBlock's new engine reads lists like uBlock Origin. Your enabled AdGuard lists were swapped for matching uBO lists." = "wBlock 的新引擎可以像 uBlock Origin 一样读取列表。你启用的 AdGuard 列表已被替换为对应的 uBO 列表。";
 "What stays the same" = "保持不变的内容";
 "Your custom lists, userscripts, Element Zapper rules, and site settings stay with you, aside from a few retired lists removed for compatibility. Most AdGuard lists remain available under Show All Lists if you want them back." = "除少数为兼容性而移除的废弃列表外，你的自定义列表、用户脚本、Element Zapper 规则和网站设置均会保留。大多数 AdGuard 列表仍可在“显示所有列表”中找到。";
 "Resuming blocking timed out. Try again." = "恢复拦截超时。请重试。";
@@ -1136,7 +1051,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 /* Basic / Advanced mode (#404) */
 "Basic" = "基础";
 "Mode" = "模式";
-"Switching modes keeps all your current settings active." = "切换模式会保留您已开启的所有内容。";
 "Blocks video and audio from starting automatically until you interact with the page. Off uses Safari's default behavior." = "在你与页面交互之前阻止视频和音频自动开始播放。关闭时使用 Safari 的默认行为。";
 "Extras" = "扩展功能";
 "Blocks most ads on websites and videos." = "拦截网站上的横幅广告、视频广告和后台弹窗。";
@@ -1172,11 +1086,8 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Hides AI summaries on search pages" = "AI 摘要框和搜索概览";
 "Hides AI chat and assistant buttons on sites" = "页面内 AI 助手提示和按钮";
 "Removes AI sidebars and widgets" = "AI 生成的侧边栏和推荐";
-"Partly on" = "部分开启";
 "More" = "更多";
 "%d lists" = "%d 个列表";
-"What this blocks" = "拦截内容";
-"Active lists" = "已启用列表";
 "Reset to Recommended" = "恢复为推荐设置";
 "All %d lists" = "全部 %d 个列表";
 "Turn on wBlock in Safari" = "在 Safari 中开启 wBlock";
@@ -1186,8 +1097,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Allow wBlock Scripts" = "允许 wBlock Scripts";
 "Extras and some ad blocking need the wBlock Scripts extension enabled." = "扩展功能和部分广告拦截需要此 Safari 扩展。";
 "Protection Paused" = "保护已暂停";
-"Blocking is paused right now; you can toggle it again to resume blocking." = "当前未拦截任何内容。";
-"Some blocking is paused right now; you can toggle it again to resume." = "部分保护已暂时关闭。";
 "Too many filters on" = "开启的过滤器过多";
 "Safari has reached its rule limit so some rules won't be loaded; try turning off a category." = "Safari 存在规则数量限制，部分规则已被跳过。关闭某个类别即可解决。";
 "Applying Filters…" = "正在应用过滤器…";
@@ -1206,18 +1115,9 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Safari Extensions" = "Safari 扩展";
 "Check in Safari Settings" = "在 Safari 设置中查看";
 "Filter Lists" = "过滤列表";
-"Not updated yet" = "尚未更新";
 "Video" = "视频";
 "Reading" = "阅读";
-"Manage All Userscripts" = "管理所有用户脚本";
 "Enable Beta Feature?" = "启用测试功能？";
-"Select which setup suits you." = "选择您希望设置 wBlock 的方式。";
-"Set it up for me" = "自动帮我设置";
-"Simple on/off switches, with preconfigured sets of filter lists." = "简洁开关。wBlock 会为您挑选列表并自动应用更改。";
-"I'll choose filter lists myself" = "我自己选择过滤列表";
-"You configure your own filter lists by name, add custom ones, and see rule counts." = "查看所有列表、规则数量并手动应用。";
-"You can switch to Advanced or Basic at any time in Settings." = "您可以随时在“设置”中切换。";
-"Here are your selected starting options (change later)." = "检查默认选项，您随时可以在之后更改。";
 "Safari is ready" = "Safari 已准备就绪";
 "Cookie Notices is recommended by default. The other filters can sometimes break parts of a website." = "默认推荐开启 Cookie 提示。其他过滤规则有时可能会导致部分网站功能异常。";
 "Stricter Blocking" = "更严格的拦截";
@@ -1230,22 +1130,9 @@ To re-enable these filters, disable other large filters and apply changes again.
 "%d custom lists" = "%d 个自定义列表";
 "1 list" = "1 个列表";
 "Basic and Advanced modes" = "基础模式与高级模式";
-"Basic is wBlock's new simpler view, alongside the full Advanced interface. You stayed in Advanced so nothing moved, and you can switch anytime in Settings or try Basic below." = "基础模式是 wBlock 全新的简洁界面，与完整的高级视图并存。你已保持在高级模式，一切位置不变，随时可在设置中切换，或在下方体验基础模式。";
 "This upgrade replaces the AdGuard converter with wBlock's own engine built for uBlock Origin rules, so more rules work in Safari. Your enabled AdGuard lists are swapped for matching uBO lists once downloaded." = "本次更新用 wBlock 自研的 uBlock Origin 规则引擎替换了 AdGuard 转换器，使更多规则能在 Safari 中生效。你已启用的 AdGuard 列表会在下载完成后替换为对应的 uBO 列表。";
-"Try Basic Mode" = "体验基础模式";
 "Standard" = "标准";
-"Same engine and filter lists either way. You can switch anytime in Settings." = "两种模式使用相同的引擎和过滤列表，随时可在设置中切换。";
-"Choose filter lists myself" = "自行选择过滤列表";
-"wBlock sets up recommended blocking for you." = "wBlock 会为你配置推荐的拦截方案。";
 "A simpler wBlock" = "更简洁的 wBlock";
-"wBlock now opens in Standard mode, with a few switches in place of the long list. It uses the same engine, and every list and userscript you had on is still on. If you want the full list view, switch to Advanced below or anytime in Settings." = "wBlock 现在默认以标准模式打开，用几个简洁开关替代冗长列表。它使用相同的引擎，你之前开启的所有列表和脚本仍保持启用。如需完整列表视图，可在下方或设置中切换到高级模式。";
-"Standard and Advanced modes" = "标准模式与高级模式";
-"wBlock has a new Standard mode with a few switches in place of the long list. You have custom lists or userscripts, so you stayed in Advanced and nothing moved. Standard blocks the same things. Try it below or anytime in Settings." = "wBlock 新增了标准模式，用几个开关替代冗长列表。由于你添加了自定义列表或脚本，我们为你保留了高级模式，一切不变。标准模式拦截效果完全相同，可在下方或设置中体验。";
-"Use Advanced Mode" = "使用高级模式";
-"Try Standard Mode" = "体验标准模式";
-"Standard is best for most people. Both modes block the same things, and switching never changes your filters. Advanced adds manual control of lists and userscripts." = "标准模式适合大多数人。两种模式的拦截效果完全一致，切换不会改动你的过滤规则。高级模式提供对列表和用户脚本的手动控制。";
-"Switch to Advanced Mode" = "切换到高级模式";
-"Here are your starting options. You can change any of them later." = "以下是你的初始选项，之后可以随时修改。";
 "Protection" = "保护";
 "Works alongside EasyList." = "与 EasyList 配合使用。";
 "Recommended for iPhone." = "推荐用于 iPhone。";
@@ -1267,7 +1154,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Discord" = "Discord";
 "Show All Lists" = "显示所有列表";
 "Shows every filter list and userscript, with search, reordering, custom lists, and a manual Apply button." = "显示所有过滤列表和用户脚本，支持搜索、排序、自定义列表和手动应用按钮。";
-"Show All Userscripts" = "显示所有用户脚本";
 "Welcome to wBlock" = "欢迎使用 wBlock";
 "Recommended blocking is ready. Change anything now or later." = "推荐拦截已准备就绪。你可以现在或稍后随时更改。";
 "Choose Filter Lists Myself" = "自行选择过滤列表";
@@ -1345,9 +1231,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Userscripts & Userstyles" = "用户脚本与用户样式";
 "All blocking features are paused." = "所有拦截功能均已暂停。";
 "Paused: %@." = "已暂停：%@。";
-"Use View > Pause Blocking to pause specific components." = "使用“显示”>“暂停拦截”来暂停特定组件。";
-"Turn on Show All Lists in Settings, then hold the Pause button to pause specific components." = "在设置中开启“显示所有列表”，然后按住“暂停”按钮以暂停特定组件。";
-"Hold the Pause button to pause specific components." = "按住“暂停”按钮以暂停特定组件。";
 "Block Ads" = "拦截广告";
 "Block Trackers" = "拦截跟踪器";
 "Block Malware & Scams" = "拦截恶意软件和诈骗";

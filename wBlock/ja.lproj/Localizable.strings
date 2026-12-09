@@ -1,6 +1,3 @@
-"Edit Element Rule" = "要素ルールを編集";
-"CSS Selector" = "CSSセレクタ";
-"The rule could not be saved. It may have changed or already exist." = "ルールを保存できませんでした。変更されたか、すでに存在する可能性があります。";
 
 "Apply on" = "適用先";
 "All matching sites" = "条件に一致するすべてのサイト";
@@ -22,8 +19,6 @@
 "%@ %@" = "%@ %@";
 "%@ %@, %@" = "%@ %@, %@";
 "%@ entries" = "%@件";
-"%@%" = "%@%";
-"%@)%" = "%@)%";
 "%@." = "%@.";
 "%@: %@" = "%@：%@";
 "%d entries" = "%d件";
@@ -31,26 +26,17 @@
 "%d lists off" = "%d件のリストがオフ";
 "%d rule" = "%d件のルール";
 "%d rules" = "%d件のルール";
-"%d script off" = "%d件のスクリプトがオフ";
 "%d script update(s) failed" = "%d件のスクリプトのアップデートに失敗しました";
-"%d scripts off" = "%d件のスクリプトがオフ";
-"%d update(s) available" = "%d件のアップデートがあります";
-"%d update(s) found" = "%d件のアップデートが見つかりました";
-"%d userscripts selected" = "%d件のユーザースクリプトを選択中";
 "%d." = "%d.";
 "%d/%d" = "%d/%d";
 "(%@ rules)" = "（%@件のルール）";
-"(%@ source → %@ expanded rules)" = "（元%@件 → 展開後%@件のルール）";
 "%@ rules" = "%@件のルール";
-"%@ source → %@ expanded rules" = "元%@件 → 展開後%@件のルール";
-"(%@) source rules)" = "（%@件のソースルール）";
 "(\\(sourceCount.formatted()) source rules)" = "（\\(sourceCount.formatted())件のソースルール）";
 "(pending)" = "（保留中）";
 "1." = "1.";
 "1h" = "1時間";
 "2." = "2.";
 "7d" = "7日";
-"Autoplay on" = "自動再生オン";
 "\\(filteredEntries.count) entries" = "\\(filteredEntries.count)件";
 "\\(index + 1)." = "\\(index + 1).";
 "\\(Int(refreshProgress * 100))%" = "\\(Int(refreshProgress * 100))%";
@@ -117,7 +103,6 @@
 "Anti-Adblock List" = "Anti-Adblock List";
 "Applied" = "適用済み";
 "Applied Rules" = "適用済みルール";
-"Applies To (%d)" = "適用先（%d）";
 "Apply" = "適用";
 "Apply & Finish" = "適用して完了";
 "Apply already in progress." = "適用処理はすでに実行中です。";
@@ -126,12 +111,10 @@
 "Apply Changes and Quit" = "変更を適用して終了";
 "Apply Failed" = "適用失敗";
 "Try Again" = "再試行";
-"Apply rules on this site" = "このサイトでルールを適用";
 "Apply your pending changes" = "保留中の変更を適用";
 "Applying filters..." = "フィルターを適用中…";
 "Applying filters...\n(This may take a while)" = "フィルターを適用中…\n（時間がかかる場合があります）";
 "Auto Update" = "自動アップデート";
-"Auto-Update Filters" = "フィルターを自動アップデート";
 "Automatic Updates" = "自動アップデート";
 "AutoUpdate" = "自動アップデート";
 "Available Updates" = "利用可能なアップデート";
@@ -150,11 +133,8 @@
 "Beta" = "Beta";
 "BGAppRefresh" = "アプリのバックグラウンド更新";
 "BGProcessing" = "バックグラウンド処理";
-"Blocked requests (%d)" = "ブロックしたリクエスト（%d）";
-"Blocked: %d" = "ブロック：%d";
 "Blocking" = "ブロック";
 "Blocking is paused" = "ブロックは一時停止中です";
-"Blocking Level: %@" = "ブロックレベル：%@";
 "Blocking paused" = "ブロックは一時停止中";
 "Blocking resumed" = "ブロックを再開しました";
 "Blocks ads and trackers on various Macedonian websites." = "マケドニアのさまざまなウェブサイトの広告とトラッカーをブロックします。";
@@ -176,16 +156,13 @@
 "Cancel" = "キャンセル";
 "Category" = "カテゴリ";
 "Subcategory" = "サブカテゴリ";
-"Element Zapper changes take full effect after the next apply." = "要素ブロックの変更は、次回の適用後に完全に反映されます。";
 "Check for Updates" = "アップデートを確認";
 "Checked %@" = "確認：%@";
 "Checked %@ ago" = "%@前に確認";
 "Checking background agent…" = "バックグラウンドエージェントを確認中…";
 "Checking for Updates" = "アップデートを確認中";
 "Checking for updates..." = "アップデートを確認中…";
-"Checking for updates... (%d/%d)" = "アップデートを確認中…（%d/%d）";
 "Checking for script updates..." = "スクリプトのアップデートを確認中…";
-"Checking for script updates... (%d/%d)" = "スクリプトのアップデートを確認中…（%d/%d）";
 "Checks for wBlock filter updates and applies them when available." = "wBlockフィルターのアップデートを確認し、利用可能な場合は適用します。";
 "Clear" = "クリア";
 "close" = "閉じる";
@@ -200,9 +177,7 @@
 "Copy URL" = "URLをコピー";
 "Copied" = "コピーしました";
 "Could not resolve URL from dropped item." = "ドロップされた項目からURLを取得できませんでした。";
-"Country: %@" = "国：%@";
 "current match" = "現在の一致";
-"Current Safari rules: %@ (near limit)" = "現在のSafariルール：%@（上限間近）";
 "Custom" = "カスタム";
 "Custom Filter" = "カスタムフィルター";
 "Custom filter with URL already exists" = "指定したURLのカスタムフィルターはすでに存在します";
@@ -225,7 +200,6 @@
 "Downloaded %d update" = "%d件のアップデートをダウンロード";
 "Downloaded %d updates" = "%d件のアップデートをダウンロード";
 "Downloaded updates before applying" = "適用前にアップデートをダウンロードしました";
-"Downloading %d update(s)..." = "%d件のアップデートをダウンロード中…";
 "Downloading selected scripts..." = "選択したスクリプトをダウンロード中…";
 "Downloading selected updates..." = "選択したアップデートをダウンロード中…";
 "due now" = "今すぐ実行";
@@ -242,14 +216,12 @@
 "Edit" = "編集";
 "Editor" = "エディタ";
 "Use Editor" = "エディタを使用";
-"Element zapper" = "要素ブロック";
 "Enable" = "有効にする";
 "Enable 'wBlock Scripts' → Always Allow on Every Website" = "「wBlock Scripts」を有効化 → すべてのウェブサイトで許可";
 "Enable all 5 Content Blocker extensions" = "5つすべてのコンテンツブロッカー機能拡張を有効にする";
 "Enable Beta Userscript?" = "ベータ版ユーザースクリプトを有効にしますか？";
 "Enable the Safari extensions so wBlock can block ads and run userscripts." = "広告ブロックとユーザースクリプト実行のため、Safari機能拡張を有効にしてください。";
 "Enabled" = "有効";
-"Enabled Lists" = "有効なリスト";
 "Error" = "エラー";
 "Error checking update for script" = "スクリプトのアップデート確認中にエラーが発生しました";
 "Error fetching filter" = "フィルターの取得中にエラーが発生しました";
@@ -258,8 +230,6 @@
 "Every %d days" = "%d日ごと";
 "Every %d hours" = "%d時間ごと";
 "Every %dd %dh" = "%d日%d時間ごと";
-"Every 1 day" = "1日ごと";
-"Every 1 hour" = "1時間ごと";
 "example.com" = "example.com";
 "Execution: %@" = "実行：%@";
 "Existing filter lists will be skipped." = "既存のフィルターリストはスキップされます。";
@@ -270,9 +240,7 @@
 "The contents of local filter list \"%@\" are unavailable. Recover the list on the original device and create a new backup." = "ローカルフィルターリスト「%@」の内容を利用できません。元のデバイスでリストを復元し、新しいバックアップを作成してください。";
 "The backup has no usable contents for these lists. They will be skipped when restoring. %@" = "バックアップには、これらのリストで使用できる内容がありません。復元時にスキップされます。%@";
 "Export Settings…" = "設定をエクスポート…";
-"Extension Slots" = "機能拡張スロット";
 "Rule Types" = "ルールの種類";
-"Network and element hiding rules count toward Safari's limit. wBlock Scripts applies its rules on its own, and URL parameter rules have a separate limit of %@." = "ネットワークルールと要素の非表示ルールはSafariの上限に含まれます。wBlock Scriptsは独自にルールを適用し、URLパラメータルールには別途%@件の上限があります。";
 "Extensions" = "機能拡張";
 "Failed" = "失敗";
 "Failed saving user list" = "ユーザーリストの保存に失敗しました";
@@ -302,7 +270,6 @@
 "Failed to save downloaded filter" = "ダウンロードしたフィルターの保存に失敗しました";
 "Failed to save user list." = "ユーザーリストの保存に失敗しました。";
 "Failed to start disabled sites monitor" = "無効化サイトの監視を開始できませんでした";
-"Failed to update %d script(s)." = "%d件のスクリプトのアップデートに失敗しました。";
 "Failed to update script" = "スクリプトのアップデートに失敗しました";
 "Fanboy's Annoyances Filter" = "Fanboy's Annoyances Filter";
 "Fanboy's Anti-AI Suggestions" = "Fanboy's Anti-AI Suggestions";
@@ -330,7 +297,6 @@
 "FilterApply" = "フィルター適用";
 "Filtering off" = "フィルタリングオフ";
 "Filters" = "フィルター";
-"Filters: %d / Userscripts: %d" = "フィルター：%d / ユーザースクリプト：%d";
 "Filters Auto-Disabled" = "フィルターが自動で無効化されました";
 "Filters update in the background, but timing is approximate. Force-quitting wBlock from the app switcher may prevent background updates until you reopen the app." = "フィルターはバックグラウンドでアップデートされますが、実行タイミングは目安です。アプリスイッチャーからwBlockを強制終了すると、再度開くまでバックグラウンドでのアップデートが止まることがあります。";
 "FilterUpdate" = "フィルターアップデート";
@@ -338,7 +304,6 @@
 "Finnish ad blocking filter list." = "フィンランドの広告ブロックフィルターリスト。";
 "Foreground Catch-up" = "フォアグラウンドの再実行";
 "Foreign" = "海外";
-"Found %d update(s) available." = "利用可能なアップデートが%d件見つかりました。";
 "Frellwit's Swedish Filter" = "Frellwit's Swedish Filter";
 "go" = "移動";
 "Go to line" = "行へ移動";
@@ -373,7 +338,6 @@
 "Invalid URL provided: %@" = "無効なURLが指定されました：%@";
 "KAD - Anti-Scam" = "KAD - Anti-Scam";
 "Keep All" = "すべて保持";
-"Keeps filters updating when wBlock isn't running. Turn off to avoid a persistent login item; updates will then only run while wBlock is open." = "wBlockが起動していない間もフィルターをアップデートします。ログイン項目に常駐させたくない場合はオフにしてください。その場合、wBlockを開いている間のみアップデートされます。";
 "Keeps the app in portrait even if the device is rotated." = "デバイスを回転させてもアプリを縦向きのままにします。";
 "Languages: %@" = "言語：%@";
 "Languages: \\(languageSummary)" = "言語：\\(languageSummary)";
@@ -397,7 +361,6 @@
 "Multipurpose" = "多目的";
 "N/A" = "N/A";
 "Name" = "名前";
-"Near Safari limit: %@" = "Safariの上限に近づいています：%@";
 "Network" = "ネットワーク";
 "never" = "なし";
 "Next" = "次へ";
@@ -414,7 +377,6 @@
 "No logs found" = "ログが見つかりません";
 "No matching extensions for selected filters." = "選択したフィルターに一致する機能拡張はありません。";
 "No matching userscripts" = "一致するユーザースクリプトはありません";
-"No Site Settings" = "サイト設定はありません";
 "No submit attempt yet" = "まだ送信の試行がありません";
 "No updates available" = "利用可能なアップデートはありません";
 "No updates available." = "利用可能なアップデートはありません。";
@@ -427,7 +389,6 @@
 "on line" = "行";
 "$1 of $2" = "$2件中$1件";
 "Online Security Filter" = "Online Security Filter";
-"Only community-maintained lists are available for %@. Enable them if you're comfortable." = "%@ではコミュニティ管理のリストのみ利用できます。問題なければ有効にしてください。";
 "Only pasted user lists can be edited." = "ペーストしたユーザーリストのみ編集できます。";
 "Open Login Items" = "ログイン項目を開く";
 "Open Safari Extension Settings" = "Safari機能拡張の設定を開く";
@@ -456,12 +417,10 @@
 "Ready" = "準備完了";
 "Ready." = "準備完了。";
 "Received %@, %@ %@" = "%@に受信、%@ %@";
-"Received %@, waiting for completion" = "%@に受信、完了待ち";
 "Recommended" = "推奨";
 "Recorded" = "記録済み";
 "Refresh" = "更新";
 "Regional" = "地域向け";
-"Regional filters: %@" = "地域フィルター：%@";
 "Registered" = "登録済み";
 "Registration: %@" = "登録：%@";
 "Reload phase had failures; continuing with advanced rules processing" = "再読み込みフェーズで失敗が発生しました — 高度なルール処理を続行します";
@@ -497,8 +456,6 @@
 "Romanian ad blocking filter subscription." = "ルーマニア向けの広告ブロックフィルターサブスクリプション。";
 "Rule limit exceeded for blocker" = "ブロッカーのルール数の上限を超過しました";
 "Rules" = "ルール";
-"Run on this site" = "このサイトで実行";
-"Safari allows 150,000 rules per content blocker. wBlock fills as few as it can, since each one in use makes Safari slower." = "Safariではコンテンツブロッカーごとに150,000ルールまで使えます。使うブロッカーが増えるほどSafariが遅くなるため、wBlockはできるだけ少ない数にまとめます。";
 "Safari Rule Capacity" = "Safariルール容量";
 "Safari Rules" = "Safariルール";
 "Safari → Settings → Extensions" = "Safari → 設定 → 機能拡張";
@@ -520,8 +477,6 @@
 "Settings → Apps → Safari → Extensions" = "設定 → アプリ → Safari → 機能拡張";
 "Setup Instructions" = "設定手順";
 "Show Enabled Only" = "有効なものだけ表示";
-"Showing preview (%@ of %@)" = "プレビューを表示中（%@ / %@）";
-"Showing preview (%@) of %@))" = "プレビューを表示中（%@ / %@）";
 "Showing preview (\\(formatFileSize(previewLength)) of \\(formatFileSize(script.content.count)))" = "プレビューを表示中（\\(formatFileSize(previewLength)) / \\(formatFileSize(script.content.count))）";
 "Site Settings" = "サイト設定";
 "Size:" = "サイズ：";
@@ -574,7 +529,6 @@
 "Auto-update: %@" = "自動アップデート：%@";
 "That doesn't look like a filter list." = "フィルターリストではないようです。";
 "That name is already used by another filter list." = "その名前はすでに別のフィルターリストで使用されています。";
-"The %@ userscript requires the %@" = "「%@」ユーザースクリプトには「%@」が必要です";
 "The \\(bypassScript.name) userscript requires the \\(filterName)" = "「\\(bypassScript.name)」ユーザースクリプトには「\\(filterName)」が必要です";
 "The following filters were automatically disabled:
 
@@ -588,8 +542,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "The following filters were automatically disabled:\\n\\n%@\\n\\nTo re-enable these filters, disable other large filters and apply changes again." = "次のフィルターは自動的に無効になりました：\\n\\n%@\\n\\n再度有効にするには、他の大きなフィルターを無効にしてから変更を再適用してください。";
 "This list covers websites for Norway, Denmark, Iceland, Danish territories, and the Sami indigenous population." = "このリストは、ノルウェー、デンマーク、アイスランド、デンマーク領、および先住民族サーミ人のウェブサイトを対象としています。";
 "This may take a while" = "時間がかかる場合があります";
-"This removes all settings for %@." = "%@のすべての設定を削除します。";
-"This removes the whitelist entry, userscript exceptions, and zapper rules for %@." = "%@の許可リスト登録、ユーザースクリプトの除外設定、要素ブロックのルールを削除します。";
 "This will remove all filters, userscripts, and preferences, then relaunch the onboarding flow." = "すべてのフィルター、ユーザースクリプト、設定を削除し、初期設定をやり直します。";
 "Timed out" = "タイムアウト";
 "tinyShield helps block ads reinserted by Ad-Shield on matching sites." = "tinyShieldは、該当するサイト上でAd-Shieldによって再挿入された広告のブロックを支援します。";
@@ -597,9 +549,7 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Title" = "タイトル";
 "Title is required." = "タイトルが必要です。";
 "Too many pending tasks" = "保留中のタスクが多すぎます";
-"Total Capacity" = "合計容量";
 "Trace" = "トレース";
-"Trust: %@" = "信頼：%@";
 "Trust: \\(trust.capitalized)" = "信頼：\\(trust.capitalized)";
 "Unable to access shared container" = "共有コンテナにアクセスできません";
 "Unapplied Filter Changes" = "適用されていないフィルターの変更";
@@ -607,8 +557,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Undo" = "元に戻す";
 "Redo" = "やり直す";
 "Element Zapper" = "要素ブロック";
-"No Element Zapper Rules" = "要素ブロックのルールはありません";
-"Use the element zapper in the wBlock popup in Safari to hide page elements." = "SafariのwBlockポップアップの要素ブロックで、ページ上の要素を非表示にできます。";
 "Update" = "アップデート";
 "Update Filters" = "フィルターをアップデート";
 "Update Interval" = "アップデート間隔";
@@ -622,8 +570,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Updating disabled sites..." = "無効化サイトをアップデート中…";
 "Updating…" = "アップデート中…";
 "URL" = "URL";
-"URL Patterns (%@)" = "URLパターン（%@）";
-"URL Patterns (%d)" = "URLパターン（%d）";
 "URL Patterns (\\(script.matches.count))" = "URLパターン（\\(script.matches.count)）";
 "URLs" = "URL";
 "Use existing iCloud setup?" = "既存のiCloud設定を使用しますか？";
@@ -633,7 +579,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "User list is empty." = "ユーザーリストが空です。";
 "User list not found." = "ユーザーリストが見つかりません。";
 "User list updated. Apply changes to enable it." = "ユーザーリストをアップデートしました。有効にするには変更を適用してください。";
-"User list." = "ユーザーリスト。";
 "Userscript" = "ユーザースクリプト";
 "UserScript" = "ユーザースクリプト";
 "Userscripts" = "ユーザースクリプト";
@@ -656,18 +601,10 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Warning" = "警告";
 "wBlock" = "wBlock";
 "wBlock filter update started." = "wBlockフィルターのアップデートを開始しました。";
-"wBlock Scripts must be enabled and set to 'Always Allow on All Websites' for userscripts and advanced blocking." = "ユーザースクリプトと高度なブロックのため、wBlock Scriptsを有効にし「すべてのウェブサイトで許可」に設定してください。";
 "wBlock will fetch and enable the script automatically." = "wBlockがスクリプトを自動取得して有効にします。";
-"We don't have language data for %@. Try enabling filters manually if you see regional ads." = "%@の言語データがありません。地域の広告が表示される場合は、手動でフィルターを有効にしてください。";
-"We don't have regional filters for %@." = "%@向けの地域フィルターはありません。";
-"We found an existing wBlock configuration in iCloud (%@). You can skip onboarding and use that instead." = "iCloud（%@）に既存のwBlock設定が見つかりました。初期設定をスキップしてその設定を使用できます。";
 "We found an existing wBlock configuration in iCloud (\\(remoteConfigUpdatedAtText)). You can skip onboarding and use that instead." = "iCloud（\\(remoteConfigUpdatedAtText)）に既存のwBlock設定が見つかりました。初期設定をスキップしてその設定を使用できます。";
 "Web extension %@" = "機能拡張%@";
-"Get Started" = "始める";
-"The end of Safari ad-blocking B.S." = "Safari広告ブロックの煩わしさに終止符を";
-"Welcome to wBlock!" = "wBlockへようこそ！";
 "Whitelist" = "許可リスト";
-"Whitelist a site here, or adjust userscripts per site from the wBlock popup in Safari." = "ここでサイトを許可リストに登録するほか、SafariのwBlockポップアップからサイトごとにユーザースクリプトを調整できます。";
 "Whitelisted" = "許可済み";
 "Wrap Lines" = "行を折り返す";
 "On" = "オン";
@@ -675,7 +612,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "You're already using the latest filters." = "フィルターはすでに最新です。";
 "You have unapplied filter changes in wBlock. Tap to apply them now!" = "wBlockに未適用のフィルター変更があります。今すぐタップして適用してください！";
 "You have unapplied filter changes. Do you want to apply them before quitting?" = "未適用のフィルター変更があります。終了する前に適用しますか？";
-"Zapper rules (%d)" = "要素ブロックのルール（%d）";
 "·" = "·";
 "×%d" = "×%d";
 "Auto-update: overdue (will run on next trigger)" = "自動アップデート：期限超過（次回トリガーで実行されます）";
@@ -699,8 +635,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 
 /* Auto-update controls */
 "Auto-Update" = "自動アップデート";
-"Auto-Update Filters & Userscripts" = "フィルターとユーザースクリプトを自動アップデート";
-"Update Now" = "今すぐアップデート";
 
 /* Add mode controls */
 "Text" = "テキスト";
@@ -712,9 +646,7 @@ To re-enable these filters, disable other large filters and apply changes again.
 /* Issue 508 UI */
 "Disable Essential Filter?" = "必須フィルターを無効にしますか？";
 "Replace Existing Content?" = "既存の内容を置き換えますか？";
-"Clear Element Zapper Rules?" = "要素ブロックのルールを消去しますか？";
 "Pasting will replace the existing content." = "ペーストすると、既存の内容が置き換えられます。";
-"Clear Element Zapper Rules" = "要素ブロックのルールを消去";
 "Advanced" = "詳細";
 "FAQ" = "よくある質問";
 "Report Issues" = "問題を報告";
@@ -732,8 +664,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 /* Userscript display categories */
 "Functionality" = "機能";
 "Appearance" = "外観";
-"Enabled Userscripts & Userstyles" = "有効なユーザースクリプトとユーザースタイル";
-"Pause Blocking is on while any selected component is paused. Resume restores all components." = "選択した機能のうちいずれかが一時停止中は「ブロックを一時停止」がオンになります。再開すると、すべての一時停止が解除されます。";
 
 /* Userstyle compiler diagnostics */
 "Choose a .user.js, .js, .user.css, .less, or .styl file." = "「.user.js」「.js」「.user.css」「.less」「.styl」ファイルを選択してください。";
@@ -768,7 +698,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "1 Update Applied" = "1件のアップデートを適用しました";
 "%d Updates Applied" = "%d件のアップデートを適用しました";
 "Cosmetic Filtering" = "コスメティックフィルタリング";
-"Hides ad placeholders and other page elements with CSS. Turning this off leaves only network blocking, which uses fewer rules and less CPU." = "広告の枠やその他のページ要素をCSSで非表示にします。オフにするとネットワークブロックのみになり、ルール数とCPU使用量が減ります。";
 "Replace Titles" = "タイトルを置き換える";
 "Replace Thumbnails" = "サムネイルを置き換える";
 "Random Frame When No Thumbnail" = "サムネイルがない場合はランダムなフレーム";
@@ -786,7 +715,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "All extensions reloaded." = "すべての機能拡張を再読み込みしました。";
 "%@ still failed to reload. Safari may need a restart." = "%@の再読み込みに引き続き失敗しています。Safariの再起動が必要かもしれません。";
 "Apply Without Checking for Updates" = "アップデートを確認せずに適用";
-"(%@ rules, %@ unique)" = "（%@件のルール、重複なし%@件）";
 "Features: All" = "機能：すべて";
 "Features: %d off" = "機能：%d件オフ";
 "Chapters" = "チャプター";
@@ -814,7 +742,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Last Successful Update" = "最後に成功したアップデート";
 
 
-"Pause All Components" = "すべての機能を一時停止";
 
 "Blocks clickbait titles and thumbnails on YouTube and replaces them with accurate ones from the DeArrow community." = "YouTubeの釣りタイトルとサムネイルをブロックし、DeArrowコミュニティによる正確なものに置き換えます。";
 
@@ -861,7 +788,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "%@ applied" = "%@件を適用";
 
 
-"Source rules submitted to the converter at last apply, not Safari’s final rule count." = "前回の適用時にコンバータへ送信された元のルール数です（Safariの最終的なルール数ではありません）。";
 
 
 
@@ -878,8 +804,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Edit Info" = "情報を編集";
 
 "Autoplay" = "自動再生";
-"Autoplay off" = "自動再生オフ";
-"Userscripts off" = "ユーザースクリプトオフ";
 "Websites" = "ウェブサイト";
 "Next update: %@" = "次回のアップデート：%@";
 "Next update" = "次回のアップデート";
@@ -926,7 +850,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 /* Shown under a sync setting while a sync is running */
 "Available when the current sync finishes." = "現在の同期が終わると使用できます。";
 "Generic Rules" = "汎用ルール";
-"Hides elements on every site with rules that don't name one. Turning this off keeps site-specific hiding and makes pages lighter, especially busy web apps." = "サイトを指定しないルールで、すべてのサイトの要素を非表示にします。オフにするとサイト別の非表示のみが有効になり、特に重いウェブアプリで動作が軽くなります。";
 "This filter blocks tracking pixels in email clients." = "メールクライアント内のトラッキングピクセルをブロックするフィルターです。";
 
 /* Add Filter List: Find */
@@ -950,7 +873,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Export…" = "エクスポート…";
 "Import…" = "インポート…";
 "Excluded Sites" = "除外したサイト";
-"Cosmetic filtering applies only on these sites." = "コスメティックフィルタリングはこれらのサイトでのみ適用されます。";
 
 "uBlock filters – Ads" = "uBlock filters – Ads";
 "uBlock filters – Privacy" = "uBlock filters – Privacy";
@@ -1094,7 +1016,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Gets past paywalls on English-language news sites, and some in other languages." = "英語のニュースサイトと、一部の他言語のニュースサイトでペイウォールを回避します。";
 "Blocks Twitch ads." = "Twitchの広告をブロックします。";
 "Content Filtering" = "コンテンツフィルタリング";
-"Each site includes its subdomains." = "各サイトにはサブドメインも含まれます。";
 "Keeps filters updating while wBlock is closed. Turn off to update only while wBlock is open." = "wBlockが閉じている間もフィルターをアップデートし続けます。オフにすると、wBlockが開いているときだけアップデートします。";
 "About Dark Reader" = "Dark Readerについて";
 "Donate to Dark Reader" = "Dark Readerに寄付";
@@ -1105,16 +1026,13 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Opens the publisher's regular page instead of its AMP version, from the AdGuard project." = "AMP版の代わりに、発行元の通常のページを開きます。AdGuardプロジェクトのスクリプトです。";
 "Disable AMP" = "Disable AMP";
 "wBlock on this site" = "このサイトでwBlockを有効にする";
-"Autoplay on this site" = "このサイトで自動再生";
 "AdGuard URL Tracking Protection Filter" = "AdGuard/uBO – URL Tracking Protection";
 "When off, wBlock leaves this list at its current version." = "オフにすると、wBlockはこのリストを現在のバージョンのままにします。";
 "When off, wBlock leaves this script at its current version." = "オフにすると、wBlockはこのスクリプトを現在のバージョンのままにします。";
 "No sites selected, so this list is off." = "サイトが選択されていないため、このリストはオフです。";
 "No sites selected, so this script is off." = "サイトが選択されていないため、このスクリプトはオフです。";
-"No sites selected, so cosmetic filtering is off." = "サイトが選択されていないため、コスメティックフィルターはオフです。";
 "This list skips these sites." = "このリストはこれらのサイトには適用されません。";
 "This script skips these sites, even selected ones." = "このスクリプトは、選択済みでもこれらのサイトには適用されません。";
-"Cosmetic filtering skips these sites. Network blocking still applies." = "コスメティックフィルターはこれらのサイトには適用されません。ネットワークのブロックは引き続き適用されます。";
 "Sites include their subdomains. Use * for any top-level domain, as in amazon.*." = "サイトにはサブドメインも含まれます。*は任意のトップレベルドメインを表します（例：amazon.*）。";
 "Sites include their subdomains. Use * for any top-level domain, as in amazon.*. Reload the page after a change." = "サイトにはサブドメインも含まれます。*は任意のトップレベルドメインを表します（例：amazon.*）。変更後はページを再読み込みしてください。";
 "Status" = "状態";
@@ -1127,10 +1045,7 @@ To re-enable these filters, disable other large filters and apply changes again.
 /* 4.0 upgrade notice */
 "Welcome to wBlock 4.0" = "wBlock 4.0へようこそ";
 "Got It" = "OK";
-"Why things changed" = "変更の理由";
-"wBlock used AdGuard's converter to turn filter lists into Safari rules. It skips rules written only for uBlock Origin. That meant many uBO lists didn't work fully in wBlock." = "wBlockはAdGuardのコンバータを使って、フィルターリストをSafariのルールに変換していました。その際、uBlock Origin専用に書かれたルールはスキップされていたため、多くのuBOリストがwBlockで完全には動作していませんでした。";
 "A new engine" = "新しいエンジン";
-"wBlock's new engine reads lists like uBlock Origin. Your enabled AdGuard lists were swapped for matching uBO lists." = "wBlockの新しいエンジンは、uBlock Originと同じようにリストを読み取ります。有効になっていたAdGuardのリストは、対応するuBOのリストに置き換えられました。";
 "What stays the same" = "変わらないもの";
 "Your custom lists, userscripts, Element Zapper rules, and site settings stay with you, aside from a few retired lists removed for compatibility. Most AdGuard lists remain available under Show All Lists if you want them back." = "互換性のため削除された一部の廃止リストを除き、カスタムリスト、ユーザースクリプト、Element Zapperルール、サイト設定はそのまま残ります。ほとんどのAdGuardリストも「すべてのリストを表示」から引き続き利用できます。";
 "Resuming blocking timed out. Try again." = "ブロックの再開がタイムアウトしました。もう一度お試しください。";
@@ -1145,7 +1060,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 /* Basic / Advanced mode (#404) */
 "Basic" = "ベーシック";
 "Mode" = "モード";
-"Switching modes keeps all your current settings active." = "切り替えても、オンにした設定はそのまま維持されます。";
 "Blocks video and audio from starting automatically until you interact with the page. Off uses Safari's default behavior." = "ページを操作するまで動画や音声の自動再生をブロックします。オフの場合は Safari のデフォルトの動作を使用します。";
 "Extras" = "エクストラ";
 "Blocks most ads on websites and videos." = "ウェブサイト上のバナー広告、動画広告、ポップアンダーをブロックします。";
@@ -1181,11 +1095,8 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Hides AI summaries on search pages" = "AI要約ボックスと検索オーバービュー";
 "Hides AI chat and assistant buttons on sites" = "ページ内のAIアシスタント表示やボタン";
 "Removes AI sidebars and widgets" = "AI生成のサイドバーと提案";
-"Partly on" = "一部オン";
 "More" = "その他";
 "%d lists" = "%d 件のリスト";
-"What this blocks" = "ブロック対象";
-"Active lists" = "有効なリスト";
 "Reset to Recommended" = "推奨設定に戻す";
 "All %d lists" = "全 %d 件のリスト";
 "Turn on wBlock in Safari" = "SafariでwBlockをオンにする";
@@ -1195,8 +1106,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Allow wBlock Scripts" = "wBlock Scriptsを許可する";
 "Extras and some ad blocking need the wBlock Scripts extension enabled." = "エクストラと一部の広告ブロックにはこのSafari拡張機能が必要です。";
 "Protection Paused" = "保護を一時停止中";
-"Blocking is paused right now; you can toggle it again to resume blocking." = "現在ブロックは行われていません。";
-"Some blocking is paused right now; you can toggle it again to resume." = "一部の保護が一時的にオフになっています。";
 "Too many filters on" = "フィルタがオンになりすぎています";
 "Safari has reached its rule limit so some rules won't be loaded; try turning off a category." = "Safariの上限により一部のルールがスキップされます。カテゴリをオフにして修正してください。";
 "Applying Filters…" = "フィルターを適用中…";
@@ -1215,18 +1124,9 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Safari Extensions" = "Safari拡張機能";
 "Check in Safari Settings" = "Safari設定で確認";
 "Filter Lists" = "フィルタリスト";
-"Not updated yet" = "未更新";
 "Video" = "動画";
 "Reading" = "リーディング";
-"Manage All Userscripts" = "すべてのユーザースクリプトを管理";
 "Enable Beta Feature?" = "ベータ機能を有効にしますか？";
-"Select which setup suits you." = "wBlockの設定方法を選んでください。";
-"Set it up for me" = "おまかせで設定";
-"Simple on/off switches, with preconfigured sets of filter lists." = "シンプルなスイッチ操作。wBlockがリストを選び、自動で適用します。";
-"I'll choose filter lists myself" = "自分でフィルタリストを選ぶ";
-"You configure your own filter lists by name, add custom ones, and see rule counts." = "すべてのリスト、ルール数、手動での適用。";
-"You can switch to Advanced or Basic at any time in Settings." = "設定からいつでも切り替えられます。";
-"Here are your selected starting options (change later)." = "初期設定を確認してください。あとからいつでも変更できます。";
 "Safari is ready" = "Safariの準備が完了しました";
 "Cookie Notices is recommended by default. The other filters can sometimes break parts of a website." = "デフォルトではCookie通知が推奨されています。他のフィルターはWebサイトの一部を正常に表示できなくする場合があります。";
 "Stricter Blocking" = "より厳格なブロック";
@@ -1239,22 +1139,9 @@ To re-enable these filters, disable other large filters and apply changes again.
 "%d custom lists" = "カスタムリスト%d件";
 "1 list" = "1件のリスト";
 "Basic and Advanced modes" = "ベーシックモードとアドバンスドモード";
-"Basic is wBlock's new simpler view, alongside the full Advanced interface. You stayed in Advanced so nothing moved, and you can switch anytime in Settings or try Basic below." = "ベーシックは、フル機能のアドバンスド画面に加えて新しく用意されたシンプルな表示です。既存の設定が変わらないようアドバンスドのままにしてあります。いつでも設定から切り替えたり、下からベーシックを試したりできます。";
 "This upgrade replaces the AdGuard converter with wBlock's own engine built for uBlock Origin rules, so more rules work in Safari. Your enabled AdGuard lists are swapped for matching uBO lists once downloaded." = "このアップデートでは、Safariでより多くのルールが機能するよう、AdGuardコンバーターをuBlock Originルール向けの独自エンジンに置き換えました。有効なAdGuardリストはダウンロード後に相当するuBOリストへ切り替わります。";
-"Try Basic Mode" = "ベーシックモードを試す";
 "Standard" = "標準";
-"Same engine and filter lists either way. You can switch anytime in Settings." = "どちらを選んでも同じエンジンとフィルターリストが使われます。設定からいつでも切り替えられます。";
-"Choose filter lists myself" = "自分でフィルターリストを選ぶ";
-"wBlock sets up recommended blocking for you." = "wBlockがおすすめのブロック設定を自動で用意します。";
 "A simpler wBlock" = "よりシンプルなwBlock";
-"wBlock now opens in Standard mode, with a few switches in place of the long list. It uses the same engine, and every list and userscript you had on is still on. If you want the full list view, switch to Advanced below or anytime in Settings." = "wBlockは長い一覧の代わりにシンプルなスイッチを備えた標準モードで開くようになりました。同じエンジンを使い、有効にしていたリストやユーザースクリプトもそのまま有効です。完全な一覧表示を使いたい場合は、下または設定からアドバンスドに切り替えられます。";
-"Standard and Advanced modes" = "標準モードとアドバンスドモード";
-"wBlock has a new Standard mode with a few switches in place of the long list. You have custom lists or userscripts, so you stayed in Advanced and nothing moved. Standard blocks the same things. Try it below or anytime in Settings." = "wBlockに長い一覧の代わりにシンプルなスイッチで操作できる標準モードが加わりました。カスタムリストやユーザースクリプトがあるためアドバンスドのまま維持しています。標準でも同じものをブロックします。下または設定から試せます。";
-"Use Advanced Mode" = "アドバンスドモードを使う";
-"Try Standard Mode" = "標準モードを試す";
-"Standard is best for most people. Both modes block the same things, and switching never changes your filters. Advanced adds manual control of lists and userscripts." = "ほとんどのユーザーには標準が最適です。どちらのモードも同じものをブロックし、切り替えてもフィルターは変わりません。アドバンスドではリストとユーザースクリプトを手動で管理できます。";
-"Switch to Advanced Mode" = "アドバンスドモードに切り替え";
-"Here are your starting options. You can change any of them later." = "初期設定は以下になります。あとからいつでも変更できます。";
 "Protection" = "保護";
 "Works alongside EasyList." = "EasyListと併用して動作します。";
 "Recommended for iPhone." = "iPhoneにおすすめです。";
@@ -1276,7 +1163,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Discord" = "Discord";
 "Show All Lists" = "すべてのリストを表示";
 "Shows every filter list and userscript, with search, reordering, custom lists, and a manual Apply button." = "検索、並び替え、カスタムリスト、手動の適用ボタン付きですべてのフィルターリストとユーザースクリプトを表示します。";
-"Show All Userscripts" = "すべてのユーザースクリプトを表示";
 "Welcome to wBlock" = "wBlockへようこそ";
 "Recommended blocking is ready. Change anything now or later." = "おすすめのブロック設定が準備できています。いつでも変更できます。";
 "Choose Filter Lists Myself" = "フィルターリストを自分で選ぶ";
@@ -1291,9 +1177,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Userscripts & Userstyles" = "ユーザースクリプトとユーザースタイル";
 "All blocking features are paused." = "すべてのブロック機能が一時停止しています。";
 "Paused: %@." = "一時停止中: %@。";
-"Use View > Pause Blocking to pause specific components." = "特定のコンポーネントを一時停止するには、[表示] > [ブロックを一時停止] を使用してください。";
-"Turn on Show All Lists in Settings, then hold the Pause button to pause specific components." = "特定のコンポーネントを一時停止するには、設定で「すべてのリストを表示」をオンにしてから、一時停止ボタンを長押ししてください。";
-"Hold the Pause button to pause specific components." = "特定のコンポーネントを一時停止するには、一時停止ボタンを長押ししてください。";
 "Block Ads" = "広告をブロック";
 "Block Trackers" = "トラッカーをブロック";
 "Block Malware & Scams" = "マルウェアと詐欺をブロック";

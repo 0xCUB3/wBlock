@@ -1,6 +1,3 @@
-"Edit Element Rule" = "Editar regra de elemento";
-"CSS Selector" = "Seletor CSS";
-"The rule could not be saved. It may have changed or already exist." = "Não foi possível salvar a regra. Ela pode ter sido alterada ou já existir.";
 
 "Apply on" = "Aplicar em";
 "All matching sites" = "Todos os sites correspondentes";
@@ -22,8 +19,6 @@
 "%@ %@" = "%@ %@";
 "%@ %@, %@" = "%@ %@, %@";
 "%@ entries" = "%@ entradas";
-"%@%" = "%@%";
-"%@)%" = "%@)%";
 "%@." = "%@.";
 "%@: %@" = "%@: %@";
 "%d entries" = "%d entradas";
@@ -31,26 +26,17 @@
 "%d lists off" = "%d listas desativadas";
 "%d rule" = "%d regra";
 "%d rules" = "%d regras";
-"%d script off" = "%d script desativado";
 "%d script update(s) failed" = "Falha em %d atualização(ões) de script";
-"%d scripts off" = "%d scripts desativados";
-"%d update(s) available" = "%d atualização(ões) disponível(is)";
-"%d update(s) found" = "%d atualização(ões) encontrada(s)";
-"%d userscripts selected" = "%d scripts de usuário selecionados";
 "%d." = "%d.";
 "%d/%d" = "%d/%d";
 "(%@ rules)" = "(%@ regras)";
-"(%@ source → %@ expanded rules)" = "(%@ regras de origem → %@ regras expandidas)";
 "%@ rules" = "%@ regras";
-"%@ source → %@ expanded rules" = "%@ regras de origem → %@ regras expandidas";
-"(%@) source rules)" = "(%@) regras de origem)";
 "(\\(sourceCount.formatted()) source rules)" = "(\\(sourceCount.formatted()) regras de origem)";
 "(pending)" = "(pendente)";
 "1." = "1.";
 "1h" = "1h";
 "2." = "2.";
 "7d" = "7d";
-"Autoplay on" = "Reprodução automática ativada";
 "\\(filteredEntries.count) entries" = "\\(filteredEntries.count) entradas";
 "\\(index + 1)." = "\\(index + 1).";
 "\\(Int(refreshProgress * 100))%" = "\\(Int(refreshProgress * 100))%";
@@ -117,7 +103,6 @@
 "Anti-Adblock List" = "Anti-Adblock List";
 "Applied" = "Aplicado";
 "Applied Rules" = "Regras aplicadas";
-"Applies To (%d)" = "Aplica-se a (%d)";
 "Apply" = "Aplicar";
 "Apply & Finish" = "Aplicar e concluir";
 "Apply already in progress." = "A aplicação já está em andamento.";
@@ -126,12 +111,10 @@
 "Apply Changes and Quit" = "Aplicar alterações e sair";
 "Apply Failed" = "Falha ao aplicar";
 "Try Again" = "Tentar novamente";
-"Apply rules on this site" = "Aplicar regras neste site";
 "Apply your pending changes" = "Aplicar suas alterações pendentes";
 "Applying filters..." = "Aplicando filtros...";
 "Applying filters...\n(This may take a while)" = "Aplicando filtros...\n(Isso pode demorar um pouco)";
 "Auto Update" = "Atualização automática";
-"Auto-Update Filters" = "Atualização automática de filtros";
 "Automatic Updates" = "Atualizações automáticas";
 "AutoUpdate" = "Atualização automática";
 "Available Updates" = "Atualizações disponíveis";
@@ -150,11 +133,8 @@
 "Beta" = "Beta";
 "BGAppRefresh" = "Atualização de aplicativo em segundo plano";
 "BGProcessing" = "Processamento em segundo plano";
-"Blocked requests (%d)" = "Requisições bloqueadas (%d)";
-"Blocked: %d" = "Bloqueados: %d";
 "Blocking" = "Bloqueio";
 "Blocking is paused" = "O bloqueio está pausado";
-"Blocking Level: %@" = "Nível de bloqueio: %@";
 "Blocking paused" = "Bloqueio pausado";
 "Blocking resumed" = "Bloqueio retomado";
 "Blocks ads and trackers on various Macedonian websites." = "Bloqueia anúncios e rastreadores em vários sites da Macedônia.";
@@ -176,16 +156,13 @@
 "Cancel" = "Cancelar";
 "Category" = "Categoria";
 "Subcategory" = "Subcategoria";
-"Element Zapper changes take full effect after the next apply." = "As alterações do ocultador de elementos entram em vigor totalmente após a próxima aplicação.";
 "Check for Updates" = "Verificar atualizações";
 "Checked %@" = "Verificado %@";
 "Checked %@ ago" = "Verificado há %@";
 "Checking background agent…" = "Verificando o agente em segundo plano…";
 "Checking for Updates" = "Verificando atualizações";
 "Checking for updates..." = "Verificando atualizações";
-"Checking for updates... (%d/%d)" = "Verificando atualizações (%d/%d)";
 "Checking for script updates..." = "Verificando atualizações de scripts";
-"Checking for script updates... (%d/%d)" = "Verificando atualizações de scripts (%d/%d)";
 "Checks for wBlock filter updates and applies them when available." = "Verifica atualizações dos filtros do wBlock e as aplica quando disponíveis.";
 "Clear" = "Limpar";
 "close" = "fechar";
@@ -200,9 +177,7 @@
 "Copy URL" = "Copiar URL";
 "Copied" = "Copiado";
 "Could not resolve URL from dropped item." = "Não foi possível resolver a URL do item solto.";
-"Country: %@" = "País: %@";
 "current match" = "correspondência atual";
-"Current Safari rules: %@ (near limit)" = "Regras atuais do Safari: %@ (próximo ao limite)";
 "Custom" = "Personalizado";
 "Custom Filter" = "Filtro personalizado";
 "Custom filter with URL already exists" = "Já existe um filtro personalizado com essa URL";
@@ -225,7 +200,6 @@
 "Downloaded %d update" = "Baixada %d atualização";
 "Downloaded %d updates" = "Baixadas %d atualizações";
 "Downloaded updates before applying" = "Atualizações baixadas antes de aplicar";
-"Downloading %d update(s)..." = "Baixando %d atualização(ões)...";
 "Downloading selected scripts..." = "Baixando scripts selecionados...";
 "Downloading selected updates..." = "Baixando atualizações selecionadas...";
 "due now" = "vence agora";
@@ -242,14 +216,12 @@
 "Edit" = "Editar";
 "Editor" = "Editor";
 "Use Editor" = "Usar editor";
-"Element zapper" = "Ocultador de elementos";
 "Enable" = "Ativar";
 "Enable 'wBlock Scripts' → Always Allow on Every Website" = "Ative 'wBlock Scripts' → Sempre Permitir em Todos os Sites";
 "Enable all 5 Content Blocker extensions" = "Ative todas as 5 extensões de bloqueador de conteúdo";
 "Enable Beta Userscript?" = "Ativar script de usuário beta?";
 "Enable the Safari extensions so wBlock can block ads and run userscripts." = "Ative as extensões do Safari para que o wBlock possa bloquear anúncios e executar scripts de usuário.";
 "Enabled" = "Ativado";
-"Enabled Lists" = "Listas ativadas";
 "Error" = "Erro";
 "Error checking update for script" = "Erro ao verificar a atualização do script";
 "Error fetching filter" = "Erro ao buscar o filtro";
@@ -258,8 +230,6 @@
 "Every %d days" = "A cada %d dias";
 "Every %d hours" = "A cada %d horas";
 "Every %dd %dh" = "A cada %dd %dh";
-"Every 1 day" = "A cada 1 dia";
-"Every 1 hour" = "A cada 1 hora";
 "example.com" = "example.com";
 "Execution: %@" = "Execução: %@";
 "Existing filter lists will be skipped." = "As listas de filtros existentes serão ignoradas.";
@@ -270,9 +240,7 @@
 "The contents of local filter list \"%@\" are unavailable. Recover the list on the original device and create a new backup." = "O conteúdo da lista de filtros local \"%@\" está indisponível. Recupere a lista no dispositivo original e crie um novo backup.";
 "The backup has no usable contents for these lists. They will be skipped when restoring. %@" = "O backup não contém dados utilizáveis para estas listas. Elas serão ignoradas durante a restauração. %@";
 "Export Settings…" = "Exportar ajustes…";
-"Extension Slots" = "Slots de extensão";
 "Rule Types" = "Tipos de regras";
-"Network and element hiding rules count toward Safari's limit. wBlock Scripts applies its rules on its own, and URL parameter rules have a separate limit of %@." = "Regras de rede e de ocultação de elementos contam para o limite do Safari. O wBlock Scripts aplica suas próprias regras, e as regras de parâmetros de URL têm um limite separado de %@.";
 "Extensions" = "Extensões";
 "Failed" = "Falhou";
 "Failed saving user list" = "Falha ao salvar a lista do usuário";
@@ -302,7 +270,6 @@
 "Failed to save downloaded filter" = "Falha ao salvar o filtro baixado";
 "Failed to save user list." = "Falha ao salvar a lista do usuário.";
 "Failed to start disabled sites monitor" = "Não foi possível iniciar o monitor de sites desativados";
-"Failed to update %d script(s)." = "Falha ao atualizar %d script(s).";
 "Failed to update script" = "Falha ao atualizar o script";
 "Fanboy's Annoyances Filter" = "Fanboy's Annoyances Filter";
 "Fanboy's Anti-AI Suggestions" = "Fanboy's Anti-AI Suggestions";
@@ -330,7 +297,6 @@
 "FilterApply" = "Aplicação de filtros";
 "Filtering off" = "Filtragem desativada";
 "Filters" = "Filtros";
-"Filters: %d / Userscripts: %d" = "Filtros: %d / Scripts de usuário: %d";
 "Filters Auto-Disabled" = "Filtros desativados automaticamente";
 "Filters update in the background, but timing is approximate. Force-quitting wBlock from the app switcher may prevent background updates until you reopen the app." = "Os filtros são atualizados em segundo plano, mas o horário é aproximado. Forçar o encerramento do wBlock no seletor de apps pode impedir atualizações em segundo plano até você abrir o app novamente.";
 "FilterUpdate" = "Atualização de filtros";
@@ -338,7 +304,6 @@
 "Finnish ad blocking filter list." = "Lista finlandesa de filtros de bloqueio de anúncios.";
 "Foreground Catch-up" = "Recuperação em primeiro plano";
 "Foreign" = "Estrangeiro";
-"Found %d update(s) available." = "Foram encontradas %d atualização(ões) disponível(is).";
 "Frellwit's Swedish Filter" = "Frellwit's Swedish Filter";
 "go" = "Ir";
 "Go to line" = "Ir para a linha";
@@ -373,7 +338,6 @@
 "Invalid URL provided: %@" = "URL inválida fornecida: %@";
 "KAD - Anti-Scam" = "KAD - Anti-Scam";
 "Keep All" = "Manter todos";
-"Keeps filters updating when wBlock isn't running. Turn off to avoid a persistent login item; updates will then only run while wBlock is open." = "Mantém os filtros atualizados quando o wBlock não está em execução. Desative para evitar um item de início persistente; as atualizações só serão executadas enquanto o wBlock estiver aberto.";
 "Keeps the app in portrait even if the device is rotated." = "Mantém o app na vertical mesmo se o dispositivo for girado.";
 "Languages: %@" = "Idiomas: %@";
 "Languages: \\(languageSummary)" = "Idiomas: \\(languageSummary)";
@@ -397,7 +361,6 @@
 "Multipurpose" = "Multiuso";
 "N/A" = "N/A";
 "Name" = "Nome";
-"Near Safari limit: %@" = "Perto do limite do Safari: %@";
 "Network" = "Rede";
 "never" = "nunca";
 "Next" = "Próximo";
@@ -414,7 +377,6 @@
 "No logs found" = "Nenhum registro encontrado";
 "No matching extensions for selected filters." = "Nenhuma extensão correspondente para os filtros selecionados.";
 "No matching userscripts" = "Nenhum script de usuário correspondente";
-"No Site Settings" = "Nenhum ajuste de site";
 "No submit attempt yet" = "Nenhuma tentativa de envio ainda";
 "No updates available" = "Nenhuma atualização disponível";
 "No updates available." = "Nenhuma atualização disponível.";
@@ -427,7 +389,6 @@
 "on line" = "na linha";
 "$1 of $2" = "$1 de $2";
 "Online Security Filter" = "Online Security Filter";
-"Only community-maintained lists are available for %@. Enable them if you're comfortable." = "Apenas listas mantidas pela comunidade estão disponíveis para %@. Ative-as se você se sentir confortável.";
 "Only pasted user lists can be edited." = "Somente listas do usuário coladas podem ser editadas.";
 "Open Login Items" = "Abrir Itens de Início de Sessão";
 "Open Safari Extension Settings" = "Abrir Ajustes de Extensões do Safari";
@@ -456,12 +417,10 @@
 "Ready" = "Pronto";
 "Ready." = "Pronto.";
 "Received %@, %@ %@" = "Recebido %@, %@ %@";
-"Received %@, waiting for completion" = "Recebido %@, aguardando conclusão";
 "Recommended" = "Recomendado";
 "Recorded" = "Registrado";
 "Refresh" = "Atualizar";
 "Regional" = "Regionais";
-"Regional filters: %@" = "Filtros regionais: %@";
 "Registered" = "Registrado";
 "Registration: %@" = "Registro: %@";
 "Reload phase had failures; continuing with advanced rules processing" = "A fase de recarregamento teve falhas; continuando o processamento de regras avançadas";
@@ -497,8 +456,6 @@
 "Romanian ad blocking filter subscription." = "Assinatura do filtro de bloqueio de anúncios romeno.";
 "Rule limit exceeded for blocker" = "Limite de regras excedido para o bloqueador";
 "Rules" = "Regras";
-"Run on this site" = "Executar neste site";
-"Safari allows 150,000 rules per content blocker. wBlock fills as few as it can, since each one in use makes Safari slower." = "O Safari permite 150.000 regras por bloqueador de conteúdo. O wBlock preenche o mínimo possível, pois cada um em uso deixa o Safari mais lento.";
 "Safari Rule Capacity" = "Capacidade de regras do Safari";
 "Safari Rules" = "Regras do Safari";
 "Safari → Settings → Extensions" = "Safari → Ajustes → Extensões";
@@ -520,8 +477,6 @@
 "Settings → Apps → Safari → Extensions" = "Ajustes → Apps → Safari → Extensões";
 "Setup Instructions" = "Instruções de configuração";
 "Show Enabled Only" = "Mostrar apenas ativados";
-"Showing preview (%@ of %@)" = "Mostrando visualização (%@ de %@)";
-"Showing preview (%@) of %@))" = "Mostrando prévia (%@) de %@))";
 "Showing preview (\\(formatFileSize(previewLength)) of \\(formatFileSize(script.content.count)))" = "Mostrando prévia (\\(formatFileSize(previewLength)) de \\(formatFileSize(script.content.count)))";
 "Site Settings" = "Ajustes do site";
 "Size:" = "Tamanho:";
@@ -574,7 +529,6 @@
 "Auto-update: %@" = "Atualização automática: %@";
 "That doesn't look like a filter list." = "Isso não parece uma lista de filtros.";
 "That name is already used by another filter list." = "Esse nome já está sendo usado por outra lista de filtros.";
-"The %@ userscript requires the %@" = "O script de usuário %@ requer o %@";
 "The \\(bypassScript.name) userscript requires the \\(filterName)" = "O script de usuário \\(bypassScript.name) requer o \\(filterName)";
 "The following filters were automatically disabled:
 
@@ -588,8 +542,6 @@ Para reativá-los, desative outros filtros grandes e aplique as alterações nov
 "The following filters were automatically disabled:\\n\\n%@\\n\\nTo re-enable these filters, disable other large filters and apply changes again." = "Os seguintes filtros foram desativados automaticamente:\\n\\n%@\\n\\nPara reativar esses filtros, desative outros filtros grandes e aplique as alterações novamente.";
 "This list covers websites for Norway, Denmark, Iceland, Danish territories, and the Sami indigenous population." = "Esta lista abrange sites da Noruega, Dinamarca, Islândia, territórios dinamarqueses e da população indígena Sami.";
 "This may take a while" = "Isso pode levar um tempo";
-"This removes all settings for %@." = "Isso remove todas as configurações de %@.";
-"This removes the whitelist entry, userscript exceptions, and zapper rules for %@." = "Isso remove a entrada na lista de permissões, as exceções de scripts de usuário e as regras do ocultador de elementos para %@.";
 "This will remove all filters, userscripts, and preferences, then relaunch the onboarding flow." = "Isso removerá todos os filtros, scripts de usuário e preferências e reiniciará o fluxo de configuração inicial.";
 "Timed out" = "Tempo esgotado";
 "tinyShield helps block ads reinserted by Ad-Shield on matching sites." = "O tinyShield ajuda a bloquear anúncios reinseridos pelo Ad-Shield nos sites correspondentes.";
@@ -597,9 +549,7 @@ Para reativá-los, desative outros filtros grandes e aplique as alterações nov
 "Title" = "Título";
 "Title is required." = "O nome é obrigatório.";
 "Too many pending tasks" = "Tarefas pendentes demais";
-"Total Capacity" = "Capacidade total";
 "Trace" = "Rastreamento";
-"Trust: %@" = "Confiança: %@";
 "Trust: \\(trust.capitalized)" = "Confiança: \\(trust.capitalized)";
 "Unable to access shared container" = "Não é possível acessar o contêiner compartilhado";
 "Unapplied Filter Changes" = "Alterações de filtro não aplicadas";
@@ -607,8 +557,6 @@ Para reativá-los, desative outros filtros grandes e aplique as alterações nov
 "Undo" = "Desfazer";
 "Redo" = "Refazer";
 "Element Zapper" = "Ocultador de elementos";
-"No Element Zapper Rules" = "Nenhuma regra do ocultador de elementos";
-"Use the element zapper in the wBlock popup in Safari to hide page elements." = "Use o ocultador de elementos no popup do wBlock no Safari para ocultar elementos da página.";
 "Update" = "Atualizar";
 "Update Filters" = "Atualizar filtros";
 "Update Interval" = "Intervalo de atualização";
@@ -622,8 +570,6 @@ Para reativá-los, desative outros filtros grandes e aplique as alterações nov
 "Updating disabled sites..." = "Atualizando sites desativados...";
 "Updating…" = "Atualizando…";
 "URL" = "URL";
-"URL Patterns (%@)" = "Padrões de URL (%@)";
-"URL Patterns (%d)" = "Padrões de URL (%d)";
 "URL Patterns (\\(script.matches.count))" = "Padrões de URL (\\(script.matches.count))";
 "URLs" = "URLs";
 "Use existing iCloud setup?" = "Usar configuração existente do iCloud?";
@@ -633,7 +579,6 @@ Para reativá-los, desative outros filtros grandes e aplique as alterações nov
 "User list is empty." = "A lista do usuário está vazia.";
 "User list not found." = "Lista do usuário não encontrada.";
 "User list updated. Apply changes to enable it." = "Lista do usuário atualizada. Aplique as alterações para ativá-la.";
-"User list." = "Lista do usuário.";
 "Userscript" = "Script de usuário";
 "UserScript" = "Script de usuário";
 "Userscripts" = "Scripts de usuário";
@@ -656,18 +601,10 @@ Para reativá-los, desative outros filtros grandes e aplique as alterações nov
 "Warning" = "Aviso";
 "wBlock" = "wBlock";
 "wBlock filter update started." = "A atualização dos filtros do wBlock foi iniciada.";
-"wBlock Scripts must be enabled and set to 'Always Allow on All Websites' for userscripts and advanced blocking." = "O wBlock Scripts deve estar ativado e definido como 'Sempre Permitir em Todos os Sites' para scripts de usuário e bloqueio avançado.";
 "wBlock will fetch and enable the script automatically." = "O wBlock buscará e ativará o script automaticamente.";
-"We don't have language data for %@. Try enabling filters manually if you see regional ads." = "Não temos dados de idioma para %@. Tente ativar filtros manualmente se você vir anúncios regionais.";
-"We don't have regional filters for %@." = "Não temos filtros regionais para %@.";
-"We found an existing wBlock configuration in iCloud (%@). You can skip onboarding and use that instead." = "Encontramos uma configuração existente do wBlock no iCloud (%@). Você pode pular a configuração inicial e usar essa configuração.";
 "We found an existing wBlock configuration in iCloud (\\(remoteConfigUpdatedAtText)). You can skip onboarding and use that instead." = "Encontramos uma configuração existente do wBlock no iCloud (\\(remoteConfigUpdatedAtText)). Você pode pular a configuração inicial e usar essa configuração.";
 "Web extension %@" = "Extensão web %@";
-"Get Started" = "Começar";
-"The end of Safari ad-blocking B.S." = "Chega de bobagens no bloqueio de anúncios do Safari.";
-"Welcome to wBlock!" = "Bem-vindo ao wBlock!";
 "Whitelist" = "Lista de permissões";
-"Whitelist a site here, or adjust userscripts per site from the wBlock popup in Safari." = "Adicione um site à lista de permissões aqui ou ajuste scripts de usuário por site no popup do wBlock no Safari.";
 "Whitelisted" = "Na lista de permissões";
 "Wrap Lines" = "Quebrar linhas";
 "On" = "Ativado";
@@ -675,7 +612,6 @@ Para reativá-los, desative outros filtros grandes e aplique as alterações nov
 "You're already using the latest filters." = "Você já está usando os filtros mais recentes.";
 "You have unapplied filter changes in wBlock. Tap to apply them now!" = "Você tem alterações de filtros não aplicadas no wBlock. Toque para aplicá-las agora!";
 "You have unapplied filter changes. Do you want to apply them before quitting?" = "Você tem alterações de filtros não aplicadas. Quer aplicá-las antes de sair?";
-"Zapper rules (%d)" = "Regras do ocultador (%d)";
 "·" = "·";
 "×%d" = "×%d";
 "Auto-update: overdue (will run on next trigger)" = "Atualização automática: atrasada (executará no próximo disparo)";
@@ -699,8 +635,6 @@ Para reativá-los, desative outros filtros grandes e aplique as alterações nov
 
 /* Auto-update controls */
 "Auto-Update" = "Atualização automática";
-"Auto-Update Filters & Userscripts" = "Atualizar filtros e scripts de usuário automaticamente";
-"Update Now" = "Atualizar agora";
 
 /* Add mode controls */
 "Text" = "Texto";
@@ -712,9 +646,7 @@ Para reativá-los, desative outros filtros grandes e aplique as alterações nov
 /* Issue 508 UI */
 "Disable Essential Filter?" = "Desativar o filtro essencial?";
 "Replace Existing Content?" = "Substituir o conteúdo existente?";
-"Clear Element Zapper Rules?" = "Limpar as regras do ocultador de elementos?";
 "Pasting will replace the existing content." = "Colar substituirá o conteúdo existente.";
-"Clear Element Zapper Rules" = "Limpar regras do ocultador de elementos";
 "Advanced" = "Avançado";
 "FAQ" = "Perguntas frequentes";
 "Report Issues" = "Relatar problemas";
@@ -733,8 +665,6 @@ Para reativá-los, desative outros filtros grandes e aplique as alterações nov
 /* Userscript display categories */
 "Functionality" = "Funcionalidade";
 "Appearance" = "Aparência";
-"Enabled Userscripts & Userstyles" = "Scripts e estilos de usuário ativados";
-"Pause Blocking is on while any selected component is paused. Resume restores all components." = "A pausa do bloqueio fica ativa enquanto qualquer componente selecionado estiver pausado. Retomar restaura todos os componentes.";
 
 /* Userstyle compiler diagnostics */
 "Choose a .user.js, .js, .user.css, .less, or .styl file." = "Escolha um arquivo .user.js, .js, .user.css, .less ou .styl.";
@@ -769,7 +699,6 @@ Para reativá-los, desative outros filtros grandes e aplique as alterações nov
 "1 Update Applied" = "1 atualização aplicada";
 "%d Updates Applied" = "%d atualizações aplicadas";
 "Cosmetic Filtering" = "Filtragem cosmética";
-"Hides ad placeholders and other page elements with CSS. Turning this off leaves only network blocking, which uses fewer rules and less CPU." = "Oculta espaços de anúncios e outros elementos da página com CSS. Quando desativado, resta apenas o bloqueio de rede, que usa menos regras e menos CPU.";
 "Replace Titles" = "Substituir títulos";
 "Replace Thumbnails" = "Substituir miniaturas";
 "Random Frame When No Thumbnail" = "Quadro aleatório sem miniatura enviada";
@@ -787,7 +716,6 @@ Para reativá-los, desative outros filtros grandes e aplique as alterações nov
 "All extensions reloaded." = "Todas as extensões foram recarregadas.";
 "%@ still failed to reload. Safari may need a restart." = "Ainda não foi possível recarregar %@. Pode ser necessário reiniciar o Safari.";
 "Apply Without Checking for Updates" = "Aplicar sem verificar atualizações";
-"(%@ rules, %@ unique)" = "(%@ regras, %@ únicas)";
 "Features: All" = "Recursos: Todos";
 "Features: %d off" = "Recursos: %d desativados";
 "Chapters" = "Capítulos";
@@ -815,7 +743,6 @@ Para reativá-los, desative outros filtros grandes e aplique as alterações nov
 "Last Successful Update" = "Última atualização bem-sucedida";
 
 
-"Pause All Components" = "Pausar todos os componentes";
 
 "Blocks clickbait titles and thumbnails on YouTube and replaces them with accurate ones from the DeArrow community." = "Bloqueia títulos e miniaturas caça-cliques no YouTube e os substitui por versões precisas da comunidade DeArrow.";
 
@@ -852,7 +779,6 @@ Para reativá-los, desative outros filtros grandes e aplique as alterações nov
 "%@ applied" = "%@ aplicadas";
 
 
-"Source rules submitted to the converter at last apply, not Safari’s final rule count." = "Regras de origem enviadas ao conversor na última aplicação, não o número final de regras do Safari.";
 
 
 
@@ -869,8 +795,6 @@ Para reativá-los, desative outros filtros grandes e aplique as alterações nov
 "Edit Info" = "Editar informações";
 
 "Autoplay" = "Reprodução automática";
-"Autoplay off" = "Reprodução automática desativada";
-"Userscripts off" = "Scripts de usuário desativados";
 "Websites" = "Sites";
 "Next update: %@" = "Próxima atualização: %@";
 "Next update" = "Próxima atualização";
@@ -917,7 +841,6 @@ Para reativá-los, desative outros filtros grandes e aplique as alterações nov
 /* Shown under a sync setting while a sync is running */
 "Available when the current sync finishes." = "Disponível quando a sincronização atual terminar.";
 "Generic Rules" = "Regras genéricas";
-"Hides elements on every site with rules that don't name one. Turning this off keeps site-specific hiding and makes pages lighter, especially busy web apps." = "Oculta elementos em todos os sites com regras que não indicam um site. Desativar mantém a ocultação específica de cada site e deixa as páginas mais leves, principalmente apps web pesados.";
 "This filter blocks tracking pixels in email clients." = "Este filtro bloqueia pixels de rastreamento em clientes de e-mail.";
 
 /* Add Filter List: Find */
@@ -941,7 +864,6 @@ Para reativá-los, desative outros filtros grandes e aplique as alterações nov
 "Export…" = "Exportar…";
 "Import…" = "Importar…";
 "Excluded Sites" = "Sites excluídos";
-"Cosmetic filtering applies only on these sites." = "A filtragem cosmética é aplicada apenas nestes sites.";
 
 "uBlock filters – Ads" = "uBlock filters – Ads";
 "uBlock filters – Privacy" = "uBlock filters – Privacy";
@@ -1085,7 +1007,6 @@ Para reativá-los, desative outros filtros grandes e aplique as alterações nov
 "Gets past paywalls on English-language news sites, and some in other languages." = "Contorna paywalls em sites de notícias em inglês e em alguns em outros idiomas.";
 "Blocks Twitch ads." = "Bloqueia anúncios da Twitch.";
 "Content Filtering" = "Filtragem de conteúdo";
-"Each site includes its subdomains." = "Cada site inclui seus subdomínios.";
 "Keeps filters updating while wBlock is closed. Turn off to update only while wBlock is open." = "Mantém os filtros atualizados enquanto o wBlock está fechado. Desative para atualizar apenas enquanto o wBlock estiver aberto.";
 "About Dark Reader" = "Sobre o Dark Reader";
 "Donate to Dark Reader" = "Doar para o Dark Reader";
@@ -1096,16 +1017,13 @@ Para reativá-los, desative outros filtros grandes e aplique as alterações nov
 "Opens the publisher's regular page instead of its AMP version, from the AdGuard project." = "Abre a página normal do editor em vez da versão AMP. Do projeto AdGuard.";
 "Disable AMP" = "Disable AMP";
 "wBlock on this site" = "wBlock neste site";
-"Autoplay on this site" = "Reprodução automática neste site";
 "AdGuard URL Tracking Protection Filter" = "AdGuard/uBO – URL Tracking Protection";
 "When off, wBlock leaves this list at its current version." = "Desativado, o wBlock mantém a versão atual desta lista.";
 "When off, wBlock leaves this script at its current version." = "Desativado, o wBlock mantém a versão atual deste script.";
 "No sites selected, so this list is off." = "Nenhum site selecionado, então esta lista está desativada.";
 "No sites selected, so this script is off." = "Nenhum site selecionado, então este script está desativado.";
-"No sites selected, so cosmetic filtering is off." = "Nenhum site selecionado, então a filtragem cosmética está desativada.";
 "This list skips these sites." = "Esta lista ignora estes sites.";
 "This script skips these sites, even selected ones." = "Este script ignora estes sites, mesmo os selecionados.";
-"Cosmetic filtering skips these sites. Network blocking still applies." = "A filtragem cosmética ignora estes sites. O bloqueio de rede continua valendo.";
 "Sites include their subdomains. Use * for any top-level domain, as in amazon.*." = "Os sites incluem seus subdomínios. Use * para qualquer domínio de topo, como amazon.*.";
 "Sites include their subdomains. Use * for any top-level domain, as in amazon.*. Reload the page after a change." = "Os sites incluem seus subdomínios. Use * para qualquer domínio de topo, como amazon.*. Recarregue a página após uma mudança.";
 "Status" = "Status";
@@ -1118,10 +1036,7 @@ Para reativá-los, desative outros filtros grandes e aplique as alterações nov
 /* 4.0 upgrade notice */
 "Welcome to wBlock 4.0" = "Bem-vindo ao wBlock 4.0";
 "Got It" = "OK";
-"Why things changed" = "Por que as coisas mudaram";
-"wBlock used AdGuard's converter to turn filter lists into Safari rules. It skips rules written only for uBlock Origin. That meant many uBO lists didn't work fully in wBlock." = "O wBlock usava o conversor da AdGuard para transformar listas de filtros em regras do Safari. Ele ignorava regras escritas apenas para o uBlock Origin, então muitas listas do uBO não funcionavam por completo no wBlock.";
 "A new engine" = "Um novo motor";
-"wBlock's new engine reads lists like uBlock Origin. Your enabled AdGuard lists were swapped for matching uBO lists." = "O novo motor do wBlock lê as listas como o uBlock Origin. Suas listas da AdGuard ativadas foram trocadas pelas listas correspondentes do uBO.";
 "What stays the same" = "O que continua igual";
 "Your custom lists, userscripts, Element Zapper rules, and site settings stay with you, aside from a few retired lists removed for compatibility. Most AdGuard lists remain available under Show All Lists if you want them back." = "Suas listas personalizadas, userscripts, regras do Element Zapper e ajustes por site continuam com você, exceto algumas listas descontinuadas removidas por compatibilidade. A maioria das listas AdGuard continua disponível em Mostrar todas as listas.";
 "Resuming blocking timed out. Try again." = "A retomada do bloqueio excedeu o tempo limite. Tente novamente.";
@@ -1136,7 +1051,6 @@ Para reativá-los, desative outros filtros grandes e aplique as alterações nov
 /* Basic / Advanced mode (#404) */
 "Basic" = "Básico";
 "Mode" = "Modo";
-"Switching modes keeps all your current settings active." = "Alternar mantém tudo o que você ativou.";
 "Blocks video and audio from starting automatically until you interact with the page. Off uses Safari's default behavior." = "Impede que vídeos e áudios comecem automaticamente até você interagir com a página. Desativado usa o comportamento padrão do Safari.";
 "Extras" = "Extras";
 "Blocks most ads on websites and videos." = "Bloqueia banners, anúncios em vídeo e pop-unders em sites.";
@@ -1172,11 +1086,8 @@ Para reativá-los, desative outros filtros grandes e aplique as alterações nov
 "Hides AI summaries on search pages" = "Caixas de resumo e visões gerais com IA";
 "Hides AI chat and assistant buttons on sites" = "Botões e avisos de assistentes de IA nas páginas";
 "Removes AI sidebars and widgets" = "Barras laterais e sugestões geradas por IA";
-"Partly on" = "Parcialmente ativo";
 "More" = "Mais";
 "%d lists" = "%d listas";
-"What this blocks" = "O que isso bloqueia";
-"Active lists" = "Listas ativas";
 "Reset to Recommended" = "Redefinir para recomendado";
 "All %d lists" = "Todas as %d listas";
 "Turn on wBlock in Safari" = "Ative o wBlock no Safari";
@@ -1186,8 +1097,6 @@ Para reativá-los, desative outros filtros grandes e aplique as alterações nov
 "Allow wBlock Scripts" = "Permitir wBlock Scripts";
 "Extras and some ad blocking need the wBlock Scripts extension enabled." = "Os extras e parte do bloqueio de anúncios precisam desta extensão do Safari.";
 "Protection Paused" = "Proteção pausada";
-"Blocking is paused right now; you can toggle it again to resume blocking." = "Nada está sendo bloqueado no momento.";
-"Some blocking is paused right now; you can toggle it again to resume." = "Parte da proteção está desativada por enquanto.";
 "Too many filters on" = "Filtros demais ativados";
 "Safari has reached its rule limit so some rules won't be loaded; try turning off a category." = "O Safari tem um limite, então algumas regras são ignoradas. Desative uma categoria para corrigir.";
 "Applying Filters…" = "Aplicando filtros…";
@@ -1206,18 +1115,9 @@ Para reativá-los, desative outros filtros grandes e aplique as alterações nov
 "Safari Extensions" = "Extensões do Safari";
 "Check in Safari Settings" = "Verificar nos ajustes do Safari";
 "Filter Lists" = "Listas de filtros";
-"Not updated yet" = "Ainda não atualizado";
 "Video" = "Vídeo";
 "Reading" = "Leitura";
-"Manage All Userscripts" = "Gerenciar todos os userscripts";
 "Enable Beta Feature?" = "Ativar recurso beta?";
-"Select which setup suits you." = "Escolha como deseja configurar o wBlock.";
-"Set it up for me" = "Configurar para mim";
-"Simple on/off switches, with preconfigured sets of filter lists." = "Chaves simples. O wBlock escolhe as listas e aplica as alterações para você.";
-"I'll choose filter lists myself" = "Escolherei as listas de filtros";
-"You configure your own filter lists by name, add custom ones, and see rule counts." = "Todas as listas, contagem de regras e Aplicar manual.";
-"You can switch to Advanced or Basic at any time in Settings." = "Você pode alternar quando quiser nos Ajustes.";
-"Here are your selected starting options (change later)." = "Revise seus padrões. Você pode alterar qualquer um depois.";
 "Safari is ready" = "O Safari está pronto";
 "Cookie Notices is recommended by default. The other filters can sometimes break parts of a website." = "Avisos de cookies é recomendado por padrão. Os outros filtros às vezes podem quebrar partes de um site.";
 "Stricter Blocking" = "Bloqueio mais rigoroso";
@@ -1230,22 +1130,9 @@ Para reativá-los, desative outros filtros grandes e aplique as alterações nov
 "%d custom lists" = "%d listas personalizadas";
 "1 list" = "1 lista";
 "Basic and Advanced modes" = "Modos Básico e Avançado";
-"Basic is wBlock's new simpler view, alongside the full Advanced interface. You stayed in Advanced so nothing moved, and you can switch anytime in Settings or try Basic below." = "O Básico é a nova visualização mais simples do wBlock, ao lado da interface Avançada completa. Você continuou no Avançado para nada sair do lugar, e pode trocar quando quiser nos Ajustes ou experimentar o Básico abaixo.";
 "This upgrade replaces the AdGuard converter with wBlock's own engine built for uBlock Origin rules, so more rules work in Safari. Your enabled AdGuard lists are swapped for matching uBO lists once downloaded." = "Esta atualização substitui o conversor do AdGuard pelo mecanismo próprio do wBlock criado para regras do uBlock Origin, fazendo mais regras funcionarem no Safari. Suas listas AdGuard ativadas são trocadas por listas equivalentes do uBO assim que forem baixadas.";
-"Try Basic Mode" = "Experimentar Modo Básico";
 "Standard" = "Padrão";
-"Same engine and filter lists either way. You can switch anytime in Settings." = "Mesmo motor e listas de filtros em ambos os modos. Você pode alternar quando quiser nos Ajustes.";
-"Choose filter lists myself" = "Escolher listas de filtros por conta própria";
-"wBlock sets up recommended blocking for you." = "O wBlock configura o bloqueio recomendado para você.";
 "A simpler wBlock" = "Um wBlock mais simples";
-"wBlock now opens in Standard mode, with a few switches in place of the long list. It uses the same engine, and every list and userscript you had on is still on. If you want the full list view, switch to Advanced below or anytime in Settings." = "O wBlock agora abre no modo Padrão, com poucos controles no lugar da lista longa. Ele usa o mesmo motor, e todas as listas e userscripts que você ativou continuam ativos. Se quiser a visualização completa, mude para Avançado abaixo ou nos Ajustes.";
-"Standard and Advanced modes" = "Modos Padrão e Avançado";
-"wBlock has a new Standard mode with a few switches in place of the long list. You have custom lists or userscripts, so you stayed in Advanced and nothing moved. Standard blocks the same things. Try it below or anytime in Settings." = "O wBlock tem um novo modo Padrão com poucos controles no lugar da lista longa. Você usa listas ou userscripts personalizados, então permaneceu no Avançado sem mudanças. O Padrão bloqueia as mesmas coisas. Experimente abaixo ou nos Ajustes.";
-"Use Advanced Mode" = "Usar Modo Avançado";
-"Try Standard Mode" = "Experimentar Modo Padrão";
-"Standard is best for most people. Both modes block the same things, and switching never changes your filters. Advanced adds manual control of lists and userscripts." = "O modo Padrão é o melhor para a maioria das pessoas. Ambos bloqueiam as mesmas coisas e alternar nunca muda seus filtros. O Avançado adiciona controle manual de listas e userscripts.";
-"Switch to Advanced Mode" = "Mudar para o Modo Avançado";
-"Here are your starting options. You can change any of them later." = "Estas são suas opções iniciais. Você pode alterar qualquer uma depois.";
 "Protection" = "Proteção";
 "Works alongside EasyList." = "Funciona junto com a EasyList.";
 "Recommended for iPhone." = "Recomendado para iPhone.";
@@ -1267,7 +1154,6 @@ Para reativá-los, desative outros filtros grandes e aplique as alterações nov
 "Discord" = "Discord";
 "Show All Lists" = "Mostrar todas as listas";
 "Shows every filter list and userscript, with search, reordering, custom lists, and a manual Apply button." = "Mostra todas as listas de filtros e userscripts, com busca, reordenação, listas personalizadas e botão manual de Aplicar.";
-"Show All Userscripts" = "Mostrar todos os userscripts";
 "Welcome to wBlock" = "Boas-vindas ao wBlock";
 "Recommended blocking is ready. Change anything now or later." = "O bloqueio recomendado está pronto. Altere o que quiser agora ou depois.";
 "Choose Filter Lists Myself" = "Escolher as listas de filtros por conta própria";
@@ -1345,9 +1231,6 @@ Para reativá-los, desative outros filtros grandes e aplique as alterações nov
 "Userscripts & Userstyles" = "Userscripts e Userstyles";
 "All blocking features are paused." = "Todos os recursos de bloqueio estão pausados.";
 "Paused: %@." = "Pausado: %@.";
-"Use View > Pause Blocking to pause specific components." = "Use Visualizar > Pausar Bloqueio para pausar componentes específicos.";
-"Turn on Show All Lists in Settings, then hold the Pause button to pause specific components." = "Ative Mostrar Todas as Listas em Ajustes e mantenha pressionado o botão Pausar para pausar componentes específicos.";
-"Hold the Pause button to pause specific components." = "Mantenha pressionado o botão Pausar para pausar componentes específicos.";
 "Block Ads" = "Bloquear anúncios";
 "Block Trackers" = "Bloquear rastreadores";
 "Block Malware & Scams" = "Bloquear malware e golpes";
