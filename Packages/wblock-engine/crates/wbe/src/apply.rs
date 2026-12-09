@@ -3783,6 +3783,8 @@ mod tests {
         }
         lines.push_str(concat!(
             "||strict.example^$document\n",
+            "||genericdoc.example^$document\n",
+            "@@||genericdoc.example^$genericblock\n",
             "||allblock.example^$all\n",
             "@@||strict.example^$document\n",
             "@@||ad0.example^\n",
@@ -3855,6 +3857,11 @@ mod tests {
             assert!(
                 judge(&multi_blockers, "https://ad1.example/embed", "https://news.example/", "document", true).blocked,
                 "barrier mode must block child-frame iframe on Safari {safari:?}"
+            );
+            // `$genericblock` lifts matching generic `$document` blocks in the post-barrier phase.
+            assert!(
+                !judge(&multi_blockers, "https://genericdoc.example/", "https://genericdoc.example/", "document", false).blocked,
+                "barrier mode $genericblock must lift generic $document block on Safari {safari:?}"
             );
         }
     }

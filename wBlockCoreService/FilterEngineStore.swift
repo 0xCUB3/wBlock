@@ -42,9 +42,6 @@ enum FilterEngineStore {
         // The serialized format belongs to the engine version, so it is part of
         // the fingerprint as well as the rules.
         let fingerprint = DigestSupport.sha256Hex(SafariVersionDetection.compilerIdentity + "\n" + runtimeRules)
-        if readSnapshot(in: directory)?.fingerprint == fingerprint {
-            return
-        }
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         FilterArtifactStorage.excludeFromBackup(directory)
         try? FileManager.default.removeItem(at: containerURL.appendingPathComponent(legacyDirectoryName))
@@ -56,9 +53,15 @@ enum FilterEngineStore {
         defer { shield.release() }
         #endif
 
+        // Always record the latest request token before checking whether disk
+        // already matches so an in-flight older publish cannot overwrite us.
         let request = UUID().uuidString
-        try withLock(in: directory) {
+        let unchanged = try withLock(in: directory) {
             try Data(request.utf8).write(to: directory.appendingPathComponent(latestRequestFileName), options: .atomic)
+            return readSnapshot(in: directory)?.fingerprint == fingerprint
+        }
+        if unchanged {
+            return
         }
         let engine = try measure(label: "Building filter engine") {
             try WBEngine.buildEngine(runtimeRules: runtimeRules)

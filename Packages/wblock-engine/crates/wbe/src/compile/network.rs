@@ -634,8 +634,8 @@ fn compile_scope(
         let cond = Cond::IfDomain(vec![format!("*{host}")]);
         if use_barrier {
             // Cosmetic-free barrier blocker: omitting `resource-type` saves bytes
-            // and also covers subframes without touching any hides.
-            out.used_barrier = true;
+            // and covers subframes without touching hides, while the post-barrier
+            // tier lifts matching generic `$document` blocks.
             emit(
                 out,
                 Tier::GenericBlockException,
@@ -645,6 +645,26 @@ fn compile_scope(
                     types: None,
                     load_type: None,
                     load_context: None,
+                    cond: Some(&cond),
+                },
+                true,
+                v,
+            );
+            let (doc_types, doc_context): (&[WkResourceType], Option<WkLoadContext>) =
+                if v.at_least(26, 0) {
+                    (&[WkResourceType::TopDocument], None)
+                } else {
+                    (&[WkResourceType::Document], Some(WkLoadContext::TopFrame))
+                };
+            emit(
+                out,
+                Tier::TopDocGenericBlockException,
+                &Trigger {
+                    url: ".*",
+                    case_sensitive: false,
+                    types: Some(doc_types),
+                    load_type: None,
+                    load_context: doc_context,
                     cond: Some(&cond),
                 },
                 true,
