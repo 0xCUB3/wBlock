@@ -1137,7 +1137,7 @@ Um diese Filter wieder zu aktivieren, deaktiviere andere große Filter und wende
 "Basic" = "Einfach";
 "Mode" = "Modus";
 "Switching modes keeps all your current settings active." = "Beim Wechseln bleiben alle aktivierten Einstellungen erhalten.";
-"Uses Safari's default autoplay behavior when on. Turn off to block video and audio from starting automatically." = "Verwendet im aktivierten Zustand das Standardverhalten von Safari für die automatische Wiedergabe. Deaktivieren, um das automatische Starten von Videos und Audio zu blockieren.";
+"Blocks video and audio from starting automatically until you interact with the page. Off uses Safari's default behavior." = "Blockiert das automatische Starten von Videos und Audio, bis du mit der Seite interagierst. Aus verwendet das Standardverhalten von Safari.";
 "Extras" = "Extras";
 "Blocks most ads on websites and videos." = "Blockiert Banner, Videowerbung und Pop-unders auf Websites.";
 "Stops most trackers that follow you around the web and strips tracking from links." = "Blockiert Tracker, Analyse-Skripte und Tracking-Links.";
@@ -1339,3 +1339,4 @@ Um diese Filter wieder zu aktivieren, deaktiviere andere große Filter und wende
 "Turns every protection component on or off. The Pause button in the toolbar does the same thing." = "Schaltet alle Schutzkomponenten ein oder aus. Die Pause-Taste in der Symbolleiste hat dieselbe Wirkung.";
 "Userscripts only" = "Nur Benutzerskripte";
 "When on, regex redirect rules sync through iCloud. Turn this off to keep redirects on this device." = "Wenn aktiviert, werden Regex-Weiterleitungsregeln über iCloud synchronisiert. Deaktiviere dies, um Weiterleitungen nur auf diesem Gerät zu behalten.";
+"Block Autoplay" = "Autoplay blockieren";

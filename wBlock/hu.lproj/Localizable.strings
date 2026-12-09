@@ -1137,7 +1137,7 @@ Az újbóli engedélyezésükhöz tilts le más nagy szűrőket, majd alkalmazd 
 "Basic" = "Egyszerű";
 "Mode" = "Mód";
 "Switching modes keeps all your current settings active." = "A váltás megőrzi az összes bekapcsolt beállítást.";
-"Uses Safari's default autoplay behavior when on. Turn off to block video and audio from starting automatically." = "Bekapcsolva a Safari alapértelmezett automatikus lejátszási viselkedését használja. Kapcsold ki, hogy megakadályozd a videók és hangok automatikus elindulását.";
+"Blocks video and audio from starting automatically until you interact with the page. Off uses Safari's default behavior." = "Megakadályozza a videók és hangok automatikus elindulását, amíg nem lépsz interakcióba az oldallal. Kikapcsolva a Safari alapértelmezett viselkedését használja.";
 "Extras" = "Extrák";
 "Blocks most ads on websites and videos." = "Blokkolja a bannereket, a videóhirdetéseket és a háttérben nyíló ablakokat.";
 "Stops most trackers that follow you around the web and strips tracking from links." = "Blokkolja a nyomkövetőket, elemző szkripteket és követő hivatkozásokat.";
@@ -1339,3 +1339,4 @@ Az újbóli engedélyezésükhöz tilts le más nagy szűrőket, majd alkalmazd 
 "Turns every protection component on or off. The Pause button in the toolbar does the same thing." = "Minden védelmi összetevőt be- vagy kikapcsol. Az eszköztáron lévő Szünet gomb ugyanezt teszi.";
 "Userscripts only" = "Csak felhasználói szkriptek";
 "When on, regex redirect rules sync through iCloud. Turn this off to keep redirects on this device." = "Bekapcsolva a regex átirányítási szabályok szinkronizálódnak az iCloudon keresztül. Kikapcsolva csak ezen az eszközön maradnak meg.";
+"Block Autoplay" = "Automatikus lejátszás blokkolása";

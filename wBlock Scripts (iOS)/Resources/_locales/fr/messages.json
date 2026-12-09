@@ -271,11 +271,11 @@
     "description": "Label for the popup switch that turns filter lists on or off for the current site."
   },
   "popup_autoplay": {
-    "message": "Lecture automatique",
+    "message": "Bloquer la lecture automatique",
     "description": "Section title for the Autoplay controls in the popup; on by default."
   },
   "popup_autoplay_site": {
-    "message": "Lecture automatique sur ce site",
+    "message": "Bloquer la lecture automatique sur ce site",
     "description": "Label for the per-site autoplay switch; overrides the global default either way."
   },
   "popup_more": {

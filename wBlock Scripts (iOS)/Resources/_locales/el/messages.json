@@ -271,11 +271,11 @@
     "description": "Label for the popup switch that turns filter lists on or off for the current site."
   },
   "popup_autoplay": {
-    "message": "Αυτόματη αναπαραγωγή",
+    "message": "Αποκλεισμός αυτόματης αναπαραγωγής",
     "description": "Section title for the Autoplay controls in the popup; on by default."
   },
   "popup_autoplay_site": {
-    "message": "Αυτόματη αναπαραγωγή σε αυτόν τον ιστότοπο",
+    "message": "Αποκλεισμός αυτόματης αναπαραγωγής σε αυτόν τον ιστότοπο",
     "description": "Label for the per-site autoplay switch; overrides the global default either way."
   },
   "popup_more": {

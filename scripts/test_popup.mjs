@@ -472,12 +472,12 @@ async function createPopup({
     nativeMessages.filter((m) => m.action === "setAllSiteComponentsDisabled").length === 1
       && !elements.get("site-enabled-toggle").checked && !elements.get("enable-toggle").checked
       && !elements.get("userscripts-site-toggle").checked && !elements.get("zapper-enabled-toggle").checked
-      && elements.get("no-autoplay-site-toggle").checked && elements.get("blocking-status").textContent === "Disabled");
+      && !elements.get("no-autoplay-site-toggle").checked && elements.get("blocking-status").textContent === "Disabled");
   await changeToggle("site-enabled-toggle", true);
   check("whole-site on restores all components with autoplay blocked",
     elements.get("site-enabled-toggle").checked && elements.get("enable-toggle").checked
       && elements.get("userscripts-site-toggle").checked && elements.get("zapper-enabled-toggle").checked
-      && !elements.get("no-autoplay-site-toggle").checked);
+      && elements.get("no-autoplay-site-toggle").checked);
   await changeToggle("enable-toggle", false);
   check("independent content filtering keeps whole-site switch on and Active",
     elements.get("site-enabled-toggle").checked && !elements.get("enable-toggle").checked && elements.get("blocking-status").textContent === "Active");
@@ -623,7 +623,7 @@ async function createPopup({
       && elements.get("site-host").textContent === "batched.test" && elements.get("blocking-status").textContent === "Active"
       && elements.get("enable-toggle").checked && elements.get("site-enabled-toggle").checked
       && elements.get("filter-lists-count").textContent === "1/2" && !elements.get("cosmetic-site-toggle").checked
-      && elements.get("cosmetic-override-text").textContent === "Off on this site" && elements.get("no-autoplay-site-toggle").checked
+      && elements.get("cosmetic-override-text").textContent === "Off on this site" && !elements.get("no-autoplay-site-toggle").checked
       && elements.get("zapper-count").textContent === "1" && elements.get("userscripts-count").textContent === "1"
       && !elements.get("site-overrides-footer").hidden);
 

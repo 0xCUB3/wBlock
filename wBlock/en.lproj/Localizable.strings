@@ -1158,7 +1158,7 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Basic" = "Basic";
 "Mode" = "Mode";
 "Switching modes keeps all your current settings active." = "Switching modes keeps all your current settings active.";
-"Uses Safari's default autoplay behavior when on. Turn off to block video and audio from starting automatically." = "Uses Safari's default autoplay behavior when on. Turn off to block video and audio from starting automatically.";
+"Blocks video and audio from starting automatically until you interact with the page. Off uses Safari's default behavior." = "Blocks video and audio from starting automatically until you interact with the page. Off uses Safari's default behavior.";
 "Extras" = "Extras";
 "Blocks most ads on websites and videos." = "Blocks most ads on websites and videos.";
 "Stops most trackers that follow you around the web and strips tracking from links." = "Stops most trackers that follow you around the web and strips tracking from links.";
@@ -1364,3 +1364,4 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Turns every protection component on or off. The Pause button in the toolbar does the same thing." = "Turns every protection component on or off. The Pause button in the toolbar does the same thing.";
 "Userscripts only" = "Userscripts only";
 "When on, regex redirect rules sync through iCloud. Turn this off to keep redirects on this device." = "When on, regex redirect rules sync through iCloud. Turn this off to keep redirects on this device.";
+"Block Autoplay" = "Block Autoplay";

@@ -41,7 +41,7 @@ struct SiteOverridesView: View {
             case .cosmetic: return "Cosmetic Filtering"
             case .userscripts: return "Userscripts"
             case .zapper: return "Element Zapper"
-            case .autoplay: return "Autoplay"
+            case .autoplay: return "Block Autoplay"
             }
         }
     }
@@ -438,18 +438,18 @@ struct SiteOverridesView: View {
                 let allowed = autoplayAllowed.contains(domain)
                 let subtitle: String
                 if allowed && !globalAutoplayAllowed {
-                    subtitle = String(localized: "Allowed on this site only")
+                    subtitle = String(localized: "Off on this site")
                 } else if !allowed && globalAutoplayAllowed {
-                    subtitle = String(localized: "Blocked on this site")
+                    subtitle = String(localized: "On for this site only")
                 } else {
                     subtitle = allowed
-                        ? String(localized: "Allowed (matches default)")
-                        : String(localized: "Blocked (matches default)")
+                        ? String(localized: "Off here (matches default)")
+                        : String(localized: "On here (matches default)")
                 }
                 lines.append(OverrideLine(
                     id: "\(domain):autoplay",
                     feature: .autoplay,
-                    title: String(localized: "Autoplay"),
+                    title: String(localized: "Block Autoplay"),
                     subtitle: subtitle,
                     systemImage: allowed ? "play.circle" : "pause.circle",
                     isMonospace: false,
@@ -1014,7 +1014,7 @@ private struct AddSiteOverrideSheet: View {
     @State private var cosmeticFilteringEnabled: Bool
     @State private var userScriptsEnabled: Bool
     @State private var zapperEnabled: Bool
-    @State private var autoplayAllowed: Bool
+    @State private var blockAutoplay: Bool
 
     init(
         allProtectionPaused: Bool,
@@ -1036,7 +1036,7 @@ private struct AddSiteOverrideSheet: View {
         _cosmeticFilteringEnabled = State(initialValue: globalContentFilteringEnabled && globalCosmeticEnabled)
         _userScriptsEnabled = State(initialValue: globalUserScriptsEnabled)
         _zapperEnabled = State(initialValue: globalZapperEnabled)
-        _autoplayAllowed = State(initialValue: globalAutoplayAllowed)
+        _blockAutoplay = State(initialValue: !globalAutoplayAllowed)
     }
 
     private var trimmedInput: String {
@@ -1067,7 +1067,8 @@ private struct AddSiteOverrideSheet: View {
 
     private var autoplayOverride: Bool? {
         guard !allProtectionPaused else { return nil }
-        return autoplayAllowed == globalAutoplayAllowed ? nil : autoplayAllowed
+        let allowed = !blockAutoplay
+        return allowed == globalAutoplayAllowed ? nil : allowed
     }
 
     private var hasSelectedOverride: Bool {
@@ -1192,15 +1193,15 @@ private struct AddSiteOverrideSheet: View {
 
                 if !allProtectionPaused {
                     Section {
-                        Toggle(isOn: $autoplayAllowed) {
+                        Toggle(isOn: $blockAutoplay) {
                             featureToggleLabel(
-                                "Autoplay",
-                                offInSettings: !globalAutoplayAllowed && !autoplayAllowed
+                                "Block Autoplay",
+                                offInSettings: globalAutoplayAllowed && !blockAutoplay
                             )
                         }
                         .settingsSwitch()
                     } header: {
-                        Text("Autoplay")
+                        Text("Block Autoplay")
                     }
                 }
             }

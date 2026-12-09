@@ -271,11 +271,11 @@
     "description": "Label for the popup switch that turns filter lists on or off for the current site."
   },
   "popup_autoplay": {
-    "message": "Reprodução automática",
+    "message": "Bloquear reprodução automática",
     "description": "Section title for the Autoplay controls in the popup; on by default."
   },
   "popup_autoplay_site": {
-    "message": "Reprodução automática neste site",
+    "message": "Bloquear reprodução automática neste site",
     "description": "Label for the per-site autoplay switch; overrides the global default either way."
   },
   "popup_more": {

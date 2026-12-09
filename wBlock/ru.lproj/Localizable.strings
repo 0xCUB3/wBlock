@@ -1137,7 +1137,7 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Basic" = "Базовый";
 "Mode" = "Режим";
 "Switching modes keeps all your current settings active." = "Переключение сохраняет все включённые вами настройки.";
-"Uses Safari's default autoplay behavior when on. Turn off to block video and audio from starting automatically." = "Когда включено, используется стандартное поведение автовоспроизведения Safari. Выключите, чтобы блокировать автоматический запуск видео и аудио.";
+"Blocks video and audio from starting automatically until you interact with the page. Off uses Safari's default behavior." = "Блокирует автоматический запуск видео и аудио до взаимодействия со страницей. В выключенном состоянии используется стандартное поведение Safari.";
 "Extras" = "Дополнения";
 "Blocks most ads on websites and videos." = "Блокирует баннеры, видеорекламу и фоновые всплывающие окна.";
 "Stops most trackers that follow you around the web and strips tracking from links." = "Блокирует трекеры, скрипты аналитики и параметры отслеживания.";
@@ -1339,3 +1339,4 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Turns every protection component on or off. The Pause button in the toolbar does the same thing." = "Включает или выключает все компоненты защиты. Кнопка паузы на панели инструментов делает то же самое.";
 "Userscripts only" = "Только пользовательские скрипты";
 "When on, regex redirect rules sync through iCloud. Turn this off to keep redirects on this device." = "Когда включено, правила Regex-перенаправлений синхронизируются через iCloud. Выключите, чтобы хранить их только на этом устройстве.";
+"Block Autoplay" = "Блокировать автовоспроизведение";

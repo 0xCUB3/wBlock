@@ -437,10 +437,10 @@ struct SettingsView: View {
         )
     }
 
-    private var autoplayBinding: Binding<Bool> {
+    private var blockAutoplayBinding: Binding<Bool> {
         Binding(
-            get: { !dataManager.isNoAutoplayEnabled },
-            set: { enabled in Task { await dataManager.setNoAutoplayEnabled(!enabled) } }
+            get: { dataManager.isNoAutoplayEnabled },
+            set: { enabled in Task { await dataManager.setNoAutoplayEnabled(enabled) } }
         )
     }
 
@@ -537,10 +537,10 @@ struct SettingsView: View {
             .disabled(filterManager.isReloadBusy)
 
             if filterManager.pausedComponents != .all {
-                Toggle(isOn: autoplayBinding) {
+                Toggle(isOn: blockAutoplayBinding) {
                     rowLabel(
-                        "Autoplay",
-                        detail: Text("Uses Safari's default autoplay behavior when on. Turn off to block video and audio from starting automatically.")
+                        "Block Autoplay",
+                        detail: Text("Blocks video and audio from starting automatically until you interact with the page. Off uses Safari's default behavior.")
                     )
                 }
             }

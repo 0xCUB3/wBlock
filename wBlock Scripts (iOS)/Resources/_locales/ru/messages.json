@@ -271,11 +271,11 @@
     "description": "Label for the popup switch that turns filter lists on or off for the current site."
   },
   "popup_autoplay": {
-    "message": "Автовоспроизведение",
+    "message": "Блокировать автовоспроизведение",
     "description": "Section title for the Autoplay controls in the popup; on by default."
   },
   "popup_autoplay_site": {
-    "message": "Автовоспроизведение на этом сайте",
+    "message": "Блокировать автовоспроизведение на этом сайте",
     "description": "Label for the per-site autoplay switch; overrides the global default either way."
   },
   "popup_more": {

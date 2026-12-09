@@ -1137,7 +1137,7 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Basic" = "Βασική";
 "Mode" = "Λειτουργία";
 "Switching modes keeps all your current settings active." = "Η αλλαγή διατηρεί όλα όσα έχετε ενεργοποιήσει.";
-"Uses Safari's default autoplay behavior when on. Turn off to block video and audio from starting automatically." = "Χρησιμοποιεί την προεπιλεγμένη συμπεριφορά αυτόματης αναπαραγωγής του Safari όταν είναι ενεργό. Απενεργοποιήστε το για να μπλοκάρετε την αυτόματη έναρξη βίντεο και ήχου.";
+"Blocks video and audio from starting automatically until you interact with the page. Off uses Safari's default behavior." = "Μπλοκάρει την αυτόματη έναρξη βίντεο και ήχου μέχρι να αλληλεπιδράσετε με τη σελίδα. Όταν είναι ανενεργό, χρησιμοποιεί την προεπιλεγμένη συμπεριφορά του Safari.";
 "Extras" = "Επιπλέον";
 "Blocks most ads on websites and videos." = "Αποκλείει banner, διαφημίσεις βίντεο και αναδυόμενα παράθυρα.";
 "Stops most trackers that follow you around the web and strips tracking from links." = "Αποκλείει ιχνηλάτες, σενάρια ανάλυσης και συνδέσμους παρακολούθησης.";
@@ -1339,3 +1339,4 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Turns every protection component on or off. The Pause button in the toolbar does the same thing." = "Ενεργοποιεί ή απενεργοποιεί όλα τα στοιχεία προστασίας. Το κουμπί παύσης στη γραμμή εργαλείων κάνει το ίδιο.";
 "Userscripts only" = "Μόνο κώδικες χρήστη";
 "When on, regex redirect rules sync through iCloud. Turn this off to keep redirects on this device." = "Όταν είναι ενεργό, οι κανόνες ανακατεύθυνσης Regex συγχρονίζονται μέσω iCloud. Απενεργοποιήστε το για να μείνουν μόνο σε αυτή τη συσκευή.";
+"Block Autoplay" = "Αποκλεισμός αυτόματης αναπαραγωγής";

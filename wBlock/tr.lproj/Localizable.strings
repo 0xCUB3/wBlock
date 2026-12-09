@@ -1146,7 +1146,7 @@ Bu filtreleri yeniden etkinleştirmek için diğer büyük filtreleri devre dı�
 "Basic" = "Temel";
 "Mode" = "Mod";
 "Switching modes keeps all your current settings active." = "Mod değiştirmek açtığınız her şeyi korur.";
-"Uses Safari's default autoplay behavior when on. Turn off to block video and audio from starting automatically." = "Açıkken Safari'nin varsayılan otomatik oynatma davranışını kullanır. Video ve sesin otomatik olarak başlamasını engellemek için kapatın.";
+"Blocks video and audio from starting automatically until you interact with the page. Off uses Safari's default behavior." = "Sayfayla etkileşime geçene kadar video ve sesin otomatik başlamasını engeller. Kapalıyken Safari'nin varsayılan davranışını kullanır.";
 "Extras" = "Ekstralar";
 "Blocks most ads on websites and videos." = "Web sitelerindeki afişleri, video reklamları ve arka plan pencerelerini engeller.";
 "Stops most trackers that follow you around the web and strips tracking from links." = "İzleyicileri, analiz betiklerini ve izleme bağlantılarını engeller.";
@@ -1348,3 +1348,4 @@ Bu filtreleri yeniden etkinleştirmek için diğer büyük filtreleri devre dı�
 "Turns every protection component on or off. The Pause button in the toolbar does the same thing." = "Tüm koruma bileşenlerini açar veya kapatır. Araç çubuğundaki Duraklat düğmesi de aynı işlemi yapar.";
 "Userscripts only" = "Yalnızca kullanıcı betikleri";
 "When on, regex redirect rules sync through iCloud. Turn this off to keep redirects on this device." = "Açıkken regex yönlendirme kuralları iCloud üzerinden eşitlenir. Yönlendirmeleri yalnızca bu aygıtta tutmak için bunu kapatın.";
+"Block Autoplay" = "Otomatik oynatmayı engelle";

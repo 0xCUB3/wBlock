@@ -1995,9 +1995,9 @@ function renderOverrideMeta(metaEl, textEl, resetEl, overrideState, globalOn, lo
     }
 }
 
-// The global switch reads as Autoplay (on by default); `state.enabled` is
-// still the native No Autoplay flag. The site switch is the effective
-// per-site answer and is available whatever the global setting (#835).
+// The global and per-site switches both read as Block Autoplay (off by default,
+// matching `state.enabled` = gate armed). The site switch overrides the global
+// default in either direction (#835, #1241).
 function updateNoAutoplayControls(state, options = {}) {
     lastNoAutoplayState = state || { enabled: false, siteAllowed: false, globalEnabled: false, overrideState: 'none' };
     const siteRow = document.getElementById('no-autoplay-site-row');
@@ -2005,16 +2005,16 @@ function updateNoAutoplayControls(state, options = {}) {
     const locked = options.locked === true;
     if (siteRow) siteRow.hidden = !options.host;
     if (siteToggle) {
-        siteToggle.checked = Boolean(lastNoAutoplayState.siteAllowed);
+        siteToggle.checked = Boolean(lastNoAutoplayState.enabled);
         siteToggle.disabled = locked || options.siteDisabled === true;
     }
-    const globalAutoplayAllowed = lastNoAutoplayState.globalEnabled !== true;
+    const globalBlockAutoplay = lastNoAutoplayState.globalEnabled === true;
     renderOverrideMeta(
         document.getElementById('autoplay-override-meta'),
         document.getElementById('autoplay-override-text'),
         document.getElementById('autoplay-override-reset'),
         options.host ? (lastNoAutoplayState.overrideState || 'none') : 'none',
-        globalAutoplayAllowed,
+        globalBlockAutoplay,
         locked || options.siteDisabled === true
     );
 }
@@ -2406,15 +2406,15 @@ function setupListeners() {
 
     if (noAutoplaySiteToggle) {
         noAutoplaySiteToggle.addEventListener('change', async () => {
-            const nextAllowed = noAutoplaySiteToggle.checked;
+            const nextBlocked = noAutoplaySiteToggle.checked;
             try {
                 setError('');
                 noAutoplaySiteToggle.disabled = true;
-                await setNoAutoplaySiteAllowed(host, nextAllowed);
+                await setNoAutoplaySiteAllowed(host, !nextBlocked);
             } catch (error) {
                 console.error('[wBlock] Failed to update No Autoplay site setting:', error);
                 setError(t('popup_error_update_site_setting', undefined, 'Failed to update site setting.'));
-                noAutoplaySiteToggle.checked = !nextAllowed;
+                noAutoplaySiteToggle.checked = !nextBlocked;
             } finally {
                 await refreshUi({ preserveError: true });
             }

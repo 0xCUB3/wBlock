@@ -1137,7 +1137,7 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Basic" = "기본";
 "Mode" = "모드";
 "Switching modes keeps all your current settings active." = "전환해도 켜 둔 항목은 그대로 유지됩니다.";
-"Uses Safari's default autoplay behavior when on. Turn off to block video and audio from starting automatically." = "켜면 Safari의 기본 자동 재생 동작을 사용합니다. 끄면 동영상과 오디오가 자동으로 시작되지 않도록 차단합니다.";
+"Blocks video and audio from starting automatically until you interact with the page. Off uses Safari's default behavior." = "페이지와 상호작용할 때까지 동영상과 오디오가 자동으로 시작되지 않도록 차단합니다. 끄면 Safari의 기본 동작을 사용합니다.";
 "Extras" = "추가 기능";
 "Blocks most ads on websites and videos." = "웹사이트의 배너, 동영상 광고 및 팝언더를 차단합니다.";
 "Stops most trackers that follow you around the web and strips tracking from links." = "추적기, 분석 스크립트 및 추적 링크를 차단합니다.";
@@ -1339,3 +1339,4 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Turns every protection component on or off. The Pause button in the toolbar does the same thing." = "모든 보호 구성 요소를 켜거나 끕니다. 도구 막대의 일시 중지 버튼과 동일하게 작동합니다.";
 "Userscripts only" = "유저스크립트만";
 "When on, regex redirect rules sync through iCloud. Turn this off to keep redirects on this device." = "켜면 정규식 리디렉션 규칙이 iCloud를 통해 동기화됩니다. 이 기기에만 보관하려면 끄세요.";
+"Block Autoplay" = "자동 재생 차단";

@@ -271,11 +271,11 @@
     "description": "Label for the popup switch that turns filter lists on or off for the current site."
   },
   "popup_autoplay": {
-    "message": "自动播放",
+    "message": "阻止自动播放",
     "description": "Section title for the Autoplay controls in the popup; on by default."
   },
   "popup_autoplay_site": {
-    "message": "在此网站自动播放",
+    "message": "在此网站上阻止自动播放",
     "description": "Label for the per-site autoplay switch; overrides the global default either way."
   },
   "popup_more": {

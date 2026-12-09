@@ -343,18 +343,18 @@ extension ProtobufDataManager {
         }
     }
 
-    /// Override classification for `host` against the global Autoplay default.
+    /// Override classification for `host` against the global Block Autoplay default.
     public func autoplayOverrideState(onHost host: String) -> String {
-        guard let override = HostMatcher.override(
+        guard let allowed = HostMatcher.override(
             host: host,
             allowedSites: noAutoplayAllowedSites,
             blockedSites: noAutoplayBlockedSites
         ) else {
             return "none"
         }
-        let globalAllowed = !isNoAutoplayEnabled
-        if override == globalAllowed { return "dormant" }
-        return override ? "included" : "excluded"
+        let blocked = !allowed
+        if blocked == isNoAutoplayEnabled { return "dormant" }
+        return blocked ? "included" : "excluded"
     }
 
     private nonisolated static func setAutoplayAllowed(_ allowed: Bool, onHost host: String, in data: inout Wblock_Data_AppData) {

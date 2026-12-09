@@ -1146,7 +1146,7 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Basic" = "ベーシック";
 "Mode" = "モード";
 "Switching modes keeps all your current settings active." = "切り替えても、オンにした設定はそのまま維持されます。";
-"Uses Safari's default autoplay behavior when on. Turn off to block video and audio from starting automatically." = "オンの場合は Safari のデフォルトの自動再生動作を使用します。オフにすると、動画や音声の自動再生をブロックします。";
+"Blocks video and audio from starting automatically until you interact with the page. Off uses Safari's default behavior." = "ページを操作するまで動画や音声の自動再生をブロックします。オフの場合は Safari のデフォルトの動作を使用します。";
 "Extras" = "エクストラ";
 "Blocks most ads on websites and videos." = "ウェブサイト上のバナー広告、動画広告、ポップアンダーをブロックします。";
 "Stops most trackers that follow you around the web and strips tracking from links." = "トラッカー、分析スクリプト、追跡リンクをブロックします。";
@@ -1364,3 +1364,4 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Turns every protection component on or off. The Pause button in the toolbar does the same thing." = "すべての保護機能をまとめてオン／オフにします。ツールバーの一時停止ボタンでも同じ操作ができます。";
 "Userscripts only" = "ユーザースクリプトのみ";
 "When on, regex redirect rules sync through iCloud. Turn this off to keep redirects on this device." = "オンにすると、正規表現リダイレクトのルールがiCloud経由で同期されます。オフにすると、このデバイス上だけに保存されます。";
+"Block Autoplay" = "自動再生をブロック";

@@ -1137,7 +1137,7 @@ Pentru a le reactiva, dezactivează alte filtre mari și aplică din nou modific
 "Basic" = "De bază";
 "Mode" = "Mod";
 "Switching modes keeps all your current settings active." = "Comutarea păstrează tot ce ai activat deja.";
-"Uses Safari's default autoplay behavior when on. Turn off to block video and audio from starting automatically." = "Când este activat, folosește comportamentul implicit al Safari pentru redarea automată. Dezactivează pentru a bloca pornirea automată a videoclipurilor și a sunetului.";
+"Blocks video and audio from starting automatically until you interact with the page. Off uses Safari's default behavior." = "Blochează pornirea automată a videoclipurilor și a sunetului până când interacționezi cu pagina. Dezactivat folosește comportamentul implicit al Safari.";
 "Extras" = "Suplimente";
 "Blocks most ads on websites and videos." = "Blochează bannerele, reclamele video și ferestrele pop-under.";
 "Stops most trackers that follow you around the web and strips tracking from links." = "Blochează trackerele, scripturile de analiză și linkurile de urmărire.";
@@ -1339,3 +1339,4 @@ Pentru a le reactiva, dezactivează alte filtre mari și aplică din nou modific
 "Turns every protection component on or off. The Pause button in the toolbar does the same thing." = "Activează sau dezactivează toate componentele de protecție. Butonul Pauză din bara de instrumente face același lucru.";
 "Userscripts only" = "Doar scripturi de utilizator";
 "When on, regex redirect rules sync through iCloud. Turn this off to keep redirects on this device." = "Când este activat, regulile de redirecționare Regex se sincronizează prin iCloud. Dezactivează pentru a păstra redirecționările doar pe acest dispozitiv.";
+"Block Autoplay" = "Blochează redarea automată";

@@ -271,11 +271,11 @@
     "description": "Label for the popup switch that turns filter lists on or off for the current site."
   },
   "popup_autoplay": {
-    "message": "自動再生",
+    "message": "自動再生をブロック",
     "description": "Section title for the Autoplay controls in the popup; on by default."
   },
   "popup_autoplay_site": {
-    "message": "このサイトで自動再生",
+    "message": "このサイトで自動再生をブロック",
     "description": "Label for the per-site autoplay switch; overrides the global default either way."
   },
   "popup_more": {
