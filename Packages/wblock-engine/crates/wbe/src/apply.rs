@@ -1076,6 +1076,15 @@ impl Plan {
         self.holds(target, list, p) && !self.duplicates[target][list].contains(&p.identity)
     }
 
+    /// Whether `target` is the first blocker keeping `p` of `list`, so shared
+    /// or multi-slot rules are not double-counted when callers sum `admitted`.
+    fn counts_admitted(&self, target: usize, list: usize, p: &Parsed) -> bool {
+        if !p.shared && p.affinity.is_none() {
+            return true;
+        }
+        !(0..target).any(|prev| self.keeps(prev, list, p))
+    }
+
     /// One pass over records `range` of `list` for blocker `target`, which
     /// keeps what the compile needs from them and drops the rules themselves.
     /// The #925 segment's blocks count too: an exception must see their hosts.
@@ -1087,10 +1096,13 @@ impl Plan {
             if !self.keeps(target, list, p) {
                 continue;
             }
+            let counts = self.counts_admitted(target, list, p);
             // Unscoped, the rule is kept as it is, and only its identity counts.
             if p.network && !p.in_context && scope.is_empty() {
                 out.takes = true;
-                out.admitted.push(p.identity);
+                if counts {
+                    out.admitted.push(p.identity);
+                }
                 continue;
             }
             let mut rules = Vec::new();
@@ -1100,7 +1112,9 @@ impl Plan {
                 let Some(rule) = self.cosmetic_scoped(rule) else {
                     continue;
                 };
-                out.admitted.push(identity(raw(&rule)));
+                if counts {
+                    out.admitted.push(identity(raw(&rule)));
+                }
                 match rule {
                     Rule::Network(r) => out.ctx.add(&r),
                     Rule::Cosmetic(r) => out.others.cosmetic.push(r),
@@ -1331,12 +1345,14 @@ impl Plan {
         let mut stats = Stats::default();
         let mut admitted = BTreeMap::new();
         let mut seen = FxHashSet::default();
+        let mut has_rules = false;
         let mut ctx = NetworkContext::default();
         let mut others = Others::default();
         // Network rules come in units: one range of records per list, then the
         // replicated and extra rules.
         for (list, scan) in scans.into_iter().enumerate() {
             if scan.takes {
+                has_rules = true;
                 stats.merge(&self.parsed[list].stats);
                 let count = admitted.entry(self.lists[list].id.clone()).or_insert(0u64);
                 for id in scan.admitted {
@@ -1387,9 +1403,8 @@ impl Plan {
             stats.merge(&extra_stats);
         }
         // Empty slot fast path: skip unit dispatch, arena setup, and thread work
-        // when this target carries no admitted rules, cosmetics, scriptlets, or extras.
-        let has_admitted = admitted.values().any(|&n| n > 0);
-        if !has_admitted
+        // when this target carries no held rules, cosmetics, scriptlets, or extras.
+        if !has_rules
             && !has_extra_rules(&tail, &others)
             && others.cosmetic.is_empty()
             && others.scriptlets.is_empty()
@@ -2430,6 +2445,25 @@ mod tests {
         );
         assert_eq!(rules(&plan, 0).len(), 1);
         assert!(rules(&plan, 1).is_empty());
+    }
+
+    #[test]
+    fn shared_exception_rules_count_once_across_targets() {
+        let plan = plan(
+            json!([
+                {"id":"list", "text":"||ads.example^\n@@||safe.example^\nexample.com#@#.ad-box"}
+            ]),
+            json!([
+                {"slot":1,"lists":[{"list":0}]},
+                {"slot":2,"lists":[{"list":0}]},
+                {"slot":3,"lists":[{"list":0}]}
+            ]),
+            json!({}),
+        );
+        let total: u64 = (0..3)
+            .map(|t| plan.compile_target(t, &[]).admitted.get("list").copied().unwrap_or(0))
+            .sum();
+        assert_eq!(total, 3);
     }
 
     #[test]

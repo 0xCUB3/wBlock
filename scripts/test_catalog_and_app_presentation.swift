@@ -191,7 +191,10 @@ struct CatalogAndAppPresentationSuite {
         var verbose = a; verbose.isSelected = true; verbose.rawSourceRuleCount = 24_118; verbose.sourceRuleCount = 23_668; verbose.uniqueRuleCount = 23_481; verbose.version = "Mon, 30 Nov 2026 06:12:11 +0000"
         var vIn = inp([verbose]); vIn.downloadedIDs = [verbose.id]
         let vMeta = try await FilterListPresentation.prepare(vIn).rowText[verbose.id]!.metadata
-        expect(vMeta.contains("23,481") && !vMeta.contains("expanded") && !vMeta.contains("Mon, 30 Nov"), "compact metadata")
+        var verboseOff = verbose; verboseOff.isSelected = false
+        var vOffIn = inp([verboseOff]); vOffIn.downloadedIDs = [verboseOff.id]
+        let vOffMeta = try await FilterListPresentation.prepare(vOffIn).rowText[verboseOff.id]!.metadata
+        expect(vMeta.contains("23,668") && vMeta == vOffMeta && !vMeta.contains("expanded") && !vMeta.contains("Mon, 30 Nov"), "compact metadata stable across toggle")
         expect(ids(try await FilterListPresentation.prepare(inp([changed, b], enabled: true))).isEmpty, "all disabled")
 
         let cancelled = Task { try await FilterListPresentation.prepare(inp(filters)) }; cancelled.cancel()

@@ -37,20 +37,6 @@ struct FilterListPresentation: Sendable {
             if filter.isCustom && !filter.isInlineUserList && filter.isSelected && filter.sourceRuleCount == nil {
                 return NSLocalizedString("Not Downloaded", comment: "Filter has no local content")
             }
-            if filter.isSelected, let applied = filter.uniqueRuleCount {
-                if applied == 0, (filter.sourceRuleCount ?? 0) > 0 {
-                    return String.localizedStringWithFormat(
-                        NSLocalizedString("%@ applied", comment: "Source rules this list added to the last apply after duplicates in other lists were removed"),
-                        applied.formatted()
-                    )
-                }
-                if applied > 0 {
-                    return String.localizedStringWithFormat(
-                        NSLocalizedString("%@ rules", comment: "Filter rule count summary"),
-                        applied.formatted()
-                    )
-                }
-            }
             if let count = filter.sourceRuleCount, count > 0 {
                 return String.localizedStringWithFormat(
                     NSLocalizedString("%@ rules", comment: "Filter rule count summary"), count.formatted()
