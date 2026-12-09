@@ -622,12 +622,23 @@ struct UserScriptManagerView: View {
 
     private var statsCardsView: some View {
         StatsCardsView {
-            StatCard(
-                title: "Enabled",
-                value: enabledScriptsCount.formatted(),
-                icon: "checkmark.circle",
-                valueColor: enabledScriptsCount > 0 ? .primary : .secondary
-            )
+            Button {
+                Haptics.play(.toggle)
+                showOnlyEnabled.toggle()
+                ProtobufDataManager.shared.setUserScriptShowEnabledOnly(showOnlyEnabled)
+            } label: {
+                StatCard(
+                    title: "Enabled",
+                    value: enabledScriptsCount.formatted(),
+                    icon: showOnlyEnabled ? "checkmark.circle.fill" : "checkmark.circle",
+                    valueColor: enabledScriptsCount > 0 ? .primary : .secondary,
+                    isActive: showOnlyEnabled
+                )
+            }
+            .buttonStyle(.plain)
+            .noFocusRingCompat()
+            .accessibilityAddTraits(showOnlyEnabled ? .isSelected : [])
+            .accessibilityHint(Text(showOnlyEnabled ? "Show all scripts" : "Show enabled scripts only"))
 
             #if os(macOS)
             StatCard(
