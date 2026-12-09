@@ -70,21 +70,769 @@ var wBlockError = (...args) => {
     console.error(...args);
 };
 
-// Escape a string for safe embedding inside a JavaScript string literal.
-// Handles backslash, single/double quotes, backticks, newlines, and template
-// literal interpolation sequences so that userscript metadata with special
-// characters never produces malformed generated JavaScript.
-function escapeForJS(str) {
-    if (typeof str !== 'string') return '';
-    return str
-        .replace(/\\/g, '\\\\')
-        .replace(/'/g, "\\'")
-        .replace(/"/g, '\\"')
-        .replace(/`/g, '\\`')
-        .replace(/\n/g, '\\n')
-        .replace(/\r/g, '\\r')
-        .replace(/\$\{/g, '\\${');
+// Helper to build a per-script GM runtime. Must remain self-contained (no outer
+// closures) because page-world wrappers serialize it with .toString() so esbuild
+// minifies it once and content-world scripts invoke it directly without re-parsing.
+function createGMRuntime(cfg, hooks) {
+    const isContent = !!hooks;
+    const debug = !!cfg.debug;
+    const wBlockLog = (...args) => { if (debug) console.log(...args); };
+    const wBlockWarn = (...args) => { if (debug) console.warn(...args); };
+    const wBlockError = (...args) => console.error(...args);
+
+    wBlockLog(`[wBlock UserScript] Executing: ${cfg.name} in ${isContent ? 'content' : 'page'} context`);
+
+    const scriptResources = cfg.resources || {};
+    const storageListeners = new Map();
+    const menuCommandCallbacks = new Map();
+    let listenerIdCounter = 0;
+    const pageMenuBridgeElement = isContent ? null : (typeof document !== 'undefined' ? document.currentScript : null);
+    const menuBridgeId = isContent
+        ? (hooks.menuBridgeId || '')
+        : (pageMenuBridgeElement && typeof pageMenuBridgeElement.getAttribute === 'function'
+            ? (pageMenuBridgeElement.getAttribute('data-wblock-menu-bridge') || '') : '');
+    const portBridgeId = isContent ? (hooks.portBridgeId || '') : '';
+    const contentMenuBridge = isContent ? (hooks.contentMenuBridge || null) : null;
+    const scriptStorageState = Object.assign({}, cfg.storageSnapshot || {});
+    const runtimePorts = isContent ? new Map() : null;
+
+    const makeRuntimeEvent = () => {
+        const listeners = new Set();
+        return {
+            addListener(listener) { if (typeof listener === 'function') listeners.add(listener); },
+            removeListener(listener) { listeners.delete(listener); },
+            hasListener(listener) { return listeners.has(listener); },
+            dispatch(...args) {
+                listeners.forEach(listener => {
+                    try { listener(...args); }
+                    catch (error) { wBlockError('[wBlock] Runtime port listener error:', error); }
+                });
+            }
+        };
+    };
+
+    const channelNameForPort = (userPortName) => (portBridgeId && userPortName ? portBridgeId + '::' + userPortName : userPortName);
+
+    const createRuntimePort = (connectInfo) => {
+        const userPortName = typeof connectInfo === 'string'
+            ? connectInfo
+            : (connectInfo && typeof connectInfo.name === 'string' ? connectInfo.name : '');
+        const onMessage = makeRuntimeEvent();
+        const onDisconnect = makeRuntimeEvent();
+        if (!portBridgeId || !runtimePorts) {
+            return {
+                name: userPortName,
+                onMessage,
+                onDisconnect,
+                postMessage() {},
+                disconnect() {}
+            };
+        }
+        const channelName = channelNameForPort(userPortName);
+        const port = {
+            name: userPortName,
+            onMessage,
+            onDisconnect,
+            postMessage() {},
+            disconnect() {
+                const ports = runtimePorts.get(channelName);
+                if (ports) {
+                    ports.delete(port);
+                    if (ports.size === 0) runtimePorts.delete(channelName);
+                }
+                onDisconnect.dispatch(port);
+            }
+        };
+        if (!runtimePorts.has(channelName)) runtimePorts.set(channelName, new Set());
+        runtimePorts.get(channelName).add(port);
+        return port;
+    };
+
+    if (isContent && hooks.listenPort) {
+        hooks.listenPort((data) => {
+            if (!data || data.type !== 'wblock:gm-port-message') return;
+            const ports = runtimePorts.get(data.portName || '');
+            if (ports && ports.size > 0) ports.forEach(port => port.onMessage.dispatch(data.message, port));
+        });
+    }
+
+    const resolveUserscriptRequestURL = (url) => {
+        try { return new URL(String(url || ''), location.href).href; }
+        catch (_) { return url; }
+    };
+
+    const patchRuntimeConnect = (api) => {
+        if (!api || typeof api !== 'object') return api;
+        if (!api.runtime || typeof api.runtime !== 'object') api.runtime = {};
+        if (typeof api.runtime.connect !== 'function') {
+            api.runtime.connect = (connectInfo) => createRuntimePort(connectInfo);
+        }
+        return api;
+    };
+
+    try {
+        let immersiveBrowserAPI = patchRuntimeConnect(globalThis.immersiveTranslateBrowserAPI);
+        Object.defineProperty(globalThis, 'immersiveTranslateBrowserAPI', {
+            configurable: true,
+            get() { return immersiveBrowserAPI; },
+            set(value) { immersiveBrowserAPI = patchRuntimeConnect(value); }
+        });
+    } catch (error) {
+        wBlockWarn('[wBlock] Failed to install runtime port shim:', error);
+    }
+
+    const parseStoredValue = (rawValue) => {
+        if (rawValue === null || typeof rawValue === 'undefined') return undefined;
+        try { return JSON.parse(rawValue); }
+        catch (error) {
+            wBlockWarn('[wBlock] Failed to parse stored GM value, returning raw string:', error);
+            return rawValue;
+        }
+    };
+
+    const serializeStoredValue = (value) => {
+        const serialized = JSON.stringify(value);
+        return typeof serialized === 'undefined' ? 'undefined' : serialized;
+    };
+
+    const notifyStorageListeners = (key, oldValue, newValue, remote) => {
+        const listeners = storageListeners.get(key);
+        if (!listeners || listeners.size === 0) return;
+        listeners.forEach((callback) => {
+            try { callback(key, oldValue, newValue, remote); }
+            catch (error) { wBlockError('[wBlock] Storage listener error:', error); }
+        });
+    };
+
+    const postMenuCommandResult = (requestId, success, error) => {
+        if (!pageMenuBridgeElement || typeof requestId !== 'string' || requestId.length === 0) return;
+        pageMenuBridgeElement.dispatchEvent(new CustomEvent('wblock-gm-menu-invoke-result', {
+            detail: {
+                bridgeId: menuBridgeId,
+                requestId,
+                success: success !== false,
+                error: typeof error === 'string' ? error : ''
+            }
+        }));
+    };
+
+    const normalizeMenuCommandOptions = (accessKey) => {
+        if (typeof accessKey === 'string') return { accessKey, title: '' };
+        if (accessKey && typeof accessKey === 'object') {
+            return {
+                accessKey: typeof accessKey.accessKey === 'string' ? accessKey.accessKey : '',
+                title: typeof accessKey.title === 'string' ? accessKey.title : ''
+            };
+        }
+        return { accessKey: '', title: '' };
+    };
+
+    const publishMenuCommand = (kind, commandId, details, callback) => {
+        if (!menuBridgeId || typeof commandId !== 'string' || commandId.length === 0) return;
+        const normalizedDetails = {
+            caption: typeof details.caption === 'string' ? details.caption : String(details.caption ?? ''),
+            title: typeof details.title === 'string' ? details.title : '',
+            accessKey: typeof details.accessKey === 'string' ? details.accessKey : '',
+            scriptName: cfg.name
+        };
+        if (contentMenuBridge && kind === 'register' && typeof contentMenuBridge.registerMenuCommand === 'function') {
+            contentMenuBridge.registerMenuCommand(menuBridgeId, commandId, normalizedDetails, callback);
+            return;
+        }
+        if (contentMenuBridge && kind === 'unregister' && typeof contentMenuBridge.unregisterMenuCommand === 'function') {
+            contentMenuBridge.unregisterMenuCommand(menuBridgeId, commandId);
+            return;
+        }
+        if (!pageMenuBridgeElement) return;
+        pageMenuBridgeElement.dispatchEvent(new CustomEvent(
+            kind === 'register' ? 'wblock-gm-menu-register' : 'wblock-gm-menu-unregister',
+            {
+                detail: kind === 'register'
+                    ? { bridgeId: menuBridgeId, commandId, ...normalizedDetails }
+                    : { bridgeId: menuBridgeId, commandId }
+            }
+        ));
+    };
+
+    if (pageMenuBridgeElement) {
+        pageMenuBridgeElement.addEventListener('wblock-gm-menu-invoke', (event) => {
+            const detail = event && event.detail ? event.detail : {};
+            if (detail.bridgeId !== menuBridgeId || typeof detail.commandId !== 'string') return;
+            const callback = menuCommandCallbacks.get(detail.commandId);
+            if (!callback) {
+                postMenuCommandResult(detail.requestId, false, 'Menu command not found');
+                return;
+            }
+            try {
+                Promise.resolve(callback())
+                    .then(() => postMenuCommandResult(detail.requestId, true, ''))
+                    .catch((error) => postMenuCommandResult(detail.requestId, false, error && error.message ? error.message : String(error)));
+            } catch (error) {
+                postMenuCommandResult(detail.requestId, false, error && error.message ? error.message : String(error));
+            }
+        });
+    }
+
+    const persistStorageChange = (kind, key, rawValue, onFailure) => {
+        if (!key) {
+            if (typeof onFailure === 'function') onFailure('Missing GM storage key');
+            return;
+        }
+        if (isContent) {
+            if (!hooks.sendMessage) {
+                if (typeof onFailure === 'function') onFailure('No messaging API available for GM storage persistence');
+                return;
+            }
+            const message = {
+                action: kind === 'set' ? 'setUserScriptStorageValue' : 'deleteUserScriptStorageValue',
+                scriptId: cfg.id,
+                key
+            };
+            if (kind === 'set') message.rawValue = rawValue;
+            hooks.sendMessage(message)
+                .then((result) => {
+                    if ((!result || result.ok === false) && typeof onFailure === 'function') {
+                        onFailure((result && result.error) || 'Failed to persist GM storage change');
+                    }
+                })
+                .catch((error) => {
+                    if (typeof onFailure === 'function') onFailure(error && error.message ? error.message : String(error));
+                });
+            return;
+        }
+        if (cfg.storageBridgeKind === 'tube') {
+            if (kind === 'set' && key === 'wblock.tubeCleaner.sponsorBlock') {
+                try { window.postMessage({ type: 'wblock:tube-preferences', settings: JSON.parse(rawValue) }, '*'); } catch (_) {}
+                return;
+            }
+            if (kind === 'set' && key === 'wblock.tubeCleaner.quality') {
+                try { window.postMessage({ type: 'wblock:tube-preferences', quality: JSON.parse(rawValue) }, '*'); } catch (_) {}
+                return;
+            }
+        }
+        if (cfg.storageBridgeKind === 'popup') {
+            if (kind === 'set') window.postMessage({ type: 'wblock:popup-blocker-storage', key, rawValue }, '*');
+            return;
+        }
+        if (typeof onFailure === 'function') onFailure('Missing GM storage bridge identifier');
+    };
+
+    const inferResourceMimeType = (resourceName, resourceValue) => {
+        const ext = String(resourceName || '').toLowerCase().match(/\.([a-z0-9]+)$/)?.[1] || '';
+        const extTypes = {
+            css: 'text/css', js: 'text/javascript', mjs: 'text/javascript', json: 'application/json',
+            xml: 'application/xml', svg: 'image/svg+xml', png: 'image/png', jpg: 'image/jpeg',
+            jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', mp3: 'audio/mpeg',
+            ogg: 'audio/ogg', wav: 'audio/wav', woff2: 'font/woff2', woff: 'font/woff', ttf: 'font/ttf'
+        };
+        if (extTypes[ext]) return extTypes[ext];
+        const trimmedValue = typeof resourceValue === 'string' ? resourceValue.trim() : '';
+        if (!trimmedValue) return 'text/plain';
+        if ((trimmedValue.startsWith('{') && trimmedValue.endsWith('}')) || (trimmedValue.startsWith('[') && trimmedValue.endsWith(']'))) return 'application/json';
+        if (trimmedValue.startsWith('<svg')) return 'image/svg+xml';
+        if (/(^|\n)\s*(?:const|let|var|function|class|export|import)\b/.test(trimmedValue) || trimmedValue.includes('=>')) return 'text/javascript';
+        if (/(^|\n)\s*[@.#a-zA-Z0-9_-]+\s*\{/.test(trimmedValue) || /:\s*[^;]+;/.test(trimmedValue)) return 'text/css';
+        return 'text/plain';
+    };
+
+    const decodeDataUrlText = (dataUrl) => {
+        const match = String(dataUrl || '').match(/^data:([^;,]+)?(?:;charset=[^;,]+)?(;base64)?,([\s\S]*)$/i);
+        if (!match) return undefined;
+        const mimeType = String(match[1] || 'text/plain').toLowerCase();
+        if (!(mimeType.startsWith('text/') || mimeType.includes('json') || mimeType.includes('javascript')
+            || mimeType.includes('xml') || mimeType === 'image/svg+xml')) return undefined;
+        try {
+            if (match[2]) {
+                const binary = atob(match[3] || '');
+                const bytes = new Uint8Array(binary.length);
+                for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+                return new TextDecoder('utf-8').decode(bytes);
+            }
+            return decodeURIComponent(match[3] || '');
+        } catch (error) {
+            wBlockWarn('[wBlock] Failed to decode data URL resource text:', error);
+            return undefined;
+        }
+    };
+
+    const resolveResourceValue = (resourceName) => (
+        scriptResources && Object.prototype.hasOwnProperty.call(scriptResources, resourceName)
+            ? scriptResources[resourceName]
+            : undefined
+    );
+
+    const makeResourceURL = (resourceName) => {
+        const resourceValue = resolveResourceValue(resourceName);
+        if (typeof resourceValue !== 'string' || resourceValue.length === 0) return undefined;
+        if (/^(data:|blob:|https?:)/i.test(resourceValue)) return resourceValue;
+        return 'data:' + inferResourceMimeType(resourceName, resourceValue) + ';charset=utf-8,' + encodeURIComponent(resourceValue);
+    };
+
+    const unsafeWindow = isContent
+        ? (cfg.definesUnsafeWindow ? window : undefined)
+        : (() => {
+            try { return typeof window.wrappedJSObject !== 'undefined' ? window.wrappedJSObject : window; }
+            catch (_) { return window; }
+        })();
+
+    const legacyGM = {
+        getValue(key, defaultValue) {
+            try {
+                return Object.prototype.hasOwnProperty.call(scriptStorageState, key)
+                    ? parseStoredValue(scriptStorageState[key])
+                    : defaultValue;
+            } catch (e) {
+                wBlockWarn('[wBlock] Failed to get value for key:', key, e);
+                return defaultValue;
+            }
+        },
+        setValue(key, value) {
+            try {
+                const hadValue = Object.prototype.hasOwnProperty.call(scriptStorageState, key);
+                const previousRawValue = hadValue ? scriptStorageState[key] : undefined;
+                const oldValue = hadValue ? parseStoredValue(previousRawValue) : undefined;
+                const rawValue = serializeStoredValue(value);
+                scriptStorageState[key] = rawValue;
+                notifyStorageListeners(key, oldValue, value, false);
+                persistStorageChange('set', key, rawValue, (error) => {
+                    if (hadValue) scriptStorageState[key] = previousRawValue;
+                    else delete scriptStorageState[key];
+                    wBlockWarn('[wBlock] Failed to persist value for key:', key, error);
+                    notifyStorageListeners(key, value, oldValue, true);
+                });
+            } catch (e) {
+                wBlockWarn('[wBlock] Failed to save value for key:', key, e);
+            }
+        },
+        deleteValue(key) {
+            try {
+                if (!Object.prototype.hasOwnProperty.call(scriptStorageState, key)) return;
+                const previousRawValue = scriptStorageState[key];
+                const oldValue = parseStoredValue(previousRawValue);
+                delete scriptStorageState[key];
+                notifyStorageListeners(key, oldValue, undefined, false);
+                persistStorageChange('delete', key, undefined, (error) => {
+                    scriptStorageState[key] = previousRawValue;
+                    wBlockWarn('[wBlock] Failed to delete value for key:', key, error);
+                    notifyStorageListeners(key, undefined, oldValue, true);
+                });
+            } catch (e) {
+                wBlockWarn('[wBlock] Failed to delete value for key:', key, e);
+            }
+        },
+        listValues() {
+            try { return Object.keys(scriptStorageState); }
+            catch (e) { wBlockWarn('[wBlock] Failed to list values:', e); return []; }
+        },
+        getResourceURL(resourceName) {
+            const resolvedURL = makeResourceURL(resourceName);
+            if (resolvedURL) return resolvedURL;
+            wBlockWarn('[wBlock] Resource URL not found:', resourceName);
+            return undefined;
+        },
+        getResourceText(resourceName) {
+            const resourceValue = resolveResourceValue(resourceName);
+            if (typeof resourceValue === 'string') {
+                return /^data:/i.test(resourceValue) ? decodeDataUrlText(resourceValue) : resourceValue;
+            }
+            wBlockWarn('[wBlock] Resource not found:', resourceName);
+            return undefined;
+        },
+        xmlhttpRequest(details) {
+            if (!details || !details.url) {
+                wBlockError('[wBlock] GM_xmlhttpRequest: No URL provided');
+                return;
+            }
+            const method = (details.method || 'GET').toUpperCase();
+            let completed = false;
+            let timeoutId = null;
+            const clearRequestTimeout = () => { if (timeoutId) { clearTimeout(timeoutId); timeoutId = null; } };
+            const normalizeHeaders = (headers) => {
+                if (typeof headers === 'string') return headers;
+                if (!headers || typeof headers !== 'object') return '';
+                return Object.entries(headers).map(([k, v]) => k + ': ' + v).join('\r\n');
+            };
+            const makeTypedResponseBody = (result) => {
+                const responseType = String(details.responseType || 'text').trim().toLowerCase();
+                if (!result || typeof result.responseBase64 !== 'string') return result ? result.response : undefined;
+                const binary = atob(result.responseBase64 || '');
+                const bytes = new Uint8Array(binary.length);
+                for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+                if (responseType === 'arraybuffer') return bytes.buffer;
+                if (responseType === 'blob') {
+                    const mimeType = typeof result.responseMimeType === 'string' ? result.responseMimeType : '';
+                    return typeof Blob !== 'undefined' ? new Blob([bytes.buffer], { type: mimeType }) : bytes.buffer;
+                }
+                return result.response;
+            };
+            const onResult = (result) => {
+                if (completed) return;
+                completed = true;
+                clearRequestTimeout();
+                const loaded = Number(result.responseLength || 0);
+                const total = Number(result.responseTotal || loaded || 0);
+                const response = {
+                    status: result.status,
+                    statusText: result.statusText,
+                    responseHeaders: normalizeHeaders(result.responseHeaders),
+                    responseText: typeof result.responseText === 'string' ? result.responseText : '',
+                    response: makeTypedResponseBody(result),
+                    readyState: 4,
+                    loaded,
+                    total,
+                    lengthComputable: total > 0,
+                    finalUrl: result.finalUrl || details.url,
+                    responseURL: result.finalUrl || details.url
+                };
+                if (typeof details.onprogress === 'function') details.onprogress(response);
+                if (typeof details.onreadystatechange === 'function') details.onreadystatechange(response);
+                if (typeof details.onload === 'function') details.onload(response);
+                if (typeof details.onloadend === 'function') details.onloadend(response);
+            };
+            const onFail = (errorMsg, callbackName = 'onerror') => {
+                if (completed) return;
+                completed = true;
+                clearRequestTimeout();
+                wBlockError('[wBlock] GM_xmlhttpRequest error:', errorMsg);
+                const response = { error: errorMsg, statusText: errorMsg, readyState: 4 };
+                if (typeof details[callbackName] === 'function') details[callbackName](response);
+                else if (callbackName !== 'onerror' && typeof details.onerror === 'function') details.onerror(response);
+                if (typeof details.onloadend === 'function') details.onloadend(response);
+            };
+            const requestPayload = {
+                scriptId: cfg.id,
+                url: resolveUserscriptRequestURL(details.url),
+                method,
+                headers: details.headers || {},
+                body: details.data || null,
+                anonymous: !!details.anonymous,
+                responseType: details.responseType || 'text',
+                redirect: details.redirect || 'follow',
+                timeout: details.timeout || 0,
+                overrideMimeType: details.overrideMimeType || '',
+                portName: channelNameForPort(details.portName || (details.extra && details.extra.portName) || '')
+            };
+            const timeoutMs = Number(details.timeout || 0);
+            if (Number.isFinite(timeoutMs) && timeoutMs > 0) {
+                timeoutId = setTimeout(() => onFail('GM_xmlhttpRequest timed out', 'ontimeout'), timeoutMs);
+            }
+            if (typeof details.onloadstart === 'function') details.onloadstart({ readyState: 1, loaded: 0, total: 0, lengthComputable: false });
+            if (typeof details.onreadystatechange === 'function') details.onreadystatechange({ readyState: 1, status: 0, statusText: '', finalUrl: details.url, responseURL: details.url });
+
+            if (isContent) {
+                (async () => {
+                    try {
+                        if (!hooks.sendMessage) { onFail('No messaging API available'); return; }
+                        const result = await hooks.sendMessage({ action: 'gmXmlhttpRequest', ...requestPayload });
+                        if (result && result.error) onFail(result.error);
+                        else onResult(result);
+                    } catch (error) {
+                        onFail(error && error.message ? error.message : String(error));
+                    }
+                })();
+                return { abort() { onFail('GM_xmlhttpRequest aborted', 'onabort'); } };
+            }
+            const pageAbort = typeof AbortController === 'function' ? new AbortController() : null;
+            Promise.resolve().then(() => fetch(requestPayload.url, {
+                method, headers: requestPayload.headers, body: requestPayload.body,
+                mode: 'cors', credentials: requestPayload.anonymous ? 'omit' : 'same-origin',
+                redirect: requestPayload.redirect, signal: pageAbort ? pageAbort.signal : undefined
+            })).then(async response => onResult({
+                status: response.status, statusText: response.statusText,
+                responseText: await response.text(), finalUrl: response.url,
+                responseHeaders: Array.from(response.headers.entries()).map(pair => pair.join(': ')).join('\r\n')
+            })).catch(error => onFail(error && error.message ? error.message : String(error)));
+            return { abort() { if (pageAbort) pageAbort.abort(); onFail('GM_xmlhttpRequest aborted', 'onabort'); } };
+        }
+    };
+    legacyGM.getResourceUrl = legacyGM.getResourceURL;
+
+    const gmRequestPromise = (details) => {
+        let requestHandle = null;
+        const promise = new Promise((resolve, reject) => {
+            const req = Object.assign({}, details || {});
+            const wrapCb = (orig, settle) => function(response) {
+                try { if (typeof orig === 'function') orig.call(this, response); }
+                finally { settle(response); }
+            };
+            req.onload = wrapCb(req.onload, resolve);
+            req.onerror = wrapCb(req.onerror, reject);
+            req.ontimeout = wrapCb(req.ontimeout, reject);
+            req.onabort = wrapCb(req.onabort, reject);
+            requestHandle = legacyGM.xmlhttpRequest(req);
+        });
+        promise.abort = () => { if (requestHandle && typeof requestHandle.abort === 'function') requestHandle.abort(); };
+        return promise;
+    };
+
+    const GM = {
+        info: {
+            script: {
+                name: cfg.name,
+                version: cfg.version,
+                description: cfg.description,
+                namespace: cfg.namespace,
+                updateURL: cfg.updateURL,
+                downloadURL: cfg.downloadURL
+            },
+            scriptUpdateURL: cfg.updateURL,
+            scriptDownloadURL: cfg.downloadURL,
+            scriptHandler: 'wBlock Injector',
+            version: '0.2.0'
+        },
+        log(...args) { wBlockLog(`[UserScript:${cfg.name}]`, ...args); },
+        getValue(key, defaultValue) { return Promise.resolve(legacyGM.getValue(key, defaultValue)); },
+        setValue(key, value) { legacyGM.setValue(key, value); return Promise.resolve(); },
+        deleteValue(key) { legacyGM.deleteValue(key); return Promise.resolve(); },
+        listValues() { return Promise.resolve(legacyGM.listValues()); },
+        getResourceURL(resourceName) { return Promise.resolve(legacyGM.getResourceURL(resourceName)); },
+        getResourceUrl(resourceName) { return Promise.resolve(legacyGM.getResourceURL(resourceName)); },
+        getResourceText(resourceName) { return Promise.resolve(legacyGM.getResourceText(resourceName)); },
+        xmlhttpRequest: gmRequestPromise,
+        xmlHttpRequest: gmRequestPromise,
+        addElement(parentOrTagName, tagNameOrAttributes, maybeAttributes) {
+            try {
+                let parent = null;
+                let tagName = parentOrTagName;
+                let attributes = tagNameOrAttributes;
+                if (parentOrTagName && typeof parentOrTagName.appendChild === 'function') {
+                    parent = parentOrTagName;
+                    tagName = tagNameOrAttributes;
+                    attributes = maybeAttributes;
+                }
+                const element = document.createElement(tagName);
+                if (attributes) {
+                    for (const [key, value] of Object.entries(attributes)) {
+                        if (key === 'textContent') element.textContent = value;
+                        else if (key === 'innerHTML') element.innerHTML = value;
+                        else if (key !== 'parentNode') element.setAttribute(key, value);
+                    }
+                }
+                parent = parent || (attributes && attributes.parentNode ? attributes.parentNode : (document.head || document.documentElement));
+                if (parent) parent.appendChild(element);
+                return element;
+            } catch (e) {
+                wBlockError('[wBlock] GM_addElement failed:', e);
+                return null;
+            }
+        },
+        addValueChangeListener(key, callback) {
+            const listenerId = ++listenerIdCounter;
+            if (!storageListeners.has(key)) storageListeners.set(key, new Map());
+            storageListeners.get(key).set(listenerId, callback);
+            return listenerId;
+        },
+        removeValueChangeListener(listenerId) {
+            for (const [key, listeners] of storageListeners.entries()) {
+                if (listeners.has(listenerId)) {
+                    listeners.delete(listenerId);
+                    if (listeners.size === 0) storageListeners.delete(key);
+                    return;
+                }
+            }
+        },
+        registerMenuCommand(caption, callback, accessKey) {
+            if (typeof callback !== 'function') return null;
+            const menuCommandId = 'menu-' + (++listenerIdCounter);
+            const options = normalizeMenuCommandOptions(accessKey);
+            menuCommandCallbacks.set(menuCommandId, callback);
+            publishMenuCommand('register', menuCommandId, {
+                caption: typeof caption === 'string' ? caption : String(caption ?? ''),
+                title: options.title,
+                accessKey: options.accessKey
+            }, callback);
+            return menuCommandId;
+        },
+        unregisterMenuCommand(menuCommandId) {
+            if (!menuCommandCallbacks.has(menuCommandId)) return;
+            menuCommandCallbacks.delete(menuCommandId);
+            publishMenuCommand('unregister', menuCommandId, {}, null);
+        },
+        addStyle(css) {
+            try {
+                const style = document.createElement('style');
+                style.textContent = css;
+                (document.head || document.documentElement).appendChild(style);
+                return style;
+            } catch (e) {
+                wBlockError('[wBlock] GM.addStyle failed:', e);
+                return null;
+            }
+        },
+        setClipboard(data, _info, callback) {
+            const text = typeof data === 'string' ? data : String(data ?? '');
+            const finish = () => { if (typeof callback === 'function') callback(); };
+            const fallbackCopy = () => {
+                const textarea = document.createElement('textarea');
+                textarea.value = text;
+                textarea.setAttribute('readonly', 'readonly');
+                textarea.style.position = 'fixed';
+                textarea.style.opacity = '0';
+                (document.body || document.documentElement).appendChild(textarea);
+                if (typeof textarea.select === 'function') textarea.select();
+                if (typeof textarea.setSelectionRange === 'function') textarea.setSelectionRange(0, text.length);
+                if (typeof document.execCommand === 'function') document.execCommand('copy');
+                textarea.remove();
+                finish();
+            };
+            if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+                return navigator.clipboard.writeText(text).then(finish).catch(() => fallbackCopy());
+            }
+            fallbackCopy();
+            return Promise.resolve();
+        },
+        openInTab(url, options) {
+            const newWindow = window.open(url, '_blank');
+            if (!(options && options.active === false) && newWindow) newWindow.focus();
+            return newWindow;
+        },
+        notification(options) {
+            wBlockLog('[wBlock] GM_notification:', typeof options === 'string' ? options : options && options.text);
+        },
+        download(details, name) {
+            const normalized = typeof details === 'string' ? { url: details, name } : (details || {});
+            const downloadURL = normalized.url || normalized.href;
+            const fileName = normalized.name || normalized.filename || name || '';
+            if (!downloadURL) {
+                const error = new Error('GM_download requires a URL');
+                if (typeof normalized.onerror === 'function') normalized.onerror(error);
+                throw error;
+            }
+            const clickDownloadLink = (href, revokeURL) => {
+                const link = document.createElement('a');
+                link.href = href;
+                if (fileName) link.download = fileName;
+                link.rel = 'noopener';
+                link.style.display = 'none';
+                (document.body || document.documentElement).appendChild(link);
+                if (typeof link.click === 'function') link.click();
+                link.remove();
+                if (revokeURL && typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
+                    setTimeout(() => URL.revokeObjectURL(href), 60000);
+                }
+            };
+            if (typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') {
+                clickDownloadLink(downloadURL, false);
+                if (typeof normalized.onload === 'function') setTimeout(() => normalized.onload(), 0);
+                return { abort() {} };
+            }
+            const request = legacyGM.xmlhttpRequest({
+                method: normalized.method || 'GET',
+                url: downloadURL,
+                headers: normalized.headers || {},
+                data: normalized.data,
+                anonymous: normalized.anonymous === true,
+                timeout: normalized.timeout || 0,
+                responseType: 'blob',
+                onloadstart: normalized.onloadstart,
+                onprogress: normalized.onprogress,
+                onload(response) {
+                    try {
+                        const body = response && response.response;
+                        const blob = typeof Blob !== 'undefined' && body instanceof Blob ? body : new Blob([body || response.responseText || '']);
+                        clickDownloadLink(URL.createObjectURL(blob), true);
+                        if (typeof normalized.onload === 'function') normalized.onload(response);
+                    } catch (error) {
+                        if (typeof normalized.onerror === 'function') normalized.onerror(error);
+                        else wBlockError('[wBlock] GM_download failed:', error);
+                    }
+                },
+                onerror: normalized.onerror,
+                ontimeout(response) {
+                    if (typeof normalized.ontimeout === 'function') normalized.ontimeout(response);
+                    else if (typeof normalized.onerror === 'function') normalized.onerror(response);
+                },
+                onabort: normalized.onabort
+            });
+            return { abort() { if (request && typeof request.abort === 'function') request.abort(); } };
+        }
+    };
+    if (cfg.definesUnsafeWindow) GM.unsafeWindow = unsafeWindow;
+
+    const env = {
+        GM,
+        GM_info: GM.info,
+        GM_getValue: legacyGM.getValue,
+        GM_setValue: legacyGM.setValue,
+        GM_deleteValue: legacyGM.deleteValue,
+        GM_listValues: legacyGM.listValues,
+        GM_getResourceURL: legacyGM.getResourceURL,
+        GM_getResourceUrl: legacyGM.getResourceUrl,
+        GM_getResourceText: legacyGM.getResourceText,
+        GM_addElement: GM.addElement,
+        GM_addValueChangeListener: GM.addValueChangeListener,
+        GM_removeValueChangeListener: GM.removeValueChangeListener,
+        GM_addStyle: GM.addStyle,
+        GM_setClipboard: GM.setClipboard,
+        GM_openInTab: GM.openInTab,
+        GM_notification: GM.notification,
+        GM_download: GM.download,
+        GM_xmlhttpRequest: legacyGM.xmlhttpRequest,
+        GM_xmlHttpRequest: legacyGM.xmlhttpRequest,
+        GM_registerMenuCommand: GM.registerMenuCommand,
+        GM_unregisterMenuCommand: GM.unregisterMenuCommand,
+        unsafeWindow
+    };
+
+    if (cfg.exposeGMGlobals && (!cfg.exposePageGlobals || (location.hostname === 'popupblocker.adguard.com' && location.pathname.endsWith('/options.html')))) {
+        for (const key of Object.keys(env)) {
+            if (key !== 'unsafeWindow') window[key] = env[key];
+        }
+    }
+
+    if (cfg.exposePageGlobals) {
+        const origOpen = window.open;
+        const origAnchorClick = typeof HTMLAnchorElement !== 'undefined' && HTMLAnchorElement.prototype ? HTMLAnchorElement.prototype.click : null;
+        const optionsURLs = new Set([
+            'https://popupblocker.adguard.com/release/v1/options.html',
+            'https://popupblocker.adguard.com/beta/v1/options.html',
+            'https://popupblocker.adguard.com/options.html'
+        ]);
+        env.__runWindow = typeof Proxy === 'function'
+            ? new Proxy(unsafeWindow, {
+                get(target, prop) {
+                    if (prop === 'open') {
+                        return function(url, targetName, features) {
+                            let opened = null;
+                            try { opened = origOpen.call(target, url, targetName, features); } catch (_) {}
+                            if (opened) return opened;
+                            const href = typeof url === 'string' ? url : '';
+                            if (optionsURLs.has(href)) {
+                                window.postMessage({ type: 'wblock:popup-blocker-open-options', url: href }, '*');
+                                return null;
+                            }
+                            if (href && origAnchorClick && typeof document !== 'undefined' && document.createElement) {
+                                try {
+                                    const link = document.createElement('a');
+                                    link.href = href;
+                                    link.target = targetName || '_blank';
+                                    link.rel = 'noopener';
+                                    origAnchorClick.call(link);
+                                } catch (_) {}
+                            }
+                            return null;
+                        };
+                    }
+                    const value = Reflect.get(target, prop, target);
+                    return typeof value === 'function' && prop !== 'Proxy' && !('prototype' in value) ? value.bind(target) : value;
+                },
+                set(target, prop, value) { return Reflect.set(target, prop, value, target); }
+            })
+            : unsafeWindow;
+    }
+
+    return env;
 }
+
+const CONTENT_GM_PARAMS = [
+    'GM', 'GM_info', 'GM_getValue', 'GM_setValue', 'GM_deleteValue', 'GM_listValues',
+    'GM_getResourceURL', 'GM_getResourceUrl', 'GM_getResourceText', 'GM_addElement',
+    'GM_addValueChangeListener', 'GM_removeValueChangeListener', 'GM_addStyle',
+    'GM_setClipboard', 'GM_openInTab', 'GM_notification', 'GM_download',
+    'GM_xmlhttpRequest', 'GM_xmlHttpRequest', 'GM_registerMenuCommand', 'GM_unregisterMenuCommand'
+];
+const CONTENT_GM_PARAMS_WITH_UNSAFE = [...CONTENT_GM_PARAMS, 'unsafeWindow'];
+const PAGE_GM_RUNTIME_SRC = createGMRuntime.toString();
 
 // Page hooks may share these playback preferences, never a general GM capability.
 const TUBE_SETTINGS_KEY = 'wblock.tubeCleaner.sponsorBlock';
@@ -221,13 +969,6 @@ function getCspNonce() {
     }
 }
 
-// Avoid inspecting frameElement. Safari logs cross-origin access errors even when
-// they are caught, and content scripts run in ad iframes with cross-origin parents.
-// Page-context injection already verifies execution with a DOM side effect.
-function isSandboxedWithoutScripts() {
-    return false;
-}
-
 // Prevent multiple executions of this entire script in the same context
 if (window.wBlockUserscriptInjectorHasRun) {
     wBlockLog('[wBlock] Userscript injector already ran in this frame.');
@@ -245,7 +986,7 @@ if (window.wBlockUserscriptInjectorHasRun) {
             this.messageListenerAttached = false; // Ensure listener is attached only once
             this.extensionContextAvailable = false;
             this.extensionContextUnavailableLogged = false;
-            this.pendingNativeRequests = new Map(); // requestId -> { resolve, reject, timeoutId }
+            this.hadWarmStartCache = false;
             this.pageMenuBridgeElements = new Map(); // bridgeId -> script element
             this.contentMenuCommandCallbacks = new Map(); // bridgeId -> Map(commandId, callback)
             this.registeredMenuCommands = new Map(); // bridgeId -> Map(commandId, descriptor)
@@ -309,6 +1050,7 @@ if (window.wBlockUserscriptInjectorHasRun) {
             // generation, then fetch one new authoritative result. Completed
             // execution keys stay intact so scripts are never hot-run twice.
             const generation = this.invalidatePendingScripts();
+            this.hadWarmStartCache = true;
             this.tubeCleanerSettingsScript = null;
             this.popupBlockerScript = null;
             this.pendingPageWrites?.clear();
@@ -349,15 +1091,19 @@ if (window.wBlockUserscriptInjectorHasRun) {
             return this.documentRootPromise;
         }
 
-        inlinePageScriptsCanRun() {
+        inlinePageScriptsCanRun(useNonce = false) {
             try {
                 const marker = `data-wblock-inline-${Math.random().toString(36).slice(2)}`;
                 const probe = document.createElement('script');
                 assignScriptText(probe, `document.documentElement.setAttribute('${marker}', '1')`);
-                document.documentElement.appendChild(probe);
+                if (useNonce) {
+                    const nonce = getCspNonce();
+                    if (nonce) probe.nonce = nonce;
+                }
+                (document.head || document.documentElement).appendChild(probe);
                 probe.remove();
-                const executed = document.documentElement.getAttribute(marker) === '1';
-                document.documentElement.removeAttribute(marker);
+                const executed = document.documentElement && document.documentElement.getAttribute(marker) === '1';
+                if (document.documentElement) document.documentElement.removeAttribute(marker);
                 return executed;
             } catch (_) {
                 return false;
@@ -715,19 +1461,6 @@ if (window.wBlockUserscriptInjectorHasRun) {
                 return reply;
             }
 
-            if (typeof safari !== 'undefined' && safari.extension && safari.extension.dispatchMessage) {
-                return await new Promise((resolve, reject) => {
-                    const timeoutMs = (typeof action === 'string' && action.includes('Chunk')) ? 120000 : 15000;
-                    const timeoutId = setTimeout(() => {
-                        this.pendingNativeRequests.delete(requestId);
-                        reject(new Error(`[wBlock] Native request timeout: ${action}`));
-                    }, timeoutMs);
-
-                    this.pendingNativeRequests.set(requestId, { resolve, reject, timeoutId });
-                    safari.extension.dispatchMessage(action, messagePayload);
-                });
-            }
-
             throw new Error('[wBlock] No suitable messaging API found for native requests.');
         }
 
@@ -977,10 +1710,12 @@ if (window.wBlockUserscriptInjectorHasRun) {
             try {
                 const raw = readWarmStartCache();
                 if (!raw) return null;
+                this.hadWarmStartCache = true;
                 // A UTF-16 unit is at most 3 UTF-8 bytes; encode only near the limit.
                 if (raw.length * 3 > WBLOCK_WARM_START_MAX_BYTES
                     && new TextEncoder().encode(raw).length > WBLOCK_WARM_START_MAX_BYTES) {
                     removeWarmStartCache();
+                    this.hadWarmStartCache = false;
                     return;
                 }
                 const cache = JSON.parse(raw);
@@ -992,6 +1727,7 @@ if (window.wBlockUserscriptInjectorHasRun) {
                 if (darkReader) this.showDarkReaderGuard(darkReader);
                 if (!readable || age < 0 || age > WBLOCK_WARM_START_LEASE_MS) {
                     removeWarmStartCache();
+                    this.hadWarmStartCache = false;
                     return;
                 }
                 const scripts = cache.scripts
@@ -1012,6 +1748,7 @@ if (window.wBlockUserscriptInjectorHasRun) {
             } catch (error) {
                 wBlockWarn('[wBlock] Warm-start cache rejected:', error);
                 removeWarmStartCache();
+                this.hadWarmStartCache = false;
             }
             return null;
         }
@@ -1077,6 +1814,7 @@ if (window.wBlockUserscriptInjectorHasRun) {
 
         persistWarmStartScripts(scripts) {
             try {
+                if ((!scripts || scripts.length === 0) && !this.hadWarmStartCache) return;
                 // Serialize and measure each script once; the cache is the
                 // JSON of { version, savedAt, scripts } built from these parts.
                 const savedAt = Date.now();
@@ -1101,17 +1839,21 @@ if (window.wBlockUserscriptInjectorHasRun) {
                 // Every frame lands here. A page with nothing to cache keeps no
                 // entry, and an unchanged cache is rewritten only to renew its
                 // lease, at most once a minute.
-                const previous = readWarmStartCache();
                 if (parts.length === 0) {
-                    if (previous !== null) removeWarmStartCache();
+                    if (this.hadWarmStartCache) {
+                        removeWarmStartCache();
+                        this.hadWarmStartCache = false;
+                    }
                     return;
                 }
+                const previous = readWarmStartCache();
                 const scriptsJSON = parts.join(',') + ']}';
                 const previousAt = previous && /^\{"version":1,"savedAt":(\d+),"scripts":\[/.exec(previous);
                 if (previousAt && savedAt - previousAt[1] >= 0 && savedAt - previousAt[1] < 60 * 1000
                     && previous.length === previousAt[0].length + scriptsJSON.length
                     && previous.endsWith(scriptsJSON)) return;
                 writeWarmStartCache(head + scriptsJSON);
+                this.hadWarmStartCache = true;
             } catch (_) { /* page storage is optional */ }
         }
 
@@ -1196,18 +1938,8 @@ if (window.wBlockUserscriptInjectorHasRun) {
 
             if (typeof browser !== 'undefined' && browser.runtime && browser.runtime.onMessage) {
                 wBlockLog('[wBlock] Using browser.runtime.onMessage for listening.');
-                listenWhileShown(browser.runtime.onMessage, (message, sender, sendResponse) => {
+                listenWhileShown(browser.runtime.onMessage, (message) => {
                     wBlockLog('[wBlock] Received message via browser.runtime.onMessage:', message);
-
-                    if (message && message.type === 'wblock:pageSupportProbe') {
-                        return Promise.resolve({
-                            ok: true,
-                            host: typeof location !== 'undefined' ? location.hostname : '',
-                            protocol: typeof location !== 'undefined' ? location.protocol : '',
-                            visible: typeof document !== 'undefined' ? document.visibilityState === 'visible' : undefined,
-                            hasFocus: typeof document !== 'undefined' && typeof document.hasFocus === 'function' ? document.hasFocus() : undefined,
-                        });
-                    }
 
                     if (message && message.type === 'wblock:clearDocumentStartSessionCache') {
                         this.invalidateDocumentStartSessionCache();
@@ -1246,39 +1978,6 @@ if (window.wBlockUserscriptInjectorHasRun) {
                 this.messageListenerAttached = true;
                 this.extensionContextAvailable = true;
                 wBlockLog('[wBlock] browser.runtime.onMessage listener attached.');
-            } else if (typeof safari !== 'undefined' && safari.extension && typeof safari.self !== 'undefined' && safari.self.addEventListener) {
-                wBlockLog('[wBlock] Using safari.self.addEventListener for listening.');
-                safari.self.addEventListener('message', (event) => {
-                    wBlockLog('[wBlock] Received message via safari.self.addEventListener:', event.name, event.message);
-                    const requestId = event.message && event.message.requestId;
-                    if (requestId && this.pendingNativeRequests.has(requestId)) {
-                        const pending = this.pendingNativeRequests.get(requestId);
-                        this.pendingNativeRequests.delete(requestId);
-                        if (pending && pending.timeoutId) clearTimeout(pending.timeoutId);
-                        pending.resolve(event.message);
-                        return;
-                    }
-                    if (event.name === 'wblock:clearDocumentStartSessionCache') {
-                        this.invalidateDocumentStartSessionCache();
-                        return;
-                    }
-                    let scriptsToInject = null;
-                    if ((event.name === 'getUserScripts' || event.name === 'requestUserScripts') && event.message && event.message.userScripts) {
-                        scriptsToInject = event.message.userScripts;
-                    } else if (event.name === 'requestRules' && event.message && event.message.payload && event.message.payload.userScripts) {
-                        scriptsToInject = event.message.payload.userScripts;
-                    }
-
-                    if (scriptsToInject) {
-                        wBlockLog('[wBlock] Extracted userscripts from message (safari.self.addEventListener):', scriptsToInject);
-                        this.injectUserScripts(scriptsToInject);
-                    } else {
-                        wBlockLog('[wBlock] No userscripts found in received message (safari.self.addEventListener).');
-                    }
-                }, false);
-                this.messageListenerAttached = true;
-                this.extensionContextAvailable = true;
-                wBlockLog('[wBlock] safari.self.addEventListener listener attached.');
             } else {
                 if (!this.extensionContextUnavailableLogged) {
                     this.extensionContextUnavailableLogged = true;
@@ -1443,12 +2142,6 @@ if (window.wBlockUserscriptInjectorHasRun) {
             return true;
         }
 
-        injectSingleScript(script, generation = this.documentStartRequestGeneration) {
-            this.injectSingleScriptAsync(script, generation).catch((error) => {
-                wBlockError(`[wBlock] Failed to inject userscript ${script && script.name ? script.name : 'unknown'}:`, error);
-            });
-        }
-
         async injectSingleScriptAsync(script, generation = this.documentStartRequestGeneration) {
             if (generation !== this.documentStartRequestGeneration) return;
             // Check @noframes directive - skip if in iframe
@@ -1591,14 +2284,32 @@ if (window.wBlockUserscriptInjectorHasRun) {
             }
         }
 
+        buildGMConfig(script, isContent) {
+            const exposePageGlobals = !isContent && isPopupBlockerPageScript(script);
+            const grants = (script.grant || []).map(grant => String(grant).toLowerCase());
+            const definesUnsafeWindow = !isContent || grants.includes('unsafewindow') || grants.every(grant => grant === 'none');
+            return {
+                name: script.name || 'Unknown Script',
+                id: script.id || '',
+                version: script.version || '1.0.0',
+                description: script.description || '',
+                namespace: script.namespace || 'wblock',
+                updateURL: script.updateURL || '',
+                downloadURL: script.downloadURL || '',
+                resources: script.resources || {},
+                storageSnapshot: isContent ? (script.storageSnapshot || {}) : pageStorageSnapshot(script),
+                definesUnsafeWindow,
+                exposeGMGlobals: isContent || exposePageGlobals,
+                exposePageGlobals,
+                storageBridgeKind: isContent ? 'content' : (isTubeCleanerPageScript(script) ? 'tube' : (exposePageGlobals ? 'popup' : 'none')),
+                debug: WBLOCK_DEBUG_LOGGING
+            };
+        }
+
         // Page context injection (default behavior - via <script> tag)
         injectInPageContext(script) {
-            if (isSandboxedWithoutScripts()) {
-                wBlockLog(`[wBlock] Skipping page-context injection in sandboxed frame (no allow-scripts): ${script.name}`);
-                return;
-            }
             const scriptElement = document.createElement('script');
-            assignScriptText(scriptElement, this.wrapUserScript(script, 'page'));
+            assignScriptText(scriptElement, this.wrapUserScript(script));
             scriptElement.setAttribute('data-userscript', script.name);
             scriptElement.setAttribute('type', 'text/javascript');
             const nonce = getCspNonce();
@@ -1615,45 +2326,34 @@ if (window.wBlockUserscriptInjectorHasRun) {
 
         // Try page context, return false if CSP blocks
         tryInjectInPageContext(script) {
-            try {
-                if (isSandboxedWithoutScripts()) {
-                    return false;
-                }
-                // Test if we can inject a script tag (CSP check).
-                // NOTE: In WebExtension/Safari extension isolated worlds, `window` is not shared
-                // with the page context, so use a DOM side-effect to detect execution.
-                const testElement = document.createElement('script');
-                const testId = `__wblock_csp_test_${Date.now()}`;
-                assignScriptText(testElement, `try{document.documentElement && document.documentElement.setAttribute('${testId}','1');}catch(e){}`);
-                const nonce = getCspNonce();
-                if (nonce) {
-                    testElement.nonce = nonce;
-                }
-                (document.head || document.documentElement).appendChild(testElement);
-
-                // Check if the script actually executed
-                const executed = document.documentElement && document.documentElement.getAttribute(testId) === '1';
-                testElement.remove();
-                try { document.documentElement && document.documentElement.removeAttribute(testId); } catch (e) {}
-
-                if (executed) {
-                    this.injectInPageContext(script);
-                    return true;
-                }
-                return false;
-            } catch (e) {
-                wBlockLog(`[wBlock] CSP test failed for ${script.name}: ${e.message}`);
-                return false;
-            }
+            if (!this.inlinePageScriptsCanRun(true)) return false;
+            this.injectInPageContext(script);
+            return true;
         }
 
         // Content script context injection (CSP-safe, runs in extension context)
         injectInContentContext(script) {
             try {
-                const wrappedCode = this.wrapUserScript(script, 'content');
-                // Execute directly in the content script context using Function constructor
-                const executeScript = new Function('__wblockContext', wrappedCode);
-                executeScript(script);
+                const cfg = this.buildGMConfig(script, true);
+                const env = createGMRuntime(cfg, {
+                    menuBridgeId: script.menuBridgeId || '',
+                    portBridgeId: script.portBridgeId || '',
+                    contentMenuBridge: window.__wBlockMenuCommandBridge || null,
+                    sendMessage: typeof browser !== 'undefined' && browser.runtime && browser.runtime.sendMessage
+                        ? (msg) => browser.runtime.sendMessage(msg) : null,
+                    listenPort: typeof browser !== 'undefined' && browser.runtime && browser.runtime.onMessage
+                        ? (fn) => listenWhileShown(browser.runtime.onMessage, fn) : null
+                });
+                const params = cfg.definesUnsafeWindow ? CONTENT_GM_PARAMS_WITH_UNSAFE : CONTENT_GM_PARAMS;
+                const executeScript = new Function(...params, `'use strict';\n${script.content}\n`);
+                try {
+                    executeScript(...params.map(name => env[name]));
+                    wBlockLog(`[wBlock UserScript] Finished executing: ${cfg.name}`);
+                } catch (error) {
+                    wBlockError(`[wBlock UserScript Execution Error] in ${cfg.name}:`, error);
+                    wBlockError('[wBlock UserScript Error Stack]:', error && error.stack);
+                    wBlockWarn(`[wBlock] Error in userscript "${cfg.name}": ${error && error.message ? error.message : String(error)}`);
+                }
                 wBlockLog(`[wBlock] Injected ${script.name} in content context (CSP-safe)`);
             } catch (error) {
                 wBlockError(`[wBlock] Content context execution failed for ${script.name}:`, error);
@@ -1707,1296 +2407,23 @@ if (window.wBlockUserscriptInjectorHasRun) {
             return shouldRun;
         }
 
-        wrapUserScript(script, context = 'page') {
-            // Serialize resources and shared storage state for injection
-            const resourcesJSON = script.resources ? JSON.stringify(script.resources) : '{}';
-            const isContentContext = context === 'content';
-            const storageSnapshotJSON = JSON.stringify(isContentContext ? script.storageSnapshot || {} : pageStorageSnapshot(script));
-            const exposePageGlobals = !isContentContext && isPopupBlockerPageScript(script);
-            const exposeGMGlobals = isContentContext || exposePageGlobals;
-            const exposeGMGlobalsPrefix = exposePageGlobals
-                ? `if (location.hostname === 'popupblocker.adguard.com' && location.pathname.endsWith('/options.html')) {`
-                : '';
-            const exposeGMGlobalsSuffix = exposePageGlobals ? '}' : '';
-
-            // In content context, unsafeWindow is just the content script's window (no page JS access)
-            // In page context, we try to access the real page window
-            // As in Tampermonkey, a sandboxed script sees unsafeWindow only when it grants it.
-            // Scripts such as KISS Translator feature-detect it and otherwise bridge to the
-            // page themselves; an isolated-window stand-in silently breaks that bridge.
-            const grants = (script.grant || []).map(grant => String(grant).toLowerCase());
-            const definesUnsafeWindow = !isContentContext || grants.includes('unsafewindow')
-                || grants.every(grant => grant === 'none');
-            const unsafeWindowCode = isContentContext
-                ? (definesUnsafeWindow ? `// Content context: unsafeWindow is the content script's window (no page JS access)
-    const unsafeWindow = window;` : '')
-                : `// Get reference to the actual page window (not the isolated extension context)
-    // This is the real unsafeWindow that can access page variables
-    const unsafeWindow = (function() {
-        try {
-            // Try to access the page's window through various methods
-            if (typeof window.wrappedJSObject !== 'undefined') {
-                return window.wrappedJSObject;
-            }
-            // In Safari, the window object we have IS the page context when injected via <script> tag
-            return window;
-        } catch (e) {
-            wBlockWarn('[wBlock] Could not access page context, falling back to regular window');
-            return window;
-        }
-    })();`;
-
-            const strictModeDirective = isContentContext ? "'use strict';" : '';
-
-            return `
-// wBlock Userscript Wrapper for: ${escapeForJS(script.name)} (${context} context)
-(function() {
-    ${strictModeDirective}
-    // Debug logging helpers - wrapper-private names avoid collisions with userscript globals.
-    var __wBlockDebugLogging = ${WBLOCK_DEBUG_LOGGING};
-    var wBlockLog = (...args) => {
-        if (__wBlockDebugLogging) {
-            console.log(...args);
-        }
-    };
-
-    var wBlockWarn = (...args) => {
-        if (__wBlockDebugLogging) {
-            console.warn(...args);
-        }
-    };
-
-    var wBlockError = (...args) => {
-        console.error(...args);
-    };
-
-    wBlockLog('[wBlock UserScript] Executing: ${escapeForJS(script.name)} in ${context} context');
-
-    // Store resources for this script
-    const scriptResources = ${resourcesJSON};
-
-    // Storage change listeners registry
-    const storageListeners = new Map(); // key -> Map(listenerId, callback)
-    const pendingStorageRequests = new Map(); // requestId -> { onFailure, timeoutId }
-    const menuCommandCallbacks = new Map(); // commandId -> callback
-    let listenerIdCounter = 0;
-    const storageBridgeId = ${isContentContext ? "__wblockContext.storageBridgeId || ''" : "''"};
-    const menuBridgeId = ${isContentContext ? "__wblockContext.menuBridgeId || ''" : "document.currentScript?.getAttribute('data-wblock-menu-bridge') || ''"};
-    const xhrBridgeId = ${isContentContext ? "__wblockContext.xhrBridgeId || ''" : "''"};
-    const portBridgeId = ${isContentContext ? "__wblockContext.portBridgeId || ''" : "''"};
-    const pageMenuBridgeElement = ${isContentContext ? 'null' : 'document.currentScript'};
-    const contentMenuBridge = ${isContentContext ? 'window.__wBlockMenuCommandBridge' : 'null'};
-    const scriptStorageState = Object.assign({}, ${storageSnapshotJSON});
-    const runtimePorts = new Map(); // portName -> Set(port)
-
-    const makeRuntimeEvent = () => {
-        const listeners = new Set();
-        return {
-            addListener: function(listener) {
-                if (typeof listener === 'function') listeners.add(listener);
-            },
-            removeListener: function(listener) {
-                listeners.delete(listener);
-            },
-            hasListener: function(listener) {
-                return listeners.has(listener);
-            },
-            dispatch: function(...args) {
-                listeners.forEach(listener => {
-                    try { listener(...args); }
-                    catch (error) { wBlockError('[wBlock] Runtime port listener error:', error); }
-                });
-            }
-        };
-    };
-
-    // Map a userscript-facing port name to the per-script wire channel name.
-    // The background treats this string opaquely and echoes it back when
-    // delivering port messages, so a page script that does not know
-    // portBridgeId cannot address (or spoof messages to) this script's ports.
-    const channelNameForPort = (userPortName) => {
-        return portBridgeId && userPortName ? portBridgeId + '::' + userPortName : userPortName;
-    };
-
-    const createRuntimePort = (connectInfo) => {
-        // Quarantined warm starts have no runtime/native port token at all.
-        if (!portBridgeId) {
-            return {
-                name: typeof connectInfo === 'string' ? connectInfo : (connectInfo && connectInfo.name) || '',
-                onMessage: makeRuntimeEvent(), onDisconnect: makeRuntimeEvent(),
-                postMessage: function() {}, disconnect: function() {}
-            };
-        }
-        const userPortName = typeof connectInfo === 'string'
-            ? connectInfo
-            : (connectInfo && typeof connectInfo.name === 'string' ? connectInfo.name : '');
-        const channelName = channelNameForPort(userPortName);
-        const onMessage = makeRuntimeEvent();
-        const onDisconnect = makeRuntimeEvent();
-        const port = {
-            name: userPortName,
-            onMessage: onMessage,
-            onDisconnect: onDisconnect,
-            postMessage: function(message) {
-                // These streaming ports are receive-only; page events are never a transport.
-            },
-            disconnect: function() {
-                const ports = runtimePorts.get(channelName);
-                if (ports) {
-                    ports.delete(port);
-                    if (ports.size === 0) runtimePorts.delete(channelName);
-                }
-                onDisconnect.dispatch(port);
-            }
-        };
-        if (!runtimePorts.has(channelName)) runtimePorts.set(channelName, new Set());
-        runtimePorts.get(channelName).add(port);
-        return port;
-    };
-
-    const deliverRuntimePortMessage = (portName, message) => {
-        const ports = runtimePorts.get(portName);
-        if (!ports || ports.size === 0) return false;
-        ports.forEach(port => port.onMessage.dispatch(message, port));
-        return true;
-    };
-
-    ${isContentContext ? `
-    if (typeof browser !== 'undefined' && browser.runtime && browser.runtime.onMessage) {
-        const onPortMessage = (data) => {
-            if (!data || data.type !== 'wblock:gm-port-message') return;
-            deliverRuntimePortMessage(data.portName || '', data.message);
-        };
-        browser.runtime.onMessage.addListener(onPortMessage);
-        window.addEventListener('pagehide', () => browser.runtime.onMessage.removeListener(onPortMessage));
-        window.addEventListener('pageshow', (e) => { if (e.persisted) browser.runtime.onMessage.addListener(onPortMessage); });
-    }
-    ` : ''}
-
-    const resolveUserscriptRequestURL = (url) => {
-        try {
-            return new URL(String(url || ''), location.href).href;
-        } catch (_error) {
-            return url;
-        }
-    };
-
-    const patchRuntimeConnect = (api) => {
-        if (!api || typeof api !== 'object') return api;
-        if (!api.runtime || typeof api.runtime !== 'object') api.runtime = {};
-        if (typeof api.runtime.connect !== 'function') {
-            api.runtime.connect = function(connectInfo) { return createRuntimePort(connectInfo); };
-        }
-        return api;
-    };
-
-    try {
-        let immersiveBrowserAPI = patchRuntimeConnect(globalThis.immersiveTranslateBrowserAPI);
-        Object.defineProperty(globalThis, 'immersiveTranslateBrowserAPI', {
-            configurable: true,
-            get: function() { return immersiveBrowserAPI; },
-            set: function(value) { immersiveBrowserAPI = patchRuntimeConnect(value); }
-        });
-    } catch (error) {
-        wBlockWarn('[wBlock] Failed to install runtime port shim:', error);
-    }
-
-    const parseStoredValue = (rawValue) => {
-        if (rawValue === null || typeof rawValue === 'undefined') {
-            return undefined;
-        }
-        try {
-            return JSON.parse(rawValue);
-        } catch (error) {
-            wBlockWarn('[wBlock] Failed to parse stored GM value, returning raw string:', error);
-            return rawValue;
-        }
-    };
-
-    const serializeStoredValue = (value) => {
-        const serialized = JSON.stringify(value);
-        return typeof serialized === 'undefined' ? 'undefined' : serialized;
-    };
-
-    const notifyStorageListeners = (key, oldValue, newValue, remote) => {
-        const listeners = storageListeners.get(key);
-        if (!listeners || listeners.size === 0) {
-            return;
-        }
-
-        listeners.forEach((callback) => {
-            try {
-                callback(key, oldValue, newValue, remote);
-            } catch (error) {
-                wBlockError('[wBlock] Storage listener error:', error);
-            }
-        });
-    };
-
-    const postMenuCommandResult = (requestId, success, error) => {
-        if (!pageMenuBridgeElement || typeof requestId !== 'string' || requestId.length === 0) return;
-        pageMenuBridgeElement.dispatchEvent(new CustomEvent('wblock-gm-menu-invoke-result', {
-            detail: {
-                bridgeId: menuBridgeId,
-                requestId: requestId,
-                success: success !== false,
-                error: typeof error === 'string' ? error : ''
-            }
-        }));
-    };
-
-    const normalizeMenuCommandOptions = (accessKey) => {
-        if (typeof accessKey === 'string') {
-            return { accessKey: accessKey, title: '' };
-        }
-        if (accessKey && typeof accessKey === 'object') {
-            return {
-                accessKey: typeof accessKey.accessKey === 'string' ? accessKey.accessKey : '',
-                title: typeof accessKey.title === 'string' ? accessKey.title : ''
-            };
-        }
-        return { accessKey: '', title: '' };
-    };
-
-    const publishMenuCommand = (kind, commandId, details, callback) => {
-        if (!menuBridgeId || typeof commandId !== 'string' || commandId.length === 0) {
-            return;
-        }
-
-        const normalizedDetails = {
-            caption: typeof details.caption === 'string' ? details.caption : String(details.caption ?? ''),
-            title: typeof details.title === 'string' ? details.title : '',
-            accessKey: typeof details.accessKey === 'string' ? details.accessKey : '',
-            scriptName: '${escapeForJS(script.name || 'Unknown Script')}'
-        };
-
-        if (contentMenuBridge && kind === 'register' && typeof contentMenuBridge.registerMenuCommand === 'function') {
-            contentMenuBridge.registerMenuCommand(menuBridgeId, commandId, normalizedDetails, callback);
-            return;
-        }
-
-        if (contentMenuBridge && kind === 'unregister' && typeof contentMenuBridge.unregisterMenuCommand === 'function') {
-            contentMenuBridge.unregisterMenuCommand(menuBridgeId, commandId);
-            return;
-        }
-
-        if (!pageMenuBridgeElement) {
-            return;
-        }
-
-        pageMenuBridgeElement.dispatchEvent(new CustomEvent(
-            kind === 'register' ? 'wblock-gm-menu-register' : 'wblock-gm-menu-unregister',
-            {
-                detail: kind === 'register'
-                    ? { bridgeId: menuBridgeId, commandId: commandId, ...normalizedDetails }
-                    : { bridgeId: menuBridgeId, commandId: commandId }
-            }
-        ));
-    };
-
-    ${isContentContext ? `` : `
-    if (pageMenuBridgeElement) {
-        pageMenuBridgeElement.addEventListener('wblock-gm-menu-invoke', (event) => {
-            const detail = event && event.detail ? event.detail : {};
-            if (detail.bridgeId !== menuBridgeId || typeof detail.commandId !== 'string') return;
-
-            const callback = menuCommandCallbacks.get(detail.commandId);
-            if (!callback) {
-                postMenuCommandResult(detail.requestId, false, 'Menu command not found');
-                return;
-            }
-
-            try {
-                Promise.resolve(callback())
-                    .then(() => postMenuCommandResult(detail.requestId, true, ''))
-                    .catch((error) => {
-                        postMenuCommandResult(
-                            detail.requestId,
-                            false,
-                            error && error.message ? error.message : String(error)
-                        );
-                    });
-            } catch (error) {
-                postMenuCommandResult(
-                    detail.requestId,
-                    false,
-                    error && error.message ? error.message : String(error)
-                );
-            }
-        });
-    }
-    `}
-
-    ${isContentContext ? `` : `
-    window.addEventListener('message', (event) => {
-        if (event.source !== window) return;
-        const data = event.data;
-        if (!data || data.type !== 'wblock-gm-storage-result' || typeof data.requestId !== 'string') return;
-
-        const pending = pendingStorageRequests.get(data.requestId);
-        if (!pending) return;
-        pendingStorageRequests.delete(data.requestId);
-        clearTimeout(pending.timeoutId);
-
-        if (data.success === false && typeof pending.onFailure === 'function') {
-            pending.onFailure(data.error || 'Failed to persist GM storage change');
-        }
-    });
-    `}
-
-    const persistStorageChange = (kind, key, rawValue, onFailure) => {
-        if (!key) {
-            if (typeof onFailure === 'function') {
-                onFailure('Missing GM storage key');
-            }
-            return;
-        }
-
-        ${isContentContext ? `
-        const message = {
-            action: kind === 'set' ? 'setUserScriptStorageValue' : 'deleteUserScriptStorageValue',
-            scriptId: '${escapeForJS(script.id || '')}',
-            key: key
-        };
-        if (kind === 'set') {
-            message.rawValue = rawValue;
-        }
-
-        if (typeof browser !== 'undefined' && browser.runtime && browser.runtime.sendMessage) {
-            browser.runtime.sendMessage(message)
-                .then((result) => {
-                    if ((!result || result.ok === false) && typeof onFailure === 'function') {
-                        onFailure((result && result.error) || 'Failed to persist GM storage change');
-                    }
-                })
-                .catch((error) => {
-                    if (typeof onFailure === 'function') {
-                        onFailure(error && error.message ? error.message : String(error));
-                    }
-                });
-            return;
-        }
-
-        if (typeof onFailure === 'function') {
-            onFailure('No messaging API available for GM storage persistence');
-        }
-        ` : `
-        ${isTubeCleanerPageScript(script) ? `
-        if (kind === 'set' && key === 'wblock.tubeCleaner.sponsorBlock') {
-            try { window.postMessage({ type: 'wblock:tube-preferences', settings: JSON.parse(rawValue) }, '*'); }
-            catch (_) { /* Invalid preference updates have no native effect. */ }
-            return;
-        }
-        if (kind === 'set' && key === 'wblock.tubeCleaner.quality') {
-            try { window.postMessage({ type: 'wblock:tube-preferences', quality: JSON.parse(rawValue) }, '*'); }
-            catch (_) { /* Invalid preference updates have no native effect. */ }
-            return;
-        }
-        ` : ''}
-        ${isPopupBlockerPageScript(script) ? `
-        // The content world decides what persists; deletes only run in migrations.
-        if (kind === 'set') window.postMessage({ type: 'wblock:popup-blocker-storage', key, rawValue }, '*');
-        return;
-        ` : ''}
-        if (!storageBridgeId) {
-            if (typeof onFailure === 'function') {
-                onFailure('Missing GM storage bridge identifier');
-            }
-            return;
-        }
-
-        const requestId = 'gmstorage-' + Date.now() + '-' + Math.random().toString(36).slice(2);
-        if (typeof onFailure === 'function') {
-            const timeoutId = setTimeout(() => {
-                const pending = pendingStorageRequests.get(requestId);
-                if (!pending) return;
-                pendingStorageRequests.delete(requestId);
-                pending.onFailure('GM storage persistence timed out');
-            }, 15000);
-            pendingStorageRequests.set(requestId, { onFailure, timeoutId });
-        }
-
-        const message = {
-            type: kind === 'set' ? 'wblock-gm-storage-set' : 'wblock-gm-storage-delete',
-            bridgeId: storageBridgeId,
-            key: key,
-            requestId: requestId
-        };
-        if (kind === 'set') {
-            message.rawValue = rawValue;
-        }
-        window.postMessage(message, '*');
-        `}
-    };
-
-    const inferResourceMimeType = (resourceName, resourceValue) => {
-        const lowerName = String(resourceName || '').toLowerCase();
-        if (lowerName.endsWith('.css')) return 'text/css';
-        if (lowerName.endsWith('.js') || lowerName.endsWith('.mjs')) return 'text/javascript';
-        if (lowerName.endsWith('.json')) return 'application/json';
-        if (lowerName.endsWith('.xml')) return 'application/xml';
-        if (lowerName.endsWith('.svg')) return 'image/svg+xml';
-        if (lowerName.endsWith('.png')) return 'image/png';
-        if (lowerName.endsWith('.jpg') || lowerName.endsWith('.jpeg')) return 'image/jpeg';
-        if (lowerName.endsWith('.gif')) return 'image/gif';
-        if (lowerName.endsWith('.webp')) return 'image/webp';
-        if (lowerName.endsWith('.mp3')) return 'audio/mpeg';
-        if (lowerName.endsWith('.ogg')) return 'audio/ogg';
-        if (lowerName.endsWith('.wav')) return 'audio/wav';
-        if (lowerName.endsWith('.woff2')) return 'font/woff2';
-        if (lowerName.endsWith('.woff')) return 'font/woff';
-        if (lowerName.endsWith('.ttf')) return 'font/ttf';
-
-        const trimmedValue = typeof resourceValue === 'string' ? resourceValue.trim() : '';
-        if (!trimmedValue) return 'text/plain';
-        if (
-            (trimmedValue.startsWith('{') && trimmedValue.endsWith('}'))
-            || (trimmedValue.startsWith('[') && trimmedValue.endsWith(']'))
-        ) {
-            return 'application/json';
-        }
-        if (trimmedValue.startsWith('<svg')) {
-            return 'image/svg+xml';
-        }
-        if (/(^|\\n)\s*(?:const|let|var|function|class|export|import)\b/.test(trimmedValue) || trimmedValue.includes('=>')) {
-            return 'text/javascript';
-        }
-        if (/(^|\\n)\s*[@.#a-zA-Z0-9_-]+\s*\{/.test(trimmedValue) || /:\s*[^;]+;/.test(trimmedValue)) {
-            return 'text/css';
-        }
-        return 'text/plain';
-    };
-
-    const isProbablyTextMimeType = (mimeType) => {
-        const normalized = String(mimeType || '').toLowerCase();
-        return normalized.startsWith('text/')
-            || normalized.includes('json')
-            || normalized.includes('javascript')
-            || normalized.includes('xml')
-            || normalized === 'image/svg+xml';
-    };
-
-    const decodeDataUrlText = (dataUrl) => {
-        const match = String(dataUrl || '').match(/^data:([^;,]+)?(?:;charset=[^;,]+)?(;base64)?,([\s\S]*)$/i);
-        if (!match) {
-            return undefined;
-        }
-
-        const mimeType = match[1] || 'text/plain';
-        if (!isProbablyTextMimeType(mimeType)) {
-            return undefined;
-        }
-
-        try {
-            if (match[2]) {
-                const binary = atob(match[3] || '');
-                const bytes = new Uint8Array(binary.length);
-                for (let i = 0; i < binary.length; i++) {
-                    bytes[i] = binary.charCodeAt(i);
-                }
-                return new TextDecoder('utf-8').decode(bytes);
-            }
-            return decodeURIComponent(match[3] || '');
-        } catch (error) {
-            wBlockWarn('[wBlock] Failed to decode data URL resource text:', error);
-            return undefined;
-        }
-    };
-
-    const resolveResourceValue = (resourceName) => {
-        if (!scriptResources || !Object.prototype.hasOwnProperty.call(scriptResources, resourceName)) {
-            return undefined;
-        }
-        return scriptResources[resourceName];
-    };
-
-    const makeResourceURL = (resourceName) => {
-        const resourceValue = resolveResourceValue(resourceName);
-        if (typeof resourceValue !== 'string' || resourceValue.length === 0) {
-            return undefined;
-        }
-
-        if (/^(data:|blob:|https?:)/i.test(resourceValue)) {
-            return resourceValue;
-        }
-
-        const mimeType = inferResourceMimeType(resourceName, resourceValue);
-        return 'data:' + mimeType + ';charset=utf-8,' + encodeURIComponent(resourceValue);
-    };
-
-    ${unsafeWindowCode}
-
-    const GM = {
-        info: {
-            script: {
-                name: '${escapeForJS(script.name || 'Unknown Script')}',
-                version: '${escapeForJS(script.version || '1.0.0')}',
-                description: '${escapeForJS(script.description || '')}',
-                namespace: '${escapeForJS(script.namespace || 'wblock')}',
-                updateURL: '${escapeForJS(script.updateURL || '')}',
-                downloadURL: '${escapeForJS(script.downloadURL || '')}'
-            },
-            scriptUpdateURL: '${escapeForJS(script.updateURL || '')}',
-            scriptDownloadURL: '${escapeForJS(script.downloadURL || '')}',
-            scriptHandler: 'wBlock Injector',
-            version: '0.2.0'
-        },
-        log: function(...args) { wBlockLog('[UserScript:${escapeForJS(script.name)}]', ...args); },
-
-        // Greasemonkey API implementations backed by shared per-userscript storage
-        getValue: function(key, defaultValue) {
-            try {
-                if (Object.prototype.hasOwnProperty.call(scriptStorageState, key)) {
-                    return parseStoredValue(scriptStorageState[key]);
-                }
-                return defaultValue;
-            } catch (e) {
-                wBlockWarn('[wBlock] Failed to get value for key:', key, e);
-                return defaultValue;
-            }
-        },
-
-        setValue: function(key, value) {
-            try {
-                const hadValue = Object.prototype.hasOwnProperty.call(scriptStorageState, key);
-                const previousRawValue = hadValue ? scriptStorageState[key] : undefined;
-                const oldValue = hadValue ? parseStoredValue(previousRawValue) : undefined;
-                const rawValue = serializeStoredValue(value);
-                scriptStorageState[key] = rawValue;
-                notifyStorageListeners(key, oldValue, value, false);
-                persistStorageChange('set', key, rawValue, (error) => {
-                    if (hadValue) {
-                        scriptStorageState[key] = previousRawValue;
-                    } else {
-                        delete scriptStorageState[key];
-                    }
-                    wBlockWarn('[wBlock] Failed to persist value for key:', key, error);
-                    notifyStorageListeners(key, value, oldValue, true);
-                });
-            } catch (e) {
-                wBlockWarn('[wBlock] Failed to save value for key:', key, e);
-            }
-        },
-
-        deleteValue: function(key) {
-            try {
-                if (!Object.prototype.hasOwnProperty.call(scriptStorageState, key)) {
-                    return;
-                }
-                const previousRawValue = scriptStorageState[key];
-                const oldValue = parseStoredValue(previousRawValue);
-                delete scriptStorageState[key];
-                notifyStorageListeners(key, oldValue, undefined, false);
-                persistStorageChange('delete', key, undefined, (error) => {
-                    scriptStorageState[key] = previousRawValue;
-                    wBlockWarn('[wBlock] Failed to delete value for key:', key, error);
-                    notifyStorageListeners(key, undefined, oldValue, true);
-                });
-            } catch (e) {
-                wBlockWarn('[wBlock] Failed to delete value for key:', key, e);
-            }
-        },
-
-        listValues: function() {
-            try {
-                return Object.keys(scriptStorageState);
-            } catch (e) {
-                wBlockWarn('[wBlock] Failed to list values:', e);
-                return [];
-            }
-        },
-
-        getResourceURL: function(resourceName) {
-            const resolvedURL = makeResourceURL(resourceName);
-            if (resolvedURL) {
-                return resolvedURL;
-            }
-            wBlockWarn('[wBlock] Resource URL not found:', resourceName);
-            return undefined;
-        },
-
-        getResourceUrl: function(resourceName) {
-            return GM.getResourceURL(resourceName);
-        },
-
-        getResourceText: function(resourceName) {
-            wBlockLog('[wBlock] GM_getResourceText called with:', resourceName);
-            const resourceValue = resolveResourceValue(resourceName);
-            if (typeof resourceValue === 'string') {
-                if (/^data:/i.test(resourceValue)) {
-                    return decodeDataUrlText(resourceValue);
-                }
-                return resourceValue;
-            }
-            wBlockWarn('[wBlock] Resource not found:', resourceName);
-            return undefined;
-        },
-
-        addElement: function(parentOrTagName, tagNameOrAttributes, maybeAttributes) {
-            try {
-                let parent = null;
-                let tagName = parentOrTagName;
-                let attributes = tagNameOrAttributes;
-
-                if (parentOrTagName && typeof parentOrTagName.appendChild === 'function') {
-                    parent = parentOrTagName;
-                    tagName = tagNameOrAttributes;
-                    attributes = maybeAttributes;
-                }
-
-                wBlockLog('[wBlock] GM_addElement called:', tagName, attributes);
-                const element = document.createElement(tagName);
-
-                if (attributes) {
-                    for (const [key, value] of Object.entries(attributes)) {
-                        if (key === 'textContent') {
-                            element.textContent = value;
-                        } else if (key === 'innerHTML') {
-                            element.innerHTML = value;
-                        } else if (key === 'parentNode') {
-                            continue;
-                        } else {
-                            element.setAttribute(key, value);
-                        }
-                    }
-                }
-
-                parent = parent || (attributes && attributes.parentNode ? attributes.parentNode : (document.head || document.documentElement));
-                if (parent) {
-                    parent.appendChild(element);
-                }
-
-                return element;
-            } catch (e) {
-                wBlockError('[wBlock] GM_addElement failed:', e);
-                return null;
-            }
-        },
-
-        addValueChangeListener: function(key, callback) {
-            const listenerId = ++listenerIdCounter;
-            wBlockLog('[wBlock] GM.addValueChangeListener:', key, listenerId);
-
-            if (!storageListeners.has(key)) {
-                storageListeners.set(key, new Map());
-            }
-            storageListeners.get(key).set(listenerId, callback);
-
-            return listenerId;
-        },
-
-        removeValueChangeListener: function(listenerId) {
-            wBlockLog('[wBlock] GM.removeValueChangeListener:', listenerId);
-
-            for (const [key, listeners] of storageListeners.entries()) {
-                if (listeners.has(listenerId)) {
-                    listeners.delete(listenerId);
-                    if (listeners.size === 0) {
-                        storageListeners.delete(key);
-                    }
-                    return;
-                }
-            }
-        },
-
-        registerMenuCommand: function(caption, callback, accessKey) {
-            wBlockLog('[wBlock] GM.registerMenuCommand called:', caption);
-            if (typeof callback !== 'function') {
-                wBlockWarn('[wBlock] Ignoring GM.registerMenuCommand with non-function callback:', caption);
-                return null;
-            }
-
-            const menuCommandId = 'menu-' + (++listenerIdCounter);
-            const normalizedCaption = typeof caption === 'string' ? caption : String(caption ?? '');
-            const options = normalizeMenuCommandOptions(accessKey);
-            menuCommandCallbacks.set(menuCommandId, callback);
-            publishMenuCommand('register', menuCommandId, {
-                caption: normalizedCaption,
-                title: options.title,
-                accessKey: options.accessKey
-            }, callback);
-            return menuCommandId;
-        },
-
-        unregisterMenuCommand: function(menuCommandId) {
-            wBlockLog('[wBlock] GM.unregisterMenuCommand called:', menuCommandId);
-            if (!menuCommandCallbacks.has(menuCommandId)) {
-                return;
-            }
-            menuCommandCallbacks.delete(menuCommandId);
-            publishMenuCommand('unregister', menuCommandId, {}, null);
-        },
-
-        addStyle: function(css) {
-            try {
-                const style = document.createElement('style');
-                style.textContent = css;
-                (document.head || document.documentElement).appendChild(style);
-                return style;
-            } catch (e) {
-                wBlockError('[wBlock] GM.addStyle failed:', e);
-                return null;
-            }
-        },
-
-        setClipboard: function(data, info, callback) {
-            const text = typeof data === 'string' ? data : String(data ?? '');
-            const finish = () => {
-                if (typeof callback === 'function') {
-                    callback();
-                }
-            };
-
-            const fallbackCopy = () => {
-                const textarea = document.createElement('textarea');
-                textarea.value = text;
-                textarea.setAttribute('readonly', 'readonly');
-                textarea.style.position = 'fixed';
-                textarea.style.opacity = '0';
-                (document.body || document.documentElement).appendChild(textarea);
-                if (typeof textarea.select === 'function') {
-                    textarea.select();
-                }
-                if (typeof textarea.setSelectionRange === 'function') {
-                    textarea.setSelectionRange(0, text.length);
-                }
-                if (typeof document.execCommand === 'function') {
-                    document.execCommand('copy');
-                }
-                textarea.remove();
-                finish();
-            };
-
-            if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
-                return navigator.clipboard.writeText(text)
-                    .then(() => finish())
-                    .catch((error) => {
-                        wBlockWarn('[wBlock] navigator.clipboard.writeText failed, falling back:', error);
-                        fallbackCopy();
-                    });
-            }
-
-            fallbackCopy();
-            return Promise.resolve();
-        },
-
-        openInTab: function(url, options) {
-            const openInBackground = options && options.active === false;
-            const newWindow = window.open(url, '_blank');
-            if (!openInBackground && newWindow) {
-                newWindow.focus();
-            }
-            return newWindow;
-        },
-
-        notification: function(options) {
-            wBlockLog('[wBlock] GM_notification called with:', options);
-            // Basic notification implementation
-            if (typeof options === 'string') {
-                wBlockLog('[wBlock] Notification:', options);
-            } else if (options && options.text) {
-                wBlockLog('[wBlock] Notification:', options.text);
-            }
-        },
-
-        download: function(details, name) {
-            const normalized = typeof details === 'string'
-                ? { url: details, name: name }
-                : (details || {});
-            const downloadURL = normalized.url || normalized.href;
-            const fileName = normalized.name || normalized.filename || name || '';
-
-            if (!downloadURL) {
-                const error = new Error('GM_download requires a URL');
-                if (typeof normalized.onerror === 'function') {
-                    normalized.onerror(error);
-                }
-                throw error;
-            }
-
-            const clickDownloadLink = (href, revokeURL) => {
-                const link = document.createElement('a');
-                link.href = href;
-                if (fileName) {
-                    link.download = fileName;
-                }
-                link.rel = 'noopener';
-                link.style.display = 'none';
-                (document.body || document.documentElement).appendChild(link);
-                if (typeof link.click === 'function') {
-                    link.click();
-                }
-                link.remove();
-                if (revokeURL && typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
-                    setTimeout(() => URL.revokeObjectURL(href), 60000);
-                }
-            };
-
-            if (typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') {
-                clickDownloadLink(downloadURL, false);
-                if (typeof normalized.onload === 'function') {
-                    setTimeout(() => normalized.onload(), 0);
-                }
-                return {
-                    abort: function() {
-                        wBlockLog('[wBlock] GM_download abort requested for:', downloadURL);
-                    }
-                };
-            }
-
-            const request = __wBlockLegacyGM.xmlhttpRequest({
-                method: normalized.method || 'GET',
-                url: downloadURL,
-                headers: normalized.headers || {},
-                data: normalized.data,
-                anonymous: normalized.anonymous === true,
-                timeout: normalized.timeout || 0,
-                responseType: 'blob',
-                onloadstart: function(response) {
-                    if (typeof normalized.onloadstart === 'function') normalized.onloadstart(response);
-                },
-                onprogress: function(response) {
-                    if (typeof normalized.onprogress === 'function') normalized.onprogress(response);
-                },
-                onload: function(response) {
-                    try {
-                        const responseBody = response && response.response;
-                        const blob = typeof Blob !== 'undefined' && responseBody instanceof Blob
-                            ? responseBody
-                            : new Blob([responseBody || response.responseText || '']);
-                        const objectURL = URL.createObjectURL(blob);
-                        clickDownloadLink(objectURL, true);
-                        if (typeof normalized.onload === 'function') {
-                            normalized.onload(response);
-                        }
-                    } catch (error) {
-                        if (typeof normalized.onerror === 'function') {
-                            normalized.onerror(error);
-                        } else {
-                            wBlockError('[wBlock] GM_download failed:', error);
-                        }
-                    }
-                },
-                onerror: function(response) {
-                    if (typeof normalized.onerror === 'function') normalized.onerror(response);
-                },
-                ontimeout: function(response) {
-                    if (typeof normalized.ontimeout === 'function') normalized.ontimeout(response);
-                    else if (typeof normalized.onerror === 'function') normalized.onerror(response);
-                },
-                onabort: function(response) {
-                    if (typeof normalized.onabort === 'function') normalized.onabort(response);
-                }
-            });
-
-            return {
-                abort: function() {
-                    wBlockLog('[wBlock] GM_download abort requested for:', downloadURL);
-                    if (request && typeof request.abort === 'function') {
-                        request.abort();
-                    }
-                }
-            };
-        },
-
-        xmlhttpRequest: function(details) {
-            // GM_xmlhttpRequest routed through the extension's background/native
-            // layer to bypass page-level CORS restrictions.
-            wBlockLog('[wBlock] GM_xmlhttpRequest called with:', details);
-
-            if (!details || !details.url) {
-                wBlockError('[wBlock] GM_xmlhttpRequest: No URL provided');
-                return;
-            }
-
-            const method = (details.method || 'GET').toUpperCase();
-            const requestId = 'gmxhr-' + Date.now() + '-' + Math.random().toString(36).slice(2);
-
-            const normalizeGMResponseHeaders = (headers) => {
-                if (typeof headers === 'string') return headers;
-                if (!headers || typeof headers !== 'object') return '';
-                return Object.entries(headers)
-                    .map(([key, value]) => key + ': ' + value)
-                    .join('\\r\\n');
-            };
-
-            let completed = false;
-            let timeoutId = null;
-
-            const clearRequestTimeout = () => {
-                if (timeoutId) {
-                    clearTimeout(timeoutId);
-                    timeoutId = null;
-                }
-            };
-
-            const normalizeGMResponseType = (responseType) => String(responseType || 'text').trim().toLowerCase();
-
-            const arrayBufferFromBase64 = (base64) => {
-                const binary = atob(base64 || '');
-                const bytes = new Uint8Array(binary.length);
-                for (let i = 0; i < binary.length; i++) {
-                    bytes[i] = binary.charCodeAt(i);
-                }
-                return bytes.buffer;
-            };
-
-            const makeTypedResponseBody = (result) => {
-                const responseType = normalizeGMResponseType(details.responseType);
-                if (!result || typeof result.responseBase64 !== 'string') {
-                    return result ? result.response : undefined;
-                }
-
-                const arrayBuffer = arrayBufferFromBase64(result.responseBase64);
-                if (responseType === 'arraybuffer') {
-                    return arrayBuffer;
-                }
-                if (responseType === 'blob') {
-                    const mimeType = typeof result.responseMimeType === 'string' ? result.responseMimeType : '';
-                    return typeof Blob !== 'undefined' ? new Blob([arrayBuffer], { type: mimeType }) : arrayBuffer;
-                }
-                return result.response;
-            };
-
-            const makeResponse = (result) => {
-                const loaded = Number(result.responseLength || 0);
-                const total = Number(result.responseTotal || loaded || 0);
-                return {
-                    status: result.status,
-                    statusText: result.statusText,
-                    responseHeaders: normalizeGMResponseHeaders(result.responseHeaders),
-                    responseText: typeof result.responseText === 'string' ? result.responseText : '',
-                    response: makeTypedResponseBody(result),
-                    readyState: 4,
-                    loaded: loaded,
-                    total: total,
-                    lengthComputable: total > 0,
-                    finalUrl: result.finalUrl || details.url,
-                    responseURL: result.finalUrl || details.url
-                };
-            };
-
-            const dispatchReadyState = (readyState) => {
-                if (typeof details.onreadystatechange === 'function') {
-                    details.onreadystatechange({ readyState: readyState, status: 0, statusText: '', finalUrl: details.url, responseURL: details.url });
-                }
-            };
-
-            const dispatchLoadStart = () => {
-                if (typeof details.onloadstart === 'function') {
-                    details.onloadstart({ readyState: 1, loaded: 0, total: 0, lengthComputable: false });
-                }
-                dispatchReadyState(1);
-            };
-
-            const onResult = (result) => {
-                if (completed) return;
-                completed = true;
-                clearRequestTimeout();
-                const response = makeResponse(result);
-                if (typeof details.onprogress === 'function') {
-                    details.onprogress(response);
-                }
-                if (typeof details.onreadystatechange === 'function') {
-                    details.onreadystatechange(response);
-                }
-                if (typeof details.onload === 'function') {
-                    details.onload(response);
-                }
-                if (typeof details.onloadend === 'function') {
-                    details.onloadend(response);
-                }
-            };
-            const onFail = (errorMsg, callbackName = 'onerror') => {
-                if (completed) return;
-                completed = true;
-                clearRequestTimeout();
-                wBlockError('[wBlock] GM_xmlhttpRequest error:', errorMsg);
-                const response = { error: errorMsg, statusText: errorMsg, readyState: 4 };
-                if (typeof details[callbackName] === 'function') {
-                    details[callbackName](response);
-                } else if (callbackName !== 'onerror' && typeof details.onerror === 'function') {
-                    details.onerror(response);
-                }
-                if (typeof details.onloadend === 'function') {
-                    details.onloadend(response);
-                }
-            };
-
-            const requestPayload = {
-                scriptId: '${escapeForJS(script.id || '')}',
-                url: resolveUserscriptRequestURL(details.url),
-                method: method,
-                headers: details.headers || {},
-                body: details.data || null,
-                anonymous: !!details.anonymous,
-                responseType: details.responseType || 'text',
-                redirect: details.redirect || 'follow',
-                timeout: details.timeout || 0,
-                overrideMimeType: details.overrideMimeType || '',
-                portName: channelNameForPort(details.portName || (details.extra && details.extra.portName) || '')
-            };
-
-            const timeoutMs = Number(details.timeout || 0);
-            if (Number.isFinite(timeoutMs) && timeoutMs > 0) {
-                timeoutId = setTimeout(() => {
-                    onFail('GM_xmlhttpRequest timed out', 'ontimeout');
-                }, timeoutMs);
-            }
-
-            dispatchLoadStart();
-
-            ${isContentContext ? `
-            // Content context: send directly via browser.runtime.sendMessage
-            (async () => {
-                try {
-                    if (typeof browser !== 'undefined' && browser.runtime && browser.runtime.sendMessage) {
-                        const result = await browser.runtime.sendMessage({
-                            action: 'gmXmlhttpRequest', ...requestPayload
-                        });
-                        if (result && result.error) { onFail(result.error); }
-                        else { onResult(result); }
-                        return;
-                    }
-                    onFail('No messaging API available');
-                } catch (error) {
-                    onFail(error.message || String(error));
-                }
-            })();
-
-            return { abort: function() { wBlockLog('[wBlock] GM_xmlhttpRequest abort called'); onFail('GM_xmlhttpRequest aborted', 'onabort'); } };
-            ` : `
-            // MAIN has ordinary page network authority only. CSP and CORS still
-            // apply, and no extension credentials, ports or native headers exist.
-            const pageAbort = typeof AbortController === 'function' ? new AbortController() : null;
-            Promise.resolve().then(() => fetch(requestPayload.url, {
-                method, headers: requestPayload.headers, body: requestPayload.body,
-                mode: 'cors', credentials: requestPayload.anonymous ? 'omit' : 'same-origin',
-                redirect: requestPayload.redirect, signal: pageAbort ? pageAbort.signal : undefined
-            })).then(async response => onResult({
-                status: response.status, statusText: response.statusText,
-                responseText: await response.text(), finalUrl: response.url,
-                responseHeaders: Array.from(response.headers.entries()).map(pair => pair.join(': ')).join('\\r\\n')
-            })).catch(error => onFail(error.message || String(error)));
-            return { abort: function() { if (pageAbort) pageAbort.abort(); onFail('GM_xmlhttpRequest aborted', 'onabort'); } };
-            `}
-        },
-
-        xmlHttpRequest: function(details) {
-            return GM.xmlhttpRequest(details);
-        },
-
-        ${definesUnsafeWindow ? 'unsafeWindow: unsafeWindow' : ''}
-    };
-
-    const __wBlockLegacyGM = {
-        getValue: GM.getValue.bind(GM),
-        setValue: GM.setValue.bind(GM),
-        deleteValue: GM.deleteValue.bind(GM),
-        listValues: GM.listValues.bind(GM),
-        getResourceURL: GM.getResourceURL.bind(GM),
-        getResourceUrl: GM.getResourceUrl.bind(GM),
-        getResourceText: GM.getResourceText.bind(GM),
-        xmlhttpRequest: GM.xmlhttpRequest.bind(GM)
-    };
-
-    const __wBlockGMRequestPromise = (details) => {
-        let requestHandle = null;
-        const promise = new Promise((resolve, reject) => {
-            const requestDetails = Object.assign({}, details || {});
-            const originalOnload = requestDetails.onload;
-            const originalOnerror = requestDetails.onerror;
-            const originalOntimeout = requestDetails.ontimeout;
-            const originalOnabort = requestDetails.onabort;
-
-            requestDetails.onload = function(response) {
-                try {
-                    if (typeof originalOnload === 'function') originalOnload.call(this, response);
-                } finally {
-                    resolve(response);
-                }
-            };
-            requestDetails.onerror = function(response) {
-                try {
-                    if (typeof originalOnerror === 'function') originalOnerror.call(this, response);
-                } finally {
-                    reject(response);
-                }
-            };
-            requestDetails.ontimeout = function(response) {
-                try {
-                    if (typeof originalOntimeout === 'function') originalOntimeout.call(this, response);
-                } finally {
-                    reject(response);
-                }
-            };
-            requestDetails.onabort = function(response) {
-                try {
-                    if (typeof originalOnabort === 'function') originalOnabort.call(this, response);
-                } finally {
-                    reject(response);
-                }
-            };
-
-            requestHandle = __wBlockLegacyGM.xmlhttpRequest(requestDetails);
-        });
-        promise.abort = function() {
-            if (requestHandle && typeof requestHandle.abort === 'function') {
-                requestHandle.abort();
-            }
-        };
-        return promise;
-    };
-
-    GM.getValue = function(key, defaultValue) {
-        return Promise.resolve(__wBlockLegacyGM.getValue(key, defaultValue));
-    };
-    GM.setValue = function(key, value) {
-        __wBlockLegacyGM.setValue(key, value);
-        return Promise.resolve();
-    };
-    GM.deleteValue = function(key) {
-        __wBlockLegacyGM.deleteValue(key);
-        return Promise.resolve();
-    };
-    GM.listValues = function() {
-        return Promise.resolve(__wBlockLegacyGM.listValues());
-    };
-    GM.getResourceURL = function(resourceName) {
-        return Promise.resolve(__wBlockLegacyGM.getResourceURL(resourceName));
-    };
-    GM.getResourceUrl = function(resourceName) {
-        return Promise.resolve(__wBlockLegacyGM.getResourceUrl(resourceName));
-    };
-    GM.getResourceText = function(resourceName) {
-        return Promise.resolve(__wBlockLegacyGM.getResourceText(resourceName));
-    };
-    GM.xmlhttpRequest = __wBlockGMRequestPromise;
-    GM.xmlHttpRequest = __wBlockGMRequestPromise;
-
-    const GM_info = GM.info;
-    const GM_getValue = __wBlockLegacyGM.getValue;
-    const GM_setValue = __wBlockLegacyGM.setValue;
-    const GM_deleteValue = __wBlockLegacyGM.deleteValue;
-    const GM_listValues = __wBlockLegacyGM.listValues;
-    const GM_getResourceURL = __wBlockLegacyGM.getResourceURL;
-    const GM_getResourceUrl = __wBlockLegacyGM.getResourceUrl;
-    const GM_getResourceText = __wBlockLegacyGM.getResourceText;
-    const GM_addElement = GM.addElement;
-    const GM_addValueChangeListener = GM.addValueChangeListener;
-    const GM_removeValueChangeListener = GM.removeValueChangeListener;
-    const GM_addStyle = GM.addStyle;
-    const GM_setClipboard = GM.setClipboard;
-    const GM_openInTab = GM.openInTab;
-    const GM_notification = GM.notification;
-    const GM_download = GM.download;
-    const GM_xmlhttpRequest = __wBlockLegacyGM.xmlhttpRequest;
-    const GM_xmlHttpRequest = __wBlockLegacyGM.xmlhttpRequest;
-    const GM_registerMenuCommand = GM.registerMenuCommand;
-    const GM_unregisterMenuCommand = GM.unregisterMenuCommand;
-
-    ${exposeGMGlobals ? `
-    ${exposeGMGlobalsPrefix}
-    // Expose GM globals where the page can read them. Content-context scripts keep
-    // these in the isolated world; AdGuard Popup Blocker's options page polls for
-    // page-visible GM_* functions to decide whether the userscript is installed.
-    window.GM_info = GM_info;
-    window.GM = GM;
-
-    // Legacy GM function aliases
-    window.GM_getValue = GM_getValue;
-    window.GM_setValue = GM_setValue;
-    window.GM_deleteValue = GM_deleteValue;
-    window.GM_listValues = GM_listValues;
-    window.GM_getResourceURL = GM_getResourceURL;
-    window.GM_getResourceUrl = GM_getResourceUrl;
-    window.GM_getResourceText = GM_getResourceText;
-    window.GM_addElement = GM_addElement;
-    window.GM_addValueChangeListener = GM_addValueChangeListener;
-    window.GM_removeValueChangeListener = GM_removeValueChangeListener;
-    window.GM_addStyle = GM_addStyle;
-    window.GM_setClipboard = GM_setClipboard;
-    window.GM_openInTab = GM_openInTab;
-    window.GM_notification = GM_notification;
-    window.GM_download = GM_download;
-    window.GM_xmlhttpRequest = GM_xmlhttpRequest;
-    window.GM_xmlHttpRequest = GM_xmlHttpRequest;
-    window.GM_registerMenuCommand = GM_registerMenuCommand;
-    window.GM_unregisterMenuCommand = GM_unregisterMenuCommand;
-    ${exposeGMGlobalsSuffix}
-    ` : ``}
-
-    ${exposePageGlobals ? `
-    // AdGuard Popup Blocker patches unsafeWindow.open in MAIN world, which would
-    // otherwise intercept its own alert UI calls to window.open ("Manage preferences..."
-    // and "Show <url>"). Shadow window.open inside the script with the pre-patch native
-    // open, and fall back to opening the official options tab via the extension if
-    // Safari's popup blocker suppresses window.open from the alert iframe's <select>.
-    const __wBlockOriginalOpen = window.open;
-    const __wBlockOriginalAnchorClick = typeof HTMLAnchorElement !== 'undefined' && HTMLAnchorElement.prototype
-        ? HTMLAnchorElement.prototype.click
-        : null;
-    const __wBlockPopupBlockerOptionsURLs = new Set([
-        'https://popupblocker.adguard.com/release/v1/options.html',
-        'https://popupblocker.adguard.com/beta/v1/options.html',
-        'https://popupblocker.adguard.com/options.html'
-    ]);
-    const __wBlockPopupBlockerWindow = typeof Proxy === 'function'
-        ? new Proxy(unsafeWindow, {
-            get(target, prop) {
-                if (prop === 'open') {
-                    return function(url, targetName, features) {
-                        let opened = null;
-                        try {
-                            opened = __wBlockOriginalOpen.call(target, url, targetName, features);
-                        } catch (_) {}
-                        if (opened) return opened;
-                        const href = typeof url === 'string' ? url : '';
-                        if (__wBlockPopupBlockerOptionsURLs.has(href)) {
-                            window.postMessage({ type: 'wblock:popup-blocker-open-options', url: href }, '*');
-                            return null;
-                        }
-                        if (href && __wBlockOriginalAnchorClick && typeof document !== 'undefined' && document.createElement) {
-                            try {
-                                const link = document.createElement('a');
-                                link.href = href;
-                                link.target = targetName || '_blank';
-                                link.rel = 'noopener';
-                                __wBlockOriginalAnchorClick.call(link);
-                            } catch (_) {}
-                        }
-                        return null;
-                    };
-                }
-                const value = Reflect.get(target, prop, target);
-                if (typeof value === 'function' && prop !== 'Proxy' && !('prototype' in value)) {
-                    return value.bind(target);
-                }
-                return value;
-            },
-            set(target, prop, value) {
-                return Reflect.set(target, prop, value, target);
-            }
-        })
-        : unsafeWindow;
-    ` : ''}
-
+        wrapUserScript(script) {
+            const cfg = this.buildGMConfig(script, false);
+            const exposePageGlobals = cfg.exposePageGlobals;
+            return `(function() {
+    const xhrBridgeId = '';
+    const portBridgeId = '';
+    const __g = (${PAGE_GM_RUNTIME_SRC})(${JSON.stringify(cfg)});
+    const { GM, GM_info, GM_getValue, GM_setValue, GM_deleteValue, GM_listValues, GM_getResourceURL, GM_getResourceUrl, GM_getResourceText, GM_addElement, GM_addValueChangeListener, GM_removeValueChangeListener, GM_addStyle, GM_setClipboard, GM_openInTab, GM_notification, GM_download, GM_xmlhttpRequest, GM_xmlHttpRequest, GM_registerMenuCommand, GM_unregisterMenuCommand, unsafeWindow, __runWindow } = __g;
     var __wBlockRunUserScript = function(${exposePageGlobals ? 'window' : ''}) {
-        ${script.content}
+${script.content}
     };
-
     try {
-        __wBlockRunUserScript(${exposePageGlobals ? '__wBlockPopupBlockerWindow' : ''});
-        wBlockLog('[wBlock UserScript] Finished executing: ${escapeForJS(script.name)}');
+        __wBlockRunUserScript(${exposePageGlobals ? '__runWindow' : ''});
     } catch (error) {
-        wBlockError('[wBlock UserScript Execution Error] in ${escapeForJS(script.name)}:', error);
-        wBlockError('[wBlock UserScript Error Stack]:', error.stack);
-
-        // Show a console warning for userscript errors
-        wBlockWarn('[wBlock] Error in userscript "${escapeForJS(script.name)}": ' + (error && error.message ? error.message : String(error)));
+        console.error('[wBlock UserScript Execution Error] in', ${JSON.stringify(cfg.name)}, error);
     }
-})();
-        `;
+})();`;
         }
     }
 

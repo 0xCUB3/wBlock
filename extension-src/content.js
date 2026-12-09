@@ -57,16 +57,7 @@
       characterDataOldValue: true
     });
   };
-  /**
-   * @file Defines message interface.
-   */
-  /**
-   * Represents a type of message.
-   */
-  var MessageType;
-  (function (MessageType) {
-    MessageType["InitContentScript"] = "InitContentScript";
-  })(MessageType || (MessageType = {}));
+  const MessageType = { InitContentScript: "InitContentScript" };
 
   /**
    * @file Content script for the WebExtension.
@@ -125,21 +116,22 @@
    * @param configuration Payload from the native handler.
    */
   const SCRIPTLET_RETRY_DELAYS_MS = [0, 50, 150, 400, 1000, 2500];
-  const requestScriptletInjection = async scriptlets => {
+  const MAIN_PROCEDURAL_RE = /"type"\s*:\s*"matches-(?:prop|property)"/;
+  const retryBackgroundInjection = async (action, key, items, updateItems) => {
     for (const delay of SCRIPTLET_RETRY_DELAYS_MS) {
       if (delay) await new Promise(resolve => setTimeout(resolve, delay));
-      const response = await browser.runtime.sendMessage({ action: 'wblock:injectScriptlets', scriptlets }).catch(() => null);
+      const response = await browser.runtime.sendMessage({ action, [key]: items }).catch(() => null);
       if (response?.injected) return;
-      if (Array.isArray(response?.failedScriptlets)) scriptlets = response.failedScriptlets;
+      if (updateItems) items = updateItems(response, items);
     }
   };
-  const requestProceduralInjection = async procedural => {
-    for (const delay of SCRIPTLET_RETRY_DELAYS_MS) {
-      if (delay) await new Promise(resolve => setTimeout(resolve, delay));
-      const response = await browser.runtime.sendMessage({ action: 'wblock:injectProcedural', procedural }).catch(() => null);
-      if (response?.injected) return;
-    }
-  };
+  const requestScriptletInjection = scriptlets => retryBackgroundInjection(
+    'wblock:injectScriptlets',
+    'scriptlets',
+    scriptlets,
+    (response, current) => (Array.isArray(response?.failedScriptlets) ? response.failedScriptlets : current)
+  );
+  const requestProceduralInjection = procedural => retryBackgroundInjection('wblock:injectProcedural', 'procedural', procedural);
   // Set once this frame's styles live in the page itself. Those survive a bfcache
   // restore, so they must not be restored again.
   let pageStyleApplied = false;
@@ -157,8 +149,9 @@
       }
       const procedural = configuration.procedural || [];
       if (procedural.length > 0) {
-        const isolated = procedural.filter(rule => !/"type"\s*:\s*"matches-(?:prop|property)"/.test(rule));
-        const main = procedural.filter(rule => /"type"\s*:\s*"matches-(?:prop|property)"/.test(rule));
+        const isolated = [];
+        const main = [];
+        for (const rule of procedural) (MAIN_PROCEDURAL_RE.test(rule) ? main : isolated).push(rule);
         const hasLocal = window.wbeProcedural && typeof window.wbeProcedural.apply === 'function';
         if (hasLocal && isolated.length > 0) {
           window.wbeProcedural.apply(isolated);
@@ -276,8 +269,9 @@
     }
     return frameStylesRestore;
   };
+  let topFrameMessageListener = null;
   if (window.top === window && browser.runtime.onMessage && typeof browser.runtime.onMessage.addListener === 'function') {
-    const onMessage = (message, _sender, sendResponse) => {
+    topFrameMessageListener = (message, _sender, sendResponse) => {
       if (message && message.type === 'wblock:pageSupportProbe') {
         const payload = {
           ok: true,
@@ -293,15 +287,12 @@
         return Promise.resolve(payload);
       }
     };
-    browser.runtime.onMessage.addListener(onMessage);
+    browser.runtime.onMessage.addListener(topFrameMessageListener);
     window.addEventListener('pagehide', () => {
       globalThis.__wblockLastContextMenuTarget = null;
       if (typeof browser.runtime.onMessage.removeListener === 'function') {
-        browser.runtime.onMessage.removeListener(onMessage);
+        browser.runtime.onMessage.removeListener(topFrameMessageListener);
       }
-    });
-    window.addEventListener('pageshow', event => {
-      if (event.persisted) browser.runtime.onMessage.addListener(onMessage);
     });
   }
   if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
@@ -398,7 +389,9 @@
     }
   }
   window.addEventListener('pageshow', event => {
-    if (event.persisted) void restoreFrameStyles();
+    if (!event.persisted) return;
+    if (topFrameMessageListener) browser.runtime.onMessage.addListener(topFrameMessageListener);
+    void restoreFrameStyles();
   });
   // Execute the main function and catch any runtime errors.
   main().catch(error => {
