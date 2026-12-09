@@ -6,17 +6,18 @@
 //! Exceptions are resolved here when each page they touch can be expressed
 //! natively. Otherwise every hide and exception with that key goes to `runtime`.
 
-use super::{CompileOptions, Stats, Tier, Tiered};
+use super::{CompileOptions, Emitted, Stats, Tier};
 use crate::ast::{CosmeticBody, CosmeticRule, DomainMatcher};
-use crate::webkit::{SafariVersion, WkAction, WkResourceType, WkRule, WkTrigger};
-use std::collections::{BTreeMap, BTreeSet};
+use crate::webkit::{SafariVersion, WkResourceType, WkTrigger};
+use rustc_hash::{FxHashMap, FxHashSet};
+use std::collections::BTreeSet;
 
 /// Selectors per emitted rule. AdGuard's Compiler uses the same limit
 /// (`MAX_SELECTORS_PER_RULE`).
 const GROUP_SIZE: usize = 250;
 
 /// Host part of a url-filter that matches any host.
-const ANY_HOST: &str = r"[^\/]+";
+const ANY_HOST: &str = r"[^/]+";
 
 /// A selector and the `:matches-path()` argument it is scoped to.
 type Key<'a> = (&'a str, Option<&'a str>);
@@ -24,7 +25,7 @@ type Key<'a> = (&'a str, Option<&'a str>);
 pub(super) fn compile(
     rules: &[&CosmeticRule],
     opts: &CompileOptions,
-    out: &mut Vec<Tiered>,
+    out: &mut Emitted,
     runtime: &mut Vec<String>,
     stats: &mut Stats,
 ) {
@@ -79,19 +80,20 @@ pub(super) fn compile(
 
     // A specific copy of a generic hide is kept: `$generichide` cancels only
     // the generic one.
-    let mut groups: BTreeMap<(Tier, &Trigger), BTreeSet<&str>> = BTreeMap::new();
+    let mut groups: FxHashMap<(Tier, &Trigger), Vec<&str>> = FxHashMap::default();
     for (selector, triggers) in &resolved {
         for (tier, trigger) in triggers {
-            groups.entry((*tier, trigger)).or_default().insert(selector);
+            groups.entry((*tier, trigger)).or_default().push(selector);
         }
     }
     // Domain-scoped groups with the same selectors are one rule over the
     // union of their domains.
-    let mut domain_groups: BTreeMap<(Tier, Vec<&str>), Vec<String>> = BTreeMap::new();
-    let mut groups: Vec<((Tier, Trigger), Vec<&str>)> = groups
+    let mut domain_groups: FxHashMap<(Tier, Vec<&str>), Vec<String>> = FxHashMap::default();
+    let mut flat_groups: Vec<((Tier, Trigger), Vec<&str>)> = groups
         .into_iter()
-        .filter_map(|((tier, trigger), selectors)| {
-            let selectors = selectors.into_iter().collect();
+        .filter_map(|((tier, trigger), mut selectors)| {
+            selectors.sort_unstable();
+            selectors.dedup();
             match trigger {
                 Trigger::IfDomain(d) => {
                     domain_groups.entry((tier, selectors)).or_default().extend_from_slice(d);
@@ -101,26 +103,24 @@ pub(super) fn compile(
             }
         })
         .collect();
-    groups.extend(domain_groups.into_iter().map(|((tier, selectors), mut d)| {
-        d.sort();
-        d.dedup();
+    flat_groups.extend(domain_groups.into_iter().map(|((tier, selectors), mut d)| {
+        dedup_star_domains(&mut d);
         ((tier, Trigger::IfDomain(d)), selectors)
     }));
-    groups.sort();
-    let emitted = super::parallel_indices(groups.len(), |g| {
-        let ((_, trigger), selectors) = &groups[g];
-        selectors
-            .chunks(GROUP_SIZE)
-            .map(|chunk| WkRule {
-                trigger: trigger.to_trigger(),
-                action: WkAction::CssDisplayNone {
-                    selector: chunk.join(", "),
-                },
-            })
-            .collect::<Vec<WkRule>>()
-    });
-    for (((tier, _), _), rules) in groups.iter().zip(emitted) {
-        out.extend(rules.into_iter().map(|rule| Tiered { tier: *tier, rule }));
+    flat_groups.sort();
+    for ((tier, trigger), selectors) in &flat_groups {
+        let wk_trigger = trigger.to_trigger();
+        let mut selector_buf = String::new();
+        for chunk in selectors.chunks(GROUP_SIZE) {
+            selector_buf.clear();
+            for (i, sel) in chunk.iter().enumerate() {
+                if i > 0 {
+                    selector_buf.push(',');
+                }
+                selector_buf.push_str(sel);
+            }
+            out.push_css_rule(*tier, &wk_trigger, &selector_buf);
+        }
     }
 
     runtime.extend(runtime_lines.into_iter().map(str::to_string));
@@ -173,12 +173,12 @@ impl<'a> Scope<'a> {
 
 /// One Safari trigger. `Generic` and `Unless` apply to every page, so they
 /// are generic hides. The rest are specific.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 enum Trigger {
     Generic,
     Unless(Vec<String>),
     IfDomain(Vec<String>),
-    Url(String),
+    Url(String, bool),
 }
 
 impl Trigger {
@@ -191,9 +191,11 @@ impl Trigger {
             Trigger::Generic => return trigger,
             Trigger::Unless(d) => trigger.unless_domain = Some(d.clone()),
             Trigger::IfDomain(d) => trigger.if_domain = Some(d.clone()),
-            Trigger::Url(r) => {
+            Trigger::Url(r, case_sensitive) => {
                 trigger.url_filter = r.clone();
-                trigger.url_filter_is_case_sensitive = Some(true);
+                if *case_sensitive {
+                    trigger.url_filter_is_case_sensitive = Some(true);
+                }
             }
         }
         // A scoped hide only needs checking when a document loads, not on
@@ -264,7 +266,7 @@ fn resolve(hides: &[Entry], exceptions: &[Entry]) -> Option<Vec<(Tier, Trigger)>
 
 /// `child` is `parent` or one of its subdomains.
 fn within(child: &str, parent: &str) -> bool {
-    child == parent || child.strip_suffix(parent).is_some_and(|p| p.ends_with('.'))
+    crate::host_within(child, parent)
 }
 
 /// The triggers that express a scope natively, or `None` if Safari cannot.
@@ -273,11 +275,12 @@ fn within(child: &str, parent: &str) -> bool {
 /// URL; `if-top-url` would follow the tab's page instead.
 fn scope_triggers(scope: &Scope) -> Option<Vec<(Tier, Trigger)>> {
     let path = scope.path;
+    let case_sensitive = path.is_some();
     if scope.is_generic() {
         let trigger = match (path, scope.excludes.is_empty()) {
             (None, true) => Trigger::Generic,
             (None, false) => Trigger::Unless(domains(&scope.excludes)),
-            (Some(_), true) => Trigger::Url(url_regex(ANY_HOST, path)?),
+            (Some(_), true) => Trigger::Url(url_regex(ANY_HOST, path)?, true),
             (Some(_), false) => return None,
         };
         return Some(vec![(Tier::GenericHide, trigger)]);
@@ -287,25 +290,57 @@ fn scope_triggers(scope: &Scope) -> Option<Vec<(Tier, Trigger)>> {
         out.push((Tier::SpecificHide, Trigger::IfDomain(domains(&scope.hosts))));
     } else {
         for host in &scope.hosts {
-            out.push((Tier::SpecificHide, Trigger::Url(url_regex(&host_regex(host)?, path)?)));
+            out.push((Tier::SpecificHide, Trigger::Url(url_regex(&host_regex(host)?, path)?, case_sensitive)));
         }
     }
     for entity in &scope.entities {
-        out.push((Tier::SpecificHide, Trigger::Url(url_regex(&entity_regex(entity)?, path)?)));
+        out.push((Tier::SpecificHide, Trigger::Url(url_regex(&entity_regex(entity)?, path)?, case_sensitive)));
     }
     Some(out)
 }
 
 fn domains(hosts: &[&str]) -> Vec<String> {
     let mut out: Vec<String> = hosts.iter().map(|h| format!("*{h}")).collect();
-    out.sort();
-    out.dedup();
+    dedup_star_domains(&mut out);
     out
+}
+
+/// Sorts, deduplicates, and drops `*sub.a.com` when `*a.com` is already present.
+pub(crate) fn dedup_star_domains(domains: &mut Vec<String>) {
+    domains.sort_unstable();
+    domains.dedup();
+    if domains.len() <= 1 {
+        return;
+    }
+    let keep: Vec<bool> = {
+        let set: FxHashSet<&str> = domains
+            .iter()
+            .filter_map(|d| d.strip_prefix('*'))
+            .collect();
+        if set.is_empty() {
+            return;
+        }
+        domains
+            .iter()
+            .map(|d| {
+                let Some(host) = d.strip_prefix('*') else {
+                    return true;
+                };
+                !crate::host_labels(host).skip(1).any(|parent| set.contains(parent))
+            })
+            .collect()
+    };
+    let mut i = 0;
+    domains.retain(|_| {
+        let k = keep[i];
+        i += 1;
+        k
+    });
 }
 
 /// Host part of a URL pattern matching `host` and its subdomains.
 fn host_regex(host: &str) -> Option<String> {
-    Some(format!(r"([^\/:]+\.)?{}", escape(host)?))
+    Some(format!(r"([^/:]+\.)?{}", escape(host)?))
 }
 
 /// Host part matching `example.*`: the label, then a single-label suffix or
@@ -313,7 +348,7 @@ fn host_regex(host: &str) -> Option<String> {
 /// suffixes are not matched.
 fn entity_regex(entity: &str) -> Option<String> {
     Some(format!(
-        r"([^\/:]+\.)?{}\.(com?\.)?[^\/:.]+",
+        r"([^/:]+\.)?{}\.(com?\.)?[^/:.]+",
         escape(entity)?
     ))
 }
@@ -323,12 +358,12 @@ fn entity_regex(entity: &str) -> Option<String> {
 /// case-sensitively and unanchored, so it must match after the host and
 /// before any fragment.
 fn url_regex(host: &str, path: Option<&str>) -> Option<String> {
-    let head = format!(r"^[^:]+:\/\/{host}");
+    let head = format!(r"^[^:]+://{host}");
     let re = match path {
-        None => format!(r"{head}([:\/?#].*)?$"),
+        None => format!(r"{head}[/:?#]"),
         // The argument may start at the pathname's leading slash.
-        Some(path) if path.starts_with('/') => format!(r"{head}(:[^\/#]*)?(\/[^#]*)?{}", plain_path(path)?),
-        Some(path) => format!(r"{head}(:[^\/#]*)?\/[^#]*{}", plain_path(path)?),
+        Some(path) if path.starts_with('/') => format!(r"{head}(:[^/#]*)?(/[^#]*)?{}", plain_path(path)?),
+        Some(path) => format!(r"{head}(:[^/#]*)?/[^#]*{}", plain_path(path)?),
     };
     super::regex::webkit_accepts(&re).then_some(re)
 }
@@ -348,8 +383,8 @@ fn plain_path(path: &str) -> Option<String> {
     let mut out = String::new();
     for c in path.chars() {
         match c {
-            c if c.is_ascii_alphanumeric() || "-_%=&~,;:'\"<>@! ".contains(c) => out.push(c),
-            '/' | '.' | '?' | '+' | '*' => {
+            c if c.is_ascii_alphanumeric() || "/-_%=&~,;:'\"<>@! ".contains(c) => out.push(c),
+            '.' | '?' | '+' | '*' => {
                 out.push('\\');
                 out.push(c);
             }
@@ -387,17 +422,19 @@ enum Verdict {
 /// accepts (`:lang()`, `:dir()`) is valid for JS, so it needs the runtime.
 /// Version gates follow AdGuard's CosmeticRule (`:has()` 16.4, `:is()` 14).
 fn verdict(selector: &str, safari: SafariVersion) -> Verdict {
-    let Some((permissive, js_only)) = css::canonical(selector, css::Dialect::Permissive) else {
+    if css::is_plain(selector) {
+        return Verdict::Native;
+    }
+    let needs_canonical = !safari.at_least(16, 4);
+    let Some((canonical, js_only)) = css::parse(selector, needs_canonical) else {
         return Verdict::Invalid;
     };
-    // Without a JS-only pseudo-class, WebKit's dialect parses it the same way.
-    let webkit = match js_only {
-        true => css::canonical(selector, css::Dialect::Webkit).map(|(canonical, _)| canonical),
-        false => Some(permissive),
-    };
-    let Some(canonical) = webkit else {
+    if js_only {
         return Verdict::NeedsJs;
-    };
+    }
+    if !needs_canonical {
+        return Verdict::Native;
+    }
     let gated = (canonical.contains(":has(") && !safari.at_least(16, 4))
         || (canonical.contains(":is(") && !safari.at_least(14, 0))
         || (canonical.contains(":where(") && !safari.at_least(14, 0))
@@ -410,7 +447,7 @@ fn verdict(selector: &str, safari: SafariVersion) -> Verdict {
 }
 
 pub(crate) fn valid_selector(selector: &str) -> bool {
-    css::canonical(selector, css::Dialect::Permissive).is_some()
+    css::is_plain(selector) || css::parse(selector, false).is_some()
 }
 
 mod css {
@@ -419,23 +456,22 @@ mod css {
     use selectors::parser::{ParseRelative, SelectorList, SelectorParseErrorKind};
     use std::cell::Cell;
     use std::fmt::{self, Write};
-    use std::hash::{DefaultHasher, Hash, Hasher};
 
-    #[derive(Clone, Copy, PartialEq, Eq)]
-    pub(super) enum Dialect {
-        /// Pseudo-classes WebKit's content-blocker parser knows.
-        Webkit,
-        /// Also pseudo-classes that only JS engines know.
-        Permissive,
-    }
-
-    /// Canonical CSS text if `selector` parses in `dialect`, and whether the
-    /// parse accepted a pseudo-class only `Permissive` knows.
-    pub(super) fn canonical(selector: &str, dialect: Dialect) -> Option<(String, bool)> {
-        if is_plain(selector) {
-            return Some((selector.to_string(), false));
+    /// Parses `selector` in the permissive dialect, serializing to canonical CSS
+    /// only when `needs_canonical` is true (Safari < 16.4 version gating).
+    pub(super) fn parse(selector: &str, needs_canonical: bool) -> Option<(String, bool)> {
+        let mut input = ParserInput::new(selector);
+        let mut parser = cssparser::Parser::new(&mut input);
+        let dialect = DialectParser(Cell::new(false));
+        let list = SelectorList::<Impl>::parse(&dialect, &mut parser, ParseRelative::No).ok()?;
+        parser.expect_exhausted().ok()?;
+        let js_only = dialect.0.get();
+        if js_only || !needs_canonical {
+            return Some((String::new(), js_only));
         }
-        canonical_parsed(selector, dialect)
+        let mut out = String::new();
+        list.to_css(&mut out).ok()?;
+        Some((out, false))
     }
 
     /// A lone class or id whose name needs no escaping, which every dialect
@@ -446,15 +482,9 @@ mod css {
             && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
     }
 
-    pub(super) fn canonical_parsed(selector: &str, dialect: Dialect) -> Option<(String, bool)> {
-        let mut input = ParserInput::new(selector);
-        let mut parser = cssparser::Parser::new(&mut input);
-        let dialect = DialectParser(dialect, Cell::new(false));
-        let list = SelectorList::<Impl>::parse(&dialect, &mut parser, ParseRelative::No).ok()?;
-        parser.expect_exhausted().ok()?;
-        let mut out = String::new();
-        list.to_css(&mut out).ok()?;
-        Some((out, dialect.1.get()))
+    #[cfg(test)]
+    pub(super) fn canonical_parsed(selector: &str) -> Option<(String, bool)> {
+        parse(selector, true)
     }
 
     /// Pseudo-classes that WebKit understands, excluding the tree-structural
@@ -520,8 +550,8 @@ mod css {
         "placeholder",
     ];
 
-    /// The dialect, and whether a `Permissive`-only pseudo-class was accepted.
-    struct DialectParser(Dialect, Cell<bool>);
+    /// Tracks whether a JS-only (Permissive) pseudo-class/element was accepted.
+    struct DialectParser(Cell<bool>);
 
     impl<'i> selectors::parser::Parser<'i> for DialectParser {
         type Impl = Impl;
@@ -540,8 +570,10 @@ mod css {
             location: SourceLocation,
             name: CowRcStr<'i>,
         ) -> Result<PseudoClass, ParseError<'i, Self::Error>> {
-            let js_only = self.0 == Dialect::Permissive && JS_CLASSES.contains(&name.as_ref());
-            self.1.set(self.1.get() | js_only);
+            let js_only = JS_CLASSES.contains(&name.as_ref());
+            if js_only {
+                self.0.set(true);
+            }
             if js_only || CLASSES.contains(&name.as_ref()) {
                 Ok(PseudoClass(name.to_string()))
             } else {
@@ -557,13 +589,13 @@ mod css {
             arguments: &mut cssparser::Parser<'i, 't>,
             _after_part: bool,
         ) -> Result<PseudoClass, ParseError<'i, Self::Error>> {
-            if self.0 != Dialect::Permissive || !JS_FUNCTIONAL.contains(&name.as_ref()) {
+            if !JS_FUNCTIONAL.contains(&name.as_ref()) {
                 return Err(arguments.new_custom_error(
                     SelectorParseErrorKind::UnsupportedPseudoClassOrElement(name),
                 ));
             }
             while arguments.next_including_whitespace().is_ok() {}
-            self.1.set(true);
+            self.0.set(true);
             Ok(PseudoClass(name.to_string()))
         }
 
@@ -572,9 +604,10 @@ mod css {
             location: SourceLocation,
             name: CowRcStr<'i>,
         ) -> Result<PseudoElement, ParseError<'i, Self::Error>> {
-            let js_only = self.0 == Dialect::Permissive
-                && JS_ELEMENTS.iter().any(|e| name.eq_ignore_ascii_case(e));
-            self.1.set(self.1.get() | js_only);
+            let js_only = JS_ELEMENTS.iter().any(|e| name.eq_ignore_ascii_case(e));
+            if js_only {
+                self.0.set(true);
+            }
             if js_only || ELEMENTS.iter().any(|e| name.eq_ignore_ascii_case(e)) {
                 Ok(PseudoElement(name.to_string()))
             } else {
@@ -604,9 +637,7 @@ mod css {
 
     impl PrecomputedHash for Ident {
         fn precomputed_hash(&self) -> u32 {
-            let mut hasher = DefaultHasher::new();
-            self.0.hash(&mut hasher);
-            hasher.finish() as u32
+            0
         }
     }
 
@@ -665,7 +696,7 @@ mod css {
 mod tests {
     use super::*;
     use crate::ast::{CosmeticBody, CosmeticRule, DomainList, DomainMatcher, SourceRef};
-    use crate::webkit::to_json;
+    use crate::webkit::{to_json, WkAction, WkRule};
     use std::path::Path;
     use std::process::Command;
     use std::time::Instant;
@@ -768,7 +799,7 @@ mod tests {
 
     fn run_at(rules: &[R], opts: CompileOptions) -> (String, Vec<String>) {
         let rules: Vec<CosmeticRule> = rules.iter().map(R::build).collect();
-        let mut out = Vec::new();
+        let mut out = Emitted::default();
         let mut runtime = Vec::new();
         let mut stats = Stats::default();
         compile(
@@ -778,7 +809,7 @@ mod tests {
             &mut runtime,
             &mut stats,
         );
-        let webkit: Vec<WkRule> = out.into_iter().map(|t| t.rule).collect();
+        let webkit: Vec<WkRule> = out.tiered().into_iter().map(|t| t.rule).collect();
         (to_json(&webkit), runtime)
     }
 
@@ -804,7 +835,7 @@ mod tests {
     fn generic_hides_are_sorted_and_deduped() {
         assert_eq!(
             json(&[hide(".b"), hide(".a"), hide(".b")]),
-            r#"[{"trigger":{"url-filter":".*"},"action":{"type":"css-display-none","selector":".a, .b"}}]"#
+            r#"[{"trigger":{"url-filter":".*"},"action":{"type":"css-display-none","selector":".a,.b"}}]"#
         );
     }
 
@@ -815,7 +846,7 @@ mod tests {
         let parsed: Vec<WkRule> = serde_json::from_str(&out).unwrap();
         assert_eq!(parsed.len(), 2);
         let count = |r: &WkRule| match &r.action {
-            WkAction::CssDisplayNone { selector } => selector.split(", ").count(),
+            WkAction::CssDisplayNone { selector } => selector.split(',').count(),
             _ => 0,
         };
         assert_eq!(count(&parsed[0]), 250);
@@ -834,7 +865,7 @@ mod tests {
     fn same_domain_set_shares_one_rule() {
         assert_eq!(
             json(&[hide(".b").on("example.com"), hide(".a").on("example.com")]),
-            r#"[{"trigger":{"url-filter":".*","resource-type":["document"],"if-domain":["*example.com"]},"action":{"type":"css-display-none","selector":".a, .b"}}]"#
+            r#"[{"trigger":{"url-filter":".*","resource-type":["document"],"if-domain":["*example.com"]},"action":{"type":"css-display-none","selector":".a,.b"}}]"#
         );
     }
 
@@ -849,7 +880,7 @@ mod tests {
             ]),
             concat!(
                 r#"[{"trigger":{"url-filter":".*","resource-type":["document"],"if-domain":["*example.com","*example.org"]},"action":{"type":"css-display-none","selector":".a"}},"#,
-                r#"{"trigger":{"url-filter":".*","resource-type":["document"],"if-domain":["*example.net"]},"action":{"type":"css-display-none","selector":".a, .b"}}]"#
+                r#"{"trigger":{"url-filter":".*","resource-type":["document"],"if-domain":["*example.net"]},"action":{"type":"css-display-none","selector":".a,.b"}}]"#
             )
         );
     }
@@ -883,7 +914,7 @@ mod tests {
         assert_eq!(
             json(&[hide(".a").on("example.*")]),
             concat!(
-                r#"[{"trigger":{"url-filter":"^[^:]+:\\/\\/([^\\/:]+\\.)?example\\.(com?\\.)?[^\\/:.]+([:\\/?#].*)?$","url-filter-is-case-sensitive":true,"resource-type":["document"]},"#,
+                r#"[{"trigger":{"url-filter":"^[^:]+://([^/:]+\\.)?example\\.(com?\\.)?[^/:.]+[/:?#]","resource-type":["document"]},"#,
                 r#""action":{"type":"css-display-none","selector":".a"}}]"#
             )
         );
@@ -970,15 +1001,12 @@ mod tests {
         assert!(runtime.is_empty());
     }
 
-    /// The selectors `canonical` skips parsing parse to themselves.
+    /// The selectors `is_plain` skips parsing parse to themselves.
     #[test]
     fn plain_selectors_parse_unchanged() {
         for sel in [".a", "#_x", ".A-b_9", ".a--", "#ad300x250", ".-a", ".9a", "#9", ".é", ".a.b", "div"] {
-            for dialect in [css::Dialect::Webkit, css::Dialect::Permissive] {
-                let parsed = css::canonical_parsed(sel, dialect);
-                assert!(!css::is_plain(sel) || parsed == Some((sel.to_string(), false)), "{sel}");
-                assert_eq!(css::canonical(sel, dialect), parsed, "{sel}");
-            }
+            let parsed = css::canonical_parsed(sel);
+            assert!(!css::is_plain(sel) || parsed == Some((sel.to_string(), false)), "{sel}");
         }
     }
 
@@ -993,7 +1021,7 @@ mod tests {
     fn invalid_selector_does_not_poison_group() {
         assert_eq!(
             json(&[hide(".a"), hide("div["), hide(".b")]),
-            r#"[{"trigger":{"url-filter":".*"},"action":{"type":"css-display-none","selector":".a, .b"}}]"#
+            r#"[{"trigger":{"url-filter":".*"},"action":{"type":"css-display-none","selector":".a,.b"}}]"#
         );
     }
 
@@ -1171,7 +1199,7 @@ mod tests {
     fn generic_and_specific_are_in_separate_tiers() {
         let rules = [hide(".a").on("example.com"), hide(".b")];
         let rules: Vec<CosmeticRule> = rules.iter().map(R::build).collect();
-        let mut out = Vec::new();
+        let mut out = Emitted::default();
         let mut runtime = Vec::new();
         let mut stats = Stats::default();
         compile(
@@ -1181,7 +1209,7 @@ mod tests {
             &mut runtime,
             &mut stats,
         );
-        let tiers: Vec<Tier> = out.iter().map(|t| t.tier).collect();
+        let tiers: Vec<Tier> = out.tiered().iter().map(|t| t.tier).collect();
         assert_eq!(tiers, vec![Tier::GenericHide, Tier::SpecificHide]);
     }
 
@@ -1189,7 +1217,7 @@ mod tests {
     fn matches_path_generic_is_generic_tier() {
         let rules = [hide(".a").path("/news")];
         let rules: Vec<CosmeticRule> = rules.iter().map(R::build).collect();
-        let mut out = Vec::new();
+        let mut out = Emitted::default();
         let mut runtime = Vec::new();
         let mut stats = Stats::default();
         compile(
@@ -1199,7 +1227,7 @@ mod tests {
             &mut runtime,
             &mut stats,
         );
-        assert_eq!(out[0].tier, Tier::GenericHide);
+        assert_eq!(out.tiered()[0].tier, Tier::GenericHide);
     }
 
     #[test]
@@ -1207,7 +1235,7 @@ mod tests {
         assert_eq!(
             json(&[hide(".a").path("/news")]),
             concat!(
-                r#"[{"trigger":{"url-filter":"^[^:]+:\\/\\/[^\\/]+(:[^\\/#]*)?(\\/[^#]*)?\\/news","url-filter-is-case-sensitive":true,"resource-type":["document"]},"#,
+                r#"[{"trigger":{"url-filter":"^[^:]+://[^/]+(:[^/#]*)?(/[^#]*)?/news","url-filter-is-case-sensitive":true,"resource-type":["document"]},"#,
                 r#""action":{"type":"css-display-none","selector":".a"}}]"#
             )
         );
@@ -1218,7 +1246,7 @@ mod tests {
         assert_eq!(
             json(&[hide(".a").on("example.com").path("news")]),
             concat!(
-                r#"[{"trigger":{"url-filter":"^[^:]+:\\/\\/([^\\/:]+\\.)?example\\.com(:[^\\/#]*)?\\/[^#]*news","url-filter-is-case-sensitive":true,"resource-type":["document"]},"#,
+                r#"[{"trigger":{"url-filter":"^[^:]+://([^/:]+\\.)?example\\.com(:[^/#]*)?/[^#]*news","url-filter-is-case-sensitive":true,"resource-type":["document"]},"#,
                 r#""action":{"type":"css-display-none","selector":".a"}}]"#
             )
         );
@@ -1262,7 +1290,7 @@ mod tests {
     fn exception_and_hide_key_on_matches_path() {
         // A plain exception does not cancel a path-restricted hide's key.
         let (out, _) = run(&[hide(".a").path("/x"), exc(".a").on("example.com")]);
-        assert!(out.contains(r#"\\/x""#));
+        assert!(out.contains(r#"/x""#));
     }
 
     #[test]
@@ -1292,7 +1320,7 @@ mod tests {
             json(&[hide(".a").on("example.com").on("example.*")]),
             concat!(
                 r#"[{"trigger":{"url-filter":".*","resource-type":["document"],"if-domain":["*example.com"]},"action":{"type":"css-display-none","selector":".a"}},"#,
-                r#"{"trigger":{"url-filter":"^[^:]+:\\/\\/([^\\/:]+\\.)?example\\.(com?\\.)?[^\\/:.]+([:\\/?#].*)?$","url-filter-is-case-sensitive":true,"resource-type":["document"]},"action":{"type":"css-display-none","selector":".a"}}]"#
+                r#"{"trigger":{"url-filter":"^[^:]+://([^/:]+\\.)?example\\.(com?\\.)?[^/:.]+[/:?#]","resource-type":["document"]},"action":{"type":"css-display-none","selector":".a"}}]"#
             )
         );
     }
@@ -1318,7 +1346,7 @@ mod tests {
         let total: usize = parsed
             .iter()
             .map(|r| match &r.action {
-                WkAction::CssDisplayNone { selector } => selector.split(", ").count(),
+                WkAction::CssDisplayNone { selector } => selector.split(',').count(),
                 _ => 0,
             })
             .sum();
@@ -1447,7 +1475,7 @@ mod tests {
         let rules = easylist_cosmetics(&text);
         let opts = safari(26, 0);
 
-        let mut out = Vec::new();
+        let mut out = Emitted::default();
         let mut runtime = Vec::new();
         let mut stats = Stats::default();
         let started = Instant::now();
@@ -1460,11 +1488,11 @@ mod tests {
         );
         let elapsed = started.elapsed();
 
-        let webkit: Vec<WkRule> = out.into_iter().map(|t| t.rule).collect();
+        let webkit: Vec<WkRule> = out.tiered().into_iter().map(|t| t.rule).collect();
         let selectors: usize = webkit
             .iter()
             .map(|r| match &r.action {
-                WkAction::CssDisplayNone { selector } => selector.split(", ").count(),
+                WkAction::CssDisplayNone { selector } => selector.split(',').count(),
                 _ => 0,
             })
             .sum();

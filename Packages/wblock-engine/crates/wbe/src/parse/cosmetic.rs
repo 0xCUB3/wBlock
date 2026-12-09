@@ -637,21 +637,28 @@ fn scan_separator(b: &[u8], from: usize, sep: u8) -> (usize, bool) {
 }
 
 /// uBO's `ArglistParser.normalizeArg`: drops one backslash in front of each
-/// escaped `sep`.
+/// escaped `sep`, in a single linear forward pass.
 fn normalize_arg(s: &str, sep: u8) -> String {
-    let mut s = s;
-    let mut out = String::new();
-    while let Some(pos) = s.bytes().rposition(|c| c == sep) {
-        out.insert_str(0, &s[pos..]);
-        s = &s[..pos];
-        let n = s.bytes().rev().take_while(|&c| c == b'\\').count();
-        if n > 0 {
-            let keep = if n % 2 == 1 { n - 1 } else { n };
-            out.insert_str(0, &s[s.len() - n..s.len() - n + keep]);
-            s = &s[..s.len() - n];
+    let bytes = s.as_bytes();
+    let mut out = String::with_capacity(s.len());
+    let mut start = 0;
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'\\' {
+            let bs_start = i;
+            while i < bytes.len() && bytes[i] == b'\\' {
+                i += 1;
+            }
+            if i < bytes.len() && bytes[i] == sep && (i - bs_start) % 2 == 1 {
+                out.push_str(&s[start..i - 1]);
+                start = i;
+            }
+        } else {
+            i += 1;
         }
     }
-    s.to_string() + &out
+    out.push_str(&s[start..]);
+    out
 }
 
 fn value(s: &str, arg: Arg) -> String {

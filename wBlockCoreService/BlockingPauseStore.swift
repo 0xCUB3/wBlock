@@ -55,7 +55,7 @@ public enum BlockingPauseStore {
     public static func pausedComponents(
         groupIdentifier: String = GroupIdentifier.shared.value
     ) -> BlockingPauseComponents {
-        guard let defaults = UserDefaults(suiteName: groupIdentifier) else { return [] }
+        guard let defaults = GroupIdentifier.shared.userDefaults(for: groupIdentifier) else { return [] }
         let stored: BlockingPauseComponents
         if let rawValue = defaults.object(forKey: componentsKey) as? NSNumber {
             stored = BlockingPauseComponents(rawValue: rawValue.intValue).intersection(.all)
@@ -82,8 +82,8 @@ public enum BlockingPauseStore {
     public static func isContentBlockingPaused(
         groupIdentifier: String = GroupIdentifier.shared.value
     ) -> Bool {
-        isPaused(.filters, groupIdentifier: groupIdentifier)
-            && isPaused(.elementZapper, groupIdentifier: groupIdentifier)
+        let paused = pausedComponents(groupIdentifier: groupIdentifier)
+        return paused.contains(.filters) && paused.contains(.elementZapper)
     }
 
     private static func resumeWindowOpen(_ defaults: UserDefaults) -> Bool {
@@ -100,7 +100,7 @@ public enum BlockingPauseStore {
         groupIdentifier: String = GroupIdentifier.shared.value
     ) {
         let normalized = components.intersection(.all)
-        guard let defaults = UserDefaults(suiteName: groupIdentifier) else { return }
+        guard let defaults = GroupIdentifier.shared.userDefaults(for: groupIdentifier) else { return }
         defaults.set(normalized.rawValue, forKey: componentsKey)
         defaults.set(!normalized.isEmpty, forKey: key)
     }
@@ -123,7 +123,7 @@ public enum BlockingPauseStore {
         operation: @MainActor () async throws -> T
     ) async rethrows -> T {
         _ = pausedComponents(groupIdentifier: groupIdentifier)
-        let defaults = UserDefaults(suiteName: groupIdentifier)
+        let defaults = GroupIdentifier.shared.userDefaults(for: groupIdentifier)
         defaults?.set(Date().timeIntervalSince1970 + resumeTimeout, forKey: contentBlockingResumingUntilKey)
         defer { defaults?.removeObject(forKey: contentBlockingResumingUntilKey) }
         return try await operation()
@@ -134,7 +134,7 @@ public enum BlockingPauseStore {
     /// another apply or reset the status of the request already in progress.
     @discardableResult
     public static func requestResume(groupIdentifier: String = GroupIdentifier.shared.value) -> ResumeStatus {
-        guard let defaults = UserDefaults(suiteName: groupIdentifier) else { return .idle }
+        guard let defaults = GroupIdentifier.shared.userDefaults(for: groupIdentifier) else { return .idle }
         resumeRequestLock.lock()
         defer { resumeRequestLock.unlock() }
         // A stale in-flight status reads as failed here, so a fresh request goes through.
@@ -160,7 +160,7 @@ public enum BlockingPauseStore {
     /// Consumes one queued resume request. This is intentionally separate from `setPaused`:
     /// the app must clear the pause only through AppFilterManager.setBlockingPaused(false).
     public static func consumeResumeRequest(groupIdentifier: String = GroupIdentifier.shared.value) -> Bool {
-        guard let defaults = UserDefaults(suiteName: groupIdentifier),
+        guard let defaults = GroupIdentifier.shared.userDefaults(for: groupIdentifier),
               defaults.bool(forKey: resumeRequestKey)
         else { return false }
         defaults.set(false, forKey: resumeRequestKey)
@@ -169,13 +169,13 @@ public enum BlockingPauseStore {
 
     /// Also serves as the apply heartbeat: each call restarts the staleness clock.
     public static func setResumeApplying(groupIdentifier: String = GroupIdentifier.shared.value) {
-        guard let defaults = UserDefaults(suiteName: groupIdentifier) else { return }
+        guard let defaults = GroupIdentifier.shared.userDefaults(for: groupIdentifier) else { return }
         defaults.set(ResumeStatus.applying.rawValue, forKey: resumeStatusKey)
         defaults.set(Date().timeIntervalSince1970, forKey: resumeRequestedAtKey)
     }
 
     public static func setResumeSucceeded(groupIdentifier: String = GroupIdentifier.shared.value) {
-        guard let defaults = UserDefaults(suiteName: groupIdentifier) else { return }
+        guard let defaults = GroupIdentifier.shared.userDefaults(for: groupIdentifier) else { return }
         defaults.set(ResumeStatus.succeeded.rawValue, forKey: resumeStatusKey)
         defaults.removeObject(forKey: resumeErrorKey)
     }
@@ -184,7 +184,7 @@ public enum BlockingPauseStore {
         _ error: String,
         groupIdentifier: String = GroupIdentifier.shared.value
     ) {
-        guard let defaults = UserDefaults(suiteName: groupIdentifier) else { return }
+        guard let defaults = GroupIdentifier.shared.userDefaults(for: groupIdentifier) else { return }
         defaults.set(ResumeStatus.failed.rawValue, forKey: resumeStatusKey)
         defaults.set(error, forKey: resumeErrorKey)
     }
@@ -192,7 +192,7 @@ public enum BlockingPauseStore {
     public static func resumeStatus(
         groupIdentifier: String = GroupIdentifier.shared.value
     ) -> (status: ResumeStatus, error: String?) {
-        let defaults = UserDefaults(suiteName: groupIdentifier)
+        let defaults = GroupIdentifier.shared.userDefaults(for: groupIdentifier)
         let rawStatus = defaults?.string(forKey: resumeStatusKey) ?? ResumeStatus.idle.rawValue
         let status = ResumeStatus(rawValue: rawStatus) ?? .idle
         let lastProgress = defaults?.double(forKey: resumeRequestedAtKey) ?? 0

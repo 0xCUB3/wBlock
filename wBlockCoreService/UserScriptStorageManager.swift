@@ -62,9 +62,6 @@ actor UserScriptStorageManager {
                     throw storageLimitError("Userscript storage for this script is too large")
                 }
                 storage[scriptID] = values
-                guard try encodedByteCount(storage) <= maximumStorageFileBytes else {
-                    throw storageLimitError("Total userscript storage is too large")
-                }
             }
             return (true, nil)
         } catch {
@@ -115,7 +112,7 @@ actor UserScriptStorageManager {
     }
 
     private static func makeDataDirectoryURL(fileManager: FileManager) -> URL {
-        if let containerURL = fileManager.containerURL(forSecurityApplicationGroupIdentifier: GroupIdentifier.shared.value) {
+        if let containerURL = GroupIdentifier.shared.containerURL(for: GroupIdentifier.shared.value, fileManager: fileManager) {
             return containerURL.appendingPathComponent("ProtobufData", isDirectory: true)
         }
 
@@ -239,9 +236,6 @@ actor UserScriptStorageManager {
                 throw storageLimitError("Total userscript storage is too large")
             }
             var storage = try decodeStorage(from: persistedRawData)
-            guard try encodedByteCount(storage) <= maximumStorageFileBytes else {
-                throw storageLimitError("Total userscript storage is too large")
-            }
             try mutate(&storage)
 
             let updatedRawData = try encoder.encode(storage)

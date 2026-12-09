@@ -17,12 +17,18 @@ import Security
 /// This class implements the singleton pattern to ensure consistent access to
 /// the app group identifier throughout the application. The group identifier is
 /// used to access the shared container where content blocker rules are stored.
-public final class GroupIdentifier {
+public final class GroupIdentifier: @unchecked Sendable {
     /// Shared singleton instance of GroupIdentifier.
     public static let shared = GroupIdentifier()
 
     /// The app group identifier string used to access the shared container.
     public let value: String
+
+    /// Cached `UserDefaults` suite for the default app group identifier.
+    public let sharedDefaults: UserDefaults?
+
+    /// Cached shared container URL for the default app group identifier.
+    public let sharedContainerURL: URL?
 
     /// Private initializer that sets the appropriate group identifier based on
     /// platform and distribution method.
@@ -37,10 +43,30 @@ public final class GroupIdentifier {
     /// source of truth when choosing the runtime group identifier.
     private init() {
         #if os(macOS)
-        value = Self.resolvedMacOSGroupIdentifier()
+        let resolvedValue = Self.resolvedMacOSGroupIdentifier()
         #else
-        value = Self.baseGroupIdentifier
+        let resolvedValue = Self.baseGroupIdentifier
         #endif
+        value = resolvedValue
+        sharedDefaults = UserDefaults(suiteName: resolvedValue)
+        sharedContainerURL = FileManager.default.containerURL(
+            forSecurityApplicationGroupIdentifier: resolvedValue
+        )
+    }
+
+    /// Returns the cached `UserDefaults` for the default group identifier, or creates
+    /// a suite instance when an explicit custom identifier is provided (e.g. in tests).
+    public func userDefaults(for groupIdentifier: String) -> UserDefaults? {
+        groupIdentifier == value ? sharedDefaults : UserDefaults(suiteName: groupIdentifier)
+    }
+
+    /// Returns the cached container URL for the default group identifier, or queries
+    /// `fileManager` when a custom identifier or custom `FileManager` is provided.
+    public func containerURL(for groupIdentifier: String, fileManager: FileManager = .default) -> URL? {
+        if groupIdentifier == value, fileManager === FileManager.default {
+            return sharedContainerURL
+        }
+        return fileManager.containerURL(forSecurityApplicationGroupIdentifier: groupIdentifier)
     }
 
     private static let baseGroupIdentifier = "group.skula.wBlock"

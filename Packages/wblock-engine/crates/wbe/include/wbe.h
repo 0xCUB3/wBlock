@@ -78,8 +78,9 @@ void wbe_plan_free(WbePlan *plan);
 /* Drops the parsed lists kept between plans; plans in use keep theirs. */
 void wbe_clear_parse_cache(void);
 
-/* Safari content-blocker JSON array. */
+/* Safari content-blocker JSON array and its byte length (excluding NUL). */
 const char *wbe_compile_webkit_json(const WbeCompileResult *result);
+size_t wbe_compile_webkit_json_len(const WbeCompileResult *result);
 /* uBO rule lines for wbe_engine_build, joined with newlines. */
 const char *wbe_compile_runtime_text(const WbeCompileResult *result);
 /* {"lines":..,"rules":..,"native_rules":..,"runtime_rules":..,"dropped":{..}} */

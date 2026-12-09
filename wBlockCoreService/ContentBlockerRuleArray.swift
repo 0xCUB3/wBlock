@@ -7,13 +7,20 @@ enum ContentBlockerRuleArray {
     /// The number of rules, or nil unless the bytes are one array of objects
     /// with balanced brackets and terminated strings.
     static func count(_ json: Data) -> Int? {
-        json.withUnsafeBytes { scan($0, keeping: nil)?.count }
+        json.withUnsafeBytes { scan($0, keeping: nil, origin: nil)?.count }
+    }
+
+    /// Byte ranges of each object in a top-level JSON array, or nil unless the
+    /// bytes are one array of objects with balanced brackets and terminated strings.
+    static func objectRanges(in json: Data) -> [Range<Int>]? {
+        let origin = json.startIndex
+        return json.withUnsafeBytes { scan($0, keeping: nil, origin: origin)?.ranges }
     }
 
     /// The array cut to its first `maxRules` rules, or nil when it is not a rule array.
     static func truncated(_ json: Data, to maxRules: Int) -> (json: Data, ruleCount: Int)? {
         json.withUnsafeBytes { bytes in
-            guard let scan = scan(bytes, keeping: max(maxRules, 0)) else { return nil }
+            guard let scan = scan(bytes, keeping: max(maxRules, 0), origin: nil) else { return nil }
             guard let end = scan.keptEnd, let base = bytes.baseAddress else { return (json, scan.count) }
             var cut = Data(bytes: base, count: end)
             cut.append(contentsOf: [0x5D])
@@ -87,8 +94,8 @@ enum ContentBlockerRuleArray {
 
     /// `keptEnd` is the offset just past rule number `keeping`, when the array has more.
     private static func scan(
-        _ raw: UnsafeRawBufferPointer, keeping: Int?
-    ) -> (count: Int, keptCount: Int, keptEnd: Int?)? {
+        _ raw: UnsafeRawBufferPointer, keeping: Int?, origin: Int?
+    ) -> (count: Int, keptCount: Int, keptEnd: Int?, ranges: [Range<Int>])? {
         guard let bytes = raw.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return nil }
         let end = raw.count
         var count = 0
@@ -96,6 +103,8 @@ enum ContentBlockerRuleArray {
         var expectsElement = false
         var keptEnd: Int?
         var lastElementEnd: Int?
+        var elementStart = 0
+        var ranges: [Range<Int>] = []
         var opened = false
         var closed = false
         var index = 0
@@ -117,6 +126,7 @@ enum ContentBlockerRuleArray {
                 if depth == 1 {
                     guard byte == 0x7B, expectsElement else { return nil }
                     expectsElement = false
+                    elementStart = index - 1
                     if count == keeping { keptEnd = keptEnd ?? lastElementEnd }
                     count += 1
                 }
@@ -128,6 +138,7 @@ enum ContentBlockerRuleArray {
                     closed = true
                 } else if depth == 1 {
                     lastElementEnd = index
+                    if let origin { ranges.append((origin + elementStart)..<(origin + index)) }
                 }
             case 0x2C where depth == 1:
                 guard !expectsElement else { return nil }
@@ -137,7 +148,7 @@ enum ContentBlockerRuleArray {
             }
         }
         guard closed else { return nil }
-        return (count, keeping.map { min($0, count) } ?? count, keptEnd)
+        return (count, keeping.map { min($0, count) } ?? count, keptEnd, ranges)
     }
 
     /// The offset of the quote ending a string whose contents start at `start`:

@@ -197,7 +197,7 @@ public enum WBEngine {
             }
             let runtimeRules = String(cString: wbe_compile_runtime_text(result))
             let webkit = wbe_compile_webkit_json(result)!
-            let length = strlen(webkit)
+            let length = wbe_compile_webkit_json_len(result)
             guard length > 0 else {
                 wbe_compile_free(result)
                 return Compiled(safariRulesJSON: Data(), runtimeRules: runtimeRules, stats: stats)

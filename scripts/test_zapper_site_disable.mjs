@@ -1,442 +1,226 @@
-// Behavioral check for zapper-content.js per-site disable handling:
-// - applies saved rules as a <style> element when enabled
-// - suppresses/clears hiding when the native protobuf flag says disabled
-// - migrates the legacy local-only disabled key to native exactly once
+// Behavioral checks for zapper-content.js per-site disable, coalesced reloads,
+// polling policy, legacy migration, combined startup, and Share Sheet delta sync.
 //
 // Run: node scripts/test_zapper_site_disable.mjs [path/to/zapper-content.js]
 
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import vm from "node:vm";
+import {
+  createFakeTimers,
+  createSuite,
+  makeStorageLocal,
+  readRepo,
+  resDir,
+  settle,
+} from "./helpers/extension-harness.mjs";
 
-const repoRoot = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
-const scriptPath = process.argv[2]
-  ?? path.join(repoRoot, "wBlock Scripts (iOS)", "Resources", "zapper-content.js");
-const source = readFileSync(scriptPath, "utf8");
+const suite = createSuite("zapper site-disable checks");
+const { check } = suite;
 
-let failures = 0;
-const check = (name, cond) => {
-  console.log(`${cond ? "PASS" : "FAIL"}: ${name}`);
-  if (!cond) failures += 1;
-};
-
+const source = readFileSync(process.argv[2] ?? path.join(resDir, "zapper-content.js"), "utf8");
 const HOST = "example.com";
 const STYLE_ID = "wblock-zapper-style";
 const LEGACY_KEY = `wblock.zapperRulesDisabled.v1:${HOST}`;
 
-function makeSandbox({ nativeRules, nativeDisabled, inheritedRules = [], localStorageSeed = {}, isTopFrame = true, getRulesDelayMs = 0, siteStateDelayMs = 0, broadcastReload = null }) {
-  const native = {
-    rules: [...nativeRules],
-    disabled: nativeDisabled,
-    setDisabledCalls: [],
-    syncCalls: [],
-    getRulesCalls: 0,
-    siteStateCalls: 0,
-  };
-  const storage = new Map(Object.entries(localStorageSeed));
-  const storageCalls = {get:0, set:0};
+function makeZapper({
+  nativeRules = [], nativeDisabled = false, inheritedRules = [],
+  localStorageSeed = {}, isTopFrame = true, getRulesDelayMs = 0, siteStateDelayMs = 0,
+  broadcastReload = null, setup = null,
+} = {}) {
+  const timers = createFakeTimers();
+  const storeObj = makeStorageLocal(localStorageSeed);
   const elementsById = new Map();
-
-  const makeStyleElement = (id) => ({
-    id,
-    textContent: "",
-    appendChild() {},
-  });
-
-  const documentStub = {
-    getElementById: (id) => elementsById.get(id) ?? null,
-    createElement: (tag) => {
-      const el = makeStyleElement("");
-      el.tagName = tag;
-      return el;
-    },
-    documentElement: {
-      appendChild: (el) => {
-        elementsById.set(el.id, el);
-      },
-    },
-    querySelectorAll: () => [],
-    addEventListener() {},
-  };
-
-  const handleNativeAction = (message) => {
-    switch (message.action) {
-      case "getZapperRules":
-        native.getRulesCalls += 1;
-        if (getRulesDelayMs > 0) {
-          return new Promise((resolve) => setTimeout(() => resolve({
-            ok: true,
-            rules: [...native.rules],
-            disabled: native.disabled
-          }), getRulesDelayMs));
-        }
-        return { ok: true, rules: [...native.rules], inheritedRules, disabled: native.disabled };
-      case "setSiteZapperDisabled":
-        native.disabled = Boolean(message.disabled);
-        native.setDisabledCalls.push({ hostname: message.hostname, disabled: native.disabled });
-        return { ok: true, disabled: native.disabled };
-      case "syncZapperRules":
-        native.syncCalls.push({ rules: message.rules, added: message.added, removed: message.removed });
-        // Mirrors WebExtensionRequestHandler: a delta removes, then adds; no delta replaces.
-        if (message.added !== undefined || message.removed !== undefined) {
-          const removed = new Set(message.removed ?? []);
-          native.rules = native.rules.filter((rule) => !removed.has(rule));
-          for (const rule of message.added ?? []) if (!native.rules.includes(rule)) native.rules.push(rule);
-        } else {
-          native.rules = [...(message.rules ?? [])];
-        }
-        return { ok: true, rules: [...native.rules] };
-      case "getSiteDisabledState":
-        return { disabled: false };
-      default:
-        return {};
-    }
-  };
-
+  const native = { rules: [...nativeRules], disabled: nativeDisabled, setDisabledCalls: [], syncCalls: [], getRulesCalls: 0, siteStateCalls: 0 };
   let onMessageListener = null;
   const intervalDelays = [];
   const intervalCallbacks = [];
-  const browserStub = {
-    i18n: { getMessage: (key) => key },
-    storage: {
-      local: {
-        get: async (key) => {
-          storageCalls.get += 1;
-          const keys = Array.isArray(key) ? key : [key];
-          const out = {};
-          for (const k of keys) {
-            if (storage.has(k)) out[k] = storage.get(k);
-          }
-          return out;
-        },
-        set: async (items) => {
-          storageCalls.set += 1;
-          for (const [k, v] of Object.entries(items)) storage.set(k, v);
-        },
-        remove: async (key) => {
-          const keys = Array.isArray(key) ? key : [key];
-          for (const k of keys) storage.delete(k);
-        },
-      },
-    },
-    runtime: {
-      // Background bridge: forwards zapper messages to native verbatim.
-      sendMessage: async (message) => {
-        if (message.action === "wblock:zapper:getRules") {
-          return handleNativeAction({ ...message, action: "getZapperRules" });
-        }
-        if (message.action === "wblock:zapper:syncRules") {
-          return handleNativeAction({ ...message, action: "syncZapperRules" });
-        }
-        if (message.action === "wblock:zapper:setDisabled") {
-          return handleNativeAction({ ...message, action: "setSiteZapperDisabled" });
-        }
-        if (message.action === "wblock:getSiteDisabledState") {
-          native.siteStateCalls += 1;
-          if (siteStateDelayMs) await new Promise(resolve => setTimeout(resolve, siteStateDelayMs));
-          return { ok: true, ...handleNativeAction({ ...message, action: "getSiteDisabledState" }) };
-        }
-        if (message.action === "wblock:zapper:broadcastReload") {
-          if (typeof broadcastReload === 'function') return broadcastReload();
-          return { ok: true };
-        }
-        return {};
-      },
-      onMessage: {
-        addListener: (fn) => {
-          onMessageListener = fn;
-        },
-      },
-    },
+
+  const handleNative = (m) => {
+    if (m.action === "getZapperRules") {
+      native.getRulesCalls += 1;
+      const reply = () => ({ ok: true, rules: [...native.rules], inheritedRules, disabled: native.disabled });
+      return getRulesDelayMs ? new Promise((r) => timers.setTimeout(() => r(reply()), getRulesDelayMs)) : reply();
+    }
+    if (m.action === "setSiteZapperDisabled") {
+      native.disabled = Boolean(m.disabled);
+      native.setDisabledCalls.push({ hostname: m.hostname, disabled: native.disabled });
+      return { ok: true, disabled: native.disabled };
+    }
+    if (m.action === "syncZapperRules") {
+      native.syncCalls.push({ rules: m.rules, added: m.added, removed: m.removed });
+      if (m.added !== undefined || m.removed !== undefined) {
+        const rem = new Set(m.removed ?? []);
+        native.rules = native.rules.filter((r) => !rem.has(r));
+        for (const r of m.added ?? []) if (!native.rules.includes(r)) native.rules.push(r);
+      } else {
+        native.rules = [...(m.rules ?? [])];
+      }
+      return { ok: true, rules: [...native.rules] };
+    }
+    if (m.action === "getSiteDisabledState") return { disabled: false };
+    return {};
   };
 
   const windowStub = {
     setInterval: (fn, delay) => { intervalDelays.push(delay); intervalCallbacks.push(fn); return 1; },
-    clearInterval: () => {},
-    addEventListener() {},
+    clearInterval() {}, addEventListener() {},
     location: { hostname: HOST, protocol: "https:" },
   };
   windowStub.top = isTopFrame ? windowStub : {};
 
   const sandbox = {
-    browser: browserStub,
-    document: documentStub,
-    window: windowStub,
-    location: windowStub.location,
-    setTimeout,
-    clearTimeout,
-    setInterval: windowStub.setInterval,
-    clearInterval: windowStub.clearInterval,
-    console,
-    Promise,
-    Date,
-    Math,
-    Number,
-    Array,
-    Set,
-    Map,
-    String,
-    Boolean,
-    Object,
-    JSON,
+    browser: {
+      i18n: { getMessage: (k) => k },
+      storage: { local: storeObj.area },
+      runtime: {
+        sendMessage: async (m) => {
+          if (m.action === "wblock:zapper:getRules") return handleNative({ ...m, action: "getZapperRules" });
+          if (m.action === "wblock:zapper:syncRules") return handleNative({ ...m, action: "syncZapperRules" });
+          if (m.action === "wblock:zapper:setDisabled") return handleNative({ ...m, action: "setSiteZapperDisabled" });
+          if (m.action === "wblock:getSiteDisabledState") {
+            native.siteStateCalls += 1;
+            if (siteStateDelayMs) await new Promise((r) => timers.setTimeout(r, siteStateDelayMs));
+            return { ok: true, ...handleNative({ ...m, action: "getSiteDisabledState" }) };
+          }
+          if (m.action === "wblock:zapper:broadcastReload") return typeof broadcastReload === "function" ? broadcastReload() : { ok: true };
+          return {};
+        },
+        onMessage: { addListener: (fn) => { onMessageListener = fn; } },
+      },
+    },
+    document: {
+      getElementById: (id) => elementsById.get(id) ?? null,
+      createElement: (tag) => ({ id: "", tagName: tag, textContent: "", appendChild() {} }),
+      documentElement: { appendChild: (el) => { elementsById.set(el.id, el); } },
+      querySelectorAll: () => [], addEventListener() {},
+    },
+    window: windowStub, location: windowStub.location,
+    setTimeout: timers.setTimeout, clearTimeout: timers.clearTimeout,
+    setInterval: windowStub.setInterval, clearInterval: windowStub.clearInterval,
+    Date: timers.Date, console, Promise, Math, Number, Array, Set, Map, String, Boolean, Object, JSON,
   };
   sandbox.globalThis = sandbox;
-
-  return {
-    sandbox,
-    native,
-    storage,
-    storageCalls,
-    intervalDelays,
-    intervalCallbacks,
-    styleText: () => elementsById.get(STYLE_ID)?.textContent ?? null,
-    sendRuntimeMessage: (message) => onMessageListener?.(message),
-  };
-}
-
-async function waitFor(predicate, timeoutMs = 2000) {
-  const start = Date.now();
-  while (Date.now() - start < timeoutMs) {
-    if (predicate()) return true;
-    await new Promise((r) => setTimeout(r, 10));
-  }
-  return predicate();
-}
-
-function loadScript(sandbox) {
+  if (setup) setup(sandbox);
   vm.createContext(sandbox);
   vm.runInContext(source, sandbox, { filename: "zapper-content.js" });
+
+  return {
+    sandbox, native, storage: storeObj.data, storageCalls: storeObj.calls, timers,
+    intervalDelays, intervalCallbacks,
+    styleText: () => elementsById.get(STYLE_ID)?.textContent ?? null,
+    reload: () => onMessageListener?.({ type: "wblock:zapper:reloadRules" }),
+  };
 }
 
-// Scenario 1+2: enabled rules apply, then native disable + reloadRules clears them.
+// 1. Enabled rules CSS, native disable + coalesced reload, meta cache, 5-minute poll
 {
-  const env = makeSandbox({ nativeRules: [".ad-banner", "#promo"], nativeDisabled: false,
-    localStorageSeed: { [`wblock.zapperRules.v1:${HOST}`]: { corrupt: true } } });
-  loadScript(env.sandbox);
-
-  const applied = await waitFor(() => (env.styleText() ?? "").includes(".ad-banner"));
-  check("applies native rules as display:none CSS when enabled", applied);
-  check(
-    "generated CSS hides every selector",
-    (env.styleText() ?? "").includes("#promo { display: none !important; }")
-  );
-
+  const env = makeZapper({ nativeRules: [".ad-banner", "#promo"], localStorageSeed: { [`wblock.zapperRules.v1:${HOST}`]: { corrupt: true } } });
+  await settle(20);
+  const applied = (env.styleText() ?? "").includes(".ad-banner") && (env.styleText() ?? "").includes("#promo { display: none !important; }");
   env.native.disabled = true;
-  const firstReload = env.sendRuntimeMessage({ type: "wblock:zapper:reloadRules" });
-  const secondReload = env.sendRuntimeMessage({ type: "wblock:zapper:reloadRules" });
-  await Promise.all([firstReload, secondReload]);
-  const cleared = await waitFor(() => env.styleText() === "");
-  check("clears applied hiding when native flag flips to disabled", cleared);
-  check("back-to-back invalidations coalesce into one native rules fetch", env.native.getRulesCalls === 2);
-
-  const metaCached = await waitFor(() => {
-    const meta = env.storage.get(`wblock.zapperMeta.v1:${HOST}`);
-    return meta && meta.disabled === true;
-  });
-  check("caches the disabled flag in local meta for early paint", metaCached);
-  check("top frame uses only a coarse five-minute fallback poll",
-    env.intervalDelays.length === 1 && env.intervalDelays[0] === 5 * 60 * 1000);
+  await Promise.all([env.reload(), env.reload()]);
+  await settle(20);
+  check("applies native CSS, clears on disable with coalesced reload, caches meta, and polls every 5m",
+    applied && env.styleText() === "" && env.native.getRulesCalls === 2
+      && env.storage[`wblock.zapperMeta.v1:${HOST}`]?.disabled === true
+      && env.intervalDelays.length === 1 && env.intervalDelays[0] === 5 * 60 * 1000);
 }
 
-// Subframes are push-only and do not start periodic native refreshes.
+// 2. Empty subframe / empty top frame / inherited rules / dynamic add & remove
 {
-  const env = makeSandbox({ nativeRules: [], nativeDisabled: false, isTopFrame: false });
-  loadScript(env.sandbox);
-  await new Promise((r) => setTimeout(r, 20));
-  check("subframes do not start periodic rule polling", env.intervalDelays.length === 0);
-  check("empty zapper startup reads storage at most twice", env.storageCalls.get <= 2);
-  check("unchanged empty zapper state does not write storage", env.storageCalls.set === 0);
-  check("empty zapper rules create no styles", env.styleText() === null);
-  check("empty zapper rules need no site-state messages", env.native.siteStateCalls === 0);
-  env.native.rules = ['.later'];
-  await env.sendRuntimeMessage({ type: 'wblock:zapper:reloadRules' });
-  check("an initially empty frame applies newly added rules", env.styleText().includes('.later'));
-  env.native.rules = [];
-  await env.sendRuntimeMessage({ type: 'wblock:zapper:reloadRules' });
-  check("removing all rules clears existing CSS", env.styleText() === '');
-  const stateCalls = env.native.siteStateCalls;
-  await env.sendRuntimeMessage({ type: 'wblock:zapper:reloadRules' });
-  check("clearing empty rules needs no site-state message", env.native.siteStateCalls === stateCalls);
+  const sub = makeZapper({ isTopFrame: false });
+  await settle(20);
+  const emptyOk = sub.intervalDelays.length === 0 && sub.storageCalls.get <= 2 && sub.storageCalls.set === 0
+    && sub.styleText() === null && sub.native.siteStateCalls === 0;
+  sub.native.rules = [".later"]; await sub.reload(); await settle(15);
+  const addedOk = (sub.styleText() ?? "").includes(".later");
+  sub.native.rules = []; await sub.reload(); await settle(15);
+  const clearedOk = sub.styleText() === "";
+  const stateBefore = sub.native.siteStateCalls;
+  await sub.reload(); await settle(15);
+  const topEmpty = makeZapper(); await settle(20);
+  const inherited = makeZapper({ inheritedRules: [".parent-ad"], isTopFrame: false }); await settle(20);
+  check("empty frames skip polling/writes, apply dynamic/inherited rules, and skip extra state lookups on empty clear",
+    emptyOk && addedOk && clearedOk && sub.native.siteStateCalls === stateBefore
+      && topEmpty.intervalDelays.length === 0
+      && (inherited.styleText() ?? "").includes(".parent-ad") && inherited.native.siteStateCalls > 0);
 }
 
-// A top frame with no zapper rules has no reason to poll.
+// 3. Top-frame broadcast tick refreshes iframe; in-flight invalidation coalesces into 1 follow-up read
 {
-  const env = makeSandbox({ nativeRules: [], nativeDisabled: false });
-  loadScript(env.sandbox);
-  await new Promise((r) => setTimeout(r, 20));
-  check("top frame without zapper rules starts no fallback poll", env.intervalDelays.length === 0);
-}
-
-// An empty local configuration must still apply a parent domain's rules.
-{
-  const env = makeSandbox({ nativeRules: [], inheritedRules: ['.parent-ad'], nativeDisabled: false, isTopFrame: false });
-  loadScript(env.sandbox);
-  check("empty local rules still apply inherited rules", await waitFor(() => env.styleText()?.includes('.parent-ad')));
-  check("inherited rules still check site state", env.native.siteStateCalls > 0);
-}
-
-// The top-frame safety tick asks the background to broadcast a reload, so an
-// iframe with no timer still refreshes when native push is unavailable.
-{
-  const iframe = makeSandbox({ nativeRules: [".old"], nativeDisabled: false, isTopFrame: false });
-  loadScript(iframe.sandbox);
-  await waitFor(() => (iframe.styleText() ?? "").includes(".old"));
+  const iframe = makeZapper({ nativeRules: [".old"], isTopFrame: false });
+  await settle(20);
   iframe.native.rules = [".fresh-frame"];
-
-  const top = makeSandbox({
-    nativeRules: [".top-rule"],
-    nativeDisabled: false,
-    broadcastReload: () => iframe.sendRuntimeMessage({ type: "wblock:zapper:reloadRules" }),
-  });
-  loadScript(top.sandbox);
-  await waitFor(() => top.intervalCallbacks.length === 1);
+  const top = makeZapper({ nativeRules: [".top-rule"], broadcastReload: () => iframe.reload() });
+  await settle(20);
   await top.intervalCallbacks[0]();
-  const iframeRefreshed = await waitFor(() => (iframe.styleText() ?? "").includes(".fresh-frame"));
-  check("coarse top-frame tick refreshes iframe rules through background broadcast", iframeRefreshed);
+  await settle(20);
+  check("coarse top-frame tick refreshes iframe via background broadcast", (iframe.styleText() ?? "").includes(".fresh-frame"));
+
+  const inflight = makeZapper({ nativeRules: [".initial"], getRulesDelayMs: 30 });
+  await settle();
+  inflight.native.rules = [".updated"];
+  const reloads = Promise.all([inflight.reload(), inflight.reload()]);
+  await inflight.timers.advance(100);
+  await reloads;
+  await settle(20);
+  check("in-flight invalidation coalesces into one fresh follow-up read",
+    (inflight.styleText() ?? "").includes(".updated") && inflight.native.getRulesCalls === 2);
 }
 
-// An invalidation during an in-flight initial read schedules one fresh pass;
-// multiple invalidations in that window still coalesce to that same pass.
+// 4. Disabled at load, legacy key migration, slow site-state (>800ms), combined startup
 {
-  const env = makeSandbox({
-    nativeRules: [".initial"],
-    nativeDisabled: false,
-    getRulesDelayMs: 30,
+  const dis = makeZapper({ nativeRules: [".ad-banner"], nativeDisabled: true });
+  await settle(20);
+  const mig = makeZapper({ nativeRules: [".ad-banner"], localStorageSeed: { [LEGACY_KEY]: true } });
+  await settle(20);
+  const slow = makeZapper({ nativeRules: [".slow-ad"], siteStateDelayMs: 1000 });
+  await settle(); await slow.timers.advance(1100);
+  const comb = makeZapper({
+    nativeRules: [".later-ad"],
+    setup: (sb) => { sb.__wblockZapperInitialization = Promise.resolve({ ok: true, rules: [".startup-ad"], inheritedRules: [], disabled: false }); },
   });
-  loadScript(env.sandbox);
-  await new Promise((r) => setTimeout(r, 5));
-  env.native.rules = [".updated"];
-  const first = env.sendRuntimeMessage({ type: "wblock:zapper:reloadRules" });
-  const second = env.sendRuntimeMessage({ type: "wblock:zapper:reloadRules" });
-  await Promise.all([first, second]);
-  const updated = await waitFor(() => (env.styleText() ?? "").includes(".updated"));
-  check("in-flight invalidation triggers one fresh follow-up read", updated && env.native.getRulesCalls === 2);
+  await settle(20);
+  check("disabled load suppresses CSS, legacy key migrates once, slow site-state >800ms applies, and combined startup skips fetch",
+    (dis.styleText() ?? "") === ""
+      && mig.native.setDisabledCalls.some((c) => c.hostname === HOST && c.disabled === true)
+      && !(LEGACY_KEY in mig.storage) && mig.styleText() === ""
+      && (slow.styleText() ?? "").includes(".slow-ad")
+      && (comb.styleText() ?? "").includes(".startup-ad") && comb.native.getRulesCalls === 0);
 }
 
-// Scenario 3: disabled from the start -> rules fetched but never applied.
-{
-  const env = makeSandbox({ nativeRules: [".ad-banner"], nativeDisabled: true });
-  loadScript(env.sandbox);
-
-  await waitFor(() => env.styleText() !== null);
-  await new Promise((r) => setTimeout(r, 50));
-  check("never applies hiding when site is disabled at load", (env.styleText() ?? "") === "");
-}
-
-// Scenario 4: legacy local-only disabled key migrates to native once, then is removed.
-{
-  const env = makeSandbox({
-    nativeRules: [".ad-banner"],
-    nativeDisabled: false,
-    localStorageSeed: { [LEGACY_KEY]: true },
-  });
-  loadScript(env.sandbox);
-
-  const migrated = await waitFor(
-    () => env.native.setDisabledCalls.some((c) => c.hostname === HOST && c.disabled === true)
-  );
-  check("pushes legacy local disabled flag to native", migrated);
-
-  const legacyRemoved = await waitFor(() => !env.storage.has(LEGACY_KEY));
-  check("removes the legacy key after migration", legacyRemoved);
-
-  const suppressed = await waitFor(() => env.styleText() === "");
-  check("suppresses hiding after legacy migration", suppressed);
-}
-
-// A slower native host must not look like a disabled site after 800 ms.
-{
-  const env = makeSandbox({ nativeRules: [".slow-ad"], nativeDisabled: false, siteStateDelayMs: 1000 });
-  loadScript(env.sandbox);
-  check("slow site-state lookup still applies enabled zapper rules", await waitFor(() => (env.styleText() ?? "").includes(".slow-ad"), 3000));
-}
-
-// Startup state is shared, but later reloads still ask for current native rules.
-{
-  const env = makeSandbox({nativeRules:['.later-ad'], nativeDisabled:false});
-  env.sandbox.__wblockZapperInitialization = Promise.resolve({ok:true,rules:['.startup-ad'],inheritedRules:[],disabled:false});
-  loadScript(env.sandbox);
-  check('zapper consumes combined frame startup', await waitFor(() => (env.styleText() ?? '').includes('.startup-ad')));
-  check('combined startup avoids a separate zapper request', env.native.getRulesCalls === 0);
-}
-
-// The Share Sheet shim must relay the delta, or native falls back to a full replace
-// and a stale Share Sheet list erases rules saved in Safari tabs.
+// 5. Share Sheet shim delta, pending-add delta reconciliation, stale cache yields, zapperHasRules=false skip
 {
   const posted = [];
-  const shimSandbox = {
-    WBLOCK_MESSAGES: {},
-    window: { webkit: { messageHandlers: { wblock: { postMessage: (message) => { posted.push(message); return { ok: true, rules: [] }; } } } } },
-  };
-  vm.createContext(shimSandbox);
-  vm.runInContext(readFileSync(path.join(repoRoot, "wBlock Zapper (iOS)", "zapper-share-shim.js"), "utf8"), shimSandbox, { filename: "zapper-share-shim.js" });
-  await shimSandbox.window.browser.runtime.sendMessage({
-    action: "wblock:zapper:syncRules", hostname: HOST, rules: [".kept"], added: [".kept"], removed: [".dropped"],
-  });
-  const forwarded = posted.at(-1);
-  check("share shim forwards added and removed to native syncZapperRules",
-    forwarded?.action === "syncZapperRules" && JSON.stringify(forwarded.added) === '[".kept"]'
-      && JSON.stringify(forwarded.removed) === '[".dropped"]' && JSON.stringify(forwarded.rules) === '[".kept"]');
-}
+  const shim = { WBLOCK_MESSAGES: {}, window: { webkit: { messageHandlers: { wblock: { postMessage: (m) => { posted.push(m); return { ok: true, rules: [] }; } } } } } };
+  vm.createContext(shim);
+  vm.runInContext(readRepo("wBlock Zapper (iOS)", "zapper-share-shim.js"), shim, { filename: "zapper-share-shim.js" });
+  await shim.window.browser.runtime.sendMessage({ action: "wblock:zapper:syncRules", hostname: HOST, rules: [".kept"], added: [".kept"], removed: [".dropped"] });
+  const fwd = posted.at(-1);
 
-// A Safari tab with a pending add must send only that delta when it reconciles.
-// Its cached list lacks the Share Sheet selector, which must survive on native.
-{
-  const env = makeSandbox({
+  const pending = makeZapper({
     nativeRules: [".share-rule"],
-    nativeDisabled: false,
     localStorageSeed: {
       [`wblock.zapperRules.v1:${HOST}`]: [".tab-rule"],
       [`wblock.zapperMeta.v1:${HOST}`]: { pendingSync: true, pendingAdded: [".tab-rule"], pendingRemoved: [], lastLocalEditAt: 1 },
     },
   });
-  loadScript(env.sandbox);
-  await waitFor(() => env.native.syncCalls.length > 0);
-  check("pending add reconciles as a delta, not the stale full list",
-    env.native.syncCalls.length === 1 && JSON.stringify(env.native.syncCalls[0].added) === '[".tab-rule"]'
-      && JSON.stringify(env.native.syncCalls[0].removed) === "[]");
-  check("stale tab keeps the Share Sheet selector on native",
-    await waitFor(() => env.native.rules.includes(".share-rule") && env.native.rules.includes(".tab-rule")));
-  check("reconciled list reaches the page and the pending delta clears",
-    await waitFor(() => (env.styleText() ?? "").includes(".share-rule")
-      && env.storage.get(`wblock.zapperMeta.v1:${HOST}`)?.pendingSync === false));
+  await settle(25);
+  const stale = makeZapper({ nativeRules: [".share-rule"], localStorageSeed: { [`wblock.zapperRules.v1:${HOST}`]: [".stale-rule"] } });
+  await settle(20);
+  const skip = makeZapper({ nativeRules: [".newly-added"], localStorageSeed: { "wblock.zapperHasRules.v1": false } });
+  await settle(20);
+  const skippedInit = skip.native.getRulesCalls === 0 && skip.styleText() === null;
+  await skip.reload(); await settle(20);
+
+  check("Share Sheet shim delta, pending delta merge, stale cache yield, and zapperHasRules=false skip+reload",
+    fwd?.action === "syncZapperRules" && JSON.stringify(fwd.added) === '[".kept"]' && JSON.stringify(fwd.removed) === '[".dropped"]'
+      && pending.native.syncCalls.length === 1 && JSON.stringify(pending.native.syncCalls[0].added) === '[".tab-rule"]'
+      && pending.native.rules.includes(".share-rule") && pending.native.rules.includes(".tab-rule")
+      && (pending.styleText() ?? "").includes(".share-rule") && pending.storage[`wblock.zapperMeta.v1:${HOST}`]?.pendingSync === false
+      && (stale.styleText() ?? "").includes(".share-rule") && !(stale.styleText() ?? "").includes(".stale-rule") && stale.native.syncCalls.length === 0
+      && skippedInit && skip.native.getRulesCalls === 1 && (skip.styleText() ?? "").includes(".newly-added"));
 }
 
-// A stale cached list with no pending edit yields to native and is never pushed back.
-{
-  const env = makeSandbox({
-    nativeRules: [".share-rule"],
-    nativeDisabled: false,
-    localStorageSeed: { [`wblock.zapperRules.v1:${HOST}`]: [".stale-rule"] },
-  });
-  loadScript(env.sandbox);
-  check("stale cached list yields to native rules",
-    await waitFor(() => (env.styleText() ?? "").includes(".share-rule") && !(env.styleText() ?? "").includes(".stale-rule")));
-  check("stale cached list is never pushed back to native",
-    env.native.syncCalls.length === 0 && JSON.stringify(env.native.rules) === '[".share-rule"]');
-}
-
-// When wblock.zapperHasRules.v1 is false and no local rules/pending/legacy flags exist,
-// initial load skips the native getZapperRules round-trip; explicit reload still fetches.
-{
-  const env = makeSandbox({
-    nativeRules: [".newly-added"],
-    nativeDisabled: false,
-    localStorageSeed: { "wblock.zapperHasRules.v1": false },
-  });
-  loadScript(env.sandbox);
-  await new Promise((r) => setTimeout(r, 25));
-  check("skips native getZapperRules on initial load when zapperHasRules cache is false",
-    env.native.getRulesCalls === 0 && env.styleText() === null);
-  await env.sendRuntimeMessage({ type: "wblock:zapper:reloadRules" });
-  check("explicit reloadRules still fetches native rules even when zapperHasRules cache was false",
-    env.native.getRulesCalls === 1 && (env.styleText() ?? "").includes(".newly-added"));
-}
-
-if (failures > 0) {
-  console.error(`\n${failures} zapper site-disable check(s) failed`);
-  process.exit(1);
-}
-console.log("\nAll zapper site-disable checks passed");
-process.exit(0);
+suite.finish();

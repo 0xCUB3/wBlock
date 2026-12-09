@@ -132,7 +132,7 @@ public enum CosmeticFilteringPreference {
     }
 
     public static func isEnabled(groupIdentifier: String = GroupIdentifier.shared.value) -> Bool {
-        guard let defaults = UserDefaults(suiteName: groupIdentifier),
+        guard let defaults = GroupIdentifier.shared.userDefaults(for: groupIdentifier),
               defaults.object(forKey: storageKey) != nil
         else { return true }
         return defaults.bool(forKey: storageKey)
@@ -226,30 +226,54 @@ public enum CosmeticFilteringPreference {
         return updated
     }
 
+    private static let sitesCacheLock = NSLock()
+    nonisolated(unsafe) private static var cachedSitesData: Data?
+    nonisolated(unsafe) private static var cachedSites: Sites = .all
+
     public static func setEnabled(_ enabled: Bool, groupIdentifier: String = GroupIdentifier.shared.value) {
-        UserDefaults(suiteName: groupIdentifier)?.set(enabled, forKey: storageKey)
+        GroupIdentifier.shared.userDefaults(for: groupIdentifier)?.set(enabled, forKey: storageKey)
     }
 
     public static func sites(groupIdentifier: String = GroupIdentifier.shared.value) -> Sites {
-        guard let data = UserDefaults(suiteName: groupIdentifier)?.data(forKey: sitesStorageKey),
-              let sites = try? JSONDecoder().decode(Sites.self, from: data)
-        else { return .all }
-        return sites
+        guard let data = GroupIdentifier.shared.userDefaults(for: groupIdentifier)?.data(forKey: sitesStorageKey) else {
+            return .all
+        }
+        sitesCacheLock.lock()
+        if cachedSitesData == data {
+            let value = cachedSites
+            sitesCacheLock.unlock()
+            return value
+        }
+        sitesCacheLock.unlock()
+
+        guard let decoded = try? JSONDecoder().decode(Sites.self, from: data) else { return .all }
+        sitesCacheLock.lock()
+        cachedSitesData = data
+        cachedSites = decoded
+        sitesCacheLock.unlock()
+        return decoded
     }
 
     public static func setSites(_ sites: Sites, groupIdentifier: String = GroupIdentifier.shared.value) {
-        UserDefaults(suiteName: groupIdentifier)?.set(try? JSONEncoder().encode(sites), forKey: sitesStorageKey)
+        let encoded = try? JSONEncoder().encode(sites)
+        GroupIdentifier.shared.userDefaults(for: groupIdentifier)?.set(encoded, forKey: sitesStorageKey)
+        if let encoded {
+            sitesCacheLock.lock()
+            cachedSitesData = encoded
+            cachedSites = sites
+            sitesCacheLock.unlock()
+        }
     }
 
     public static func compiledSites(groupIdentifier: String = GroupIdentifier.shared.value) -> Sites? {
-        guard let data = UserDefaults(suiteName: groupIdentifier)?.data(forKey: compiledSitesStorageKey),
+        guard let data = GroupIdentifier.shared.userDefaults(for: groupIdentifier)?.data(forKey: compiledSitesStorageKey),
               let sites = try? JSONDecoder().decode(Sites.self, from: data)
         else { return nil }
         return sites
     }
 
     public static func recordCompiledSites(_ sites: Sites, groupIdentifier: String = GroupIdentifier.shared.value) {
-        UserDefaults(suiteName: groupIdentifier)?.set(try? JSONEncoder().encode(sites), forKey: compiledSitesStorageKey)
+        GroupIdentifier.shared.userDefaults(for: groupIdentifier)?.set(try? JSONEncoder().encode(sites), forKey: compiledSitesStorageKey)
     }
 
     /// Sites that need a fast-path `css-display-none` ignore rule in Safari content blockers

@@ -11,7 +11,7 @@ import Foundation
 import CryptoKit
 import os.log
 
-struct FileStamp: Equatable, Sendable {
+struct FileStamp: Codable, Equatable, Sendable {
     let device: Int32
     let inode: UInt64
     let size: Int64
@@ -23,15 +23,33 @@ struct FileStamp: Equatable, Sendable {
     static func capture(atPath path: String) -> FileStamp? {
         var info = stat()
         guard stat(path, &info) == 0 else { return nil }
-        return FileStamp(
-            device: info.st_dev,
-            inode: UInt64(info.st_ino),
-            size: Int64(info.st_size),
-            mtimeSec: info.st_mtimespec.tv_sec,
-            mtimeNsec: info.st_mtimespec.tv_nsec,
-            ctimeSec: info.st_ctimespec.tv_sec,
-            ctimeNsec: info.st_ctimespec.tv_nsec
-        )
+        return Self(info: info)
+    }
+
+    static func capture(at url: URL) -> FileStamp? {
+        var info = stat()
+        guard url.withUnsafeFileSystemRepresentation({ path in
+            guard let path else { return Int32(-1) }
+            return fstatat(AT_FDCWD, path, &info, 0)
+        }) == 0 else { return nil }
+        return Self(info: info)
+    }
+
+    private init(info: stat) {
+        self.device = info.st_dev
+        self.inode = UInt64(info.st_ino)
+        self.size = Int64(info.st_size)
+        self.mtimeSec = info.st_mtimespec.tv_sec
+        self.mtimeNsec = info.st_mtimespec.tv_nsec
+        self.ctimeSec = info.st_ctimespec.tv_sec
+        self.ctimeNsec = info.st_ctimespec.tv_nsec
+    }
+
+    /// True when two stamps refer to the same file content (allowing metadata-only
+    /// ctime bumps such as APFS's first `fclonefileat` marking extents copy-on-write).
+    func matchesContent(of other: FileStamp) -> Bool {
+        device == other.device && inode == other.inode && size == other.size
+            && mtimeSec == other.mtimeSec && mtimeNsec == other.mtimeNsec
     }
 }
 
@@ -590,6 +608,13 @@ public enum ContentBlockerIncrementalCache {
             groupIdentifier: groupIdentifier,
             containerURL: containerURL
         ) else {
+            return
+        }
+        if loadInputSignature(
+            targetRulesFilename: targetRulesFilename,
+            groupIdentifier: groupIdentifier,
+            containerURL: containerURL
+        ) == signature {
             return
         }
 

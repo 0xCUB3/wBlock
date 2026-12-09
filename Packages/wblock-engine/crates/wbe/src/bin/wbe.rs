@@ -12,7 +12,7 @@
 use std::time::Instant;
 use wbe::apply::{Plan, PlanRequest};
 use wbe::runtime::Engine;
-use wbe::webkit::{to_json, SafariVersion};
+use wbe::webkit::SafariVersion;
 use wbe::{compile, CompileOptions, ListInput};
 
 fn main() {
@@ -45,8 +45,8 @@ fn plan_cmd(args: &[String]) {
     };
     let mut request: PlanRequest = serde_json::from_str(&read(request)).expect("request JSON");
     for list in &mut request.lists {
-        if let Some(path) = &list.path {
-            list.text = read(path);
+        if let Some(path) = list.path.take() {
+            list.text = read(&path);
         }
     }
     let start = Instant::now();
@@ -174,6 +174,7 @@ fn bench_cmd(engine: &Engine, load_ms: f64, count: usize, url_text: &str) {
 
 fn compile_cmd(args: &[String]) {
     let mut safari = SafariVersion::new(18, 0);
+    let mut force_barrier = false;
     let mut trusted = false;
     let mut runtime_out = None;
     let mut paths = Vec::new();
@@ -186,6 +187,7 @@ fn compile_cmd(args: &[String]) {
                 let (major, minor) = v.split_once('.').unwrap_or((v, "0"));
                 safari = SafariVersion::new(major.parse().unwrap(), minor.parse().unwrap());
             }
+            "--barrier" => force_barrier = true,
             "--trusted" => trusted = true,
             "--runtime-out" => {
                 runtime_out = Some(it.next().expect("--runtime-out needs a path").clone())
@@ -207,10 +209,15 @@ fn compile_cmd(args: &[String]) {
         .collect();
 
     let start = Instant::now();
-    let out = compile(&inputs, &CompileOptions { safari });
+    let opts = CompileOptions { safari };
+    let out = if force_barrier {
+        wbe::compile::compile_with_barrier(&inputs, &opts)
+    } else {
+        compile(&inputs, &opts)
+    };
     let compile_ms = start.elapsed().as_secs_f64() * 1000.0;
 
-    print!("{}", to_json(&out.webkit));
+    print!("{}", out.webkit.as_str());
     if let Some(path) = runtime_out {
         std::fs::write(path, out.runtime.join("\n")).expect("write runtime rules");
     }

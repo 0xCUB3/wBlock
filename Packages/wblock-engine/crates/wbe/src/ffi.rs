@@ -162,7 +162,7 @@ pub unsafe extern "C" fn wbe_plan_compile_target(
             // A string: JSON readers may round integers above 2^53.
             stats["fingerprint"] = compiled.fingerprint.to_string().into();
             Ok(Box::into_raw(Box::new(WbeCompileResult {
-                webkit: to_c(compiled.output.webkit.into_string())?,
+                webkit: to_c_json(compiled.output.webkit.into_string()),
                 runtime: to_c(compiled.output.runtime.join("\n"))?,
                 stats: to_c(stats.to_string())?,
                 unchanged: false,
@@ -270,6 +270,16 @@ fn to_c(s: String) -> Result<CString, String> {
     CString::new(s).map_err(|_| "output contains NUL".to_string())
 }
 
+/// Converts guaranteed-NUL-free JSON bytes to a `CString` without rescanning
+/// the buffer for interior NULs (`write_json_str` escapes `\0` as `\u0000`).
+fn to_c_json(s: String) -> CString {
+    let mut bytes = s.into_bytes();
+    debug_assert!(!bytes.contains(&0), "JSON output must not contain NUL");
+    bytes.push(0);
+    // Safety: `bytes` ends with a single NUL and contains no interior NULs.
+    unsafe { CString::from_vec_with_nul_unchecked(bytes) }
+}
+
 #[no_mangle]
 pub extern "C" fn wbe_last_error() -> *const c_char {
     LAST_ERROR.with(|e| e.borrow().as_ptr())
@@ -280,6 +290,15 @@ pub extern "C" fn wbe_last_error() -> *const c_char {
 #[no_mangle]
 pub unsafe extern "C" fn wbe_compile_webkit_json(result: *const WbeCompileResult) -> *const c_char {
     result.as_ref().map_or(ptr::null(), |r| r.webkit.as_ptr())
+}
+
+/// Byte length of `wbe_compile_webkit_json(result)` excluding the trailing NUL.
+///
+/// # Safety
+/// `result` must be NULL or a live pointer from `wbe_plan_compile_target`.
+#[no_mangle]
+pub unsafe extern "C" fn wbe_compile_webkit_json_len(result: *const WbeCompileResult) -> usize {
+    result.as_ref().map_or(0, |r| r.webkit.as_bytes().len())
 }
 
 /// # Safety
@@ -435,48 +454,13 @@ fn classify_lines_str(text: &str) -> Vec<u8> {
         return Vec::new();
     }
     const PARALLEL_CHUNK_BYTES: usize = 128 * 1024;
-    const MAX_THREADS: usize = 8;
-    let max_threads = std::thread::available_parallelism()
-        .map_or(4, |n| n.get())
-        .min(MAX_THREADS);
-    let threads = (text.len() / PARALLEL_CHUNK_BYTES).min(max_threads);
-    if threads <= 1 {
+    let spans = crate::apply::line_spans(text, PARALLEL_CHUNK_BYTES);
+    if spans.len() <= 1 {
         return classify_chunk(text);
     }
-
-    let bytes = text.as_bytes();
-    let chunk_size = text.len().div_ceil(threads);
-    let mut chunks: Vec<&str> = Vec::with_capacity(threads);
-    let mut start = 0;
-    while start < text.len() {
-        let target = (start + chunk_size).min(text.len());
-        let end = if target >= text.len() {
-            text.len()
-        } else {
-            match bytes[target..].iter().position(|&b| b == b'\n') {
-                Some(rel) => target + rel + 1,
-                None => text.len(),
-            }
-        };
-        chunks.push(&text[start..end]);
-        start = end;
-    }
-
-    if chunks.len() <= 1 {
-        return classify_chunk(chunks[0]);
-    }
-
-    let per_chunk: Vec<Vec<u8>> = std::thread::scope(|scope| {
-        let handles: Vec<_> = chunks
-            .into_iter()
-            .map(|chunk| scope.spawn(move || classify_chunk(chunk)))
-            .collect();
-        handles
-            .into_iter()
-            .map(|h| h.join().expect("classify_lines worker"))
-            .collect()
+    let per_chunk = crate::compile::parallel_indices(spans.len(), |i| {
+        classify_chunk(&text[spans[i].0.clone()])
     });
-
     let total: usize = per_chunk.iter().map(Vec::len).sum();
     let mut tags = Vec::with_capacity(total);
     for chunk_tags in per_chunk {

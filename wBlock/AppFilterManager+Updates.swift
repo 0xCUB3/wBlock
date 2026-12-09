@@ -217,7 +217,6 @@ extension AppFilterManager {
                             )
                             self.applyProgressViewModel.updateStageDescription(downloadingStatus)
                         }
-                        await Self.allowProgressUIRefresh()
                     }
                 )
 
@@ -247,7 +246,6 @@ extension AppFilterManager {
                         )
                         self.applyProgressViewModel.updateStageDescription(scriptsStatus)
                     }
-                    await Self.allowProgressUIRefresh()
                 }
 
                 let failedCount = selectedScripts.filter { !$0.isLocal && $0.isEligibleForUpdateCheck }.count - successfullyUpdatedScripts.count
@@ -283,22 +281,29 @@ extension AppFilterManager {
 
     func downloadMissingItemsSilently() async {
         defer { activeDownloadingFilterIDs.removeAll() }
-        for filter in missingFilters {
-            activeDownloadingFilterIDs.insert(filter.id)
-            let downloaded = await filterUpdater.fetchAndProcessFilter(filter)
-            activeDownloadingFilterIDs.remove(filter.id)
-            if downloaded {
-                self.missingFilters.removeAll { $0.id == filter.id }
-            }
+        let updater = filterUpdater
+        let filtersToDownload = missingFilters
+        if !filtersToDownload.isEmpty {
+            activeDownloadingFilterIDs.formUnion(filtersToDownload.map(\.id))
+            await boundedConcurrentForEach(filtersToDownload, operation: { filter in
+                (filter.id, await updater.fetchAndProcessFilter(filter))
+            }, onResult: { filterID, downloaded in
+                self.activeDownloadingFilterIDs.remove(filterID)
+                if downloaded {
+                    self.missingFilters.removeAll { $0.id == filterID }
+                }
+            })
         }
 
-        if let userScriptManager = filterUpdater.userScriptManager {
-            for script in missingUserScripts where script.url != nil {
-                let downloaded = await userScriptManager.downloadUserScript(script)
+        if let userScriptManager = updater.userScriptManager {
+            let scriptsToDownload = missingUserScripts.filter { $0.url != nil }
+            await boundedConcurrentForEach(scriptsToDownload, operation: { script in
+                (script.id, await userScriptManager.downloadUserScript(script))
+            }, onResult: { scriptID, downloaded in
                 if downloaded {
-                    await MainActor.run { self.missingUserScripts.removeAll { $0.id == script.id } }
+                    self.missingUserScripts.removeAll { $0.id == scriptID }
                 }
-            }
+            })
         }
 
         saveFilterListsCoalesced()

@@ -54,11 +54,27 @@ final class CompilationScope: @unchecked Sendable {
 
     private let lock = NSLock()
     private var entries: [AnyHashable: Entry] = [:]
+    private var auxValues: [AnyHashable: Any] = [:]
 
     var entryCount: Int {
         lock.lock()
         defer { lock.unlock() }
         return entries.count
+    }
+
+    func cachedAux<Key: Hashable, Value>(_ key: Key, _ compute: () -> Value) -> Value {
+        lock.lock()
+        if let existing = auxValues[key] as? Value {
+            lock.unlock()
+            return existing
+        }
+        lock.unlock()
+        let value = compute()
+        lock.lock()
+        defer { lock.unlock() }
+        if let existing = auxValues[key] as? Value { return existing }
+        auxValues[key] = value
+        return value
     }
 
     /// Blockers that ask for the same key wait for the first one to finish

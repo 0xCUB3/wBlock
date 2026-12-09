@@ -262,6 +262,12 @@ enum SafariHealthStatus: Equatable, Sendable {
         }
     }
 
+    private static let relativeDateTimeFormatter: RelativeDateTimeFormatter = {
+        let formatter = RelativeDateTimeFormatter()
+        formatter.unitsStyle = .full
+        return formatter
+    }()
+
     func subtitle(now: Date = Date(), appMode: AppMode = .basic) -> String {
         switch self {
         case .allBlockersOff:
@@ -288,9 +294,7 @@ enum SafariHealthStatus: Equatable, Sendable {
             if abs(now.timeIntervalSince(lastUpdated)) < 60 {
                 relative = NSLocalizedString("just now", comment: "Hero relative update time")
             } else {
-                let formatter = RelativeDateTimeFormatter()
-                formatter.unitsStyle = .full
-                relative = formatter.localizedString(for: lastUpdated, relativeTo: now)
+                relative = Self.relativeDateTimeFormatter.localizedString(for: lastUpdated, relativeTo: now)
             }
             return String(
                 format: NSLocalizedString("Lists updated %@", comment: "Hero status subtitle: protected with relative time"),
@@ -468,10 +472,11 @@ final class SafariHealthMonitor: ObservableObject {
         let wasWelded = hysteresis.isWelded
         let hadRead = hysteresis.hasReadOnce
 
-        let slots = await SafariExtensionSetupSupport.contentBlockerSlotStates()
-        let rawScripts: Bool? = isScriptsStateKnowable
+        async let slotsTask = SafariExtensionSetupSupport.contentBlockerSlotStates()
+        async let scriptsTask: Bool? = isScriptsStateKnowable
             ? await SafariExtensionSetupSupport.scriptsExtensionEnabledState()
             : nil
+        let (slots, rawScripts) = await (slotsTask, scriptsTask)
 
         // Transient Safari XPC errors return `rawIsEnabled == nil`; preserve
         // each slot's last known state instead of falsely marking it off.
@@ -486,15 +491,21 @@ final class SafariHealthMonitor: ObservableObject {
             )
         }
 
-        blockerSlots = resolvedSlots
+        if !Self.areSlotsEqual(blockerSlots, resolvedSlots) {
+            blockerSlots = resolvedSlots
+        }
         var next = hysteresis
         next.record(
             blockerStates: resolvedSlots.map(\.isEnabled),
             rawScriptsEnabled: rawScripts,
             isScriptsStateKnowable: isScriptsStateKnowable
         )
-        hysteresis = next
-        scriptsExtensionEnabled = next.effectiveScriptsEnabled
+        if hysteresis != next {
+            hysteresis = next
+        }
+        if scriptsExtensionEnabled != next.effectiveScriptsEnabled {
+            scriptsExtensionEnabled = next.effectiveScriptsEnabled
+        }
 
         if hadRead && !wasWelded && next.isWelded {
             weldCelebrationCount += 1
@@ -505,6 +516,20 @@ final class SafariHealthMonitor: ObservableObject {
         } else if next.isWelded {
             pollTask?.cancel()
             pollTask = nil
+        }
+    }
+
+    private static func areSlotsEqual(
+        _ lhs: [SafariExtensionSetupSupport.ContentBlockerSlotState],
+        _ rhs: [SafariExtensionSetupSupport.ContentBlockerSlotState]
+    ) -> Bool {
+        guard lhs.count == rhs.count else { return false }
+        return zip(lhs, rhs).allSatisfy {
+            $0.id == $1.id
+                && $0.name == $1.name
+                && $0.bundleIdentifier == $1.bundleIdentifier
+                && $0.rawIsEnabled == $1.rawIsEnabled
+                && $0.isEnabled == $1.isEnabled
         }
     }
 

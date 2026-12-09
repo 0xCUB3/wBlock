@@ -168,4 +168,155 @@ for (let mask = 0; mask < 1 << names.length; mask++) {
   assert.deepEqual(actual, expected, `combination ${JSON.stringify(env)}`);
   checked++;
 }
-console.log(`precedence: ${laws(precedence).length} laws proven, swapped, early-exclusion and late-exclusion orders refused, ${checked} combinations match wbe`);
+
+// Barrier mode (cosmetic-free network blockers): untyped pre-barrier rules omit
+// `resource-type` and therefore match top-document loads too, until the single
+// `topDocBarrier` cancels them on top-document loads only; explicit `$document`
+// / `$all` rules run in the post-barrier `topDoc*` tiers.
+const BARRIER_INPUTS = {
+  isTopDoc: bool,
+  block: bool,
+  exception: bool,
+  importantBlock: bool,
+  importantException: bool,
+  topDocBlock: bool,
+  topDocException: bool,
+  importantTopDocBlock: bool,
+  importantTopDocException: bool,
+  documentException: bool,
+} as const;
+type BarrierInput = keyof typeof BARRIER_INPUTS;
+
+type BarrierStep =
+  | { kind: 'add'; input: BarrierInput; topDocOnly?: boolean }
+  | { kind: 'cancel'; input: BarrierInput; topDocOnly?: boolean }
+  | { kind: 'barrier'; topDocOnly: boolean };
+
+const BARRIER_ORDER: readonly BarrierStep[] = [
+  { kind: 'add', input: 'block' },
+  { kind: 'cancel', input: 'exception' },
+  { kind: 'add', input: 'importantBlock' },
+  { kind: 'cancel', input: 'importantException' },
+  { kind: 'barrier', topDocOnly: true },
+  { kind: 'add', input: 'topDocBlock', topDocOnly: true },
+  { kind: 'cancel', input: 'topDocException', topDocOnly: true },
+  { kind: 'add', input: 'importantTopDocBlock', topDocOnly: true },
+  { kind: 'cancel', input: 'importantTopDocException', topDocOnly: true },
+  { kind: 'cancel', input: 'documentException' },
+];
+
+function barrierModel(name: string, steps: readonly BarrierStep[]) {
+  return fun(name).inputs(BARRIER_INPUTS).returns((e: any) => {
+    let blocked = e.block.and(e.block.not());
+    for (const s of steps) {
+      if (s.kind === 'barrier') {
+        const fires = s.topDocOnly ? e.isTopDoc : e.isTopDoc.or(e.isTopDoc.not());
+        blocked = blocked.and(fires.not());
+      } else {
+        const fires = s.topDocOnly ? e[s.input].and(e.isTopDoc) : e[s.input];
+        blocked = s.kind === 'add' ? blocked.or(fires) : blocked.and(fires.not());
+      }
+    }
+    return { blocked };
+  });
+}
+
+const barrierLaws = (m: any) => [
+  m.law(
+    'untyped pre-barrier blocks never block top-document loads',
+    (e: any) => e.isTopDoc.and(e.topDocBlock.not(), e.importantTopDocBlock.not()),
+    (o: any) => o.blocked.not(),
+  ),
+  m.law(
+    'explicit $document block still blocks top-document loads',
+    (e: any) => e.isTopDoc.and(e.topDocBlock, e.topDocException.not(), e.importantTopDocException.not(), e.documentException.not()),
+    (o: any) => o.blocked,
+  ),
+  m.law(
+    'explicit $document,$important block beats ordinary top-document exception',
+    (e: any) => e.isTopDoc.and(e.importantTopDocBlock, e.importantTopDocException.not(), e.documentException.not()),
+    (o: any) => o.blocked,
+  ),
+  m.law(
+    'subresource blocks survive the top-document barrier',
+    (e: any) => e.isTopDoc.not().and(e.block, e.exception.not(), e.importantException.not(), e.documentException.not()),
+    (o: any) => o.blocked,
+  ),
+  m.law(
+    'subresource important block beats ordinary exception',
+    (e: any) => e.isTopDoc.not().and(e.importantBlock, e.importantException.not(), e.documentException.not()),
+    (o: any) => o.blocked,
+  ),
+  m.law(
+    'subresource exception lifts ordinary subresource block',
+    (e: any) => e.isTopDoc.not().and(e.exception, e.importantBlock.not()),
+    (o: any) => o.blocked.not(),
+  ),
+  m.law(
+    '$document exception lifts both subresource and top-document blocks',
+    (e: any) => e.documentException,
+    (o: any) => o.blocked.not(),
+  ),
+];
+
+const barrier = barrierModel('barrier', BARRIER_ORDER);
+for (const law of barrierLaws(barrier)) {
+  const v = proveDecision(law);
+  assert.ok(v.proven && v.checked, JSON.stringify(v));
+  const c = crossCheckDecision(law, { rand });
+  assert.equal(c.failure, undefined, JSON.stringify(c));
+}
+
+// Broken barrier variants must all be refused.
+const noBarrier = barrierModel('no-barrier', BARRIER_ORDER.filter((s) => s.kind !== 'barrier'));
+assert.equal(proveDecision(barrierLaws(noBarrier)[0]).proven, false, 'missing barrier must be refused');
+const lateBarrierSteps = [...BARRIER_ORDER.filter((s) => s.kind !== 'barrier')];
+lateBarrierSteps.splice(lateBarrierSteps.findIndex((s) => s.kind === 'add' && s.input === 'topDocBlock') + 1, 0, { kind: 'barrier', topDocOnly: true });
+assert.equal(proveDecision(barrierLaws(barrierModel('late-barrier', lateBarrierSteps))[1]).proven, false, 'barrier after topDocBlock must be refused');
+const wideBarrierSteps = BARRIER_ORDER.map((s) => (s.kind === 'barrier' ? { kind: 'barrier' as const, topDocOnly: false } : s));
+assert.equal(proveDecision(barrierLaws(barrierModel('wide-barrier', wideBarrierSteps))[3]).proven, false, 'barrier firing on subresources must be refused');
+
+// Exhaustively cross-check barrier mode through `wbe compile --barrier` on
+// Safari 18.0 and 26.0 against the WebKit simulator.
+// Note: `@@||t.example^$all` (and `$all,important`) emit both a pre-barrier
+// subresource exception and a post-barrier `top-document` exception, while
+// `@@||t.example^$document` emits a `DocumentException` that cancels everything.
+const BARRIER_FILTERS: Record<Exclude<BarrierInput, 'isTopDoc'>, string> = {
+  block: '||t.example^',
+  exception: '@@||t.example^',
+  importantBlock: '||t.example^$important',
+  importantException: '@@||t.example^$important',
+  topDocBlock: '||t.example^$document',
+  topDocException: '@@||t.example^$all',
+  importantTopDocBlock: '||t.example^$document,important',
+  importantTopDocException: '@@||t.example^$all,important',
+  documentException: '@@||t.example^$document',
+};
+const bNames = Object.keys(BARRIER_FILTERS) as Exclude<BarrierInput, 'isTopDoc'>[];
+let barrierChecked = 0;
+for (const safari of ['18.0', '26.0']) {
+  for (let mask = 0; mask < 1 << bNames.length; mask++) {
+    const base = Object.fromEntries(bNames.map((n, k) => [n, Boolean(mask & (1 << k))])) as Record<Exclude<BarrierInput, 'isTopDoc'>, boolean>;
+    const lines = bNames.filter((n) => base[n]).map((n) => BARRIER_FILTERS[n]);
+    writeFileSync(list, lines.join('\n'));
+    const rules = JSON.parse(execFileSync(WBE, ['compile', '--barrier', '--safari', safari, list], { stdio: ['ignore', 'pipe', 'ignore'] }).toString());
+    const sub = rules.length ? simulate(rules, { url: 'https://t.example/x.js', resourceType: 'script', loadContext: 'top-frame', frameUrl: page, topUrl: page }) : null;
+    const doc = rules.length ? simulate(rules, { url: 'https://t.example/', resourceType: 'top-document', loadContext: 'top-frame', frameUrl: 'https://t.example/', topUrl: 'https://t.example/' }) : null;
+    // On `page.example` loading `https://t.example/x.js`: `$all` also acts as a
+    // subresource exception (and `$all,important` as an important subresource
+    // exception), while `@@||t.example^$document` scopes to `t.example` pages.
+    const expectedSub = barrier.run({
+      ...base,
+      isTopDoc: false,
+      exception: base.exception || base.topDocException,
+      importantException: base.importantException || base.importantTopDocException,
+      documentException: false,
+    }).blocked;
+    const expectedDoc = barrier.run({ ...base, isTopDoc: true }).blocked;
+    assert.equal(sub?.blocked ?? false, expectedSub, `barrier safari ${safari} sub ${JSON.stringify(base)}`);
+    assert.equal(doc?.blocked ?? false, expectedDoc, `barrier safari ${safari} doc ${JSON.stringify(base)}`);
+    barrierChecked++;
+  }
+}
+
+console.log(`precedence: ${laws(precedence).length} standard + ${barrierLaws(barrier).length} barrier laws proven, broken orders refused, ${checked} standard + ${barrierChecked} barrier combinations match wbe`);

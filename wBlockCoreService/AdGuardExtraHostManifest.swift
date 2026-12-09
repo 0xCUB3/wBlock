@@ -149,16 +149,60 @@ public struct AdGuardExtraHostManifest: Sendable, Equatable {
         adGuardExtraRunningOnHost && matchesTinyShieldHost(host)
     }
 
+    private struct CachedEntry {
+        let paths: [String]
+        let stamps: [FileStamp?]
+        let manifest: AdGuardExtraHostManifest?
+    }
+
+    private static let cacheLock = NSLock()
+    nonisolated(unsafe) private static var cachedEntry: CachedEntry?
+
     nonisolated static func loadCached(directories: [URL]) -> AdGuardExtraHostManifest? {
-        UserScriptFileStorage.read(
+        guard !directories.isEmpty else { return nil }
+        let paths = directories.map { $0.appendingPathComponent(fileName).path }
+
+        // Fast path: when the cached primary file still has the exact same stamp,
+        // skip probing fallback directories and skip disk reads / JSON decoding.
+        let primaryStamp = FileStamp.capture(atPath: paths[0])
+        cacheLock.lock()
+        if let entry = cachedEntry, entry.paths == paths {
+            if let primaryStamp, entry.stamps.first == primaryStamp {
+                let manifest = entry.manifest
+                cacheLock.unlock()
+                return manifest
+            }
+            if primaryStamp == nil {
+                var allMatch = entry.stamps.first == nil
+                if allMatch {
+                    for index in 1..<paths.count where entry.stamps[index] != FileStamp.capture(atPath: paths[index]) {
+                        allMatch = false
+                        break
+                    }
+                }
+                if allMatch {
+                    let manifest = entry.manifest
+                    cacheLock.unlock()
+                    return manifest
+                }
+            }
+        }
+        cacheLock.unlock()
+
+        let manifest = UserScriptFileStorage.read(
             fileName: fileName,
             directories: directories
         ) { decode(data: $0) }
+        let updatedStamps = paths.map(FileStamp.capture(atPath:))
+        cacheLock.lock()
+        cachedEntry = CachedEntry(paths: paths, stamps: updatedStamps, manifest: manifest)
+        cacheLock.unlock()
+        return manifest
     }
 
     @discardableResult
     nonisolated static func saveCached(data: Data, directories: [URL]) -> Bool {
-        guard decode(data: data) != nil, !directories.isEmpty else { return false }
+        guard let decoded = decode(data: data), !directories.isEmpty else { return false }
         var wroteAny = false
         for directory in directories {
             do {
@@ -172,6 +216,13 @@ public struct AdGuardExtraHostManifest: Sendable, Equatable {
             } catch {
                 continue
             }
+        }
+        if wroteAny {
+            let paths = directories.map { $0.appendingPathComponent(fileName).path }
+            let stamps = paths.map(FileStamp.capture(atPath:))
+            cacheLock.lock()
+            cachedEntry = CachedEntry(paths: paths, stamps: stamps, manifest: decoded)
+            cacheLock.unlock()
         }
         return wroteAny
     }

@@ -205,6 +205,23 @@ enum RuleText {
             }
         }
     }
+
+    /// Counts non-empty `\n`-delimited lines without allocating a `[Substring]` array.
+    static func nonEmptyLineCount(in text: String) -> Int {
+        var text = text
+        return text.withUTF8 { bytes in
+            var count = 0
+            var hasContent = false
+            for byte in bytes {
+                if byte == 0x0A {
+                    if hasContent { count += 1; hasContent = false }
+                } else if byte != 0x20 && byte != 0x09 && !(byte >= 0x0B && byte <= 0x0D) {
+                    hasContent = true
+                }
+            }
+            return hasContent ? count + 1 : count
+        }
+    }
 }
 
 /// Applied rules by kind, counted from the files Safari and wBlock Scripts
@@ -243,6 +260,16 @@ public struct AppliedRuleCounts: Sendable, Equatable {
         var jsonBytesByTarget: [String: Int] = [:]
         var scripts = 0
         for target in targets {
+            if let container,
+               let cached = ContentBlockerService.cachedAppliedMetrics(
+                   targetRulesFilename: target.rulesFilename,
+                   containerURL: container
+               ) {
+                elementHidingByTarget[target.bundleIdentifier] = cached.elementHidingCount
+                jsonBytesByTarget[target.bundleIdentifier] = cached.jsonBytes
+                scripts += cached.runtimeRuleCount
+                continue
+            }
             if let url = container?.appendingPathComponent(target.rulesFilename),
                let data = try? Data(contentsOf: url, options: .alwaysMapped) {
                 // A quote inside a selector is escaped, so this only matches action types.
@@ -253,7 +280,7 @@ public struct AppliedRuleCounts: Sendable, Equatable {
                 targetRulesFilename: target.rulesFilename, groupIdentifier: groupIdentifier, containerURL: container
             ) {
                 // Only \n ends a rule here; scriptlet arguments may hold other line breaks.
-                scripts += advanced.split(separator: "\n").filter { !RuleText.trimmed($0, newlines: true).isEmpty }.count
+                scripts += RuleText.nonEmptyLineCount(in: advanced)
             }
         }
         let urlParameters = RemoveParamDNRRuleGenerator.savedRulesCount(containerURL: container)

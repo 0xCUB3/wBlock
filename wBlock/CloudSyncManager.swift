@@ -91,7 +91,7 @@ final class CloudSyncManager: ObservableObject {
     private let dataManager = ProtobufDataManager.shared
     private let userScriptManager = UserScriptManager.shared
 
-    private let defaults = UserDefaults(suiteName: GroupIdentifier.shared.value) ?? .standard
+    private let defaults = GroupIdentifier.shared.sharedDefaults ?? .standard
     private lazy var database: CKDatabase? = {
         guard isCloudKitAvailable else {
             logger.info("CloudKit unavailable (no iCloud entitlement)")
@@ -512,9 +512,10 @@ final class CloudSyncManager: ObservableObject {
     }
 
     private func observeLocalUserScriptChanges() {
-        // Reordering only writes UserDefaults, so watch the two order blobs directly.
-        NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)
-            .prepend(Notification(name: UserDefaults.didChangeNotification))
+        // Reordering only writes UserDefaults.standard, so scope to it and short-circuit while sync is off.
+        NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification, object: UserDefaults.standard)
+            .filter { [weak self] _ in self?.isEnabled == true }
+            .prepend(Notification(name: UserDefaults.didChangeNotification, object: UserDefaults.standard))
             .map { _ in [ListDisplayOrder.filtersKey, ListDisplayOrder.scriptsKey].map(ListDisplayOrder.saved) }
             .removeDuplicates()
             .dropFirst()
@@ -640,7 +641,7 @@ final class CloudSyncManager: ObservableObject {
         let filterSummary = storage.filterLists.map { list -> String in
             var stamp = ""
             if let inlineID = Self.inlineUserListID(from: list.url.absoluteString),
-               let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: GroupIdentifier.shared.value) {
+               let container = GroupIdentifier.shared.sharedContainerURL {
                 let path = container.appendingPathComponent("custom_\(inlineID.uuidString).txt").path
                 var info = stat()
                 if stat(path, &info) == 0 {
@@ -2982,7 +2983,7 @@ final class CloudSyncManager: ObservableObject {
     }
 
     private static func inlineUserListFileURL(id: UUID) -> URL? {
-        FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: GroupIdentifier.shared.value)?
+        GroupIdentifier.shared.sharedContainerURL?
             .appendingPathComponent("custom-\(id.uuidString).txt")
     }
 

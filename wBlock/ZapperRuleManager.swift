@@ -118,7 +118,7 @@ final class ZapperRuleManager: ObservableObject {
 
     private func refreshFromDisk() async {
         await ProtobufDataManager.shared.waitUntilLoaded()
-        _ = await ProtobufDataManager.shared.refreshFromDiskIfModified(forceRead: true)
+        _ = await ProtobufDataManager.shared.refreshFromDiskIfModified(forceRead: false)
         publishStateFromDataManager()
     }
 

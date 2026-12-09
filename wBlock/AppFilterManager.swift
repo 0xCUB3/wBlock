@@ -37,7 +37,11 @@ class AppFilterManager: ObservableObject {
     @Published var filterLists: [FilterList] = [] {
         // Updated with the lists, not from a view's onChange, so the list
         // presentation sees one input change instead of two per frame.
-        didSet { if filterLists.map(\.id) != oldValue.map(\.id) { refreshDownloadedFilterIDs() } }
+        didSet {
+            let idsChanged = filterLists.count != oldValue.count
+                || zip(filterLists, oldValue).contains { $0.id != $1.id }
+            if idsChanged { refreshDownloadedFilterIDs() }
+        }
     }
     /// Set when a download was refused as too large, for the download alert.
     @Published var downloadTooLarge: FilterListTooLargeError?
@@ -951,7 +955,7 @@ class AppFilterManager: ObservableObject {
             let baselines = filterLists.map { "diff-baseline-\(ContentBlockerIncrementalCache.localFilename(for: $0))" }
             let rules = ContentBlockerTargetManager.shared.targets.flatMap { target -> [String] in
                 let base = ContentBlockerIncrementalCache.baseRulesFilename(for: target.rulesFilename)
-                return [target.rulesFilename, base, "\(base).count", "\(base).sha256",
+                return [target.rulesFilename, base, "\(base).count",
                         "\(base).plan-fingerprint", "\(base).pack-fingerprint",
                         ContentBlockerIncrementalCache.baseCompilerFilename(for: target.rulesFilename),
                         ContentBlockerIncrementalCache.baseAdvancedRulesFilename(for: target.rulesFilename),

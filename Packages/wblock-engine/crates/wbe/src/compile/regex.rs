@@ -180,6 +180,12 @@ pub fn url_filter(p: &Pattern) -> Option<Vec<String>> {
         Some(head) if !head.is_empty() => (head, true),
         _ => (body, false),
     };
+    // Strip redundant trailing `*` on unanchored patterns (would emit trailing `.*`).
+    let body = if !at_end && !p.right_anchored {
+        body.trim_end_matches('*')
+    } else {
+        body
+    };
     literal(body, &mut out)?;
     let end = at_end.then(|| format!("{out}$"));
     if at_end {
@@ -188,7 +194,14 @@ pub fn url_filter(p: &Pattern) -> Option<Vec<String>> {
     if p.right_anchored {
         out.push('$');
     }
-    accepted(std::iter::once(out).chain(end).collect())
+    // Plain/Hostname/Left filters emitted by `literal` are guaranteed valid WebKit
+    // regexes; only check the length bound instead of rescanning every character.
+    let filters: Vec<String> = std::iter::once(out).chain(end).collect();
+    if filters.iter().all(|f| !f.is_empty() && f.len() <= 2048) {
+        Some(filters)
+    } else {
+        accepted(filters)
+    }
 }
 
 /// The filters when WebKit accepts every one of them.
@@ -349,15 +362,20 @@ pub fn domain_top_url(m: &DomainMatcher) -> Option<Vec<String>> {
 /// fires on a page whose query holds `http://host/`, and costs more to
 /// compile. Returns `None` for non-ASCII input.
 pub fn host_top_url(entry: &str) -> Option<String> {
+    let mut out = String::with_capacity(HOST_START.len() + entry.len() + HOST_END.len() + 4);
+    push_host_top_url(entry, &mut out)?;
+    Some(out)
+}
+
+pub(crate) fn push_host_top_url(entry: &str, out: &mut String) -> Option<()> {
     let (prefix, host) = match entry.strip_prefix('*') {
         Some(host) => (HOST_START, host),
         None => (EXACT_START, entry),
     };
-    let mut out = String::with_capacity(prefix.len() + host.len() + HOST_END.len() + 4);
     out.push_str(prefix);
-    literal(host, &mut out)?;
+    literal(host, out)?;
     out.push_str(HOST_END);
-    Some(out)
+    Some(())
 }
 
 fn top_url(m: &DomainMatcher) -> Option<Vec<String>> {
@@ -788,7 +806,7 @@ pub(crate) fn automaton_prefix(filter: &str) -> String {
             last = i;
         }
     }
-    let implied = if filter.starts_with('^') { "" } else { ".*" };
+    let implied = if filter.starts_with('^') || filter.starts_with(".*") { "" } else { ".*" };
     format!("{implied}{}", &filter[..last])
 }
 

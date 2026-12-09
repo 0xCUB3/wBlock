@@ -10,7 +10,8 @@
 use crate::ast::{CosmeticBody, DomainList, DomainMatcher, ExceptionScope, NetworkAction, NetworkRule, ParsedLine, Party, Rule};
 use serde::Serialize;
 use std::cmp::Ordering;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use rustc_hash::{FxHashMap, FxHashSet};
+use std::collections::BTreeMap;
 use std::cell::RefCell;
 use std::ops::Range;
 use std::sync::{Arc, OnceLock};
@@ -21,8 +22,8 @@ pub struct Engine {
     /// Page exceptions, as `page_exception` writes them.
     pages: Scriptlets,
     /// Popup and page call regexes, compiled when a URL first contains their literal.
-    popup_regexes: RefCell<HashMap<u32, Option<regex::bytes::Regex>>>,
-    page_regexes: RefCell<HashMap<u32, Option<regex::bytes::Regex>>>,
+    popup_regexes: RefCell<FxHashMap<u32, Option<regex::bytes::Regex>>>,
+    page_regexes: RefCell<FxHashMap<u32, Option<regex::bytes::Regex>>>,
 }
 
 /// Cosmetic actions for one page URL.
@@ -72,7 +73,7 @@ struct GenericIndex {
     unconditional_other: Box<[u32]>,
     unconditional_hides: Box<[u32]>,
     conditional: Box<[(u32, bool)]>,
-    excluded_by_key: HashMap<String, Box<[u32]>>,
+    excluded_by_key: FxHashMap<String, Box<[u32]>>,
 }
 
 fn build_regex(pattern: &str, case_insensitive: bool) -> Result<regex::bytes::Regex, regex::Error> {
@@ -100,10 +101,10 @@ impl Scriptlets {
 #[derive(Default)]
 struct ScriptletRules {
     calls: Vec<Vec<String>>,
-    index: HashMap<Vec<String>, u32>,
+    index: FxHashMap<Vec<String>, u32>,
     rules: BTreeMap<String, Vec<(u32, Vec<String>)>>,
     exceptions: BTreeMap<String, Vec<Option<u32>>>,
-    regexes: HashSet<String>,
+    regexes: FxHashSet<String>,
 }
 
 impl ScriptletRules {
@@ -391,7 +392,7 @@ impl Scriptlets {
         let mut unconditional_other = Vec::new();
         let mut unconditional_hides = Vec::new();
         let mut conditional = Vec::new();
-        let mut excluded_by_key: HashMap<String, Vec<u32>> = HashMap::new();
+        let mut excluded_by_key: FxHashMap<String, Vec<u32>> = FxHashMap::default();
 
         for (id, exclude) in self.rules.rules("") {
             if exclude.is_empty() {
@@ -430,8 +431,8 @@ impl Scriptlets {
         }
     }
 
-    fn ids_for(&self, keys: &[String], site_cosmetic: bool, generic_hides: bool) -> (Vec<u32>, HashSet<u32>, bool) {
-        let mut excepted = HashSet::new();
+    fn ids_for(&self, keys: &[String], site_cosmetic: bool, generic_hides: bool) -> (Vec<u32>, FxHashSet<u32>, bool) {
+        let mut excepted = FxHashSet::default();
         let mut all_scriptlets_excepted = false;
         for k in keys {
             let ids = self.exceptions.get(k).and_then(|mut r| r.list(Reader::varint)).unwrap_or_default();

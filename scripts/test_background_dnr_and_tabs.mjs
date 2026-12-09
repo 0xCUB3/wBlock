@@ -1,0 +1,680 @@
+// Tests for background.js DNR sync/fast-paths/status reporting, GPC sync,
+// action state, shut-out tab recovery, and $popup blocking.
+//
+// Run: node scripts/test_background_dnr_and_tabs.mjs
+
+import assert from "node:assert/strict";
+import { existsSync, readFileSync } from "node:fs";
+import path from "node:path";
+import {
+  BACKGROUND_FILES,
+  createSuite,
+  deferred,
+  makeBackgroundHarness,
+  readRepo,
+  resDir,
+  settle,
+  sleep,
+  withMockEnv,
+} from "./helpers/extension-harness.mjs";
+
+const suite = createSuite("background DNR, GPC, action-state, shut-out tab, and $popup checks");
+const { check } = suite;
+
+const canonicalSource = readRepo("extension-src", "background.js");
+const bundleSource = readRepo("wBlock Scripts (iOS)", "Resources", "background.js");
+const emptyPayload = { payload: { css: [], procedural: [], scriptlets: [], engineTimestamp: 1 } };
+
+// 1. RemoveParam DNR compatibility, capacity, atomicity, isolation, and Safari 17 regexSubstitution.
+{
+  for (const [label, source] of [["canonical", canonicalSource], ["bundle", bundleSource]]) {
+    const st = makeBackgroundHarness({
+      source,
+      nativeHandler: (m) => (m.action === "getCleanPageURL" ? { ok: true, cleanUrl: "https://docs.example/?keep=1" } : emptyPayload),
+    });
+    const res = await st.onMessage({ action: "wblock:getCleanURL", url: "https://docs.example/?utm_new=x&keep=1" });
+    check(`[${label}] wblock:getCleanURL uses native source selectors`, res.cleanUrl === "https://docs.example/?keep=1");
+  }
+
+  // Legacy Safari rule downgrades & atomic replacement
+  const legacyRules = [
+    { id: 1500000, priority: 20000, action: { type: "allow" }, condition: { requestDomains: ["disabled.example"], resourceTypes: ["main_frame"] } },
+    { id: 1500001, priority: 1, action: { type: "redirect", redirect: { transform: { queryTransform: { removeParams: ["utm"] } } } }, condition: { initiatorDomains: ["page.example"], urlFilter: "^utm=" } },
+    { id: 1500002, priority: 1, action: { type: "redirect", redirect: { transform: { queryTransform: { removeParams: ["id"] } } } }, condition: { requestDomains: ["target.example"], urlFilter: "^id=" } },
+  ];
+  const leg = makeBackgroundHarness({
+    source: canonicalSource, dnrLimit: null,
+    removeParamHandler: (m) => ({ ok: true, version: "legacy", count: legacyRules.length, rules: m.offset === 0 ? legacyRules : [], ruleIdBase: 1500000, ruleIdLimit: 1650000 }),
+  });
+  await settle(20);
+  const up = leg.dnrUpdates[0];
+  check("old Safari DNR uses one atomic replacement with host URL filters and drops initiator rules",
+    leg.dnrUpdates.length === 1 && Array.isArray(up?.removeRuleIds) && Array.isArray(up?.addRules)
+      && up.addRules.some((r) => r.id === 1500000 && r.condition.urlFilter === "||disabled.example^" && !r.condition.requestDomains)
+      && !up.addRules.some((r) => r.id === 1500001)
+      && up.addRules.some((r) => r.id === 1500002 && r.condition.urlFilter === "||target.example^*^id="));
+
+  for (const [label, source] of [["canonical", canonicalSource], ["bundle", bundleSource]]) {
+    const excRules = [
+      { id: 1500000, priority: 10000, action: { type: "allow" }, condition: { excludedRequestDomains: ["exception.example"], urlFilter: "^p=" } },
+      { id: 1500001, priority: 1, action: { type: "redirect", redirect: { transform: { queryTransform: { removeParams: ["p"] } } } }, condition: { urlFilter: "^p=" } },
+    ];
+    const st = makeBackgroundHarness({
+      source, dnrLimit: null,
+      removeParamHandler: (m) => ({ ok: true, version: "legacy-exc", count: excRules.length, rules: m.offset === 0 ? excRules : [], ruleIdBase: 1500000, ruleIdLimit: 1650000 }),
+    });
+    await settle(20);
+    check(`[${label}] old Safari never widens redirects by dropping unsupported exception`, st.dnrUpdates[0]?.addRules?.length === 0);
+  }
+
+  // Capacity bounds: 5000 fallback vs 30000 modern, protective priority, protective overflow
+  const manyRules = Array.from({ length: 5100 }, (_, i) => ({
+    id: 1500000 + i, priority: 1,
+    action: { type: "redirect", redirect: { transform: { queryTransform: { removeParams: ["p"] } } } },
+    condition: { urlFilter: "^p=", resourceTypes: ["main_frame"] },
+  }));
+  const paged = (ver, list) => (m) => ({
+    ok: true, version: ver, count: list.length,
+    rules: list.slice(m.offset, m.offset + (m.limit || 250)), ruleIdBase: 1500000, ruleIdLimit: 1650000,
+  });
+  const capLegacy = makeBackgroundHarness({ source: canonicalSource, dnrLimit: null, removeParamHandler: paged("legacy-cap", manyRules) });
+  const capModern = makeBackgroundHarness({ source: canonicalSource, dnrLimit: 30000, removeParamHandler: paged("modern-cap", manyRules) });
+  await settle(40);
+  check("fallback capacity caps at 5000 while modern runtime keeps 5100",
+    capLegacy.dnrUpdates[0]?.addRules?.length === 5000 && capModern.dnrUpdates[0]?.addRules?.length === 5100);
+
+  const redirects6 = Array.from({ length: 6 }, (_, i) => ({
+    id: 1500100 + i, priority: 1,
+    action: { type: "redirect", redirect: { transform: { queryTransform: { removeParams: ["p"] } } } },
+    condition: { urlFilter: `^p${i}=`, resourceTypes: ["main_frame"] },
+  }));
+  const protective2 = [
+    { id: 1500000, priority: 20000, action: { type: "allow" }, condition: { urlFilter: "||disabled.example^" } },
+    { id: 1500001, priority: 10000, action: { type: "allow" }, condition: { urlFilter: "||exception.example^" } },
+  ];
+  const protFirst = makeBackgroundHarness({ source: canonicalSource, dnrLimit: 5, removeParamHandler: paged("prot-first", [...redirects6, ...protective2]) });
+  const protective6 = Array.from({ length: 6 }, (_, i) => ({ id: 1500000 + i, priority: 10000, action: { type: "allow" }, condition: { urlFilter: `||p${i}.example^` } }));
+  const protOver = makeBackgroundHarness({ source: canonicalSource, dnrLimit: 5, removeParamHandler: paged("prot-over", protective6) });
+  await settle(20);
+  check("capacity prioritizes protective allow rules and disables on protective overflow",
+    protFirst.dnrUpdates[0]?.addRules?.length === 5
+      && protFirst.dnrUpdates[0].addRules.slice(0, 2).every((r) => r.action.type === "allow")
+      && protOver.dnrUpdates[0]?.addRules?.length === 0);
+
+  // Mixed-generation chunks, count mismatch, and failed atomic replacement
+  const chunk250 = Array.from({ length: 250 }, (_, i) => ({ id: 1500000 + i, action: { type: "allow" }, condition: {} }));
+  const mixedGen = makeBackgroundHarness({
+    source: canonicalSource,
+    removeParamHandler: (m) => m.offset === 0
+      ? { ok: true, version: "v1", count: 251, rules: chunk250, ruleIdBase: 1500000, ruleIdLimit: 1650000 }
+      : { ok: true, version: "v2", count: 251, rules: [{ id: 1500250, action: { type: "allow" }, condition: {} }], ruleIdBase: 1500000, ruleIdLimit: 1650000 },
+  });
+  const shortCount = makeBackgroundHarness({
+    source: canonicalSource,
+    removeParamHandler: () => ({ ok: true, version: "short", count: 2, rules: [{ id: 1500000, action: { type: "allow" }, condition: {} }], ruleIdBase: 1500000, ruleIdLimit: 1650000 }),
+  });
+  const failedReplace = makeBackgroundHarness({
+    source: canonicalSource,
+    dynamicRules: [{ id: 1500000, action: { type: "redirect" }, condition: {} }],
+    dnrUpdateHandler: async () => { throw new Error("validation failed"); },
+    removeParamHandler: (m) => ({
+      ok: true, version: "replacement", count: 1,
+      rules: m.offset === 0 ? [{ id: 1500000, priority: 1, action: { type: "allow" }, condition: { urlFilter: "||new.example^" } }] : [],
+      ruleIdBase: 1500000, ruleIdLimit: 1650000,
+    }),
+  });
+  await settle(20);
+  check("mixed-generation and short-count chunks are rejected before install",
+    mixedGen.dnrUpdates.length === 0 && shortCount.dnrUpdates.length === 0);
+  check("failed atomic replacement sends one remove+add and does not persist version marker",
+    failedReplace.dnrUpdates.length === 1
+      && failedReplace.dnrUpdates[0].removeRuleIds?.[0] === 1500000
+      && failedReplace.dnrUpdates[0].addRules?.[0]?.id === 1500000
+      && failedReplace.storage.wblockRemoveParamDNRVersion === undefined);
+
+  // Bad regex / rejected redirect isolation (preflight vs install)
+  for (const rejectAtInstall of [false, true]) {
+    const rules = [
+      { id: 1500000, priority: 4, action: { type: "redirect", redirect: { transform: { queryTransform: { removeParams: ["fbclid"] } } } }, condition: { urlFilter: "^fbclid=" } },
+      { id: 1500001, priority: 4, action: { type: "redirect", redirect: { transform: { queryTransform: { removeParams: ["x"] } } } }, condition: { regexFilter: "(?=unsupported)" } },
+    ];
+    const st = makeBackgroundHarness({
+      source: canonicalSource,
+      removeParamHandler: () => ({ ok: true, version: "rejected-rule", count: 2, rules }),
+      dnrRegexSupported: async () => ({ isSupported: rejectAtInstall }),
+      dnrUpdateHandler: async (u) => {
+        if (rejectAtInstall && u.addRules?.some((r) => r.id === 1500001)) throw new Error("Rule with id 1500001 is invalid.");
+      },
+    });
+    await settle(20);
+    check(`unsupported redirect is isolated (${rejectAtInstall ? "install" : "preflight"}) and verified count persisted`,
+      st.dnrUpdates.at(-1)?.addRules?.length === 1 && st.dnrUpdates.at(-1).addRules[0].id === 1500000
+        && st.storage.wblockRemoveParamDNRVersion?.count === 1);
+  }
+
+  // Safari 17+ regexSubstitution + requireCapturing preflight vs Safari 16.4
+  const transformRules = [
+    { id: 1500000, priority: 11000, action: { type: "redirect", redirect: { regexSubstitution: "https://kittygr.am/\\1" } }, condition: { regexFilter: "^https:\\/\\/(?:www\\.)?instagram\\.com\\/(.*)", resourceTypes: ["main_frame"] } },
+    { id: 1500001, priority: 12000, action: { type: "allow" }, condition: { regexFilter: "^https:\\/\\/(?:www\\.)?instagram\\.com\\/specificpath", resourceTypes: ["main_frame"] } },
+    { id: 1500002, priority: 4, action: { type: "redirect", redirect: { transform: { queryTransform: { removeParams: ["fbclid"] } } } }, condition: { urlFilter: "^fbclid=" } },
+  ];
+  await withMockEnv(async (env) => {
+    env.setUserAgent("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15");
+    for (const [label, source] of [["canonical", canonicalSource], ["bundle", bundleSource]]) {
+      const regexCalls = [];
+      const st = makeBackgroundHarness({
+        source,
+        dnrRegexSupported: async (opts) => { regexCalls.push(opts); return { isSupported: true }; },
+        removeParamHandler: () => ({ ok: true, version: "uritransform-s17", count: transformRules.length, rules: transformRules }),
+      });
+      await settle(20);
+      const installed = st.dnrUpdates.at(-1)?.addRules || [];
+      const subCall = regexCalls.find((c) => c.regex.includes("(.*)"));
+      const allowCall = regexCalls.find((c) => c.regex.includes("specificpath"));
+      const statusMsg = st.nativeMessages.find((m) => m?.action === "reportRedirectDNRStatus");
+      check(`[${label}] Safari 17 installs regexSubstitution with requireCapturing:true and 0 extensionPath redirects`,
+        installed.length === 3 && installed.some((r) => r.action?.redirect?.regexSubstitution === "https://kittygr.am/\\1")
+          && subCall?.requireCapturing === true && !allowCall?.requireCapturing && statusMsg?.installedRedirects === 0);
+    }
+
+    const badCap = makeBackgroundHarness({
+      source: canonicalSource,
+      dnrRegexSupported: async (opts) => ({ isSupported: !opts.requireCapturing }),
+      removeParamHandler: () => ({ ok: true, version: "uritransform-bad-capture", count: transformRules.length, rules: transformRules }),
+    });
+    await settle(20);
+    const badCapInstalled = badCap.dnrUpdates.at(-1)?.addRules || [];
+    check("failed requireCapturing check drops only the regexSubstitution rule",
+      badCapInstalled.length === 2 && !badCapInstalled.some((r) => r.action?.redirect?.regexSubstitution));
+
+    env.setUserAgent("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.4 Safari/605.1.15");
+    const s16 = makeBackgroundHarness({
+      source: canonicalSource,
+      removeParamHandler: () => ({ ok: true, version: "uritransform-s16", count: transformRules.length, rules: transformRules }),
+    });
+    await settle(20);
+    const s16Installed = s16.dnrUpdates.at(-1)?.addRules || [];
+    check("Safari 16.4 skips regexSubstitution while keeping other rules",
+      s16Installed.length === 2 && !s16Installed.some((r) => r.action?.redirect?.regexSubstitution));
+  });
+}
+
+// 2. Redirect DNR status reporting & throttling.
+{
+  const twoRedirects = [
+    { id: 1500000, priority: 15000, action: { type: "redirect", redirect: { extensionPath: "/redirects/noopjs.js" } }, condition: {} },
+    { id: 1500001, priority: 15100, action: { type: "redirect", redirect: { extensionPath: "/redirects/noop.html" } }, condition: {} },
+  ];
+  const allOrigins = (allowed) => ({ '{"origins":["*://*/*"]}': allowed });
+
+  const first = makeBackgroundHarness({
+    source: canonicalSource, permissions: allOrigins(true), isAllowedIncognito: false,
+    removeParamHandler: () => ({ ok: true, version: "test", count: 2, rules: twoRedirects, ruleIdBase: 1500000, ruleIdLimit: 1650000 }),
+  });
+  await settle(20);
+  const rpt1 = first.nativeMessages.find((m) => m?.action === "reportRedirectDNRStatus");
+  check("first install sends and persists redirect DNR status report",
+    rpt1?.installedRedirects === 2 && rpt1.hostAccess === true && rpt1.privateAccess === false
+      && first.storage.wblockRedirectDNRStatusReportV2?.installedRedirects === 2);
+
+  const prev = { installedRedirects: 2, hostAccess: true, privateAccess: false, at: Date.now() - 5 * 3600 * 1000 };
+  const throttled = makeBackgroundHarness({
+    source: canonicalSource, permissions: allOrigins(true), isAllowedIncognito: false, dynamicRules: twoRedirects,
+    storage: { wblockRemoveParamDNRVersion: { version: "test", count: 2 }, wblockRedirectDNRStatusReportV2: prev },
+    removeParamHandler: () => ({ ok: true, version: "test", count: 2, rules: twoRedirects, ruleIdBase: 1500000, ruleIdLimit: 1650000 }),
+  });
+  const changed = makeBackgroundHarness({
+    source: canonicalSource, permissions: allOrigins(false), isAllowedIncognito: false, dynamicRules: twoRedirects,
+    storage: { wblockRemoveParamDNRVersion: { version: "test", count: 2 }, wblockRedirectDNRStatusReportV2: prev },
+    removeParamHandler: () => ({ ok: true, version: "test", count: 2, rules: twoRedirects, ruleIdBase: 1500000, ruleIdLimit: 1650000 }),
+  });
+  await settle(20);
+  check("unchanged status within 6h throttles; changed hostAccess re-reports",
+    !throttled.nativeMessages.some((m) => m?.action === "reportRedirectDNRStatus")
+      && changed.nativeMessages.find((m) => m?.action === "reportRedirectDNRStatus")?.hostAccess === false);
+
+  let crashed = false;
+  try {
+    makeBackgroundHarness({
+      source: canonicalSource, permissions: allOrigins(true), isAllowedIncognito: null,
+      dnrUpdateHandler: async () => { throw new Error("validation failed"); },
+      removeParamHandler: () => ({ ok: true, version: "test", count: 1, rules: [twoRedirects[0]], ruleIdBase: 1500000, ruleIdLimit: 1650000 }),
+    });
+    await settle(20);
+  } catch { crashed = true; }
+  check("failed updateDynamicRules does not crash bundle loading", !crashed);
+
+  const mixed = makeBackgroundHarness({
+    source: canonicalSource, permissions: allOrigins(true), isAllowedIncognito: true,
+    removeParamHandler: () => ({
+      ok: true, version: "test", count: 4, ruleIdBase: 1500000, ruleIdLimit: 1650000,
+      rules: [
+        twoRedirects[0],
+        { id: 1500001, priority: 15100, action: { type: "redirect", redirect: { transform: { queryTransform: { removeParams: ["ref"] } } } }, condition: {} },
+        { id: 1500002, priority: 15000, action: { type: "redirect", redirect: { extensionPath: "/redirects/noop.html" } }, condition: {} },
+        { id: 1500003, priority: 1, action: { type: "allow" }, condition: {} },
+      ],
+    }),
+  });
+  await settle(20);
+  check("redirect status counts only extensionPath redirects",
+    mixed.nativeMessages.find((m) => m?.action === "reportRedirectDNRStatus")?.installedRedirects === 2);
+
+  for (const ack of [{ ok: false }, undefined]) {
+    let reply = ack;
+    const redir = { id: 1500000, priority: 15000, action: { type: "redirect", redirect: { extensionPath: "/redirects/noopmp4.mp4" } }, condition: { domains: ["open.spotify.com"], resourceTypes: ["media"] } };
+    const opts = {
+      source: canonicalSource, permissions: allOrigins(true), isAllowedIncognito: true, dynamicRules: [redir], passAllNative: true,
+      nativeHandler: (m) => m.action === "getRemoveParamDNRRules"
+        ? { ok: true, version: "ack-test", count: 1, rules: [redir] }
+        : m.action === "reportRedirectDNRStatus" ? reply : emptyPayload,
+    };
+    const failed = makeBackgroundHarness({ ...opts, storage: { wblockRedirectDNRStatusReport: { installedRedirects: 1, hostAccess: true, privateAccess: true, at: Date.now() } } });
+    await settle(20);
+    reply = { ok: true };
+    const retry = makeBackgroundHarness({ ...opts, storage: failed.storage });
+    await settle(20);
+    check(`unacknowledged status (${JSON.stringify(ack)}) is not cached and retries on next startup`,
+      failed.nativeMessages.some((m) => m.action === "reportRedirectDNRStatus")
+        && !failed.storage.wblockRedirectDNRStatusReportV2
+        && retry.nativeMessages.some((m) => m.action === "reportRedirectDNRStatus")
+        && !!retry.storage.wblockRedirectDNRStatusReportV2);
+  }
+}
+
+// 3. DNR 60s version-first fast paths & GPC 30s sync fast paths (both canonical & minified).
+{
+  const makeRule = (id) => ({ id, priority: 10000, action: { type: "redirect", redirect: { regexSubstitution: "\\1" } }, condition: { regexFilter: `^https://example${id}\\.com/(.*)`, resourceTypes: ["main_frame"] } });
+  const makeCountRule = (id) => ({ id, priority: 1, action: { type: "block" }, condition: { requestDomains: [`ad-${id}.example`], resourceTypes: ["script"] } });
+  const fallbackDnrReply = (m) => {
+    if (m?.action === "reportRedirectDNRStatus") return { ok: true };
+    if (m?.action === "getBlockingState") return { disabled: false, paused: false };
+    return emptyPayload;
+  };
+
+  for (const [label, filePath] of BACKGROUND_FILES) {
+    const source = readFileSync(filePath, "utf8");
+    const triggerMsg = async (h) => { await h.onMessage({ action: "wblock:noop" }, { tab: { id: 1 }, frameId: 0 }); await settle(20); };
+
+    // 3a. GPC 30s sync & edge cases
+    await withMockEnv(async (env) => {
+      let gpcEnabled = true;
+      let failNext = false;
+      const h = makeBackgroundHarness({
+        source, passAllNative: true,
+        dnrUpdateHandler: async () => { if (failNext) { failNext = false; throw new Error("Simulated DNR update failure"); } },
+        nativeHandler: (m) => {
+          if (m.action === "getGlobalPrivacyControlState") return { enabled: gpcEnabled };
+          if (m.action === "getRemoveParamDNRRules") return { ok: true, version: "v0", count: 0, rules: [], ruleIdBase: 1500000, ruleIdLimit: 1650000 };
+          if (m.action === "getBlockedCountDNRRules") return { ok: true, enabled: false, version: "", count: 0, rules: [] };
+          return fallbackDnrReply(m);
+        },
+      });
+      await settle(20);
+      check(`[${label}] GPC startup queries ruleIds:[1700000] and installs rule`,
+        h.getDynamicRulesCalls.some((a) => a.length === 1 && a[0]?.ruleIds?.[0] === 1700000) && h.getInstalledRules().some((r) => r.id === 1700000));
+
+      h.resetCounters(); env.advanceMs(6000); await triggerMsg(h);
+      check(`[${label}] GPC skips native query within 30s window`, !h.nativeMessages.some((m) => m.action === "getGlobalPrivacyControlState"));
+
+      h.resetCounters(); env.advanceMs(25000); await triggerMsg(h);
+      check(`[${label}] GPC warm unchanged tick skips getDynamicRules & getRegisteredContentScripts`,
+        h.getDynamicRulesCalls.length === 0 && h.getRegisteredScriptsCalls.length === 0);
+
+      gpcEnabled = false; h.resetCounters(); env.advanceMs(31000); await triggerMsg(h);
+      check(`[${label}] GPC toggle false removes rule 1700000`, !h.getInstalledRules().some((r) => r.id === 1700000));
+
+      h.resetCounters(); env.advanceMs(31000); await triggerMsg(h);
+      check(`[${label}] GPC warm false tick skips getDynamicRules`, h.getDynamicRulesCalls.length === 0);
+
+      gpcEnabled = true; failNext = true; env.advanceMs(31000); await triggerMsg(h);
+      const afterFail = h.getInstalledRules().some((r) => r.id === 1700000);
+      h.resetCounters(); env.advanceMs(31000); await triggerMsg(h);
+      check(`[${label}] GPC retries after update error and installs rule`, !afterFail && h.getInstalledRules().some((r) => r.id === 1700000));
+
+      h.resetCounters(); h.events.onInstalled.emit(); await settle(20);
+      check(`[${label}] GPC onInstalled forces filtered re-verification`,
+        h.getDynamicRulesCalls.some((a) => a.length === 1 && a[0]?.ruleIds?.[0] === 1700000));
+    });
+
+    // 3b. Filtered getDynamicRules fallback
+    await withMockEnv(async () => {
+      const h = makeBackgroundHarness({
+        source, passAllNative: true, throwOnFilteredGetDynamic: true,
+        nativeHandler: (m) => {
+          if (m.action === "getGlobalPrivacyControlState") return { enabled: true };
+          if (m.action === "getRemoveParamDNRRules") return { ok: true, version: "v0", count: 0, rules: [], ruleIdBase: 1500000, ruleIdLimit: 1650000 };
+          if (m.action === "getBlockedCountDNRRules") return { ok: true, enabled: false, version: "", count: 0, rules: [] };
+          return fallbackDnrReply(m);
+        },
+      });
+      await settle(20);
+      check(`[${label}] GPC falls back to unfiltered getDynamicRules()`,
+        h.getDynamicRulesCalls.some((a) => a.length === 0) && h.getInstalledRules().some((r) => r.id === 1700000));
+    });
+
+    // 3c. DNR 60s version-first fast paths 1 & 2, rule loss recovery, version change, runtimeKey change
+    await withMockEnv(async (env) => {
+      let rpVer = "rp-v1";
+      let rpRules = Array.from({ length: 300 }, (_, i) => makeRule(1500000 + i));
+      let bcEnabled = true;
+      let bcVer = "bc-v1";
+      const bcRules = [makeCountRule(1660000), makeCountRule(1660001)];
+
+      const nativeHandler = (m) => {
+        if (m.action === "getGlobalPrivacyControlState") return { enabled: false };
+        if (m.action === "getRemoveParamDNRRules") {
+          if (m.offset === 0 && m.knownVersion === rpVer) return { ok: true, version: rpVer, count: rpRules.length, rules: [], unchanged: true, ruleIdBase: 1500000, ruleIdLimit: 1650000 };
+          return { ok: true, version: rpVer, count: rpRules.length, rules: rpRules.slice(m.offset, m.offset + m.limit), ruleIdBase: 1500000, ruleIdLimit: 1650000 };
+        }
+        if (m.action === "getBlockedCountDNRRules") {
+          const cv = `${bcEnabled}:${bcVer}`;
+          if (m.offset === 0 && m.knownVersion === cv) return { ok: true, enabled: bcEnabled, version: bcVer, count: bcEnabled ? bcRules.length : 0, rules: [], unchanged: true };
+          const active = bcEnabled ? bcRules : [];
+          return { ok: true, enabled: bcEnabled, version: bcVer, count: active.length, rules: active.slice(m.offset, m.offset + m.limit) };
+        }
+        return fallbackDnrReply(m);
+      };
+
+      const h = makeBackgroundHarness({ source, passAllNative: true, nativeHandler });
+      await settle(25);
+      const p = h.storage.wblockRemoveParamDNRVersion;
+      check(`[${label}] Initial DNR install persists runtimeKey and counts`,
+        p?.version === "rp-v1" && p.count === 300 && p.countVersion === "true:bc-v1" && p.countCount === 2 && p.runtimeKey === "30000:18.4");
+
+      h.resetCounters(); env.advanceMs(61_000); await triggerMsg(h);
+      const rpP = h.nativeMessages.filter((m) => m.action === "getRemoveParamDNRRules");
+      const bcP = h.nativeMessages.filter((m) => m.action === "getBlockedCountDNRRules");
+      check(`[${label}] Warm 60s Fast Path 1 sends knownVersion and skips DNR/regex calls`,
+        rpP.length === 1 && rpP[0].knownVersion === "rp-v1" && bcP.length === 1 && bcP[0].knownVersion === "true:bc-v1"
+          && h.getDynamicRulesCalls.length === 0 && h.isRegexSupportedCalls === 0 && h.dnrUpdates.length === 0);
+
+      const hCold = makeBackgroundHarness({ source, passAllNative: true, storage: h.storage, dynamicRules: h.getInstalledRules(), nativeHandler });
+      await settle(25);
+      check(`[${label}] Cold wake hits Fast Path 2 (1x getDynamicRules, 0 regex/updates)`,
+        hCold.getDynamicRulesCalls.filter((a) => a.length === 0).length === 1
+          && hCold.nativeMessages.filter((m) => m.action === "getRemoveParamDNRRules").length === 1
+          && hCold.isRegexSupportedCalls === 0 && hCold.dnrUpdates.length === 0);
+
+      hCold.resetCounters(); env.advanceMs(61_000); await triggerMsg(hCold);
+      check(`[${label}] Warm 60s tick after cold wake hits Fast Path 1`, hCold.getDynamicRulesCalls.length === 0 && hCold.isRegexSupportedCalls === 0);
+
+      const hLost = makeBackgroundHarness({ source, passAllNative: true, storage: h.storage, dynamicRules: [], nativeHandler });
+      await settle(25);
+      check(`[${label}] Cold wake recovers when Safari lost rules`,
+        hLost.nativeMessages.some((m) => m.action === "getRemoveParamDNRRules" && m.offset === 0 && !m.knownVersion)
+          && hLost.getInstalledRules().filter((r) => r.id >= 1500000 && r.id < 1650000).length === 300
+          && hLost.getInstalledRules().filter((r) => r.id >= 1660000 && r.id < 1700000).length === 2);
+
+      rpVer = "rp-v2"; rpRules = Array.from({ length: 260 }, (_, i) => makeRule(1500000 + i));
+      bcEnabled = false; bcVer = "";
+      hCold.resetCounters(); env.advanceMs(61_000); await triggerMsg(hCold);
+      check(`[${label}] Version change reuses chunk 0 and updates storage`,
+        hCold.nativeMessages.filter((m) => m.action === "getRemoveParamDNRRules" && m.offset === 0).length === 1
+          && hCold.nativeMessages.filter((m) => m.action === "getRemoveParamDNRRules" && m.offset === 250).length === 1
+          && hCold.storage.wblockRemoveParamDNRVersion.version === "rp-v2"
+          && hCold.storage.wblockRemoveParamDNRVersion.count === 260
+          && hCold.storage.wblockRemoveParamDNRVersion.countVersion === "false:"
+          && hCold.storage.wblockRemoveParamDNRVersion.countCount === 0);
+
+      const hUp = makeBackgroundHarness({ source, passAllNative: true, storage: hCold.storage, dynamicRules: hCold.getInstalledRules(), dnrLimit: 25000, nativeHandler });
+      await settle(25);
+      check(`[${label}] Runtime capability change bypasses Fast Path 2 and updates runtimeKey`,
+        hUp.isRegexSupportedCalls > 0 && hUp.storage.wblockRemoveParamDNRVersion.runtimeKey === "25000:18.4");
+    });
+
+    // 3d. Legacy native mock ignoring knownVersion & onInstalled epoch guard
+    await withMockEnv(async (env) => {
+      const legacy = makeBackgroundHarness({
+        source, passAllNative: true,
+        nativeHandler: (m) => {
+          if (m.action === "getGlobalPrivacyControlState") return { enabled: false };
+          if (m.action === "getRemoveParamDNRRules") return { ok: true, version: "legacy-v1", count: 2, rules: [makeRule(1500000), makeRule(1500001)], ruleIdBase: 1500000, ruleIdLimit: 1650000 };
+          if (m.action === "getBlockedCountDNRRules") return { ok: true, enabled: false, version: "", count: 0, rules: [] };
+          return fallbackDnrReply(m);
+        },
+      });
+      await settle(20);
+      legacy.resetCounters(); env.advanceMs(61_000); await triggerMsg(legacy);
+      check(`[${label}] Mock ignoring knownVersion still hits Fast Path 1`, legacy.getDynamicRulesCalls.length === 0 && legacy.isRegexSupportedCalls === 0);
+
+      let holdDnr = true;
+      let holdGpc = true;
+      const dnrIn = deferred(); const dnrGo = deferred();
+      const gpcIn = deferred(); const gpcGo = deferred();
+      const raced = makeBackgroundHarness({
+        source, passAllNative: true,
+        dynamicRules: [makeRule(1500000)],
+        storage: { wblockRemoveParamDNRVersion: { version: "rp-race", count: 1, countVersion: "false:", countCount: 0, runtimeKey: "30000:18.4" } },
+        onGetDynamicRules: async (args) => { if (holdDnr && args.length === 0) { holdDnr = false; dnrIn.resolve(); await dnrGo.promise; } },
+        onGetRegisteredScripts: async () => { if (holdGpc) { holdGpc = false; gpcIn.resolve(); await gpcGo.promise; } },
+        nativeHandler: (m) => {
+          if (m.action === "getGlobalPrivacyControlState") return { enabled: true };
+          if (m.action === "getRemoveParamDNRRules") {
+            return m.offset === 0 && m.knownVersion === "rp-race"
+              ? { ok: true, version: "rp-race", count: 1, rules: [], unchanged: true, ruleIdBase: 1500000, ruleIdLimit: 1650000 }
+              : { ok: true, version: "rp-race", count: 1, rules: [makeRule(1500000)], ruleIdBase: 1500000, ruleIdLimit: 1650000 };
+          }
+          if (m.action === "getBlockedCountDNRRules") return { ok: true, enabled: false, version: "", count: 0, rules: [] };
+          return fallbackDnrReply(m);
+        },
+      });
+      await Promise.all([dnrIn.promise, gpcIn.promise]);
+      raced.events.onInstalled.emit();
+      raced.resetCounters();
+      dnrGo.resolve(); gpcGo.resolve();
+      await settle(25);
+      check(`[${label}] onInstalled mid-flight forces fresh DNR & GPC verification`,
+        raced.getDynamicRulesCalls.some((a) => a.length === 0)
+          && raced.getDynamicRulesCalls.some((a) => a.length === 1 && a[0]?.ruleIds?.[0] === 1700000));
+    });
+  }
+}
+
+// 4. Action state (startup, per-site disable/re-enable, tab isolation, pause/resume, unsupported, race, query fallback).
+for (const [label, filePath] of BACKGROUND_FILES) {
+  const source = readFileSync(filePath, "utf8");
+  const tabs = [
+    { id: 1, active: true, url: "https://example.com/" },
+    { id: 2, active: true, url: "https://other.example/" },
+    { id: 3, active: false, url: "https://background.example/" },
+  ];
+  let actionLookups = 0;
+  const disabledHosts = new Set();
+  let paused = false;
+  let delayMs = 0;
+  const h = makeBackgroundHarness({
+    source, tabs, withDNR: false,
+    nativeHandler: async (m) => {
+      if (delayMs && (m.action === "getBlockingPausedState" || m.action === "getBlockingState")) await sleep(delayMs);
+      if (m.action === "getBlockingPausedState" || m.action === "getBlockingState") actionLookups += 1;
+      if (m.action === "getBlockingPausedState") return { paused };
+      if (m.action === "getBlockingState") return { disabled: disabledHosts.has(m.host), paused };
+      return undefined;
+    },
+  });
+  await settle();
+  const checkAction = (id, disabled, supported = true, title = "") => {
+    const a = h.actionState(id);
+    assert.equal(a.enabled, supported, "site disable must leave popup accessible");
+    assert.equal(a.popup, supported ? `pages/popup/popup.html?tabId=${id}` : "");
+    assert.equal(a.title, `wBlock Scripts${title ? ` — ${title}` : ""}`);
+    for (const size of [48, 96, 128, 256, 512]) {
+      const expected = `assets/images/icon-${disabled ? "disabled-" : ""}${size}.png`;
+      assert.equal(a.icon[size], expected);
+      assert.ok(existsSync(path.join(resDir, expected)), expected);
+    }
+  };
+  const refresh = async () => assert.equal((await h.onMessage({ action: "wblock:clearCache" }, {})).ok, true);
+
+  checkAction(1, false); checkAction(2, false);
+  h.events.onTabUpdated.emit(3, { status: "complete" }, tabs[2]);
+  await settle();
+  assert.deepEqual(h.actionState(3), { popup: "pages/popup/popup.html?tabId=3" });
+  assert.equal(actionLookups, 2, "only active tabs cost one native lookup each");
+  await Promise.all(h.events.onTabActivated.emit({ tabId: 3 }));
+  checkAction(3, false);
+
+  disabledHosts.add("example.com"); await refresh(); checkAction(1, true, true, "Disabled"); checkAction(2, false);
+  paused = true; await refresh(); checkAction(1, true, true, "Paused"); checkAction(2, true, true, "Paused"); assert.equal(h.actionState(2).badge, "II");
+  paused = false; await refresh(); checkAction(1, true, true, "Disabled"); checkAction(2, false); assert.equal(h.actionState(2).badge, "");
+  disabledHosts.clear(); await refresh(); checkAction(1, false);
+
+  tabs[0].url = "about:blank";
+  h.events.onTabUpdated.emit(1, { url: tabs[0].url }, tabs[0]);
+  await settle();
+  checkAction(1, true, false, "Unsupported");
+  tabs[0].url = "https://example.com/";
+  await Promise.all(h.events.onTabActivated.emit({ tabId: 1 }));
+  checkAction(1, false);
+
+  delayMs = 20;
+  tabs[0].url = "https://example.com/next";
+  h.events.onTabUpdated.emit(1, { status: "complete" }, tabs[0]);
+  tabs[0].url = "favorites://";
+  h.events.onTabUpdated.emit(1, { url: tabs[0].url }, tabs[0]);
+  await sleep(60);
+  checkAction(1, true, false, "Unsupported");
+  delayMs = 0;
+
+  let rejectedQueries = 0;
+  const fb = makeBackgroundHarness({
+    source, tabs: [{ id: 10, active: true, url: "https://example.com/" }],
+    actionOverrides: {
+      setPopup: async ({ tabId, popup }) => {
+        if (popup.includes("?")) { rejectedQueries += 1; throw new Error("popup resource not found"); }
+        fb.actionState(tabId).popup = popup;
+      },
+    },
+  });
+  await settle();
+  check(`[${label}] action state, tab isolation, pause/resume, unsupported race, and setPopup query fallback`,
+    rejectedQueries === 1 && fb.actionState(10).popup === "pages/popup/popup.html");
+}
+
+// 5. Shut-out tab recovery (both canonical & minified).
+{
+  const tab = { id: 7, index: 2, active: true, windowId: 1, url: "https://example.com/page" };
+  for (const [label, filePath] of BACKGROUND_FILES) {
+    const source = readFileSync(filePath, "utf8");
+    const loadShutOut = ({ probe = null, allowed = true, refused = true } = {}) => {
+      const h = makeBackgroundHarness({
+        source, permissions: allowed,
+        tabsGet: (id) => ({ id, url: "https://example.com/" }),
+        tabMessageHandler: async () => { if (!probe) throw new Error("Could not establish connection"); return probe; },
+        executeScript: async () => { if (refused) throw new Error("Invalid call to scripting.executeScript(). Could not execute script on this tab."); return [{ result: true }]; },
+      });
+      return {
+        h,
+        complete: async (t) => { h.events.onTabUpdated.emit(t.id, { status: "complete" }, t); await settle(20); },
+      };
+    };
+
+    const page = loadShutOut();
+    await settle(20);
+    await page.complete(tab);
+    assert.deepEqual(page.h.tabsCreated, [{ url: tab.url, index: 3, active: true, windowId: 1 }]);
+    assert.deepEqual(page.h.tabsRemoved, [7]);
+    await page.complete({ ...tab, id: 8 });
+    assert.equal(page.h.tabsCreated.length, 2);
+    await page.complete({ ...tab, id: 102 });
+    await page.complete({ ...tab, id: 9 });
+    assert.equal(page.h.tabsCreated.length, 2, "replacement and permanently refused site stay put");
+    await page.complete({ ...tab, id: 10, url: "https://other.example/" });
+    assert.equal(page.h.tabsCreated.length, 3);
+
+    for (const [why, opts, t] of [
+      ["probe answered", { probe: { ok: true } }, tab],
+      ["site not allowed", { allowed: false }, tab],
+      ["executeScript accepted", { refused: false }, tab],
+      ["non-web page", {}, { ...tab, url: "about:blank" }],
+    ]) {
+      const p = loadShutOut(opts);
+      await settle(20);
+      await p.complete(t);
+      assert.equal(p.h.tabsCreated.length + p.h.tabsRemoved.length, 0, `${why} leaves tab alone`);
+    }
+
+    const priv = loadShutOut();
+    await settle(20);
+    await priv.complete({ ...tab, incognito: true, windowId: 9 });
+    check(`[${label}] shut-out tab moves, avoids loops, respects guards, and preserves private window`,
+      JSON.stringify(priv.h.tabsCreated) === JSON.stringify([{ url: tab.url, index: 3, active: true, windowId: 9 }]));
+  }
+}
+
+// 6. Popup-only ($popup) rules.
+{
+  const tabs = new Map([[1, { id: 1, url: "https://example.com/page#section" }]]);
+  const requests = [];
+  let response = { popup_blocked: true };
+  let beforeResponse = () => {};
+  const h = makeBackgroundHarness({
+    source: canonicalSource,
+    tabsGet: (id) => tabs.get(id),
+    nativeHandler: async (m) => {
+      const url = m?.payload?.url;
+      if (typeof url === "string" && url.startsWith("wbe-popup-")) {
+        requests.push(url);
+        beforeResponse();
+        return { payload: { ...response } };
+      }
+      return undefined;
+    },
+  });
+  const create = async (id, url, openerTabId) => {
+    tabs.set(id, { id, url, openerTabId });
+    h.events.onTabCreated.emit({ id, url });
+    await settle(10);
+  };
+  await create(2, "https://ads.test/", undefined);
+  await create(3, "about:blank", 1);
+  assert.deepEqual(h.tabsRemoved, []);
+  tabs.get(3).url = "https://ads.test/";
+  h.events.onTabUpdated.emit(3, { url: "https://ads.test/" });
+  await settle(10);
+  assert.deepEqual(h.tabsRemoved, [3]);
+  assert.equal(requests[0], "wbe-popup-https://example.com/page#https://ads.test/");
+
+  for (const st of [{ disabled: true }, { paused: true }, { popup_blocked: false }]) {
+    response = { popup_blocked: true, ...st };
+    await create(4, "https://ads.test/", 1);
+    assert.deepEqual(h.tabsRemoved, [3]);
+  }
+  response = { popup_blocked: true };
+  beforeResponse = () => { tabs.get(5).url = "https://news.test/"; };
+  await create(5, "https://ads.test/", 1);
+  assert.deepEqual(h.tabsRemoved, [3]);
+
+  // Redirected popup & redirect racing native lookup & opener navigating away
+  response = { popup_blocked: false }; beforeResponse = () => {};
+  await create(6, "about:blank", 1);
+  tabs.get(6).url = "https://redirect.test/"; h.events.onTabUpdated.emit(6, { url: "https://redirect.test/" }); await settle(10);
+  response = { popup_blocked: true };
+  tabs.get(6).url = "https://ads.test/"; h.events.onTabUpdated.emit(6, { url: "https://ads.test/" }); await settle(10);
+  assert.deepEqual(h.tabsRemoved, [3, 6]);
+
+  beforeResponse = () => {
+    beforeResponse = () => {};
+    tabs.get(7).url = "https://ads.test/landing";
+    h.events.onTabUpdated.emit(7, { url: "https://ads.test/landing" });
+  };
+  await create(7, "https://ads.test/", 1);
+  assert.deepEqual(h.tabsRemoved, [3, 6, 7]);
+
+  await create(8, "about:blank", 1);
+  tabs.get(1).url = "https://elsewhere.test/";
+  tabs.get(8).url = "https://ads.test/";
+  h.events.onTabUpdated.emit(8, { url: "https://ads.test/" });
+  await settle(10);
+  assert.equal(requests.at(-1), "wbe-popup-https://example.com/page#https://ads.test/");
+
+  for (const [id, url] of [[9, "blob:https://hqq.tv/1"], [10, "data:text/html,<p>ad</p>"]]) {
+    await create(id, url, 1);
+    assert.equal(requests.at(-1), `wbe-popup-https://elsewhere.test/#${url}`);
+  }
+  check("$popup creation, delayed URL, redirects, original opener, and blob:/data: targets",
+    JSON.stringify(h.tabsRemoved) === JSON.stringify([3, 6, 7, 8, 9, 10]));
+}
+
+suite.finish();
