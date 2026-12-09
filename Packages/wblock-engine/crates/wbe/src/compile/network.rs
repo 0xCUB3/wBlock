@@ -13,7 +13,7 @@ use crate::ast::{
     PatternKind, ResourceTypes, SourceRef,
 };
 use crate::webkit::{SafariVersion, WkLoadContext, WkLoadType, WkResourceType};
-use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
+use rustc_hash::{FxHashMap, FxHasher};
 use serde::Serialize;
 use std::collections::hash_map::Entry as MapEntry;
 use std::hash::Hasher;
@@ -30,11 +30,10 @@ const DEFAULT_TYPES: ResourceTypes = ResourceTypes::all().difference(
 );
 
 /// What a blocker's network rules need from the whole set before any of them
-/// compiles: the hosts of untyped blocks (`StrictHosts`) and the `$badfilter`
-/// rules that cancel identical filters.
+/// compiles: the `$badfilter` rules that cancel identical filters and the
+/// `$genericblock` page hosts.
 #[derive(Default)]
 pub(crate) struct Context {
-    strict: StrictHosts,
     /// `$badfilter` rules by pattern body.
     bad: FxHashMap<String, Vec<Bad>>,
     /// The pages of `$genericblock` exceptions (`genericblock_host`).
@@ -52,7 +51,6 @@ struct Bad {
 
 impl Context {
     pub(crate) fn add(&mut self, rule: &NetworkRule) {
-        self.strict.add(rule);
         self.generic_pages.extend(genericblock_host(rule));
         if rule.badfilter {
             let bad = Bad {
@@ -65,16 +63,8 @@ impl Context {
         }
     }
 
-    pub(crate) fn add_strict_host(&mut self, host: &str) {
-        self.strict.add_host(host);
-    }
-
-    pub(crate) fn strict_host(rule: &NetworkRule) -> Option<String> {
-        StrictHosts::host(rule)
-    }
-
-    /// Whether `add` keeps anything of `rule` beyond `StrictHosts`.
-    pub(crate) fn holds_non_strict(rule: &NetworkRule) -> bool {
+    /// Whether `add` retains anything from `rule`.
+    pub(crate) fn holds(rule: &NetworkRule) -> bool {
         rule.badfilter || genericblock_host(rule).is_some()
     }
 
@@ -88,8 +78,6 @@ impl Context {
     }
 
     pub(crate) fn merge(&mut self, other: Context) {
-        self.strict.hosts.extend(other.strict.hosts);
-        self.strict.parents.extend(other.strict.parents);
         self.generic_pages.extend(other.generic_pages);
         for (body, bad) in other.bad {
             self.bad.entry(body).or_default().extend(bad);
@@ -235,7 +223,6 @@ fn compile_rule(
     out: &mut Emitted,
     tier: Option<Tier>,
 ) -> Result<(), String> {
-    let strict = &ctx.strict;
     match &r.action {
         NetworkAction::Block
         | NetworkAction::Redirect {
@@ -298,16 +285,17 @@ fn compile_rule(
     let urls = urls(r, exception)?;
     let conds = domain_conds(&r.from, v, exception)?;
     let types = effective_types(r);
-    // uBO also strict-blocks top-level navigation for an untyped filter whose
-    // match ends at the hostname (traffic.js, `shouldStrictBlock`), so such a
-    // block is one trigger over every type, documents included. An exception
-    // takes that form only where it must lift such a block: on a page load,
-    // ignore-previous-rules also cancels the page's cosmetic hides.
-    let untyped = r.types.is_empty()
-        && r.negated_types.is_empty()
-        && host_only(&r.pattern).is_some_and(|h| !exception || strict.related(&h));
-    let type_triggers = if untyped {
-        vec![(Vec::new(), None)]
+    // Safari Content Blockers have no strict-blocking interstitial or bypass UI
+    // (especially inside SFSafariViewController), so untyped `||host^` rules
+    // never target top-level `document` navigation (#1234). Explicit `$document`
+    // and `$all` rules still target top-level documents.
+    // On Safari 26+, `type_triggers(DEFAULT_TYPES, v)` is already one rule using
+    // `child-document` + `raw`. On Safari 15-18, omit the secondary `child-frame`
+    // trigger for bare `||host^` rules so host lists stay 1 rule per host.
+    let host_only_rule = host_only(&r.pattern).is_some();
+    let bare_host_default = r.types.is_empty() && r.negated_types.is_empty() && host_only_rule;
+    let type_triggers = if bare_host_default && !v.at_least(26, 0) {
+        type_triggers(types.difference(ResourceTypes::FRAME), v)
     } else {
         type_triggers(types, v)
     };
@@ -329,20 +317,27 @@ fn compile_rule(
         (false, Tier::Block)
     };
     let tier = tier.unwrap_or(default);
-    // A block over every type and page of a host and its subdomains covers
-    // any block whose pattern starts at one of those hosts.
+    // A bare block of a host covers narrower blocks whose pattern starts at
+    // that host or a subdomain, provided it covers at least their resource types.
     let anchor = split_host(&r.pattern)
         .filter(|(_, rest)| !exception && r.to.is_empty() && rest.starts_with(['^', '/', ':', '?']))
         .map(|(host, _)| host);
-    let bare = untyped && party.is_none() && !r.match_case && conds.iter().all(Option::is_none);
+    let unconstrained = host_only_rule && party.is_none() && !r.match_case && conds.iter().all(Option::is_none);
+    let bare_all = unconstrained && types.contains(ResourceTypes::DOC | NETWORK_TYPES);
+    let bare_default = bare_host_default && unconstrained;
     for url in &urls {
         for (types, context) in &type_triggers {
+            let needs_all_to_subsume = types.contains(&WkResourceType::Document)
+                || types.contains(&WkResourceType::TopDocument)
+                || (!v.at_least(26, 0) && types.contains(&WkResourceType::ChildDocument));
             for cond in &conds {
                 if let Some(host) = &anchor {
                     out.anchored.push(Anchored {
                         entry: out.entries.len(),
                         host: host.as_str().into(),
-                        bare,
+                        bare_all,
+                        bare_default,
+                        needs_all_to_subsume,
                     });
                 }
                 emit(
@@ -590,48 +585,6 @@ fn page_cond(p: &Pattern, v: SafariVersion) -> Option<Cond> {
     Some(Cond::IfTopUrl(url_filter(p)?))
 }
 
-/// Hosts of untyped `||host^` blocks and all their parents, so an exception
-/// can tell whether it lifts one.
-#[derive(Default)]
-struct StrictHosts {
-    hosts: FxHashSet<Box<str>>,
-    parents: FxHashSet<Box<str>>,
-}
-
-impl StrictHosts {
-    /// The host `add` indexes for `r`.
-    fn host(r: &NetworkRule) -> Option<String> {
-        if r.exception || !r.types.is_empty() || !r.negated_types.is_empty() {
-            return None;
-        }
-        host_only(&r.pattern)
-    }
-
-    fn add_host(&mut self, h: &str) {
-        for (i, _) in h.match_indices('.') {
-            let parent = &h[i + 1..];
-            if self.parents.contains(parent) {
-                break;
-            }
-            self.parents.insert(parent.into());
-        }
-        if !self.hosts.contains(h) {
-            self.hosts.insert(h.into());
-        }
-    }
-
-    fn add(&mut self, r: &NetworkRule) {
-        if let Some(h) = Self::host(r) {
-            self.add_host(&h);
-        }
-    }
-
-    /// A block on `host`, a parent of it, or a subdomain of it.
-    fn related(&self, host: &str) -> bool {
-        self.parents.contains(host) || labels(host).any(|h| self.hosts.contains(h))
-    }
-}
-
 /// `host` and each parent of it: `a.b.c`, `b.c`, `c`.
 fn labels(host: &str) -> impl Iterator<Item = &str> {
     std::iter::once(host).chain(host.match_indices('.').map(|(i, _)| &host[i + 1..]))
@@ -659,13 +612,17 @@ pub(crate) fn split_host(p: &Pattern) -> Option<(String, &str)> {
     (!host.is_empty() && !host.ends_with('.')).then(|| (host.to_ascii_lowercase(), rest))
 }
 
-/// A block whose pattern starts at `host`, then a separator. `bare` when it
-/// is one trigger over every type and page with nothing after the host.
+/// A block whose pattern starts at `host`, then a separator.
 #[derive(Debug)]
 pub(super) struct Anchored {
     pub(super) entry: usize,
     host: Box<str>,
-    bare: bool,
+    /// Unconstrained `||host^$all` block covering every resource type including top-document.
+    bare_all: bool,
+    /// Unconstrained untyped `||host^` block covering default non-top-document types.
+    bare_default: bool,
+    /// Requires `bare_all` (not just `bare_default`) to be safely subsumed.
+    needs_all_to_subsume: bool,
 }
 
 /// Drops the blocks a bare block of the same host or a parent covers. That
@@ -673,17 +630,25 @@ pub(super) struct Anchored {
 /// later one, so every exception that cancels it cancels them too. Blocks of
 /// one tier are interchangeable: no exception sits between them.
 fn drop_subsumed(entries: &[Entry], anchored: &[Anchored], keep: &mut [bool]) {
-    let mut bare: FxHashMap<&str, Tier> = FxHashMap::default();
-    for a in anchored.iter().filter(|a| a.bare) {
+    let mut bare_all: FxHashMap<&str, Tier> = FxHashMap::default();
+    let mut bare_default: FxHashMap<&str, Tier> = FxHashMap::default();
+    for a in anchored {
         let tier = entries[a.entry].tier;
-        bare.entry(&a.host).and_modify(|t| *t = (*t).max(tier)).or_insert(tier);
+        if a.bare_all {
+            bare_all.entry(&a.host).and_modify(|t| *t = (*t).max(tier)).or_insert(tier);
+            bare_default.entry(&a.host).and_modify(|t| *t = (*t).max(tier)).or_insert(tier);
+        } else if a.bare_default {
+            bare_default.entry(&a.host).and_modify(|t| *t = (*t).max(tier)).or_insert(tier);
+        }
     }
     for a in anchored {
         let tier = entries[a.entry].tier;
         // A bare block is not covered by itself; its exact duplicates go in
         // `dedupe_and_merge`.
         let covered = labels(&a.host).any(|h| {
-            bare.get(h).is_some_and(|&t| t > tier || t == tier && !(a.bare && h == &*a.host))
+            let map = if a.needs_all_to_subsume { &bare_all } else { &bare_default };
+            let self_same = h == &*a.host && (a.bare_all || (!a.needs_all_to_subsume && a.bare_default && !bare_all.get(h).is_some_and(|&t| t >= tier)));
+            map.get(h).is_some_and(|&t| t > tier || (t == tier && !self_same))
         });
         if covered {
             keep[a.entry] = false;
@@ -943,6 +908,7 @@ fn type_triggers(
     v: SafariVersion,
 ) -> Vec<(Vec<WkResourceType>, Option<WkLoadContext>)> {
     let modern = v.at_least(15, 0);
+    let safari26 = v.at_least(26, 0);
     let mut plain = Vec::new();
     if types.contains(ResourceTypes::IMAGE) {
         plain.push(WkResourceType::Image);
@@ -959,32 +925,43 @@ fn type_triggers(
     if types.contains(ResourceTypes::MEDIA) {
         plain.push(WkResourceType::Media);
     }
-    if types.contains(ResourceTypes::PING) && v.at_least(14, 0) {
-        plain.push(WkResourceType::Ping);
-    }
-    if types.contains(ResourceTypes::XHR) {
-        plain.push(if modern {
-            WkResourceType::Fetch
-        } else {
-            WkResourceType::Raw
-        });
-    }
-    if types.intersects(ResourceTypes::OTHER | ResourceTypes::OBJECT) {
-        plain.push(if modern {
-            WkResourceType::Other
-        } else {
-            WkResourceType::Raw
-        });
-    }
-    if types.contains(ResourceTypes::WEBSOCKET) {
-        plain.push(if modern {
-            WkResourceType::Websocket
-        } else {
-            WkResourceType::Raw
-        });
+    // WebKit's `raw` expands to {fetch, websocket, other, ping} (ResourceLoadInfo.cpp),
+    // saving 29 bytes per trigger whenever all four are present.
+    let all_raw = v.at_least(14, 0)
+        && types.contains(ResourceTypes::PING | ResourceTypes::XHR | ResourceTypes::WEBSOCKET)
+        && types.intersects(ResourceTypes::OTHER | ResourceTypes::OBJECT);
+    if all_raw {
+        plain.push(WkResourceType::Raw);
+    } else {
+        if types.contains(ResourceTypes::PING) && v.at_least(14, 0) {
+            plain.push(WkResourceType::Ping);
+        }
+        if types.contains(ResourceTypes::XHR) {
+            plain.push(if modern {
+                WkResourceType::Fetch
+            } else {
+                WkResourceType::Raw
+            });
+        }
+        if types.intersects(ResourceTypes::OTHER | ResourceTypes::OBJECT) {
+            plain.push(if modern {
+                WkResourceType::Other
+            } else {
+                WkResourceType::Raw
+            });
+        }
+        if types.contains(ResourceTypes::WEBSOCKET) {
+            plain.push(if modern {
+                WkResourceType::Websocket
+            } else {
+                WkResourceType::Raw
+            });
+        }
     }
     // Before Safari 15 `document` also matches subframes, so documents cannot
-    // be targeted safely and are not emitted.
+    // be targeted safely and are not emitted. Safari 26 added `top-document`
+    // and `child-document`, keeping subdocument/document rules in one trigger
+    // and matching direct child iframes (whose `load-context` is `top-frame`).
     let (doc, frame) = (
         types.contains(ResourceTypes::DOC),
         types.contains(ResourceTypes::FRAME),
@@ -994,15 +971,23 @@ fn type_triggers(
         if doc && frame {
             plain.push(WkResourceType::Document);
         } else if doc {
-            triggers.push((
-                vec![WkResourceType::Document],
-                Some(WkLoadContext::TopFrame),
-            ));
+            if safari26 {
+                plain.push(WkResourceType::TopDocument);
+            } else {
+                triggers.push((
+                    vec![WkResourceType::Document],
+                    Some(WkLoadContext::TopFrame),
+                ));
+            }
         } else if frame {
-            triggers.push((
-                vec![WkResourceType::Document],
-                Some(WkLoadContext::ChildFrame),
-            ));
+            if safari26 {
+                plain.push(WkResourceType::ChildDocument);
+            } else {
+                triggers.push((
+                    vec![WkResourceType::Document],
+                    Some(WkLoadContext::ChildFrame),
+                ));
+            }
         }
     }
     plain.sort();
@@ -1329,27 +1314,37 @@ mod tests {
     }
 
     #[test]
-    fn plain_host_block_is_one_untyped_rule() {
-        // uBO strict-blocks navigation to the host too, so documents are in.
+    fn plain_host_block_excludes_top_level_document() {
+        // Safari Content Blockers have no strict-blocking interstitial (#1234),
+        // so untyped `||host^` never targets top-level navigation.
         check(
             &[net("||ads.example.com^")],
             V15,
-            r#"[{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?ads\\.example\\.com[/:?#]"},"action":{"type":"block"}}]"#,
+            r#"[{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?ads\\.example\\.com[/:?#]","resource-type":["image","style-sheet","script","font","raw","media"]},"action":{"type":"block"}}]"#,
+        );
+        check(
+            &[net("||ads.example.com^")],
+            V26,
+            r#"[{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?ads\\.example\\.com[/:?#]","resource-type":["child-document","image","style-sheet","script","font","raw","media"]},"action":{"type":"block"}}]"#,
         );
     }
 
     #[test]
-    fn host_exception_is_untyped_only_next_to_a_host_block() {
-        let lone = check(
+    fn host_exception_never_cancels_top_level_document_or_hides() {
+        check(
             &[exc("@@||cdn.x.com^")],
             V15,
-            r#"[{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?cdn\\.x\\.com[/:?#]","resource-type":["image","style-sheet","script","font","media","ping","fetch","websocket","other"]},"action":{"type":"ignore-previous-rules"}},{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?cdn\\.x\\.com[/:?#]","resource-type":["document"],"load-context":["child-frame"]},"action":{"type":"ignore-previous-rules"}}]"#,
+            r#"[{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?cdn\\.x\\.com[/:?#]","resource-type":["image","style-sheet","script","font","raw","media"]},"action":{"type":"ignore-previous-rules"}}]"#,
         );
-        assert_eq!(lone.len(), 2);
+        check(
+            &[exc("@@||cdn.x.com^")],
+            V26,
+            r#"[{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?cdn\\.x\\.com[/:?#]","resource-type":["child-document","image","style-sheet","script","font","raw","media"]},"action":{"type":"ignore-previous-rules"}}]"#,
+        );
         for block in ["||x.com^", "||cdn.x.com^", "||a.cdn.x.com^"] {
-            let (out, _) = run(&[net(block), exc("@@||cdn.x.com^")], V15);
+            let (out, _) = run(&[net(block), exc("@@||cdn.x.com^")], V26);
             assert!(
-                out.iter().all(|t| t.rule.trigger.resource_type.is_none()),
+                out.iter().all(|t| t.rule.trigger.resource_type.as_ref().is_some_and(|rt| !rt.contains(&WkResourceType::Document) && !rt.contains(&WkResourceType::TopDocument))),
                 "{block}"
             );
         }
@@ -1360,7 +1355,12 @@ mod tests {
         check(
             &[net("||ads.example.com/x")],
             V15,
-            r#"[{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?ads\\.example\\.com/x","resource-type":["image","style-sheet","script","font","media","ping","fetch","websocket","other"]},"action":{"type":"block"}},{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?ads\\.example\\.com/x","resource-type":["document"],"load-context":["child-frame"]},"action":{"type":"block"}}]"#,
+            r#"[{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?ads\\.example\\.com/x","resource-type":["image","style-sheet","script","font","raw","media"]},"action":{"type":"block"}},{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?ads\\.example\\.com/x","resource-type":["document"],"load-context":["child-frame"]},"action":{"type":"block"}}]"#,
+        );
+        check(
+            &[net("||ads.example.com/x")],
+            V26,
+            r#"[{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?ads\\.example\\.com/x","resource-type":["child-document","image","style-sheet","script","font","raw","media"]},"action":{"type":"block"}}]"#,
         );
     }
 
@@ -1369,7 +1369,7 @@ mod tests {
         check(
             &[net("||ads.com/x")],
             V14,
-            r#"[{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?ads\\.com/x","resource-type":["image","style-sheet","script","font","raw","media","ping"]},"action":{"type":"block"}}]"#,
+            r#"[{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?ads\\.com/x","resource-type":["image","style-sheet","script","font","raw","media"]},"action":{"type":"block"}}]"#,
         );
     }
 
@@ -1436,7 +1436,7 @@ mod tests {
     }
 
     #[test]
-    fn subdocument_block_uses_child_frame() {
+    fn subdocument_block_uses_child_frame_on_15_and_child_document_on_26() {
         let rule = NetworkRule {
             types: RT::FRAME,
             ..net("||frames.com^")
@@ -1446,6 +1446,11 @@ mod tests {
             V15,
             r#"[{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?frames\\.com[/:?#]","resource-type":["document"],"load-context":["child-frame"]},"action":{"type":"block"}}]"#,
         );
+        check(
+            std::slice::from_ref(&rule),
+            V26,
+            r#"[{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?frames\\.com[/:?#]","resource-type":["child-document"]},"action":{"type":"block"}}]"#,
+        );
         assert_eq!(
             drop_reason(std::slice::from_ref(&rule), V14),
             ["dnr:document-needs-safari-15"]
@@ -1453,7 +1458,7 @@ mod tests {
     }
 
     #[test]
-    fn document_block_uses_top_frame() {
+    fn document_block_uses_top_frame_on_15_and_top_document_on_26() {
         let rule = NetworkRule {
             types: RT::DOC,
             ..net("||top.com^")
@@ -1462,6 +1467,11 @@ mod tests {
             std::slice::from_ref(&rule),
             V15,
             r#"[{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?top\\.com[/:?#]","resource-type":["document"],"load-context":["top-frame"]},"action":{"type":"block"}}]"#,
+        );
+        check(
+            std::slice::from_ref(&rule),
+            V26,
+            r#"[{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?top\\.com[/:?#]","resource-type":["top-document"]},"action":{"type":"block"}}]"#,
         );
     }
 
@@ -1542,7 +1552,7 @@ mod tests {
         check(
             &[third, first],
             V15,
-            r#"[{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?t\\.com/x","resource-type":["image","style-sheet","script","font","media","ping","fetch","websocket","other"],"load-type":["third-party"]},"action":{"type":"block"}},{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?t\\.com/x","resource-type":["document"],"load-type":["third-party"],"load-context":["child-frame"]},"action":{"type":"block"}},{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?t\\.com[/:?#]","resource-type":["script"],"load-type":["first-party"]},"action":{"type":"block"}}]"#,
+            r#"[{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?t\\.com/x","resource-type":["image","style-sheet","script","font","raw","media"],"load-type":["third-party"]},"action":{"type":"block"}},{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?t\\.com/x","resource-type":["document"],"load-type":["third-party"],"load-context":["child-frame"]},"action":{"type":"block"}},{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?t\\.com[/:?#]","resource-type":["script"],"load-type":["first-party"]},"action":{"type":"block"}}]"#,
         );
     }
 
@@ -1615,7 +1625,7 @@ mod tests {
         let out = check(
             &[exc("@@||x.com/x")],
             V15,
-            r#"[{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?x\\.com/x","resource-type":["image","style-sheet","script","font","media","ping","fetch","websocket","other"]},"action":{"type":"ignore-previous-rules"}},{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?x\\.com/x","resource-type":["document"],"load-context":["child-frame"]},"action":{"type":"ignore-previous-rules"}}]"#,
+            r#"[{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?x\\.com/x","resource-type":["image","style-sheet","script","font","raw","media"]},"action":{"type":"ignore-previous-rules"}},{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?x\\.com/x","resource-type":["document"],"load-context":["child-frame"]},"action":{"type":"ignore-previous-rules"}}]"#,
         );
         assert_eq!(tiers(&out), [Tier::Exception, Tier::Exception]);
     }
@@ -2139,7 +2149,7 @@ mod tests {
         // block crashed WebKit's compiler (Safari ContentBlockerLoader).
         assert_eq!(
             json(&out),
-            as_written(r#"[{"trigger":{"url-filter":"/ads\\.js","resource-type":["script"]},"action":{"type":"block"}},{"trigger":{"url-filter":".*","resource-type":["image","style-sheet","script","font","media","ping","fetch","websocket","other"],"if-domain":["*x.com"]},"action":{"type":"ignore-previous-rules"}},{"trigger":{"url-filter":"/ads\\.js","resource-type":["script"],"if-domain":["*y.com"]},"action":{"type":"block"}}]"#, V15)
+            as_written(r#"[{"trigger":{"url-filter":"/ads\\.js","resource-type":["script"]},"action":{"type":"block"}},{"trigger":{"url-filter":".*","resource-type":["image","style-sheet","script","font","raw","media"],"if-domain":["*x.com"]},"action":{"type":"ignore-previous-rules"}},{"trigger":{"url-filter":"/ads\\.js","resource-type":["script"],"if-domain":["*y.com"]},"action":{"type":"block"}}]"#, V15)
         );
         assert_eq!(tiers(&out), [Tier::GenericBlock, Tier::GenericBlockException, Tier::Block]);
         let scoped = NetworkRule {
@@ -2277,7 +2287,7 @@ mod tests {
             net("||ads.z.com^"),
             NetworkRule { party: Party::Third, ..net("||z.com^") },
         ];
-        let (out, _) = run(&rules, V15);
+        let (out, _) = run(&rules, V26);
         let kept: Vec<_> = out.iter().map(|t| (t.tier, t.rule.trigger.url_filter.replace("^[a-z]+://([a-z0-9._-]+\\.)?", ""))).collect();
         assert_eq!(
             kept,
@@ -2292,6 +2302,13 @@ mod tests {
                 (Tier::GenericBlock, r"z\.com[/:?#]".into()),
             ]
         );
+        // Bare untyped ||x.com^ must never subsume explicit ||x.com^$document.
+        let doc_and_bare = [
+            NetworkRule { types: RT::DOC, ..net("||x.com^") },
+            net("||x.com^"),
+        ];
+        let (doc_out, _) = run(&doc_and_bare, V26);
+        assert_eq!(doc_out.len(), 2, "bare untyped host must not drop $document rule");
     }
 
     #[test]
@@ -2657,7 +2674,7 @@ mod tests {
         check(
             std::slice::from_ref(&rule),
             V15,
-            r#"[{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?x\\.com[/:?#]","resource-type":["document","image","style-sheet","script","font","media","ping","fetch","websocket","other"]},"action":{"type":"ignore-previous-rules"}}]"#,
+            r#"[{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?x\\.com[/:?#]","resource-type":["document","image","style-sheet","script","font","raw","media"]},"action":{"type":"ignore-previous-rules"}}]"#,
         );
     }
 

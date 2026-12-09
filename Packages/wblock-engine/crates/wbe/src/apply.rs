@@ -179,9 +179,6 @@ struct Parsed {
     route: Route,
     /// Affinity types of the enclosing `!#safari_cb_affinity` block.
     affinity: Option<u8>,
-    /// Byte range `(start, len)` in the rule's line of `StrictHosts::host`,
-    /// when it appears verbatim there; `(0, 0)` otherwise.
-    strict_host: (u16, u16),
 }
 
 struct ParsedList {
@@ -1285,14 +1282,6 @@ impl Plan {
                     }
                 }
             }
-            if scan.takes && self.lists[list].scope.is_empty() {
-                let text: &str = &self.texts[list];
-                for p in self.parsed[list].records().filter(|p| p.strict_host.1 > 0 && self.keeps(target, list, p)) {
-                    let start = p.offset + p.strict_host.0 as usize;
-                    let end = start + p.strict_host.1 as usize;
-                    ctx.add_strict_host(&text[start..end]);
-                }
-            }
             ctx.merge(scan.ctx);
             others.cosmetic.extend(scan.others.cosmetic);
             others.scriptlets.extend(scan.others.scriptlets);
@@ -1565,19 +1554,7 @@ fn parse_lines(list: &ListSpec, full: &str, span: Range<usize>, lines_before: u3
             let Ok(index) = u16::try_from(position) else {
                 break;
             };
-            let (in_context, strict_host) = match rule {
-                Rule::Network(r) if NetworkContext::holds_non_strict(r) => (true, (0, 0)),
-                Rule::Network(r) => match NetworkContext::strict_host(r) {
-                    Some(host) => match line.find(host.as_str()).and_then(|start| {
-                        Some((u16::try_from(start).ok()?, u16::try_from(host.len()).ok()?))
-                    }) {
-                        Some(span) => (false, span),
-                        None => (true, (0, 0)),
-                    },
-                    None => (false, (0, 0)),
-                },
-                _ => (false, (0, 0)),
-            };
+            let in_context = matches!(rule, Rule::Network(r) if NetworkContext::holds(r));
             rules.push(Parsed {
                 offset,
                 line: lines_before + n as u32 + 1,
@@ -1589,7 +1566,6 @@ fn parse_lines(list: &ListSpec, full: &str, span: Range<usize>, lines_before: u3
                 plain: is_plain_block(rule),
                 route: Route::of(rule),
                 affinity,
-                strict_host,
             });
         }
         stats.merge(&line_stats);
@@ -2168,22 +2144,21 @@ mod tests {
     }
 
     #[test]
-    fn strict_host_spans_and_case_fallback_lift_document_blocks() {
+    fn untyped_host_blocks_allow_top_level_navigation_while_explicit_document_blocks() {
         let plan = plan(
             json!([{
                 "id": "list",
-                "text": "||bare.example^\n0.0.0.0 hosts.example\n||Mixed.Example^\n||bad.example^$badfilter\n@@||sub.bare.example^\n@@||hosts.example^\n@@||mixed.example^\n"
+                "text": "||bn5x.net^\n0.0.0.0 hosts.example\n||Mixed.Example^\n||phish.example^$document\n||scam.example^$all\n"
             }]),
             json!([{ "slot": 1, "lists": [{ "list": 0 }] }]),
             json!({}),
         );
-        let records: Vec<_> = plan.parsed[0].records().collect();
-        assert!(!records[0].in_context && records[0].strict_host.1 > 0);
-        assert!(!records[1].in_context && records[1].strict_host.1 > 0);
-        assert!(records[2].in_context && records[2].strict_host == (0, 0));
-        assert!(records[3].in_context && records[3].strict_host == (0, 0));
-        for url in ["https://sub.bare.example/", "https://hosts.example/", "https://mixed.example/"] {
-            assert!(!verdict(&plan, url, url, "document", false).blocked, "{url}");
+        for url in ["https://disneyplus.bn5x.net/c/123?u=https://disneyplus.com/", "https://hosts.example/", "https://mixed.example/"] {
+            assert!(!verdict(&plan, url, url, "document", false).blocked, "top-level nav should pass: {url}");
+            assert!(verdict(&plan, url, "https://filmarks.com/", "script", false).blocked, "subresource should block: {url}");
+        }
+        for url in ["https://phish.example/", "https://scam.example/"] {
+            assert!(verdict(&plan, url, url, "document", false).blocked, "explicit $document/$all must block: {url}");
         }
     }
 
@@ -2601,18 +2576,20 @@ mod tests {
     }
 
     #[test]
-    fn exception_lifts_segment_navigation_block() {
-        // The segment's untyped `||host^` blocks navigation to the host, so an
-        // exception for the host must take the untyped form that lifts it.
+    fn exception_lifts_segment_subresource_block_without_affecting_top_document() {
+        // An untyped `||host^` does not block top-level navigation (#1234), and
+        // `@@||host^` lifts subresource blocks without matching top-level documents.
         let plan = plan(
             json!([{"id":"a", "text":"||cdn.example^", "scope":{"exclude":["other.com"]}},
                    {"id":"b", "text":"@@||cdn.example^"}]),
             json!([{"slot":1,"lists":[{"list":0},{"list":1}]}]),
             json!({}),
         );
+        assert!(!verdict(&plan, "https://cdn.example/", "https://cdn.example/", "document", false).blocked);
+        assert!(!verdict(&plan, "https://cdn.example/a.js", "https://news.example/", "script", false).blocked);
         let rules = rules(&plan, 0);
         assert!(rules.iter().any(|r| r["action"]["type"] == "ignore-previous-rules"
-            && r["trigger"]["resource-type"].is_null()
+            && r["trigger"]["resource-type"].is_array()
             && r["trigger"]["url-filter"].as_str().unwrap().contains("cdn")), "{rules:?}");
     }
 
@@ -3131,11 +3108,11 @@ mod tests {
         let ads = lines(&|i| format!("||ads{i}.example^\n||cdn{i}.example/ad/*/banner.\n/ads{i}/*/pixel.\n@@||ads{i}.example/ok/*.js$domain=news{i}.example\n"));
         let privacy = lines(&|i| format!("||track{i}.example^\n||ads{i}.example/t/*.gif\n@@||track{i}.example/sdk/*/core.js\n@@||cdn{i}.example/ad/*/banner.png\n"));
         let unbreak = lines(&|i| format!("||log{i}.example^$third-party\n||log{i}.example/v*/beacon\n")) + "@@/player/*/ads.js$domain=video.example\n";
-        let plan = plan(
-            json!([{"id":"ads", "text":ads}, {"id":"privacy", "text":privacy}, {"id":"unbreak", "text":unbreak}]),
-            json!([{"slot":1,"lists":[{"list":0}]}, {"slot":2,"lists":[{"list":1}]}, {"slot":3,"lists":[{"list":2}]}]),
-            json!({}),
-        );
+        let plan = Plan::new(serde_json::from_value(json!({
+            "safari": [26, 0],
+            "lists": [{"id":"ads", "text":ads}, {"id":"privacy", "text":privacy}, {"id":"unbreak", "text":unbreak}],
+            "targets": [{"slot":1,"lists":[{"list":0}]}, {"slot":2,"lists":[{"list":1}]}, {"slot":3,"lists":[{"list":2}]}],
+        })).unwrap());
         let shared = ["^[a-z]+://([a-z0-9._-]+\\.)?", ".*", ""];
         let automata = |t| -> FxHashSet<String> {
             let rules = rules(&plan, t);
@@ -3327,8 +3304,16 @@ mod tests {
         let filter = trigger["url-filter"].as_str().unwrap();
         let case_sensitive = trigger["url-filter-is-case-sensitive"] == true;
         let page_matches = |u: &str| regex(u, false).is_match(top);
+        let resource_matches = |t: &[&str]| {
+            t.iter().any(|&rt| match rt {
+                "raw" => matches!(resource, "fetch" | "websocket" | "other" | "ping" | "raw"),
+                "top-document" => resource == "document" && !child_frame,
+                "child-document" => resource == "document" && child_frame,
+                other => other == resource,
+            })
+        };
         regex(filter, !case_sensitive).is_match(url)
-            && list_of(trigger, "resource-type").is_none_or(|t| t.contains(&resource))
+            && list_of(trigger, "resource-type").is_none_or(|t| resource_matches(&t))
             && list_of(trigger, "load-type").is_none_or(|t| t.contains(&load()))
             && list_of(trigger, "load-context").is_none_or(|c| c.contains(&context))
             && list_of(trigger, "if-domain").is_none_or(|d| d.iter().any(|d| names(d, top_host)))

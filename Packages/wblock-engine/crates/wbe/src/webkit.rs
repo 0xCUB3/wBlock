@@ -55,6 +55,8 @@ pub struct WkTrigger {
 #[serde(rename_all = "kebab-case")]
 pub enum WkResourceType {
     Document,
+    TopDocument,
+    ChildDocument,
     Image,
     StyleSheet,
     Script,

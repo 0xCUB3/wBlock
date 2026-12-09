@@ -30,7 +30,21 @@ func safariBlocks(_ url: String, on host: String, type: String = "script", in bl
             guard let filter = trigger["url-filter"] as? String,
                   matches(filter, url, caseSensitive: trigger["url-filter-is-case-sensitive"] as? Bool == true)
             else { continue }
-            if let types = trigger["resource-type"] as? [String], !types.contains(type) { continue }
+            if let types = trigger["resource-type"] as? [String] {
+                let matched = types.contains { rt in
+                    switch rt {
+                    case "raw":
+                        return ["fetch", "websocket", "other", "ping", "raw"].contains(type)
+                    case "top-document":
+                        return type == "document" || type == "top-document"
+                    case "child-document":
+                        return type == "child-document"
+                    default:
+                        return rt == type
+                    }
+                }
+                if !matched { continue }
+            }
             if let only = trigger["if-domain"] as? [String], !onSite(only) { continue }
             if let except = trigger["unless-domain"] as? [String], onSite(except) { continue }
             if let pages = trigger["if-top-url"] as? [String], !pages.contains(where: { matches($0, page) }) { continue }
