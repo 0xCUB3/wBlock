@@ -272,7 +272,7 @@
   },
   "popup_autoplay": {
     "message": "Block Autoplay",
-    "description": "Section title for the Autoplay controls in the popup; on by default."
+    "description": "Section title for the Block Autoplay controls in the popup; off by default."
   },
   "popup_autoplay_site": {
     "message": "Block autoplay on this site",

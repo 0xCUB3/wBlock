@@ -298,5 +298,55 @@
   },
   "popup_warning_open_app_to_finish_update": {
     "message": "Άνοιξε το wBlock για να ολοκληρωθεί η ενημέρωση και να επανέλθει ο αποκλεισμός σεναρίων και αισθητικών φίλτρων."
+  },
+  "popup_filter_categories_heading": {
+    "message": "Κατηγορίες",
+    "description": "Heading inside the Content Filtering popup dropdown when showing filter categories."
+  },
+  "popup_filter_lists_heading": {
+    "message": "Λίστες φίλτρων",
+    "description": "Heading inside the Content Filtering popup dropdown when showing individual filter lists."
+  },
+  "popup_show_lists": {
+    "message": "Εμφάνιση λιστών",
+    "description": "Button to switch the Content Filtering dropdown from categories to individual filter lists."
+  },
+  "popup_show_categories": {
+    "message": "Εμφάνιση κατηγοριών",
+    "description": "Button to switch the Content Filtering dropdown from individual filter lists back to categories."
+  },
+  "popup_override_on_site": {
+    "message": "Ενεργό μόνο σε αυτόν τον ιστότοπο",
+    "description": "Caption shown under a feature switch that is enabled only for the current site while off globally."
+  },
+  "popup_override_off_site": {
+    "message": "Ανενεργό σε αυτόν τον ιστότοπο",
+    "description": "Caption shown under a feature switch that is excluded on the current site while on globally."
+  },
+  "popup_override_saved": {
+    "message": "Η επιλογή ιστότοπου αποθηκεύτηκε",
+    "description": "Caption shown when a site has a saved override that currently matches the global default."
+  },
+  "popup_override_off_globally": {
+    "message": "Ανενεργό στις Ρυθμίσεις",
+    "description": "Caption shown when a feature is disabled globally in Settings and has no override for this site."
+  },
+  "popup_follows_settings": {
+    "message": "Ακολουθεί τις προεπιλογές Ρυθμίσεων",
+    "description": "Footer summary shown when the current site has no per-site overrides."
+  },
+  "popup_override_count_one": {
+    "message": "1 εξαίρεση σε αυτόν τον ιστότοπο",
+    "description": "Footer summary shown when the current site has one per-site override."
+  },
+  "popup_override_count_other": {
+    "message": "$COUNT$ εξαιρέσεις σε αυτόν τον ιστότοπο",
+    "description": "Footer summary shown when the current site has multiple per-site overrides.",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "3"
+      }
+    }
   }
 }

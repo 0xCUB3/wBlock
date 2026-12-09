@@ -298,5 +298,55 @@
   },
   "popup_warning_open_app_to_finish_update": {
     "message": "Ouvrez wBlock pour terminer la mise à jour et rétablir le blocage des scripts et des éléments cosmétiques."
+  },
+  "popup_filter_categories_heading": {
+    "message": "Catégories",
+    "description": "Heading inside the Content Filtering popup dropdown when showing filter categories."
+  },
+  "popup_filter_lists_heading": {
+    "message": "Listes de filtres",
+    "description": "Heading inside the Content Filtering popup dropdown when showing individual filter lists."
+  },
+  "popup_show_lists": {
+    "message": "Afficher les listes",
+    "description": "Button to switch the Content Filtering dropdown from categories to individual filter lists."
+  },
+  "popup_show_categories": {
+    "message": "Afficher les catégories",
+    "description": "Button to switch the Content Filtering dropdown from individual filter lists back to categories."
+  },
+  "popup_override_on_site": {
+    "message": "Activé sur ce site uniquement",
+    "description": "Caption shown under a feature switch that is enabled only for the current site while off globally."
+  },
+  "popup_override_off_site": {
+    "message": "Désactivé sur ce site",
+    "description": "Caption shown under a feature switch that is excluded on the current site while on globally."
+  },
+  "popup_override_saved": {
+    "message": "Choix du site enregistré",
+    "description": "Caption shown when a site has a saved override that currently matches the global default."
+  },
+  "popup_override_off_globally": {
+    "message": "Désactivé dans Réglages",
+    "description": "Caption shown when a feature is disabled globally in Settings and has no override for this site."
+  },
+  "popup_follows_settings": {
+    "message": "Suit les réglages par défaut",
+    "description": "Footer summary shown when the current site has no per-site overrides."
+  },
+  "popup_override_count_one": {
+    "message": "1 exception sur ce site",
+    "description": "Footer summary shown when the current site has one per-site override."
+  },
+  "popup_override_count_other": {
+    "message": "$COUNT$ exceptions sur ce site",
+    "description": "Footer summary shown when the current site has multiple per-site overrides.",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "3"
+      }
+    }
   }
 }

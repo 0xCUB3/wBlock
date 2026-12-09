@@ -451,12 +451,9 @@ fn compile_rule(
     }
 
     // Non-barrier path (slots carrying `css-display-none`, Safari < 15, or tiny rule sets):
-    // untyped `||host^` rules never target top-level `document` navigation (#1234).
-    let triggers = if bare_host_default && !v.at_least(26, 0) {
-        type_triggers(types.difference(ResourceTypes::FRAME), v)
-    } else {
-        type_triggers(types, v)
-    };
+    // untyped `||host^` rules never target top-level `document` navigation (#1234),
+    // while still blocking child-frame documents on Safari 15+.
+    let triggers = type_triggers(types, v);
     if triggers.is_empty() {
         // An exception without a type WebKit can match cancels nothing.
         return if exception {
@@ -467,7 +464,7 @@ fn compile_rule(
     }
     let bare_all = unconstrained && types.contains(ResourceTypes::DOC | NETWORK_TYPES);
     let bare_default = bare_host_default && unconstrained;
-    let bare_3p = bare_third_party_base && types.contains(DEFAULT_TYPES.difference(ResourceTypes::FRAME));
+    let bare_3p = bare_third_party_base && types.contains(DEFAULT_TYPES);
     for url in &urls {
         for (t_slice, context) in triggers.iter() {
             let needs_all_to_subsume = t_slice.contains(&WkResourceType::Document)
@@ -1585,7 +1582,7 @@ mod tests {
         check(
             &[net("||ads.example.com^")],
             V15,
-            r#"[{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?ads\\.example\\.com[/:?#]","resource-type":["image","style-sheet","script","font","raw","media"]},"action":{"type":"block"}}]"#,
+            r#"[{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?ads\\.example\\.com[/:?#]","resource-type":["image","style-sheet","script","font","raw","media"]},"action":{"type":"block"}},{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?ads\\.example\\.com[/:?#]","resource-type":["document"],"load-context":["child-frame"]},"action":{"type":"block"}}]"#,
         );
         check(
             &[net("||ads.example.com^")],
@@ -1599,7 +1596,7 @@ mod tests {
         check(
             &[exc("@@||cdn.x.com^")],
             V15,
-            r#"[{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?cdn\\.x\\.com[/:?#]","resource-type":["image","style-sheet","script","font","raw","media"]},"action":{"type":"ignore-previous-rules"}}]"#,
+            r#"[{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?cdn\\.x\\.com[/:?#]","resource-type":["image","style-sheet","script","font","raw","media"]},"action":{"type":"ignore-previous-rules"}},{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?cdn\\.x\\.com[/:?#]","resource-type":["document"],"load-context":["child-frame"]},"action":{"type":"ignore-previous-rules"}}]"#,
         );
         check(
             &[exc("@@||cdn.x.com^")],
@@ -2270,7 +2267,8 @@ mod tests {
             ..exc("@@||google.*^")
         };
         let (out, stats) = run(&[net("||mail-ads.google.com^"), cname], V15);
-        assert_eq!(out.len(), 1);
+        assert_eq!(out.len(), 2);
+        assert!(out.iter().all(|t| matches!(t.rule.action, crate::webkit::WkAction::Block)));
         assert_eq!(stats.dropped.get("dnr:cname-exception"), Some(&1));
     }
 
@@ -3184,8 +3182,12 @@ mod tests {
         let output = crate::compile(&[crate::ListInput { text, trusted: false }], &crate::CompileOptions { safari: SafariVersion::new(18, 0) });
         assert!(output.stats.dropped.is_empty(), "{:?}", output.stats.dropped);
         let rules: serde_json::Value = serde_json::from_str(&crate::webkit::to_json(&output.webkit)).unwrap();
-        assert_eq!(rules[0]["action"]["type"], "block");
-        assert_eq!(rules[1]["action"]["type"], "ignore-previous-rules");
+        let arr = rules.as_array().unwrap();
+        assert_eq!(arr.len(), 4);
+        assert_eq!(arr[0]["action"]["type"], "block");
+        assert_eq!(arr[1]["action"]["type"], "block");
+        assert_eq!(arr[2]["action"]["type"], "ignore-previous-rules");
+        assert_eq!(arr[3]["action"]["type"], "ignore-previous-rules");
     }
 
     #[test]

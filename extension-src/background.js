@@ -453,6 +453,10 @@
    * newer engine.
    */
   const PERSISTED_CONFIG_CACHE_KEY = "wblockConfigCacheV2";
+  const USERSCRIPTS_ACTIVE_CACHE_KEY = "wblock.userScriptsActive.v1";
+  const WARM_FILTER_STATE_CACHE_KEY = "wblock.warmFilterState.v1";
+  let lastPersistedUserScriptsActive = null;
+  let lastPersistedWarmFilterStateKey = null;
   const PERSISTED_CONFIG_CACHE_SCHEMA_VERSION = 2;
   // Keys written by 3.2.3 builds that nothing reads anymore.
   const RETIRED_STORAGE_KEYS = ["wblockConfigCacheV1", "wblockRedirectDNRStatusReport"];
@@ -502,7 +506,17 @@
       browser.storage.local.remove(key).catch(() => {});
     }
     try {
-      const stored = await browser.storage.local.get(PERSISTED_CONFIG_CACHE_KEY);
+      const stored = await browser.storage.local.get([
+        PERSISTED_CONFIG_CACHE_KEY,
+        USERSCRIPTS_ACTIVE_CACHE_KEY,
+        WARM_FILTER_STATE_CACHE_KEY
+      ]);
+      if (lastPersistedUserScriptsActive === null && typeof stored?.[USERSCRIPTS_ACTIVE_CACHE_KEY] === "boolean") {
+        lastPersistedUserScriptsActive = stored[USERSCRIPTS_ACTIVE_CACHE_KEY];
+      }
+      if (lastPersistedWarmFilterStateKey === null && typeof stored?.[WARM_FILTER_STATE_CACHE_KEY] === "string") {
+        lastPersistedWarmFilterStateKey = stored[WARM_FILTER_STATE_CACHE_KEY];
+      }
       if (generation !== configurationGeneration) return;
       const persisted = stored && stored[PERSISTED_CONFIG_CACHE_KEY];
       if (persisted && persisted.schemaVersion !== PERSISTED_CONFIG_CACHE_SCHEMA_VERSION) {
@@ -701,6 +715,9 @@
             clearDocumentStartSessionCache();
             void syncDynamicContentScripts(true);
           } else if (action === "wblock:dnrRulesChanged") {
+            void clearWarmScriptlets();
+            void clearWarmProcedural();
+            void syncDynamicContentScripts(true);
             void scheduleInstallRemoveParamDNRRules(true);
           } else if (action === "wblock:zapperRulesChanged") {
             void syncDynamicContentScripts(true).then(() => {
@@ -1504,10 +1521,50 @@
           }
         }
       }
-      if (lastPersistedZapperHasRules !== zapperActive && browser.storage?.local?.set) {
+      const filtersPaused = response.filtersPaused === true;
+      const warmFilterStateKey = typeof response.warmFilterStateKey === "string"
+        ? response.warmFilterStateKey
+        : null;
+      if (lastPersistedUserScriptsActive === null && typeof data?.storedUserScriptsActive === "boolean") {
+        lastPersistedUserScriptsActive = data.storedUserScriptsActive;
+      }
+      if (lastPersistedWarmFilterStateKey === null && typeof data?.storedWarmFilterStateKey === "string") {
+        lastPersistedWarmFilterStateKey = data.storedWarmFilterStateKey;
+      }
+      const previousUserScriptsActive = lastPersistedUserScriptsActive === true;
+      const previousWarmFilterStateKey = lastPersistedWarmFilterStateKey ?? "";
+      const warmFilterStateChanged = warmFilterStateKey !== null
+        && previousWarmFilterStateKey !== warmFilterStateKey;
+      if (filtersPaused || warmFilterStateChanged) {
+        configurationGeneration += 1;
+        cache.clear();
+        forgetRecentNativeState();
+        void clearPersistedConfigCache();
+        void clearWarmScriptlets();
+        void clearWarmProcedural();
+      }
+      const stateUpdates = {};
+      if (lastPersistedZapperHasRules !== zapperActive) {
         lastPersistedZapperHasRules = zapperActive;
-        await browser.storage.local.set({ [ZAPPER_HAS_RULES_CACHE_KEY]: zapperActive }).catch(() => {
-          lastPersistedZapperHasRules = null;
+        stateUpdates[ZAPPER_HAS_RULES_CACHE_KEY] = zapperActive;
+      }
+      if (previousUserScriptsActive !== userScriptsActive) {
+        lastPersistedUserScriptsActive = userScriptsActive;
+        stateUpdates[USERSCRIPTS_ACTIVE_CACHE_KEY] = userScriptsActive;
+      } else if (lastPersistedUserScriptsActive === null) {
+        lastPersistedUserScriptsActive = false;
+      }
+      if (warmFilterStateKey !== null && previousWarmFilterStateKey !== warmFilterStateKey) {
+        lastPersistedWarmFilterStateKey = warmFilterStateKey;
+        stateUpdates[WARM_FILTER_STATE_CACHE_KEY] = warmFilterStateKey;
+      } else if (warmFilterStateKey !== null && lastPersistedWarmFilterStateKey === null) {
+        lastPersistedWarmFilterStateKey = warmFilterStateKey;
+      }
+      if (Object.keys(stateUpdates).length > 0 && browser.storage?.local?.set) {
+        await browser.storage.local.set(stateUpdates).catch(() => {
+          if (Object.hasOwn(stateUpdates, ZAPPER_HAS_RULES_CACHE_KEY)) lastPersistedZapperHasRules = null;
+          if (Object.hasOwn(stateUpdates, USERSCRIPTS_ACTIVE_CACHE_KEY)) lastPersistedUserScriptsActive = null;
+          if (Object.hasOwn(stateUpdates, WARM_FILTER_STATE_CACHE_KEY)) lastPersistedWarmFilterStateKey = null;
         });
       }
       const initialSignature = JSON.stringify({
@@ -2455,7 +2512,10 @@
         paused: zapperPausedState
       };
     }
-    if (userScriptsActiveState === true && !isCloudflareChallengeURL(url)) {
+    const effectiveUserScriptsActive = userScriptsActiveState === null
+      ? lastPersistedUserScriptsActive
+      : userScriptsActiveState;
+    if (effectiveUserScriptsActive === true && !isCloudflareChallengeURL(url)) {
       response.userScriptsActive = true;
     }
     return response;
@@ -3555,6 +3615,10 @@
     const errorMessage = String(error && error.message || error);
     console.error(`[wBlock] Failed to install removeparam DNR rules: ${errorMessage}`, error);
     logSupportDiagnostic({ event: "dnr_install_failed", error: errorMessage });
+  }).finally(() => {
+    removeParamDNRRulesCache = null;
+    removeParamDNRVersion = "";
+    blockedCountDNRRulesCache = null;
   });
   const scheduleInstallRemoveParamDNRRules = (force = false, { reconcile = false, preloaded = null } = {}) => {
     const now = Date.now();
@@ -3594,16 +3658,21 @@
     dynamicMutationEpoch += 1;
     lastSyncedGPCEnabled = null;
     lastGPCSync = 0;
+    noAutoplayLoaded = null;
+    lastNoAutoplaySync = 0;
     lastDynamicScriptsSync = 0;
     lastSyncedDynamicScriptsSignature = null;
     zapperAllUrlsFallbackKey = null;
     lastPersistedZapperHasRules = null;
+    lastPersistedUserScriptsActive = null;
+    lastPersistedWarmFilterStateKey = null;
     sawPausedBlocking = false;
     pendingZapperHosts.clear();
     warmScriptletRegistry.reset();
     warmProceduralRegistry.reset();
     verifiedDNRInstall = null;
     scheduleInstallRemoveParamDNRRules(true, { reconcile: true });
+    syncNoAutoplayScripts(true);
     syncGlobalPrivacyControl();
     syncDynamicContentScripts(true);
   };
@@ -3666,6 +3735,8 @@
         ? await browser.storage.local.get([
           REMOVE_PARAM_DNR_STORAGE_KEY,
           ZAPPER_HAS_RULES_CACHE_KEY,
+          USERSCRIPTS_ACTIVE_CACHE_KEY,
+          WARM_FILTER_STATE_CACHE_KEY,
           NO_AUTOPLAY_ENABLED_KEY,
           NO_AUTOPLAY_NATIVE_MIGRATED_KEY
         ]).catch(() => ({}))
@@ -3715,6 +3786,12 @@
     syncDynamicContentScripts(false, startupFetch.then(({ storage, response }) => ({
       storedZapperHasRules: typeof storage?.[ZAPPER_HAS_RULES_CACHE_KEY] === "boolean"
         ? storage[ZAPPER_HAS_RULES_CACHE_KEY]
+        : undefined,
+      storedUserScriptsActive: typeof storage?.[USERSCRIPTS_ACTIVE_CACHE_KEY] === "boolean"
+        ? storage[USERSCRIPTS_ACTIVE_CACHE_KEY]
+        : undefined,
+      storedWarmFilterStateKey: typeof storage?.[WARM_FILTER_STATE_CACHE_KEY] === "string"
+        ? storage[WARM_FILTER_STATE_CACHE_KEY]
         : undefined,
       response: response ? response.dynamicScripts : null
     })));

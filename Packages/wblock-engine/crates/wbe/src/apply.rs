@@ -974,7 +974,8 @@ impl Plan {
             .map(|(_, parsed)| parsed.records().filter(|p| p.network && !p.shared).count())
             .sum();
         let has_cosmetics = self.opts.safari.at_least(15, 0)
-            && network_block_count >= 500
+            && self.targets.len() > 1
+            && network_block_count >= 8
             && self.parsed.iter().enumerate().any(|(l, parsed)| {
                 selected[l] && !parsed.has_affinity && parsed.records().any(|p| p.cosmetic)
             });
@@ -2256,7 +2257,7 @@ mod tests {
         .unwrap();
         let plan = Plan::try_new(request);
         std::fs::remove_file(&path).unwrap();
-        assert_eq!(rules(&plan.unwrap(), 0).len(), 2);
+        assert_eq!(rules(&plan.unwrap(), 0).len(), 4);
     }
 
     #[test]
@@ -2264,13 +2265,13 @@ mod tests {
         let request = |extras: Value| -> PlanRequest {
             serde_json::from_value(json!({
                 "safari": [18, 0], "limits": {"rules": 1},
-                "lists": [{"id": "list", "text": "||one.example^"}],
+                "lists": [{"id": "list", "text": "||one.example^$script"}],
                 "targets": [{"slot": 1, "lists": [{"list": 0}]}, {"slot": 2, "lists": []}],
                 "extras": extras
             }))
             .unwrap()
         };
-        let extra = json!([{"text": "||two.example^"}]);
+        let extra = json!([{"text": "||two.example^$script"}]);
         assert!(Plan::new(request(json!([]))).capacity().is_none());
         // The same lists with the extra measure over the limit. The packing kept
         // for the first plan must not answer for this one.
@@ -2443,7 +2444,7 @@ mod tests {
             ]),
             json!({}),
         );
-        assert_eq!(rules(&plan, 0).len(), 1);
+        assert_eq!(rules(&plan, 0).len(), 2);
         assert!(rules(&plan, 1).is_empty());
     }
 
@@ -2493,8 +2494,8 @@ mod tests {
             json!([{"slot":3,"lists":[]},{"slot":3,"lists":[]}]),
             json!({}),
         );
-        assert_eq!(rules(&plan, 0).len(), 1);
-        assert_eq!(rules(&plan, 1).len(), 1);
+        assert_eq!(rules(&plan, 0).len(), 2);
+        assert_eq!(rules(&plan, 1).len(), 2);
     }
 
     #[test]
@@ -2509,14 +2510,56 @@ mod tests {
         );
         let rules = rules(&plan, 0);
         assert_eq!(rules[0]["action"]["type"], "block");
-        assert_eq!(rules[1]["action"]["type"], "ignore-previous-rules");
-        assert!(rules[1]["trigger"]["if-domain"].is_array());
-        assert!(rules[2]["trigger"]["if-top-url"].is_array());
-        assert!(rules[3..].iter().any(|rule| rule["trigger"]["url-filter"]
+        assert_eq!(rules[1]["action"]["type"], "block");
+        assert_eq!(rules[2]["action"]["type"], "ignore-previous-rules");
+        assert!(rules[2]["trigger"]["if-domain"].is_array());
+        assert!(rules[3]["trigger"]["if-top-url"].is_array());
+        assert!(rules[4..].iter().any(|rule| rule["trigger"]["url-filter"]
             .as_str()
             .unwrap()
             .contains("other")));
         assert_eq!(plan.compile_target(0, &[]).admitted["excluded"], 2);
+    }
+
+    #[test]
+    fn small_multi_slot_plan_isolates_cosmetics_and_blocks_subframes_on_safari_18() {
+        let mut lines: Vec<String> = (0..12).map(|i| format!("||ad{i}.example^")).collect();
+        lines.push("news.example##.banner".into());
+        let plan = plan(
+            json!([{"id":"small", "text": lines.join("\n")}]),
+            json!([{"slot":1,"lists":[{"list":0}]}, {"slot":2,"lists":[]}]),
+            json!({}),
+        );
+        let r0 = rules(&plan, 0);
+        let r1 = rules(&plan, 1);
+        let (net_slot, cos_slot) = if r0.iter().any(|r| r["action"]["type"] == "css-display-none") {
+            (&r1, &r0)
+        } else {
+            (&r0, &r1)
+        };
+        assert!(cos_slot.iter().any(|r| r["action"]["type"] == "css-display-none"));
+        assert!(net_slot.iter().all(|r| r["action"]["type"] != "css-display-none"));
+        // Network slot uses TopDocBarrier so untyped host blocks omit resource-type.
+        assert!(net_slot.iter().any(|r| r["action"]["type"] == "ignore-previous-rules"
+            && r["trigger"]["load-context"] == json!(["top-frame"])));
+        assert!(net_slot.iter().any(|r| r["action"]["type"] == "block" && r["trigger"]["resource-type"].is_null()));
+
+        // Non-barrier single-slot blocker on Safari 18 still blocks child-frame ad iframes.
+        let single = plan_single(lines.join("\n"));
+        assert!(single.iter().any(|r| r["action"]["type"] == "block"
+            && r["trigger"]["resource-type"] == json!(["document"])
+            && r["trigger"]["load-context"] == json!(["child-frame"])));
+        assert!(!single.iter().any(|r| r["action"]["type"] == "block"
+            && r["trigger"]["load-context"] == json!(["top-frame"])));
+    }
+
+    fn plan_single(text: String) -> Vec<Value> {
+        let p = plan(
+            json!([{"id":"single", "text": text}]),
+            json!([{"slot":1,"lists":[{"list":0}]}]),
+            json!({}),
+        );
+        rules(&p, 0)
     }
 
     /// WebKit applies a hide matching any load to the page, so a hide
@@ -3202,7 +3245,7 @@ mod tests {
 
         let valid = from_file(&file("valid.txt", b"||mapped.example^\n||second.example^\n"));
         assert!(matches!(valid.texts[0].0, Backing::Mapped(_)));
-        assert_eq!(rules(&valid, 0).len(), 2);
+        assert_eq!(rules(&valid, 0).len(), 4);
         assert_eq!(webkit(&valid), webkit(&from_text("||mapped.example^\n||second.example^\n")));
 
         let empty = from_file(&file("empty.txt", b""));

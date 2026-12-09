@@ -280,7 +280,7 @@ class AppFilterManager: ObservableObject {
         hasQueuedBasicAutoApply = false
         autoApplyTask?.cancel()
         autoApplyTask = nil
-        if clearPersistedPending {
+        if clearPersistedPending, UpgradeStateStore.hasUnappliedFilterChanges() {
             UpgradeStateStore.clearUnappliedFilterChanges()
         }
     }
@@ -429,10 +429,11 @@ class AppFilterManager: ObservableObject {
         hasUnappliedChanges = hasPendingSelectionChanges || hasPendingNonSelectionChanges
         if dataManager.hasCompletedOnboarding {
             if hasUnappliedChanges {
-                if persistPendingChange {
+                if persistPendingChange,
+                   activeApplySnapshot != nil || !UpgradeStateStore.hasUnappliedFilterChanges() {
                     UpgradeStateStore.markUnappliedFilterChanges()
                 }
-            } else {
+            } else if UpgradeStateStore.hasUnappliedFilterChanges() {
                 UpgradeStateStore.clearUnappliedFilterChanges()
             }
         }

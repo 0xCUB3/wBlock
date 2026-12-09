@@ -299,6 +299,81 @@ for (const [label, bgPath] of BACKGROUND_FILES) {
       initReply?.userScriptsActive === true && ensureReply?.ok === true && ensureReply?.injected === true
         && h.executed.some((c) => c.target?.tabId === 88 && c.files?.includes("userscript-injector.js")));
   }
+
+  // 5d. Cold-wake persisted cache still exposes userScriptsActive before startup sync finishes
+  {
+    let releaseStartup;
+    const startupGate = new Promise((r) => { releaseStartup = r; });
+    const h = loadDynamicBg({
+      source,
+      rejectUserscriptRegister: true,
+      storage: {
+        "wblock.userScriptsActive.v1": true,
+        wblockConfigCacheV2: {
+          schemaVersion: 2,
+          engineTimestamp: 100,
+          entries: [["https://m.youtube.com/watch#", { css: [], styles: [], procedural: [], scriptlets: [], userScripts: [], engineTimestamp: 100, disabled: false, paused: false }]],
+        },
+      },
+      nativeHandler: async (m) => {
+        if (m.action === "getExtensionStartupState" || m.action === "getDynamicScriptsState") {
+          await startupGate;
+          const ds = { ok: true, userScriptsActive: true, zapperActive: false, zapperHosts: [], zapperPaused: false, hasAnyZapperHostState: false, filtersPaused: false, warmFilterStateKey: "" };
+          return m.action === "getDynamicScriptsState" ? ds : {
+            ok: true, dynamicScripts: ds, noAutoplay: { active: false }, globalPrivacyControl: { enabled: false },
+            removeParamDNR: { ok: true, version: "v1", count: 0, rules: [], unchanged: true, ruleIdBase: 1500000, ruleIdLimit: 1650000 },
+          };
+        }
+        return undefined;
+      },
+    });
+    const sender = { tab: { id: 89, url: "https://m.youtube.com/watch" }, frameId: 0, url: "https://m.youtube.com/watch" };
+    const initReply = await h.onMessage({ type: "InitContentScript", includeUserScripts: false }, sender);
+    releaseStartup();
+    const ensureReply = await h.onMessage({ action: "wblock:ensureUserscriptInjector" }, sender);
+    check(`[${label}] cold-wake persisted cache exposes userScriptsActive before startup sync completes`,
+      initReply?.userScriptsActive === true && ensureReply?.ok === true && ensureReply?.injected === true
+        && h.executed.some((c) => c.target?.tabId === 89 && c.files?.includes("userscript-injector.js")));
+  }
+
+  // 5e. wblock:dnrRulesChanged and app-side pause/disable clear persisted warm scriptlets & resync redirect guard
+  {
+    const h = loadDynamicBg({
+      source,
+      storage: {
+        wblockConfigCacheV2: { schemaVersion: 2, engineTimestamp: 1, entries: [] },
+      },
+      dynamicState: {
+        userScriptsActive: true,
+        redirectGuardActive: true,
+        redirectGuardExcludedHosts: [],
+        filtersPaused: false,
+        warmFilterStateKey: "",
+      },
+      initialRegisteredScripts: [
+        { id: "wblock-early-https-news.example", js: ["early/warm-scriptlets.js", "scriptlets/set-constant.js"], matches: ["https://news.example/*"] },
+      ],
+    });
+    await settle(20);
+    const hadWarmInitially = h.getRegistered().some((s) => s.id === "wblock-early-https-news.example");
+    h.setDynamicState({ redirectGuardExcludedHosts: ["news.example"], warmFilterStateKey: "news.example" });
+    h.pushNativePort({ action: "wblock:dnrRulesChanged" });
+    await settle(25);
+    const clearedByDnrPort = !h.getRegistered().some((s) => s.id === "wblock-early-https-news.example");
+    const rgAfterDnr = h.getRegistered().find((s) => s.id === "wblock-redirect-guard");
+
+    const hPaused = loadDynamicBg({
+      source,
+      dynamicState: { userScriptsActive: false, filtersPaused: true, warmFilterStateKey: "paused" },
+      initialRegisteredScripts: [
+        { id: "wblock-early-https-paused.example", js: ["early/warm-scriptlets.js"], matches: ["https://paused.example/*"] },
+      ],
+    });
+    await settle(25);
+    const clearedOnPausedWake = !hPaused.getRegistered().some((s) => s.id === "wblock-early-https-paused.example");
+    check(`[${label}] dnrRulesChanged and paused startup clear persisted warm scriptlets and resync redirect guard`,
+      hadWarmInitially && clearedByDnrPort && rgAfterDnr?.excludeMatches?.includes("*://*.news.example/*") && clearedOnPausedWake);
+  }
 }
 
 // 6. content.js wblock:pageSupportProbe & contextmenu target capture (canonical & minified)

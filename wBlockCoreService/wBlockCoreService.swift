@@ -989,9 +989,20 @@ www.youtube.com#%#//scriptlet('trusted-youtube-backoff-recovery')
         }
     }
 
-    private static func contentBlockerIsEnabled(identifier: String) async -> Bool? {
+    private static func contentBlockerIsEnabled(
+        identifier: String,
+        timeout: TimeInterval = 3
+    ) async -> Bool? {
         await withCheckedContinuation { continuation in
+            let gate = ResumeOnceGate()
+            let watchdog = Task.detached {
+                try? await TaskSleep.sleep(for: .seconds(timeout))
+                guard !Task.isCancelled, gate.claim() else { return }
+                continuation.resume(returning: nil)
+            }
             SFContentBlockerManager.getStateOfContentBlocker(withIdentifier: identifier) { state, error in
+                watchdog.cancel()
+                guard gate.claim() else { return }
                 continuation.resume(returning: error == nil ? state?.isEnabled : nil)
             }
         }
@@ -1124,7 +1135,13 @@ www.youtube.com#%#//scriptlet('trusted-youtube-backoff-recovery')
             if let output = mapOutput(outputURL), (try? validOutputDigest(output.data)) != nil {
                 rewritten = (try? withContentBlockerOutputLock(at: containerURL, targetRulesFilename: targetRulesFilename) {
                     guard FileStamp.capture(at: outputURL) == output.identity else { return false }
-                    try FilterArtifactStorage.write(output.data, to: outputURL, sharingBlocksWith: outputURL, knownSharedPrefix: output.data.count)
+                    try FilterArtifactStorage.write(
+                        output.data,
+                        to: outputURL,
+                        sharingBlocksWith: outputURL,
+                        knownSharedPrefix: output.data.count,
+                        expectedSiblingStamp: output.identity
+                    )
                     try? FileManager.default.removeItem(at: markerURL)
                     return true
                 }) ?? false
@@ -1496,20 +1513,10 @@ www.youtube.com#%#//scriptlet('trusted-youtube-backoff-recovery')
                 lastFailureReason = LogErrorDescriber.describe(error)
                 rulesRejected = isRuleRejection(error)
 
-                // A timed-out attempt means Safari is not answering reload requests at
-                // all; immediate retries only stack more long waits, so fail fast.
-                if error is ReloadTimedOutError {
-                    return ReloadAttemptResult(
-                        success: false,
-                        attempts: attempt,
-                        durationMs: elapsedMs(),
-                        failureReason: lastFailureReason
-                    )
-                }
-
-                // Safari refuses to reload an extension turned off in Safari settings.
-                // Check once on the first failure so we report disabledInSafari without
-                // wasting retries or attempting rule repair.
+                // Safari refuses to reload an extension turned off in Safari settings
+                // (and can also time out on one). Check once on the first failure with a
+                // bounded watchdog so we report disabledInSafari without wasting retries
+                // or counting a disabled blocker as a timeout streak.
                 if attempt == 1 && checkDisabledOnFailure,
                    await contentBlockerIsEnabled(identifier: identifier) == false
                 {
@@ -1519,6 +1526,17 @@ www.youtube.com#%#//scriptlet('trusted-youtube-backoff-recovery')
                         attempts: attempt,
                         durationMs: elapsedMs(),
                         failureReason: ReloadFailureReason.disabledInSafari
+                    )
+                }
+
+                // A timed-out attempt means Safari is not answering reload requests at
+                // all; immediate retries only stack more long waits, so fail fast.
+                if error is ReloadTimedOutError {
+                    return ReloadAttemptResult(
+                        success: false,
+                        attempts: attempt,
+                        durationMs: elapsedMs(),
+                        failureReason: lastFailureReason
                     )
                 }
 
@@ -1695,6 +1713,7 @@ www.youtube.com#%#//scriptlet('trusted-youtube-backoff-recovery')
         knownRuleCount: Int? = nil,
         sharingBlocksWith siblingFilename: String? = nil,
         knownSharedPrefix: Int? = nil,
+        expectedSiblingStamp: FileStamp? = nil,
         computeDigest: Bool = false
     ) throws -> (result: ContentBlockerSaveResult, outputIdentity: FileStamp?, outputDigest: String?) {
         os_log(.info, "Saving pre-formatted JSON content blocker rules to %@", targetRulesFilename)
@@ -1726,7 +1745,8 @@ www.youtube.com#%#//scriptlet('trusted-youtube-backoff-recovery')
                     data,
                     to: sharedFileURL,
                     sharingBlocksWith: siblingFilename.map { appGroupURL.appendingPathComponent($0) },
-                    knownSharedPrefix: knownSharedPrefix
+                    knownSharedPrefix: knownSharedPrefix,
+                    expectedSiblingStamp: expectedSiblingStamp
                 )
                 os_log(.info, "Successfully saved rules to %@", sharedFileURL.path)
             } else {
@@ -1772,6 +1792,7 @@ www.youtube.com#%#//scriptlet('trusted-youtube-backoff-recovery')
         groupIdentifier: String,
         targetRulesFilename: String,
         containerURL: URL? = nil,
+        expectedBaseStamp: FileStamp? = nil,
         isCancelled: (() -> Bool)? = nil,
         computeDigest: Bool = false
     ) throws -> (ruleCount: Int, truncatedRuleCount: Int, outputChanged: Bool, outputIdentity: FileStamp?, outputDigest: String?, jsonBytes: Int) {
@@ -1802,6 +1823,7 @@ www.youtube.com#%#//scriptlet('trusted-youtube-backoff-recovery')
             knownRuleCount: finalized.ruleCount,
             sharingBlocksWith: ContentBlockerIncrementalCache.baseRulesFilename(for: targetRulesFilename),
             knownSharedPrefix: finalized.sharedPrefixLength,
+            expectedSiblingStamp: expectedBaseStamp,
             computeDigest: computeDigest
         )
         return (
@@ -2068,6 +2090,7 @@ www.youtube.com#%#//scriptlet('trusted-youtube-backoff-recovery')
                 knownRuleCount: finalized.ruleCount,
                 sharingBlocksWith: baseFilename,
                 knownSharedPrefix: finalized.sharedPrefixLength,
+                expectedSiblingStamp: savedBase.outputIdentity,
                 computeDigest: true
             )
             outputChanged = savedOutput.result.outputChanged
@@ -2263,6 +2286,7 @@ www.youtube.com#%#//scriptlet('trusted-youtube-backoff-recovery')
             groupIdentifier: groupIdentifier,
             targetRulesFilename: targetRulesFilename,
             containerURL: containerURL,
+            expectedBaseStamp: mappedBaseIdentity,
             computeDigest: true
         )
         if finalized.truncatedRuleCount > 0 && !allowTruncation {

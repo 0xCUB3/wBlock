@@ -48,10 +48,12 @@ const removeAttr = byName.get('remove-attr.js');
 if (!removeAttr) throw new Error('missing remove-attr.js');
 const removeAttrSrc = source(removeAttr);
 const attrLoop = 'for ( const { addedNodes, removedNodes } of mutations ) {';
-if (removeAttrSrc.includes(attrLoop)) {
-  removeAttr.content = removeAttrSrc.replace(
-    attrLoop,
-    `for ( const { type, target, addedNodes, removedNodes } of mutations ) {
+if (!removeAttrSrc.includes(attrLoop)) {
+  throw new Error('missing remove-attr.js mutation loop');
+}
+removeAttr.content = removeAttrSrc.replace(
+  attrLoop,
+  `for ( const { type, target, addedNodes, removedNodes } of mutations ) {
             if ( type === 'attributes' ) {
                 if ( lazily ) { return rmAttrLazily(); }
                 if ( target.nodeType === 1 && target.isConnected ) {
@@ -60,8 +62,7 @@ if (removeAttrSrc.includes(attrLoop)) {
                 }
                 continue;
             }`
-  );
-}
+);
 
 // Dependencies first, each once.
 function withDependencies(name, seen = new Set(), parts = []) {

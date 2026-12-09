@@ -333,12 +333,13 @@ function check(name, cond, detail = '') {
     'Show formatted rule counts on the Safari Rules StatCard while keeping percentage breakdown in RuleCapacityPopoverView',
   );
   check(
-    'Filters capacity warning tracks overall Safari rule capacity without exposing per-slot byte size warnings',
-    !ruleCounts.includes('var maxSafariSlotFraction: Double')
-      && contentView.includes('return filterManager.safariRuleCapacityFraction')
-      && !contentView.includes('formattedMegabytes(')
+    'Filters capacity warning tracks overall Safari rule capacity plus iOS-only byte budget warnings (sizeLimit > 0)',
+    ruleCounts.includes('var maxSafariByteCapacityFraction: Double')
+      && ruleCounts.includes('guard sizeLimit > 0 else { return 0 }')
+      && contentView.includes('max(filterManager.safariRuleCapacityFraction, filterManager.maxSafariByteCapacityFraction)')
+      && contentView.includes('if !isUnapplied && sizeLimit > 0')
       && !contentView.includes('exclamationmark.triangle.fill'),
-    'Warn only on overall safariRuleCapacityFraction and handle per-slot 19 MB JSON budgets automatically without exposing MB rows or warning triangles',
+    'Keep macOS free of byte-size warnings while preserving iOS byte-budget visibility when sizeLimit > 0',
   );
   check(
     'Applied Rules sheet separates Safari Content Blockers and wBlock Scripts Extension with accurate slot copy',

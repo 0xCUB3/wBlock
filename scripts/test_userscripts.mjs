@@ -165,8 +165,9 @@ const runInjector = async (opts = {}, setup = null) => {
   check("stale page sessionStorage is not restored directly", staleSess.wrappers().length === 0);
 
   const iosFresh = await runInjector({ cachedUserScripts: [fakeScript], documentStartCacheAllowed: false });
+  const iosWrapper = iosFresh.wrappers()[0] || "";
   check("cache-disabled native response runs, validates, and seeds quarantined warm-start cache",
-    (iosFresh.wrappers()[0] || "").includes("const xhrBridgeId = '")
+    iosWrapper.length > 0 && !iosWrapper.includes("const xhrBridgeId =") && !iosWrapper.includes("const portBridgeId =")
       && iosFresh.sb.__localStorageWrites.some(([k]) => k === "__wblock_warm_start_v1")
       && iosFresh.sb.__sentMessages.some((m) => m.action === "validateUserScriptExecutions"));
 
@@ -200,16 +201,14 @@ const runInjector = async (opts = {}, setup = null) => {
   await settle(20);
   const warmW = warm.wrappers()[0] || "";
   vm.runInContext(warmW, warm.sb, { filename: "warm-page.js" });
-  const warmToken = (warmW.match(/const xhrBridgeId = '([^']*)';/) || [])[1] || "";
-  const warmPort = warmW.match(/const portBridgeId = '([^']*)';/);
-  vm.runInContext(`__fire({ type: 'wblock-gm-xhr-request', id: 'warm', bridgeId: ${JSON.stringify(warmToken)}, url: 'https://queued.example/' });`, warm.sb);
+  vm.runInContext(`__fire({ type: 'wblock-gm-xhr-request', id: 'warm', bridgeId: '', url: 'https://queued.example/' });`, warm.sb);
   await settle();
   const queuedBlocked = !warm.sb.__sentMessages.some((m) => m.action === "gmXmlhttpRequest");
   warmReply.resolve({ userScripts: [largeWarm], documentStartCacheAllowed: false });
   await settle(20);
   check("warm-start validates before executing once on root host with quarantined bridges and no XHR promotion",
     waitedBeforeVal && warmW.length > 700 * 1024 && warm.sb.__warmPageExecuted === true
-      && warm.wrappers().length === 1 && warmPort?.[1] === "" && queuedBlocked
+      && warm.wrappers().length === 1 && !warmW.includes("const xhrBridgeId =") && !warmW.includes("const portBridgeId =") && queuedBlocked
       && !warm.sb.__sentMessages.some((m) => m.action === "gmXmlhttpRequest" && m.url === "https://queued.example/"));
 
   const subReply = deferred();
