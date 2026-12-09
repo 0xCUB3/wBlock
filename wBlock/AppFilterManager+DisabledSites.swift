@@ -120,28 +120,30 @@ extension AppFilterManager {
     /// Checks for changes in disabled sites and triggers fast rebuild if needed
     @MainActor
     func checkForDisabledSitesChanges() async {
-        // Only reload protobuf data when the shared file actually changed
-        _ = await dataManager.refreshFromDiskIfModified()
+        // Only reload protobuf data when the shared file actually changed.
+        let didRefresh = await dataManager.refreshFromDiskIfModified()
+        let currentDisabledSites = effectiveFilterDisabledSites()
+        guard didRefresh || currentDisabledSites != lastKnownDisabledSites else { return }
 
-        // Sync per-list site exclusions changed from the Safari extension popover.
-        let diskByID = Dictionary(dataManager.getFilterLists().map { ($0.id, $0) }, uniquingKeysWith: { _, newer in newer })
-        var syncedListSiteScopes = false
-        for index in filterLists.indices {
-            guard let diskList = diskByID[filterLists[index].id] else { continue }
-            if filterLists[index].excludedSites != diskList.excludedSites
-                || filterLists[index].selectedSites != diskList.selectedSites
-                || filterLists[index].onlySelectedSites != diskList.onlySelectedSites {
-                filterLists[index].excludedSites = diskList.excludedSites
-                filterLists[index].selectedSites = diskList.selectedSites
-                filterLists[index].onlySelectedSites = diskList.onlySelectedSites
-                syncedListSiteScopes = true
+        if didRefresh {
+            // Sync per-list site exclusions changed from the Safari extension popover.
+            let diskByID = Dictionary(dataManager.getFilterLists().map { ($0.id, $0) }, uniquingKeysWith: { _, newer in newer })
+            var syncedListSiteScopes = false
+            for index in filterLists.indices {
+                guard let diskList = diskByID[filterLists[index].id] else { continue }
+                if filterLists[index].excludedSites != diskList.excludedSites
+                    || filterLists[index].selectedSites != diskList.selectedSites
+                    || filterLists[index].onlySelectedSites != diskList.onlySelectedSites {
+                    filterLists[index].excludedSites = diskList.excludedSites
+                    filterLists[index].selectedSites = diskList.selectedSites
+                    filterLists[index].onlySelectedSites = diskList.onlySelectedSites
+                    syncedListSiteScopes = true
+                }
+            }
+            if syncedListSiteScopes {
+                markNonSelectionChangesPending()
             }
         }
-        if syncedListSiteScopes {
-            markNonSelectionChangesPending()
-        }
-
-        let currentDisabledSites = effectiveFilterDisabledSites()
 
         if currentDisabledSites != lastKnownDisabledSites {
             if ContentBlockerService.isDisabledSitesApplyInProgress(
@@ -299,11 +301,7 @@ extension AppFilterManager {
         _ targets: [ContentBlockerTargetInfo],
         disabledSites: [String]
     ) async -> (targetsToReload: [ContentBlockerTargetInfo], failures: [(name: String, error: Error)]) {
-        #if os(macOS)
-        let maxConcurrent = 3
-        #else
-        let maxConcurrent = 1
-        #endif
+        let maxConcurrent = ContentBlockerReloadPolicy.defaultConcurrency(interactive: true)
         var orderedOutcomes = Array<Result<ContentBlockerTargetInfo, any Error>?>(repeating: nil, count: targets.count)
         await boundedConcurrentForEach(Array(targets.enumerated()), maxConcurrent: maxConcurrent, operation: { index, targetInfo in
             do {
@@ -346,13 +344,10 @@ extension AppFilterManager {
         var skippedTargets = 0
         var failedTargets = 0
         var skippedNames: [String] = []
-        #if os(macOS)
-        let maxConcurrent = 3
-        #else
-        let maxConcurrent = 1
-        #endif
         let pass = await ContentBlockerReloadPolicy.reloadPass(
-            targets, groupIdentifier: GroupIdentifier.shared.value, maxConcurrent: maxConcurrent
+            targets,
+            groupIdentifier: GroupIdentifier.shared.value,
+            maxConcurrent: ContentBlockerReloadPolicy.defaultConcurrency(interactive: true)
         )
         for (target, result) in pass.results {
             if result.skipped {

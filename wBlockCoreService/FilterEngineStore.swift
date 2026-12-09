@@ -39,6 +39,12 @@ enum FilterEngineStore {
             forSecurityApplicationGroupIdentifier: groupIdentifier
         ) else { throw PublishError.containerNotFound }
         let directory = containerURL.appendingPathComponent(directoryName, isDirectory: true)
+        // The serialized format belongs to the engine version, so it is part of
+        // the fingerprint as well as the rules.
+        let fingerprint = DigestSupport.sha256Hex(SafariVersionDetection.compilerIdentity + "\n" + runtimeRules)
+        if readSnapshot(in: directory)?.fingerprint == fingerprint {
+            return
+        }
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         FilterArtifactStorage.excludeFromBackup(directory)
         try? FileManager.default.removeItem(at: containerURL.appendingPathComponent(legacyDirectoryName))
@@ -53,12 +59,6 @@ enum FilterEngineStore {
         let request = UUID().uuidString
         try withLock(in: directory) {
             try Data(request.utf8).write(to: directory.appendingPathComponent(latestRequestFileName), options: .atomic)
-        }
-        // The serialized format belongs to the engine version, so it is part of
-        // the fingerprint as well as the rules.
-        let fingerprint = DigestSupport.sha256Hex(SafariVersionDetection.compilerIdentity + "\n" + runtimeRules)
-        if readSnapshot(in: directory)?.fingerprint == fingerprint {
-            return
         }
         let engine = try measure(label: "Building filter engine") {
             try WBEngine.buildEngine(runtimeRules: runtimeRules)

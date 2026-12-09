@@ -450,14 +450,6 @@ extension AppFilterManager {
             return
         }
 
-        // Allow the apply progress UI to render fully before heavy work begins.
-        let shouldDelayForUI = await MainActor.run { self.showingApplyProgressSheet }
-        if shouldDelayForUI {
-            await Task.yield()
-            await Task.yield()
-            try? await Task.sleep(nanoseconds: 280_000_000)  // ~0.28s for sheet presentation + layout
-        }
-
         if await failApplyIfCancelled() { return }
 
         await ConcurrentLogManager.shared.info(
@@ -492,9 +484,14 @@ extension AppFilterManager {
             let enabledFilters = pausedComponents.contains(.filters)
                 ? []
                 : runSnapshot.filters.filter { $0.isSelected }
-            let plannedFiltersCount = enabledFilters.isEmpty
-                ? 0
-                : await filterUpdater.filtersNeedingRefresh(enabledFilters).count
+            if !enabledFilters.isEmpty {
+                await dataManager.waitUntilLoaded()
+                _ = await dataManager.refreshFromDiskIfModified()
+            }
+            let filtersToRefresh = enabledFilters.isEmpty
+                ? []
+                : await filterUpdater.filtersNeedingRefresh(enabledFilters)
+            let plannedFiltersCount = filtersToRefresh.count
             let plannedScriptsCount: Int
             if !pausedComponents.contains(.userScripts),
                let userScriptManager = filterUpdater.userScriptManager {
@@ -508,16 +505,15 @@ extension AppFilterManager {
                     self.applyProgressViewModel.updateScriptsChecked(0, total: plannedScriptsCount)
                 }
             }
-            if !enabledFilters.isEmpty {
+            if !filtersToRefresh.isEmpty {
                 let refreshResult = await filterUpdater.refreshFiltersIfNeeded(
-                    enabledFilters, progressCallback: { prog in
+                    filtersToRefresh, progressCallback: { prog in
                         await MainActor.run {
                             self.progress = prog.fraction * 0.1
                             self.applyProgressViewModel.updateFiltersChecked(
                                 prog.completed, total: prog.total
                             )
                         }
-                        await Self.allowProgressUIRefresh()
                     }
                 )
                 let updatedFilters = refreshResult.updated
@@ -549,6 +545,12 @@ extension AppFilterManager {
                     await ConcurrentLogManager.shared.info(
                         .filterApply, LocalizedStrings.text("No updates available"), metadata: [:])
                 }
+            } else if !enabledFilters.isEmpty {
+                await MainActor.run {
+                    self.applyProgressViewModel.updateFilterUpdatesFound(0)
+                }
+                await ConcurrentLogManager.shared.info(
+                    .filterApply, LocalizedStrings.text("No updates available"), metadata: [:])
             }
 
             // Clear the last filter name before userscripts/userstyles report theirs.
@@ -568,7 +570,6 @@ extension AppFilterManager {
                         self.progress = 0.1 + fraction * 0.05
                         self.applyProgressViewModel.updateScriptsChecked(prog.completed, total: prog.total)
                         self.applyProgressViewModel.updateCurrentScript(prog.currentScriptName)
-                        await Self.allowProgressUIRefresh()
                     }
                 )
                 for error in scriptsResult.errors {
@@ -1074,10 +1075,10 @@ extension AppFilterManager {
             // prepared rules rather than certify another inert list as a successful resume.
             BlockingPauseStore.setResumeApplying()
             reloadSummary = await BlockingPauseStore.withContentBlockingResumed {
-                await reloadContentBlockers(platformTargets)
+                await reloadContentBlockers(platformTargets, ruleCounts: publishedRuleCounts)
             }
         } else {
-            reloadSummary = await reloadContentBlockers(platformTargets)
+            reloadSummary = await reloadContentBlockers(platformTargets, ruleCounts: publishedRuleCounts)
         }
         let allReloadsSuccessful = reloadSummary.allSuccessful
         let activeReloads = reloadSummary.metrics.filter { !$0.skipped }
@@ -1277,60 +1278,34 @@ extension AppFilterManager {
         if !ignoringCancellation, await failApplyIfCancelled() { return false }
 
         let currentPlatform = self.currentPlatform
+        let ruleCountsSnapshot = self.ruleCountsByExtension
 
         do {
             let skippedNames = try await Task.detached { () throws -> [String] in
                 let groupIdentifier = GroupIdentifier.shared.value
-                try ContentBlockerService.publishCombinedFilterEngine(
-                    combinedAdvancedRules: "",
-                    groupIdentifier: groupIdentifier
-                )
-                _ = try RemoveParamDNRRuleGenerator.clearSavedRules(
-                    groupIdentifier: groupIdentifier
-                )
-
                 let platformTargets = ContentBlockerTargetManager.shared.allTargets(
                     forPlatform: currentPlatform
                 )
-                var saveFailures: [String] = []
-
-                for targetInfo in platformTargets {
-                    let saveResult = try ContentBlockerService.saveContentBlockerIfChanged(
-                        jsonRules: Data(ContentBlockerService.inertContentBlockerRulesJSON.utf8),
-                        groupIdentifier: groupIdentifier,
-                        targetRulesFilename: targetInfo.rulesFilename
-                    )
-                    if saveResult.ruleCount != ContentBlockerService.inertContentBlockerRuleCount {
-                        saveFailures.append(targetInfo.displayName)
-                    }
-                }
-
-                if !saveFailures.isEmpty {
-                    throw ApplyPipelineError.emptyRulesSaveFailed(
-                        targetName: saveFailures.joined(separator: ", ")
-                    )
-                }
-
-                var reloadFailures: [String] = []
-                var skippedNames: [String] = []
-                let pass = await ContentBlockerReloadPolicy.reloadPass(
-                    ContentBlockerReloadPolicy.orderedTargets(platformTargets, ruleCounts: self.ruleCountsByExtension, groupIdentifier: groupIdentifier),
-                    groupIdentifier: groupIdentifier
+                let result = try await ContentBlockerService.clearBlockingOutputs(
+                    targets: platformTargets,
+                    ruleCounts: ruleCountsSnapshot,
+                    groupIdentifier: groupIdentifier,
+                    reloadContentBlockers: true,
+                    forceReload: false,
+                    abortOnSaveFailure: true,
+                    interactive: true
                 )
-                for (targetInfo, result) in pass.results.sorted(by: { $0.target.slot < $1.target.slot }) {
-                    if result.skipped {
-                        skippedNames.append(targetInfo.displayName)
-                    } else if !result.success {
-                        reloadFailures.append(targetInfo.displayName)
-                    }
-                }
-
-                if !reloadFailures.isEmpty {
-                    throw ApplyPipelineError.emptyRulesReloadFailed(
-                        targetName: reloadFailures.joined(separator: ", ")
+                if !result.failedSaveNames.isEmpty {
+                    throw ApplyPipelineError.emptyRulesSaveFailed(
+                        targetName: result.failedSaveNames.joined(separator: ", ")
                     )
                 }
-                return skippedNames
+                if !result.failedReloadNames.isEmpty {
+                    throw ApplyPipelineError.emptyRulesReloadFailed(
+                        targetName: result.failedReloadNames.joined(separator: ", ")
+                    )
+                }
+                return result.skippedReloadNames
             }.value
             if !skippedNames.isEmpty {
                 await ConcurrentLogManager.shared.info(
@@ -1693,15 +1668,23 @@ extension AppFilterManager {
 
 
 
-    func reloadContentBlockers(_ targets: [ContentBlockerTargetInfo]) async -> ReloadPhaseSummary {
+    func reloadContentBlockers(
+        _ targets: [ContentBlockerTargetInfo],
+        ruleCounts: [String: Int]? = nil
+    ) async -> ReloadPhaseSummary {
         let totalCount = targets.count
 
         let groupIdentifier = GroupIdentifier.shared.value
         var completed = 0
 
         let pass = await ContentBlockerReloadPolicy.reloadPass(
-            ContentBlockerReloadPolicy.orderedTargets(targets, ruleCounts: self.ruleCountsByExtension, groupIdentifier: groupIdentifier),
+            ContentBlockerReloadPolicy.orderedTargets(
+                targets,
+                ruleCounts: ruleCounts ?? self.ruleCountsByExtension,
+                groupIdentifier: groupIdentifier
+            ),
             groupIdentifier: groupIdentifier,
+            maxConcurrent: ContentBlockerReloadPolicy.defaultConcurrency(interactive: true),
             onResult: { item in
             completed += 1
             let name = item.target.displayName
@@ -1711,9 +1694,6 @@ extension AppFilterManager {
                 self.applyProgressViewModel.updateReloadingDone(completed)
                 self.progress =
                     0.7 + (Float(completed) / Float(max(1, totalCount)) * 0.2)
-            }
-            if !item.reload.skipped {
-                await Self.allowProgressUIRefresh()
             }
             _ = await self.failApplyIfCancelled()
         })
@@ -1792,22 +1772,6 @@ extension AppFilterManager {
             disabledInSafariNames: disabledInSafariNames,
             durationMs: pass.durationMs
         )
-    }
-
-    static func allowProgressUIRefresh() async {
-        #if os(iOS)
-        if ApplyCancellation.isCancelled || Task.isCancelled {
-            return
-        }
-        do {
-            try await Task.sleep(nanoseconds: 16_000_000)
-            try Task.checkCancellation()
-        } catch {
-            return
-        }
-        #else
-        try? await Task.sleep(nanoseconds: 16_000_000)
-        #endif
     }
 
 }

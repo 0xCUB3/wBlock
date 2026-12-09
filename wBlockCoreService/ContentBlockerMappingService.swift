@@ -118,7 +118,7 @@ public enum ContentBlockerMappingService {
             let byteCost = sourceByteBudget > 0
                 ? Double(max(0, filter.sourceSizeBytes ?? 0)) / Double(sourceByteBudget)
                 : 0
-            let cost = ruleCost + byteCost
+            let cost = max(ruleCost, byteCost)
             let split = cost * Double(shardBudget) / Double(budget)
             let parts = Int(min(Double(targets.count), max(1, split.rounded(.up))))
             for index in 0..<parts {

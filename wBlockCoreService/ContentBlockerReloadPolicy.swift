@@ -5,6 +5,12 @@ public enum ContentBlockerReloadPolicy {
     public static let recoveryTimeout: TimeInterval = 45
     private static let prefix = "wBlock.reloadFailureStreak."
 
+    /// Platform-aware reload concurrency: 5 on roomy macOS, 3 on constrained macOS,
+    /// 2 on >4 GB iOS, 1 on <=4 GB iOS.
+    public static func defaultConcurrency(interactive: Bool = true) -> Int {
+        CompilationScope.targetCapacity(interactive: interactive)
+    }
+
     public static func failureStreak(identifier: String, groupIdentifier: String) -> Int {
         max(0, UserDefaults(suiteName: groupIdentifier)?.integer(forKey: prefix + identifier) ?? 0)
     }

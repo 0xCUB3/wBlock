@@ -28,22 +28,27 @@ public enum ContentBlockerExtensionRequestHandler {
         let bundleIdentifier = Bundle.main.bundleIdentifier ?? "Unknown"
         guard let targetInfo = ContentBlockerTargetManager.shared.targetInfo(forBundleIdentifier: bundleIdentifier, platform: platform) else {
             os_log(.fault, "CRITICAL: Could not find ContentBlockerTargetInfo for bundleIdentifier '%@' on platform '%@'.", bundleIdentifier, String(describing: platform))
-            let inertRules = ContentBlockerService.inertContentBlockerRulesJSON
-            let item = NSExtensionItem()
-            item.attachments = [NSItemProvider(item: inertRules.data(using: .utf8) as NSData?, typeIdentifier: UTType.json.identifier as String)]
-            context.completeRequest(returningItems: [item])
+            completeWithEmptyRules(context, reason: "missing target info")
             return
         }
 
         handleRequest(with: context, groupIdentifier: GroupIdentifier.shared.value, rulesFilenameInAppGroup: targetInfo.rulesFilename)
     }
 
-    private static func completeWithEmptyRules(_ context: NSExtensionContext, reason: String) {
+    private static func completeWithEmptyRules(
+        _ context: NSExtensionContext,
+        reason: String,
+        completion: (() -> Void)? = nil
+    ) {
         os_log(.info, "Loading inert content blocker rules: %@", reason)
         let inertRules = ContentBlockerService.inertContentBlockerRulesJSON
         let item = NSExtensionItem()
         item.attachments = [NSItemProvider(item: inertRules.data(using: .utf8) as NSData?, typeIdentifier: UTType.json.identifier as String)]
-        context.completeRequest(returningItems: [item])
+        if let completion {
+            context.completeRequest(returningItems: [item]) { _ in completion() }
+        } else {
+            context.completeRequest(returningItems: [item])
+        }
     }
 
     /// Handles content blocking extension request for rules.
@@ -83,10 +88,7 @@ public enum ContentBlockerExtensionRequestHandler {
                 os_log(.info, "Using bundled fallback: %@", bundledFallbackURL.path)
             } else {
                 os_log(.error, "FATAL: Bundled blockerList.json also not found for extension trying to load rules for %@.", rulesFilenameInAppGroup)
-                let inertRules = ContentBlockerService.inertContentBlockerRulesJSON
-                let item = NSExtensionItem()
-                item.attachments = [NSItemProvider(item: inertRules.data(using: .utf8) as NSData?, typeIdentifier: UTType.json.identifier as String)]
-                context.completeRequest(returningItems: [item]) { _ in
+                completeWithEmptyRules(context, reason: "missing files") {
                     os_log(.info, "Finished loading inert content blocker due to missing files for originally sought: %@", rulesFilenameInAppGroup)
                 }
                 return
@@ -95,10 +97,7 @@ public enum ContentBlockerExtensionRequestHandler {
 
         guard let finalURL = rulesToLoadURL, let attachment = NSItemProvider(contentsOf: finalURL) else {
             os_log(.error, "Failed to create attachment from URL: %@", rulesToLoadURL?.path ?? "nil URL")
-            let inertRules = ContentBlockerService.inertContentBlockerRulesJSON
-            let item = NSExtensionItem()
-            item.attachments = [NSItemProvider(item: inertRules.data(using: .utf8) as NSData?, typeIdentifier: UTType.json.identifier as String)]
-            context.completeRequest(returningItems: [item]) { _ in
+            completeWithEmptyRules(context, reason: "attachment failure") {
                 os_log(.info, "Finished loading inert content blocker due to attachment failure for: %@", rulesFilenameInAppGroup)
             }
             return
