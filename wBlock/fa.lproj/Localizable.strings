@@ -1146,7 +1146,7 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Basic" = "ساده";
 "Mode" = "حالت";
 "Switching modes keeps all your current settings active." = "تغییر حالت تمام مواردی را که روشن کرده‌اید حفظ می‌کند.";
-"Turn this on to allow video and audio playback without user action." = "وقتی روشن است، وب‌سایت‌ها می‌توانند ویدیو و صدا را خودکار پخش کنند.";
+"Uses Safari's default autoplay behavior when on. Turn off to block video and audio from starting automatically." = "وقتی روشن است از رفتار پیش‌فرض پخش خودکار Safari استفاده می‌کند. برای مسدود کردن شروع خودکار ویدیو و صدا آن را خاموش کنید.";
 "Extras" = "امکانات اضافی";
 "Blocks most ads on websites and videos." = "بنرها، تبلیغات ویدیویی و پنجره‌های پس‌زمینه را مسدود می‌کند.";
 "Stops most trackers that follow you around the web and strips tracking from links." = "ردیاب‌ها، اسکریپت‌های تحلیلی و لینک‌های ردیابی را مسدود می‌کند.";

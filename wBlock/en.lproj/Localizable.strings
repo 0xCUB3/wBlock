@@ -1158,7 +1158,7 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Basic" = "Basic";
 "Mode" = "Mode";
 "Switching modes keeps all your current settings active." = "Switching modes keeps all your current settings active.";
-"Turn this on to allow video and audio playback without user action." = "Turn this on to allow video and audio playback without user action.";
+"Uses Safari's default autoplay behavior when on. Turn off to block video and audio from starting automatically." = "Uses Safari's default autoplay behavior when on. Turn off to block video and audio from starting automatically.";
 "Extras" = "Extras";
 "Blocks most ads on websites and videos." = "Blocks most ads on websites and videos.";
 "Stops most trackers that follow you around the web and strips tracking from links." = "Stops most trackers that follow you around the web and strips tracking from links.";

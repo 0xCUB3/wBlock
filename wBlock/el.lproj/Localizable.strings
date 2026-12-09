@@ -1137,7 +1137,7 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Basic" = "Βασική";
 "Mode" = "Λειτουργία";
 "Switching modes keeps all your current settings active." = "Η αλλαγή διατηρεί όλα όσα έχετε ενεργοποιήσει.";
-"Turn this on to allow video and audio playback without user action." = "Όταν είναι ενεργό, οι ιστότοποι μπορούν να αναπαράγουν αυτόματα βίντεο και ήχο.";
+"Uses Safari's default autoplay behavior when on. Turn off to block video and audio from starting automatically." = "Χρησιμοποιεί την προεπιλεγμένη συμπεριφορά αυτόματης αναπαραγωγής του Safari όταν είναι ενεργό. Απενεργοποιήστε το για να μπλοκάρετε την αυτόματη έναρξη βίντεο και ήχου.";
 "Extras" = "Επιπλέον";
 "Blocks most ads on websites and videos." = "Αποκλείει banner, διαφημίσεις βίντεο και αναδυόμενα παράθυρα.";
 "Stops most trackers that follow you around the web and strips tracking from links." = "Αποκλείει ιχνηλάτες, σενάρια ανάλυσης και συνδέσμους παρακολούθησης.";

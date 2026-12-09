@@ -1137,7 +1137,7 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Basic" = "Базовый";
 "Mode" = "Режим";
 "Switching modes keeps all your current settings active." = "Переключение сохраняет все включённые вами настройки.";
-"Turn this on to allow video and audio playback without user action." = "Если включено, сайты могут автоматически воспроизводить видео и аудио.";
+"Uses Safari's default autoplay behavior when on. Turn off to block video and audio from starting automatically." = "Когда включено, используется стандартное поведение автовоспроизведения Safari. Выключите, чтобы блокировать автоматический запуск видео и аудио.";
 "Extras" = "Дополнения";
 "Blocks most ads on websites and videos." = "Блокирует баннеры, видеорекламу и фоновые всплывающие окна.";
 "Stops most trackers that follow you around the web and strips tracking from links." = "Блокирует трекеры, скрипты аналитики и параметры отслеживания.";

@@ -1137,7 +1137,7 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Basic" = "基础";
 "Mode" = "模式";
 "Switching modes keeps all your current settings active." = "切换模式会保留您已开启的所有内容。";
-"Turn this on to allow video and audio playback without user action." = "开启后，网站可以自动播放视频和音频。";
+"Uses Safari's default autoplay behavior when on. Turn off to block video and audio from starting automatically." = "开启时使用 Safari 的默认自动播放行为。关闭后可阻止视频和音频自动开始播放。";
 "Extras" = "扩展功能";
 "Blocks most ads on websites and videos." = "拦截网站上的横幅广告、视频广告和后台弹窗。";
 "Stops most trackers that follow you around the web and strips tracking from links." = "拦截追踪器、统计脚本和跟踪链接。";

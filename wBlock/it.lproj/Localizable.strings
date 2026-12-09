@@ -1137,7 +1137,7 @@ Per riattivarli, disattiva altri filtri grandi e applica di nuovo le modifiche."
 "Basic" = "Base";
 "Mode" = "Modalità";
 "Switching modes keeps all your current settings active." = "Cambiando modalità mantieni tutto ciò che hai attivato.";
-"Turn this on to allow video and audio playback without user action." = "Quando attivo, i siti web possono riprodurre video e audio automaticamente.";
+"Uses Safari's default autoplay behavior when on. Turn off to block video and audio from starting automatically." = "Quando è attivo, usa il comportamento predefinito di riproduzione automatica di Safari. Disattivalo per impedire l'avvio automatico di video e audio.";
 "Extras" = "Extra";
 "Blocks most ads on websites and videos." = "Blocca banner, pubblicità video e pop-under sui siti web.";
 "Stops most trackers that follow you around the web and strips tracking from links." = "Blocca tracker, script di analisi e link di tracciamento.";

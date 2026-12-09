@@ -1146,7 +1146,7 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Basic" = "ベーシック";
 "Mode" = "モード";
 "Switching modes keeps all your current settings active." = "切り替えても、オンにした設定はそのまま維持されます。";
-"Turn this on to allow video and audio playback without user action." = "オンにすると、ウェブサイトが動画や音声を自動再生できます。";
+"Uses Safari's default autoplay behavior when on. Turn off to block video and audio from starting automatically." = "オンの場合は Safari のデフォルトの自動再生動作を使用します。オフにすると、動画や音声の自動再生をブロックします。";
 "Extras" = "エクストラ";
 "Blocks most ads on websites and videos." = "ウェブサイト上のバナー広告、動画広告、ポップアンダーをブロックします。";
 "Stops most trackers that follow you around the web and strips tracking from links." = "トラッカー、分析スクリプト、追跡リンクをブロックします。";

@@ -1137,7 +1137,7 @@ Az újbóli engedélyezésükhöz tilts le más nagy szűrőket, majd alkalmazd 
 "Basic" = "Egyszerű";
 "Mode" = "Mód";
 "Switching modes keeps all your current settings active." = "A váltás megőrzi az összes bekapcsolt beállítást.";
-"Turn this on to allow video and audio playback without user action." = "Ha be van kapcsolva, a webhelyek automatikusan lejátszhatnak videót és hangot.";
+"Uses Safari's default autoplay behavior when on. Turn off to block video and audio from starting automatically." = "Bekapcsolva a Safari alapértelmezett automatikus lejátszási viselkedését használja. Kapcsold ki, hogy megakadályozd a videók és hangok automatikus elindulását.";
 "Extras" = "Extrák";
 "Blocks most ads on websites and videos." = "Blokkolja a bannereket, a videóhirdetéseket és a háttérben nyíló ablakokat.";
 "Stops most trackers that follow you around the web and strips tracking from links." = "Blokkolja a nyomkövetőket, elemző szkripteket és követő hivatkozásokat.";

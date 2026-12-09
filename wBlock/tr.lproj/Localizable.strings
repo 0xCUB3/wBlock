@@ -1146,7 +1146,7 @@ Bu filtreleri yeniden etkinleştirmek için diğer büyük filtreleri devre dı�
 "Basic" = "Temel";
 "Mode" = "Mod";
 "Switching modes keeps all your current settings active." = "Mod değiştirmek açtığınız her şeyi korur.";
-"Turn this on to allow video and audio playback without user action." = "Açıkken web siteleri video ve sesi otomatik oynatabilir.";
+"Uses Safari's default autoplay behavior when on. Turn off to block video and audio from starting automatically." = "Açıkken Safari'nin varsayılan otomatik oynatma davranışını kullanır. Video ve sesin otomatik olarak başlamasını engellemek için kapatın.";
 "Extras" = "Ekstralar";
 "Blocks most ads on websites and videos." = "Web sitelerindeki afişleri, video reklamları ve arka plan pencerelerini engeller.";
 "Stops most trackers that follow you around the web and strips tracking from links." = "İzleyicileri, analiz betiklerini ve izleme bağlantılarını engeller.";

@@ -540,7 +540,7 @@ struct SettingsView: View {
                 Toggle(isOn: autoplayBinding) {
                     rowLabel(
                         "Autoplay",
-                        detail: Text("Turn this on to allow video and audio playback without user action.")
+                        detail: Text("Uses Safari's default autoplay behavior when on. Turn off to block video and audio from starting automatically.")
                     )
                 }
             }
