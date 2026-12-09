@@ -435,14 +435,18 @@ struct SiteOverridesView: View {
             }
 
             if autoplayAllowed.contains(domain) || autoplayBlocked.contains(domain) {
-                let allowed = autoplayAllowed.contains(domain)
+                let blocked = autoplayBlocked.contains(domain)
+                let allowed = !blocked && autoplayAllowed.contains(domain)
+                let autoplayEffectiveGlobalBlocked = !globalAutoplayAllowed && !allPaused
                 let subtitle: String
-                if allowed && !globalAutoplayAllowed {
+                if allowed && autoplayEffectiveGlobalBlocked {
                     subtitle = String(localized: "Off on this site")
-                } else if !allowed && globalAutoplayAllowed {
-                    subtitle = String(localized: "On for this site only")
+                } else if blocked && !autoplayEffectiveGlobalBlocked {
+                    subtitle = allPaused
+                        ? String(localized: "Off here (matches default)")
+                        : String(localized: "On for this site only")
                 } else {
-                    subtitle = allowed
+                    subtitle = (allowed || allPaused)
                         ? String(localized: "Off here (matches default)")
                         : String(localized: "On here (matches default)")
                 }

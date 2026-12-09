@@ -1,6 +1,3 @@
-"Edit Element Rule" = "編輯元素規則";
-"CSS Selector" = "CSS 選擇器";
-"The rule could not be saved. It may have changed or already exist." = "無法儲存規則。規則可能已變更或已存在。";
 
 "Apply on" = "套用範圍";
 "All matching sites" = "所有符合條件的網站";
@@ -22,8 +19,6 @@
 "%@ %@" = "%@ %@";
 "%@ %@, %@" = "%@ %@，%@";
 "%@ entries" = "%@ 筆";
-"%@%" = "%@%";
-"%@)%" = "%@)%";
 "%@." = "%@.";
 "%@: %@" = "%@: %@";
 "%d entries" = "%d 筆";
@@ -31,26 +26,17 @@
 "%d lists off" = "%d 個清單已關閉";
 "%d rule" = "%d 條規則";
 "%d rules" = "%d 條規則";
-"%d script off" = "%d 個腳本已關閉";
 "%d script update(s) failed" = "%d 個腳本更新失敗";
-"%d scripts off" = "%d 個腳本已關閉";
-"%d update(s) available" = "有 %d 個可用更新";
-"%d update(s) found" = "找到 %d 個更新";
-"%d userscripts selected" = "已選取 %d 個使用者腳本";
 "%d." = "%d.";
 "%d/%d" = "%d/%d";
 "(%@ rules)" = "（%@ 條規則）";
-"(%@ source → %@ expanded rules)" = "（%@ 條來源規則 → %@ 條展開規則）";
 "%@ rules" = "%@ 條規則";
-"%@ source → %@ expanded rules" = "%@ 條來源規則 → %@ 條展開規則";
-"(%@) source rules)" = "(%@) 條來源規則)";
 "(\\(sourceCount.formatted()) source rules)" = "(\\(sourceCount.formatted()) 條來源規則)";
 "(pending)" = "(待處理)";
 "1." = "1.";
 "1h" = "1h";
 "2." = "2.";
 "7d" = "7d";
-"Autoplay on" = "自動播放已開啟";
 "\\(filteredEntries.count) entries" = "\\(filteredEntries.count) 筆";
 "\\(index + 1)." = "\\(index + 1).";
 "\\(Int(refreshProgress * 100))%" = "\\(Int(refreshProgress * 100))%";
@@ -117,7 +103,6 @@
 "Anti-Adblock List" = "Anti-Adblock List";
 "Applied" = "已套用";
 "Applied Rules" = "已套用規則";
-"Applies To (%d)" = "適用於 (%d)";
 "Apply" = "套用";
 "Apply & Finish" = "套用並完成";
 "Apply already in progress." = "套用已在進行中。";
@@ -126,12 +111,10 @@
 "Apply Changes and Quit" = "套用變更並結束";
 "Apply Failed" = "套用失敗";
 "Try Again" = "再試一次";
-"Apply rules on this site" = "在此網站套用規則";
 "Apply your pending changes" = "套用待處理變更";
 "Applying filters..." = "正在套用過濾器...";
 "Applying filters...\n(This may take a while)" = "正在應用過濾器...\n（這可能需要一段時間）";
 "Auto Update" = "自動更新";
-"Auto-Update Filters" = "自動更新過濾器";
 "Automatic Updates" = "自動更新";
 "AutoUpdate" = "自動更新";
 "Available Updates" = "可用更新";
@@ -150,11 +133,8 @@
 "Beta" = "Beta";
 "BGAppRefresh" = "背景 App 重新整理";
 "BGProcessing" = "背景處理";
-"Blocked requests (%d)" = "已封鎖的請求 (%d)";
-"Blocked: %d" = "已封鎖：%d";
 "Blocking" = "封鎖";
 "Blocking is paused" = "封鎖已暫停";
-"Blocking Level: %@" = "封鎖等級：%@";
 "Blocking paused" = "封鎖已暫停";
 "Blocking resumed" = "封鎖已恢復";
 "Blocks ads and trackers on various Macedonian websites." = "封鎖各種馬其頓網站上的廣告和追蹤器。";
@@ -176,16 +156,13 @@
 "Cancel" = "取消";
 "Category" = "分類";
 "Subcategory" = "子類別";
-"Element Zapper changes take full effect after the next apply." = "元素清除器的變更會在下次套用後完全生效。";
 "Check for Updates" = "檢查更新";
 "Checked %@" = "已檢查 %@";
 "Checked %@ ago" = "%@ 前檢查";
 "Checking background agent…" = "正在檢查背景代理程式…";
 "Checking for Updates" = "正在檢查更新";
 "Checking for updates..." = "正在檢查更新";
-"Checking for updates... (%d/%d)" = "正在檢查更新 (%d/%d)";
 "Checking for script updates..." = "正在檢查腳本更新";
-"Checking for script updates... (%d/%d)" = "正在檢查腳本更新 (%d/%d)";
 "Checks for wBlock filter updates and applies them when available." = "檢查 wBlock 過濾器更新，並在有可用更新時套用。";
 "Clear" = "清除";
 "close" = "關閉";
@@ -200,9 +177,7 @@
 "Copy URL" = "複製 URL";
 "Copied" = "已複製";
 "Could not resolve URL from dropped item." = "無法從拖放的項目解析 URL。";
-"Country: %@" = "國家：%@";
 "current match" = "目前匹配";
-"Current Safari rules: %@ (near limit)" = "目前 Safari 規則：%@（接近限制）";
 "Custom" = "自訂";
 "Custom Filter" = "自訂過濾器";
 "Custom filter with URL already exists" = "具有該 URL 的自訂過濾器已存在";
@@ -225,7 +200,6 @@
 "Downloaded %d update" = "已下載 %d 項更新";
 "Downloaded %d updates" = "已下載 %d 項更新";
 "Downloaded updates before applying" = "套用前已下載更新";
-"Downloading %d update(s)..." = "正在下載 %d 個更新...";
 "Downloading selected scripts..." = "正在下載所選腳本...";
 "Downloading selected updates..." = "正在下載所選更新...";
 "due now" = "現在到期";
@@ -242,14 +216,12 @@
 "Edit" = "編輯";
 "Editor" = "編輯器";
 "Use Editor" = "使用編輯器";
-"Element zapper" = "元素清除器";
 "Enable" = "啟用";
 "Enable 'wBlock Scripts' → Always Allow on Every Website" = "啟用「wBlock Scripts」→ 在所有網站上一律允許";
 "Enable all 5 Content Blocker extensions" = "啟用全部 5 個內容封鎖器延伸功能";
 "Enable Beta Userscript?" = "啟用 Beta 使用者腳本？";
 "Enable the Safari extensions so wBlock can block ads and run userscripts." = "啟用 Safari 延伸功能，以便 wBlock 可以封鎖廣告並執行使用者腳本。";
 "Enabled" = "已啟用";
-"Enabled Lists" = "已啟用清單";
 "Error" = "錯誤";
 "Error checking update for script" = "檢查腳本更新時發生錯誤";
 "Error fetching filter" = "取得過濾器時發生錯誤";
@@ -258,8 +230,6 @@
 "Every %d days" = "每 %d 天";
 "Every %d hours" = "每 %d 小時";
 "Every %dd %dh" = "每 %dd %dh";
-"Every 1 day" = "每 1 天";
-"Every 1 hour" = "每 1 小時";
 "example.com" = "example.com";
 "Execution: %@" = "執行：%@";
 "Existing filter lists will be skipped." = "現有的過濾器清單將被略過。";
@@ -270,9 +240,7 @@
 "The contents of local filter list \"%@\" are unavailable. Recover the list on the original device and create a new backup." = "無法取得本機過濾器清單 \"%@\" 的內容。請在原裝置上復原該清單，然後建立新的備份。";
 "The backup has no usable contents for these lists. They will be skipped when restoring. %@" = "備份中沒有這些清單的可用內容。還原時將略過它們。%@";
 "Export Settings…" = "匯出設定…";
-"Extension Slots" = "延伸功能插槽";
 "Rule Types" = "規則類型";
-"Network and element hiding rules count toward Safari's limit. wBlock Scripts applies its rules on its own, and URL parameter rules have a separate limit of %@." = "網路規則與元素隱藏規則會計入 Safari 的上限。wBlock Scripts 會自行套用其規則，URL 參數規則另有 %@ 條的上限。";
 "Extensions" = "延伸功能";
 "Failed" = "失敗";
 "Failed saving user list" = "儲存使用者清單失敗";
@@ -302,7 +270,6 @@
 "Failed to save downloaded filter" = "儲存已下載的過濾器失敗";
 "Failed to save user list." = "儲存使用者清單失敗。";
 "Failed to start disabled sites monitor" = "無法啟動停用網站監視器";
-"Failed to update %d script(s)." = "無法更新 %d 個腳本。";
 "Failed to update script" = "更新腳本失敗";
 "Fanboy's Annoyances Filter" = "Fanboy's Annoyances Filter";
 "Fanboy's Anti-AI Suggestions" = "Fanboy's Anti-AI Suggestions";
@@ -330,7 +297,6 @@
 "FilterApply" = "套用過濾器";
 "Filtering off" = "過濾已關閉";
 "Filters" = "過濾器";
-"Filters: %d / Userscripts: %d" = "過濾器：%d / 使用者腳本：%d";
 "Filters Auto-Disabled" = "過濾器已自動停用";
 "Filters update in the background, but timing is approximate. Force-quitting wBlock from the app switcher may prevent background updates until you reopen the app." = "過濾器會在背景更新，但時間只能大致保證。若你從 App 切換器強制結束 wBlock，背景更新可能會停止，直到你再次開啟 App。";
 "FilterUpdate" = "過濾器更新";
@@ -338,7 +304,6 @@
 "Finnish ad blocking filter list." = "芬蘭廣告封鎖過濾器清單。";
 "Foreground Catch-up" = "前景補跑";
 "Foreign" = "國外";
-"Found %d update(s) available." = "發現 %d 個可用更新。";
 "Frellwit's Swedish Filter" = "Frellwit's Swedish Filter";
 "go" = "跳至";
 "Go to line" = "跳至行";
@@ -373,7 +338,6 @@
 "Invalid URL provided: %@" = "提供的網址無效：%@";
 "KAD - Anti-Scam" = "KAD - Anti-Scam";
 "Keep All" = "全部保留";
-"Keeps filters updating when wBlock isn't running. Turn off to avoid a persistent login item; updates will then only run while wBlock is open." = "在 wBlock 未執行時也保持過濾器更新。關閉可避免常駐登入項目；之後更新僅在 wBlock 開啟時執行。";
 "Keeps the app in portrait even if the device is rotated." = "即使旋轉裝置，也保持 App 為直向。";
 "Languages: %@" = "語言：%@";
 "Languages: \\(languageSummary)" = "語言：\\(languageSummary)";
@@ -397,7 +361,6 @@
 "Multipurpose" = "多用途";
 "N/A" = "N/A";
 "Name" = "名稱";
-"Near Safari limit: %@" = "接近 Safari 限制：%@";
 "Network" = "網路";
 "never" = "從未";
 "Next" = "下一步";
@@ -414,7 +377,6 @@
 "No logs found" = "找不到日誌";
 "No matching extensions for selected filters." = "所選過濾器沒有相符的延伸功能。";
 "No matching userscripts" = "沒有符合的使用者腳本";
-"No Site Settings" = "沒有網站設定";
 "No submit attempt yet" = "尚未嘗試提交";
 "No updates available" = "沒有可用更新";
 "No updates available." = "沒有可用的更新。";
@@ -427,7 +389,6 @@
 "on line" = "在第";
 "$1 of $2" = "第 $1 個，共 $2 個";
 "Online Security Filter" = "Online Security Filter";
-"Only community-maintained lists are available for %@. Enable them if you're comfortable." = "%@ 僅提供社群維護清單。若你可以接受，請啟用它們。";
 "Only pasted user lists can be edited." = "只能編輯貼上的使用者清單。";
 "Open Login Items" = "開啟登入項目";
 "Open Safari Extension Settings" = "開啟 Safari 延伸功能設定";
@@ -436,8 +397,6 @@
 "Paste" = "貼上";
 "Paste one or more filter URLs, one per line." = "貼上一個或多個過濾器 URL，每行一個。";
 "Pause Blocking" = "暫停封鎖";
-"Enabled Userscripts & Userstyles" = "已啟用的使用者腳本與使用者樣式";
-"Pause Blocking is on while any selected component is paused. Resume restores all components." = "只要有選取的元件處於暫停狀態，暫停封鎖就會開啟。恢復後會還原所有元件。";
 "Pausing blocking..." = "正在暫停封鎖…";
 "Peter Lowe's Blocklist" = "Peter Lowe's Blocklist";
 "Dandelion Sprout's Anti-Malware List" = "Dandelion Sprout's Anti-Malware List";
@@ -458,12 +417,10 @@
 "Ready" = "已就緒";
 "Ready." = "已就緒。";
 "Received %@, %@ %@" = "已收到 %@，%@ %@";
-"Received %@, waiting for completion" = "已收到 %@，等待完成";
 "Recommended" = "推薦";
 "Recorded" = "已記錄";
 "Refresh" = "重新整理";
 "Regional" = "區域";
-"Regional filters: %@" = "區域過濾器：%@";
 "Registered" = "已註冊";
 "Registration: %@" = "註冊：%@";
 "Reload phase had failures; continuing with advanced rules processing" = "重新載入階段出現失敗；繼續處理進階規則";
@@ -499,8 +456,6 @@
 "Romanian ad blocking filter subscription." = "羅馬尼亞廣告封鎖過濾器訂閱。";
 "Rule limit exceeded for blocker" = "封鎖器的規則上限已超出";
 "Rules" = "規則";
-"Run on this site" = "在此網站執行";
-"Safari allows 150,000 rules per content blocker. wBlock fills as few as it can, since each one in use makes Safari slower." = "Safari 允許每個內容封鎖器包含 150,000 條規則。每多用一個都會讓 Safari 變慢，所以 wBlock 會盡量少用。";
 "Safari Rule Capacity" = "Safari 規則容量";
 "Safari Rules" = "Safari 規則";
 "Safari → Settings → Extensions" = "Safari → 設定 → 延伸功能";
@@ -522,8 +477,6 @@
 "Settings → Apps → Safari → Extensions" = "設定 → App → Safari → 延伸功能";
 "Setup Instructions" = "設定說明";
 "Show Enabled Only" = "只顯示已啟用項目";
-"Showing preview (%@ of %@)" = "顯示預覽（%@，共 %@）";
-"Showing preview (%@) of %@))" = "顯示預覽 (%@)，共 %@))";
 "Showing preview (\\(formatFileSize(previewLength)) of \\(formatFileSize(script.content.count)))" = "顯示預覽 (\\(formatFileSize(previewLength)) / \\(formatFileSize(script.content.count)))";
 "Site Settings" = "網站設定";
 "Size:" = "大小：";
@@ -576,7 +529,6 @@
 "Auto-update: %@" = "自動更新：%@";
 "That doesn't look like a filter list." = "這看起來不像過濾器清單。";
 "That name is already used by another filter list." = "該名稱已被另一個過濾器清單使用。";
-"The %@ userscript requires the %@" = "%@ 使用者腳本需要 %@";
 "The \\(bypassScript.name) userscript requires the \\(filterName)" = "\\(bypassScript.name) 使用者腳本需要 \\(filterName)";
 "The following filters were automatically disabled:
 
@@ -590,8 +542,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "The following filters were automatically disabled:\\n\\n%@\\n\\nTo re-enable these filters, disable other large filters and apply changes again." = "以下過濾器已自動停用：\\n\\n%@\\n\\n要重新啟用這些過濾器，請停用其他大型過濾器並再次套用變更。";
 "This list covers websites for Norway, Denmark, Iceland, Danish territories, and the Sami indigenous population." = "這份清單涵蓋挪威、丹麥、冰島、丹麥屬地和薩米原住民的網站。";
 "This may take a while" = "這可能需要一些時間";
-"This removes all settings for %@." = "這會移除 %@ 的所有設定。";
-"This removes the whitelist entry, userscript exceptions, and zapper rules for %@." = "這會移除 %@ 的允許清單項目、使用者腳本例外和元素清除器規則。";
 "This will remove all filters, userscripts, and preferences, then relaunch the onboarding flow." = "這會移除所有過濾器、使用者腳本與偏好設定，然後重新啟動新手導覽流程。";
 "Timed out" = "逾時";
 "tinyShield helps block ads reinserted by Ad-Shield on matching sites." = "tinyShield 可協助封鎖 Ad-Shield 在相符網站上重新插入的廣告。";
@@ -599,9 +549,7 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Title" = "標題";
 "Title is required." = "必須填寫名稱。";
 "Too many pending tasks" = "待處理工作太多";
-"Total Capacity" = "總容量";
 "Trace" = "追蹤";
-"Trust: %@" = "信任度：%@";
 "Trust: \\(trust.capitalized)" = "信任度：\\(trust.capitalized)";
 "Unable to access shared container" = "無法存取共享容器";
 "Unapplied Filter Changes" = "未套用的過濾器變更";
@@ -609,8 +557,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Undo" = "復原";
 "Redo" = "重做";
 "Element Zapper" = "元素清除器";
-"No Element Zapper Rules" = "沒有元素清除器規則";
-"Use the element zapper in the wBlock popup in Safari to hide page elements." = "在 Safari 的 wBlock 彈出視窗中使用元素清除器來隱藏頁面元素。";
 "Update" = "更新";
 "Update Filters" = "更新過濾器";
 "Update Interval" = "更新間隔";
@@ -624,8 +570,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Updating disabled sites..." = "正在更新已停用的網站...";
 "Updating…" = "更新中…";
 "URL" = "URL";
-"URL Patterns (%@)" = "URL 模式 (%@)";
-"URL Patterns (%d)" = "URL 模式 (%d)";
 "URL Patterns (\\(script.matches.count))" = "URL 模式 (\\(script.matches.count))";
 "URLs" = "URL";
 "Use existing iCloud setup?" = "使用現有的 iCloud 設定？";
@@ -635,7 +579,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "User list is empty." = "使用者清單為空。";
 "User list not found." = "找不到使用者清單。";
 "User list updated. Apply changes to enable it." = "使用者清單已更新。請套用變更以啟用。";
-"User list." = "使用者清單。";
 "Userscript" = "使用者腳本";
 "UserScript" = "使用者腳本";
 "Userscripts" = "使用者腳本";
@@ -658,18 +601,10 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Warning" = "警告";
 "wBlock" = "wBlock";
 "wBlock filter update started." = "wBlock 過濾器更新已開始。";
-"wBlock Scripts must be enabled and set to 'Always Allow on All Websites' for userscripts and advanced blocking." = "要使用使用者腳本與進階封鎖，必須啟用 wBlock Scripts 並設為「一律允許所有網站」。";
 "wBlock will fetch and enable the script automatically." = "wBlock 會自動擷取並啟用該腳本。";
-"We don't have language data for %@. Try enabling filters manually if you see regional ads." = "我們沒有 %@ 的語言資料。若你看到區域性廣告，請嘗試手動啟用過濾器。";
-"We don't have regional filters for %@." = "我們沒有 %@ 的區域過濾器。";
-"We found an existing wBlock configuration in iCloud (%@). You can skip onboarding and use that instead." = "我們在 iCloud（%@）找到既有的 wBlock 設定。你可以略過新手導覽並改用它。";
 "We found an existing wBlock configuration in iCloud (\\(remoteConfigUpdatedAtText)). You can skip onboarding and use that instead." = "我們在 iCloud（\\(remoteConfigUpdatedAtText)）找到既有的 wBlock 設定。你可以略過新手導覽並改用它。";
 "Web extension %@" = "網頁延伸功能 %@";
-"Get Started" = "開始使用";
-"The end of Safari ad-blocking B.S." = "告別 Safari 廣告封鎖的糟心事";
-"Welcome to wBlock!" = "歡迎使用 wBlock！";
 "Whitelist" = "允許清單";
-"Whitelist a site here, or adjust userscripts per site from the wBlock popup in Safari." = "在這裡將網站加入允許清單，或從 Safari 中的 wBlock 彈出視窗按網站調整使用者腳本。";
 "Whitelisted" = "已允許";
 "Wrap Lines" = "自動換行";
 "On" = "開啟";
@@ -677,7 +612,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "You're already using the latest filters." = "你已經在使用最新的過濾器。";
 "You have unapplied filter changes in wBlock. Tap to apply them now!" = "你在 wBlock 有尚未套用的過濾器變更。點一下立即套用！";
 "You have unapplied filter changes. Do you want to apply them before quitting?" = "你有尚未套用的過濾器變更。要在結束前套用嗎？";
-"Zapper rules (%d)" = "元素清除器規則 (%d)";
 "·" = "·";
 "×%d" = "×%d";
 "Auto-update: overdue (will run on next trigger)" = "自動更新：已逾期（將在下次觸發時執行）";
@@ -701,8 +635,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 
 /* Auto-update controls */
 "Auto-Update" = "自動更新";
-"Auto-Update Filters & Userscripts" = "自動更新過濾器與使用者腳本";
-"Update Now" = "立即更新";
 
 /* Add mode controls */
 "Text" = "文字";
@@ -714,9 +646,7 @@ To re-enable these filters, disable other large filters and apply changes again.
 /* Issue 508 UI */
 "Disable Essential Filter?" = "要停用必要過濾器嗎？";
 "Replace Existing Content?" = "要替換現有內容嗎？";
-"Clear Element Zapper Rules?" = "要清除 元素清除器 規則嗎？";
 "Pasting will replace the existing content." = "貼上會取代現有內容。";
-"Clear Element Zapper Rules" = "清除 元素清除器 規則";
 "Advanced" = "進階";
 "FAQ" = "常見問題";
 "Report Issues" = "回報問題";
@@ -769,7 +699,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "1 Update Applied" = "已套用 1 項更新";
 "%d Updates Applied" = "已套用 %d 項更新";
 "Cosmetic Filtering" = "外觀過濾";
-"Hides ad placeholders and other page elements with CSS. Turning this off leaves only network blocking, which uses fewer rules and less CPU." = "使用 CSS 隱藏廣告佔位符和其他頁面元素。關閉後僅保留網路封鎖，規則較少，佔用 CPU 也較少。";
 "Replace Titles" = "取代標題";
 "Replace Thumbnails" = "取代縮圖";
 "Random Frame When No Thumbnail" = "沒有縮圖時使用隨機畫面";
@@ -787,7 +716,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "All extensions reloaded." = "所有延伸功能已重新載入。";
 "%@ still failed to reload. Safari may need a restart." = "%@ 仍然無法重新載入。可能需要重新啟動 Safari。";
 "Apply Without Checking for Updates" = "不檢查更新直接套用";
-"(%@ rules, %@ unique)" = "（%@ 條規則，%@ 條獨有）";
 "Features: All" = "功能：全部";
 "Features: %d off" = "功能：%d 項已關閉";
 "Chapters" = "章節";
@@ -815,7 +743,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Last Successful Update" = "上次成功更新";
 
 
-"Pause All Components" = "暫停所有元件";
 
 "Blocks clickbait titles and thumbnails on YouTube and replaces them with accurate ones from the DeArrow community." = "封鎖 YouTube 上的誘餌式標題和縮圖，並換成 DeArrow 社群提供的準確版本。";
 
@@ -852,7 +779,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "%@ applied" = "已套用 %@ 條";
 
 
-"Source rules submitted to the converter at last apply, not Safari’s final rule count." = "上次套用時傳送給轉換器的來源規則，而非 Safari 的最終規則數量。";
 
 
 
@@ -869,8 +795,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Edit Info" = "編輯資訊";
 
 "Autoplay" = "自動播放";
-"Autoplay off" = "自動播放已關閉";
-"Userscripts off" = "使用者腳本已關閉";
 "Websites" = "網站";
 "Next update: %@" = "下次更新：%@";
 "Next update" = "下次更新";
@@ -917,7 +841,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 /* Shown under a sync setting while a sync is running */
 "Available when the current sync finishes." = "目前同步完成後可用。";
 "Generic Rules" = "通用規則";
-"Hides elements on every site with rules that don't name one. Turning this off keeps site-specific hiding and makes pages lighter, especially busy web apps." = "使用未指定網站的規則在所有網站上隱藏元素。關閉後仍保留針對特定網站的隱藏，並讓頁面更輕快，尤其是複雜的網頁應用程式。";
 "This filter blocks tracking pixels in email clients." = "此過濾器會封鎖電子郵件用戶端中的追蹤像素。";
 
 /* Add Filter List: Find */
@@ -941,7 +864,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Export…" = "匯出…";
 "Import…" = "匯入…";
 "Excluded Sites" = "排除的網站";
-"Cosmetic filtering applies only on these sites." = "外觀過濾僅在這些網站上套用。";
 
 "uBlock filters – Ads" = "uBlock filters – Ads";
 "uBlock filters – Privacy" = "uBlock filters – Privacy";
@@ -1085,7 +1007,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Gets past paywalls on English-language news sites, and some in other languages." = "繞過英語新聞網站的付費牆，以及部分其他語言網站的付費牆。";
 "Blocks Twitch ads." = "封鎖 Twitch 廣告。";
 "Content Filtering" = "內容過濾";
-"Each site includes its subdomains." = "每個網站都包含其子網域。";
 "Keeps filters updating while wBlock is closed. Turn off to update only while wBlock is open." = "wBlock 關閉時仍保持過濾器更新。關閉後僅在 wBlock 開啟時更新。";
 "About Dark Reader" = "關於 Dark Reader";
 "Donate to Dark Reader" = "捐助 Dark Reader";
@@ -1096,16 +1017,13 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Opens the publisher's regular page instead of its AMP version, from the AdGuard project." = "開啟發布者的一般頁面，而不是 AMP 版本，來自 AdGuard 專案。";
 "Disable AMP" = "Disable AMP";
 "wBlock on this site" = "在此網站上啟用 wBlock";
-"Autoplay on this site" = "在此網站自動播放";
 "AdGuard URL Tracking Protection Filter" = "AdGuard/uBO – URL Tracking Protection";
 "When off, wBlock leaves this list at its current version." = "關閉後，wBlock 會讓此列表保持目前版本。";
 "When off, wBlock leaves this script at its current version." = "關閉後，wBlock 會讓此腳本保持目前版本。";
 "No sites selected, so this list is off." = "未選擇任何網站，因此此列表已關閉。";
 "No sites selected, so this script is off." = "未選擇任何網站，因此此腳本已關閉。";
-"No sites selected, so cosmetic filtering is off." = "未選擇任何網站，因此元素隱藏過濾已關閉。";
 "This list skips these sites." = "此列表會略過這些網站。";
 "This script skips these sites, even selected ones." = "此腳本會略過這些網站，即使已選取。";
-"Cosmetic filtering skips these sites. Network blocking still applies." = "元素隱藏過濾會略過這些網站。網路封鎖仍然有效。";
 "Sites include their subdomains. Use * for any top-level domain, as in amazon.*." = "網站包含其子網域。使用 * 比對任何頂層網域，例如 amazon.*。";
 "Sites include their subdomains. Use * for any top-level domain, as in amazon.*. Reload the page after a change." = "網站包含其子網域。使用 * 比對任何頂層網域，例如 amazon.*。變更後請重新載入頁面。";
 "Status" = "狀態";
@@ -1118,10 +1036,7 @@ To re-enable these filters, disable other large filters and apply changes again.
 /* 4.0 upgrade notice */
 "Welcome to wBlock 4.0" = "歡迎使用 wBlock 4.0";
 "Got It" = "好";
-"Why things changed" = "為什麼會有這些改變";
-"wBlock used AdGuard's converter to turn filter lists into Safari rules. It skips rules written only for uBlock Origin. That meant many uBO lists didn't work fully in wBlock." = "wBlock 過去使用 AdGuard 的轉換器，把過濾清單轉換為 Safari 規則。轉換器會略過只為 uBlock Origin 撰寫的規則，所以很多 uBO 清單在 wBlock 中無法完整運作。";
 "A new engine" = "全新引擎";
-"wBlock's new engine reads lists like uBlock Origin. Your enabled AdGuard lists were swapped for matching uBO lists." = "wBlock 的新引擎可以像 uBlock Origin 一樣讀取清單。你啟用的 AdGuard 清單已換成對應的 uBO 清單。";
 "What stays the same" = "維持不變的部分";
 "Your custom lists, userscripts, Element Zapper rules, and site settings stay with you, aside from a few retired lists removed for compatibility. Most AdGuard lists remain available under Show All Lists if you want them back." = "除了少數因相容性移除的停用清單外，你的自訂清單、使用者腳本、Element Zapper 規則與網站設定都會保留。大多數 AdGuard 清單仍可在「顯示所有清單」中找到。";
 "Resuming blocking timed out. Try again." = "恢復封鎖逾時。請再試一次。";
@@ -1136,7 +1051,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 /* Basic / Advanced mode (#404) */
 "Basic" = "基本";
 "Mode" = "模式";
-"Switching modes keeps all your current settings active." = "切換模式會保留您已開啟的所有項目。";
 "Blocks video and audio from starting automatically until you interact with the page. Off uses Safari's default behavior." = "在你與頁面互動前封鎖影片與音訊自動開始播放。關閉時使用 Safari 的預設行為。";
 "Extras" = "附加功能";
 "Blocks most ads on websites and videos." = "封鎖網站上的橫幅廣告、影片廣告與背景彈窗。";
@@ -1172,11 +1086,8 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Hides AI summaries on search pages" = "AI 摘要方塊與搜尋總覽";
 "Hides AI chat and assistant buttons on sites" = "頁面內 AI 助理提示與按鈕";
 "Removes AI sidebars and widgets" = "AI 生成的側邊欄與建議";
-"Partly on" = "部分開啟";
 "More" = "更多";
 "%d lists" = "%d 個清單";
-"What this blocks" = "封鎖項目";
-"Active lists" = "已啟用清單";
 "Reset to Recommended" = "重設為推薦設定";
 "All %d lists" = "全部 %d 個清單";
 "Turn on wBlock in Safari" = "在 Safari 中開啟 wBlock";
@@ -1186,8 +1097,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Allow wBlock Scripts" = "允許 wBlock Scripts";
 "Extras and some ad blocking need the wBlock Scripts extension enabled." = "附加功能與部分廣告封鎖需要此 Safari 延伸功能。";
 "Protection Paused" = "保護已暫停";
-"Blocking is paused right now; you can toggle it again to resume blocking." = "目前沒有封鎖任何內容。";
-"Some blocking is paused right now; you can toggle it again to resume." = "部分保護目前暫時關閉。";
 "Too many filters on" = "開啟的過濾器過多";
 "Safari has reached its rule limit so some rules won't be loaded; try turning off a category." = "Safari 有規則數量上限，因此已略過部分規則。關閉某個類別即可解決。";
 "Applying Filters…" = "正在套用過濾器…";
@@ -1206,18 +1115,9 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Safari Extensions" = "Safari 延伸功能";
 "Check in Safari Settings" = "在 Safari 設定中檢查";
 "Filter Lists" = "過濾清單";
-"Not updated yet" = "尚未更新";
 "Video" = "影片";
 "Reading" = "閱讀";
-"Manage All Userscripts" = "管理所有使用者指令碼";
 "Enable Beta Feature?" = "啟用測試功能？";
-"Select which setup suits you." = "選擇您想要設定 wBlock 的方式。";
-"Set it up for me" = "幫我自動設定";
-"Simple on/off switches, with preconfigured sets of filter lists." = "簡單開關。wBlock 會為您挑選清單並自動套用變更。";
-"I'll choose filter lists myself" = "我自己選擇過濾清單";
-"You configure your own filter lists by name, add custom ones, and see rule counts." = "所有清單、規則數量與手動套用。";
-"You can switch to Advanced or Basic at any time in Settings." = "您隨時可以在「設定」中切換。";
-"Here are your selected starting options (change later)." = "檢視預設項目，您之後隨時可以修改。";
 "Safari is ready" = "Safari 已就緒";
 "Cookie Notices is recommended by default. The other filters can sometimes break parts of a website." = "預設建議開啟 Cookie 提示。其他過濾規則有時可能會導致部分網站功能異常。";
 "Stricter Blocking" = "更嚴格的封鎖";
@@ -1230,22 +1130,9 @@ To re-enable these filters, disable other large filters and apply changes again.
 "%d custom lists" = "%d 個自訂清單";
 "1 list" = "1 個清單";
 "Basic and Advanced modes" = "基礎模式與進階模式";
-"Basic is wBlock's new simpler view, alongside the full Advanced interface. You stayed in Advanced so nothing moved, and you can switch anytime in Settings or try Basic below." = "基礎模式是 wBlock 全新的簡潔介面，與完整的進階檢視並存。你已維持在進階模式，原有配置不變，隨時可在設定中切換，或在下方試用基礎模式。";
 "This upgrade replaces the AdGuard converter with wBlock's own engine built for uBlock Origin rules, so more rules work in Safari. Your enabled AdGuard lists are swapped for matching uBO lists once downloaded." = "這次更新以 wBlock 自研的 uBlock Origin 規則引擎取代 AdGuard 轉換器，讓更多規則能在 Safari 中生效。你已啟用的 AdGuard 清單會在下載完成後替換為對應的 uBO 清單。";
-"Try Basic Mode" = "試用基礎模式";
 "Standard" = "標準";
-"Same engine and filter lists either way. You can switch anytime in Settings." = "兩種模式使用相同的引擎與過濾清單，隨時可在設定中切換。";
-"Choose filter lists myself" = "自行選擇過濾清單";
-"wBlock sets up recommended blocking for you." = "wBlock 會為你設定推薦的封鎖方案。";
 "A simpler wBlock" = "更簡潔的 wBlock";
-"wBlock now opens in Standard mode, with a few switches in place of the long list. It uses the same engine, and every list and userscript you had on is still on. If you want the full list view, switch to Advanced below or anytime in Settings." = "wBlock 現在預設以標準模式開啟，用幾個簡潔開關取代冗長清單。它使用相同的引擎，你先前啟用的所有清單與腳本仍維持開啟。若需要完整清單檢視，可在下方或設定中切換至進階模式。";
-"Standard and Advanced modes" = "標準模式與進階模式";
-"wBlock has a new Standard mode with a few switches in place of the long list. You have custom lists or userscripts, so you stayed in Advanced and nothing moved. Standard blocks the same things. Try it below or anytime in Settings." = "wBlock 新增了標準模式，用幾個開關取代冗長清單。因為你已加入自訂清單或腳本，系統已為你保留進階模式，一切位置不變。標準模式封鎖效果完全相同，可在下方或設定中試用。";
-"Use Advanced Mode" = "使用進階模式";
-"Try Standard Mode" = "試用標準模式";
-"Standard is best for most people. Both modes block the same things, and switching never changes your filters. Advanced adds manual control of lists and userscripts." = "標準模式最適合大多數使用者。兩種模式的封鎖效果完全相同，切換不會更動你的過濾清單。進階模式提供對清單與使用者腳本的手動控制。";
-"Switch to Advanced Mode" = "切換至進階模式";
-"Here are your starting options. You can change any of them later." = "以下是你的初始選項，之後隨時都可以修改。";
 "Protection" = "保護";
 "Works alongside EasyList." = "與 EasyList 配合使用。";
 "Recommended for iPhone." = "推薦用於 iPhone。";
@@ -1267,7 +1154,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Discord" = "Discord";
 "Show All Lists" = "顯示所有清單";
 "Shows every filter list and userscript, with search, reordering, custom lists, and a manual Apply button." = "顯示所有過濾清單和使用者腳本，支援搜尋、排序、自訂清單和手動套用按鈕。";
-"Show All Userscripts" = "顯示所有使用者腳本";
 "Welcome to wBlock" = "歡迎使用 wBlock";
 "Recommended blocking is ready. Change anything now or later." = "推薦封鎖已準備就緒。你可以現在或稍後隨時變更。";
 "Choose Filter Lists Myself" = "自行選擇過濾清單";
@@ -1340,3 +1226,127 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Userscripts only" = "僅使用者腳本";
 "When on, regex redirect rules sync through iCloud. Turn this off to keep redirects on this device." = "開啟後，正規表示式重新導向規則會透過 iCloud 同步。關閉則僅保留在此裝置上。";
 "Block Autoplay" = "封鎖自動播放";
+
+/* 4.0.1 localization updates */
+"Userscripts & Userstyles" = "使用者腳本與樣式";
+"All blocking features are paused." = "所有封鎖功能皆已暫停。";
+"Paused: %@." = "已暫停：%@。";
+"Block Ads" = "封鎖廣告";
+"Block Trackers" = "封鎖追蹤器";
+"Block Malware & Scams" = "封鎖惡意軟體與詐騙";
+"Block Cookie Notices" = "封鎖 Cookie 通知";
+"Block Pop-ups" = "封鎖彈出式視窗";
+"Block Mobile App Banners" = "封鎖行動 App 橫幅";
+"Block Social Widgets" = "封鎖社群小工具";
+"Block Chat Widgets" = "封鎖聊天小工具";
+"Block General Annoyances" = "封鎖一般干擾元素";
+"Block AI Content" = "封鎖 AI 內容";
+"Off on this site" = "在此網站關閉";
+"On for this site only" = "僅在此網站開啟";
+"Off here (matches default)" = "此處關閉（與預設相同）";
+"On here (matches default)" = "此處開啟（與預設相同）";
+"Off in Settings" = "在設定中已關閉";
+"Filter list off on this site" = "此網站已關閉該過濾列表";
+"Filter list on for this site only" = "僅在此網站開啟該過濾列表";
+"Userscript off on this site" = "此網站已關閉該使用者腳本";
+"Userscript on for this site only" = "僅在此網站開啟該使用者腳本";
+"Element Zapper rule" = "Element Zapper 規則";
+"Edit Element Zapper Rule" = "編輯 Element Zapper 規則";
+"CSS selector" = "CSS 選擇器";
+"Add Override" = "新增覆寫";
+"Add Site Override" = "新增網站覆寫";
+"No Site Overrides" = "沒有網站覆寫";
+"No Matching Overrides" = "沒有符合的覆寫";
+"Add per-site overrides here or configure them from the wBlock button in Safari." = "在此新增個別網站覆寫設定，或從 Safari 的 wBlock 按鈕進行設定。";
+"Enter a valid domain name (for example, example.com)." = "請輸入有效的網域名稱（例如 example.com）。";
+"Enter a website domain or URL. Overrides apply to the domain and its subdomains." = "請輸入網站網域或網址。覆寫設定會套用至該網域及其子網域。";
+"Applies to %@" = "套用至 %@";
+"Turn off to disable all blocking and scripts on this site." = "關閉以停用此網站上的所有封鎖與腳本。";
+"This removes all overrides and Element Zapper rules for %@." = "這會移除 %@ 的所有覆寫設定與 Element Zapper 規則。";
+"Features" = "功能";
+"Website" = "網站";
+"Show" = "顯示";
+"1 item" = "1 個項目";
+"%d items" = "%d 個項目";
+"On for %d selected item(s)" = "僅對選取的 %d 個項目開啟";
+"Updates automatically even while filter list automatic updates are off in Settings." = "即使設定中已關閉過濾列表自動更新，仍會自動更新。";
+"Filter list automatic updates are off in Settings. Turn on to update only this list automatically." = "設定中已關閉過濾列表自動更新。開啟以僅自動更新此列表。";
+"Updates automatically even while userscript automatic updates are off in Settings." = "即使設定中已關閉使用者腳本自動更新，仍會自動更新。";
+"Userscript automatic updates are off in Settings. Turn on to update only this script automatically." = "設定中已關閉使用者腳本自動更新。開啟以僅自動更新此腳本。";
+"Adjust individual components in Settings." = "在設定中調整個別元件。";
+"%@ is paused." = "%@已暫停。";
+"%@ are paused." = "%@已暫停。";
+"1 update available" = "有 1 個可用更新";
+"%d updates available" = "有 %d 個可用更新";
+"1 script update failed" = "1 個腳本更新失敗";
+"%d script updates failed" = "%d 個腳本更新失敗";
+"Found 1 update available." = "找到 1 個可用更新。";
+"Found %d updates available." = "找到 %d 個可用更新。";
+"Show all scripts" = "顯示所有腳本";
+"Show enabled scripts only" = "僅顯示已啟用的腳本";
+"Disable Ambient Mode" = "停用微光模式";
+"Disable Autoplay" = "停用自動播放";
+"Disable Stable Volume" = "停用穩定音量";
+"Unable to load script" = "無法載入腳本";
+"Enable Logging" = "啟用記錄";
+"Show Date" = "顯示日期";
+"Delete Entries After" = "自動刪除記錄";
+"30 Days" = "30 天";
+"Logging is Off" = "記錄功能已關閉";
+"No Matching Logs" = "沒有符合的記錄";
+"Turn on Enable Logging in Log Options to record activity." = "請在記錄選項中開啟「啟用記錄」以記錄活動。";
+"Try a different filter or search term." = "請嘗試其他篩選條件或搜尋字詞。";
+"Redirects" = "重新導向";
+"Add Redirect" = "新增重新導向";
+"Edit Redirect" = "編輯重新導向";
+"No Regex Redirects" = "沒有正規表示式重新導向";
+"No Matching Redirects" = "沒有符合的重新導向";
+"Applied to Safari" = "已套用至 Safari";
+"Applying to Safari…" = "正在套用至 Safari…";
+"Apply Now" = "立即套用";
+"Unapplied Changes" = "未套用的變更";
+"Apply pending filter and redirect changes to Safari." = "將待套用的過濾器與重新導向變更套用至 Safari。";
+"Changes apply automatically, or apply now to force a rebuild." = "變更會自動套用，或點按「立即套用」強制重新建置。";
+"Filtering is paused" = "過濾已暫停";
+"Resume filtering to apply redirect rules in Safari." = "恢復過濾以在 Safari 套用重新導向規則。";
+"Could not save redirect rules" = "無法儲存重新導向規則";
+"Safari Redirects" = "Safari 重新導向";
+"Safari Address Bar" = "Safari 網址列";
+"Safari default" = "Safari 預設";
+"Search Engine" = "搜尋引擎";
+"Search URL" = "搜尋網址";
+"Quick Fill" = "快速填入";
+"Built-in Presets" = "內建預設集";
+"Presets" = "預設集";
+"Pattern" = "模式";
+"Match pattern" = "比對模式";
+"Exclude pattern" = "排除模式";
+"Exclude pattern (optional)" = "排除模式（選填）";
+"Redirect to" = "重新導向至";
+"Pages only" = "僅限頁面";
+"Applies only when navigating to a page, not to images or subresources." = "僅在瀏覽至頁面時生效，不套用於圖片或子資源。";
+"Example" = "範例";
+"Redirect matching URLs automatically using regular expressions or built-in presets." = "使用正規表示式或內建預設集自動重新導向符合的網址。";
+"Redirects apply automatically in Safari using regular expressions and capture groups ($1, $2, …). Requires Safari 17 or later." = "使用正規表示式與擷取群組（$1、$2 等）在 Safari 自動套用重新導向。需要 Safari 17 或以上版本。";
+"Requires Safari 17 or later." = "需要 Safari 17 或以上版本。";
+"Pick an engine to fill the URL, or enter your own instance such as SearXNG." = "選擇搜尋引擎以填入網址，或輸入您自己的執行個體（如 SearXNG）。";
+"Select one or more presets to add. You can edit or disable them afterward." = "選取一或多個預設集以新增。之後您可以編輯或停用它們。";
+"This search engine redirect is already added." = "已新增此搜尋引擎重新導向。";
+"Match: " = "比對：";
+"Redirect: " = "重新導向：";
+"Already in wBlock as “%@”." = "已以「%@」存在於 wBlock 中。";
+"Invalid URL." = "無效的網址。";
+"File exceeds the %d MB limit." = "檔案超出 %d MB 上限。";
+"The response was empty." = "回應為空。";
+"Response is not valid UTF-8." = "回應不是有效的 UTF-8。";
+"Style imports nest too deeply." = "樣式匯入巢狀層數過深。";
+"Couldn't download the imported style \"%@\"." = "無法下載匯入的樣式「%@」。";
+"Userstyle compiler process terminated unexpectedly." = "使用者樣式編譯器程序意外終止。";
+"iCloud Sync is unavailable on this device." = "此裝置無法使用 iCloud 同步。";
+"This iCloud sync data was created by a newer version of wBlock. Update wBlock on this device to sync." = "此 iCloud 同步資料是由較新版本的 wBlock 所建立。請更新此裝置上的 wBlock 以進行同步。";
+"Apply cancelled by user" = "使用者已取消套用";
+"Apply cancelled to release file locks before suspension" = "已取消套用以在暫停前釋放檔案鎖定";
+"Dropped removeparam rules over Safari's dynamic rule limit" = "已略過超出 Safari 動態規則上限的 removeparam 規則";
+"Total" = "總計";
+"URL Patterns" = "網址模式";
+"Applies To" = "套用至";

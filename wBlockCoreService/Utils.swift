@@ -35,7 +35,7 @@ struct FileStamp: Codable, Equatable, Sendable {
         return Self(info: info)
     }
 
-    private init(info: stat) {
+    init(info: stat) {
         self.device = info.st_dev
         self.inode = UInt64(info.st_ino)
         self.size = Int64(info.st_size)

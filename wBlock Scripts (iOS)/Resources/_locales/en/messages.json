@@ -272,23 +272,15 @@
   },
   "popup_autoplay": {
     "message": "Block Autoplay",
-    "description": "Section title for the Autoplay controls in the popup; on by default."
+    "description": "Section title for the Block Autoplay controls in the popup; off by default."
   },
   "popup_autoplay_site": {
     "message": "Block autoplay on this site",
     "description": "Label for the per-site autoplay switch; overrides the global default either way."
   },
-  "popup_more": {
-    "message": "More",
-    "description": "Disclosure button label for additional per-site controls in the popup."
-  },
   "popup_cosmetic_filtering": {
     "message": "Cosmetic Filtering",
     "description": "Label for the per-site cosmetic filtering switch inside the popup's More section."
-  },
-  "popup_cosmetic_filtering_off_globally": {
-    "message": "Cosmetic filtering is turned off in Settings.",
-    "description": "Hint shown under the cosmetic filtering switch when cosmetic filtering is disabled globally in Settings."
   },
   "popup_status_pending": {
     "message": "Pending",

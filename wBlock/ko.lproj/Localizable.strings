@@ -1,6 +1,3 @@
-"Edit Element Rule" = "요소 규칙 편집";
-"CSS Selector" = "CSS 선택자";
-"The rule could not be saved. It may have changed or already exist." = "규칙을 저장할 수 없습니다. 규칙이 변경되었거나 이미 존재할 수 있습니다.";
 
 "Apply on" = "적용 대상";
 "All matching sites" = "조건에 맞는 모든 사이트";
@@ -22,8 +19,6 @@
 "%@ %@" = "%@ %@";
 "%@ %@, %@" = "%@ %@, %@";
 "%@ entries" = "%@개 항목";
-"%@%" = "%@%";
-"%@)%" = "%@)%";
 "%@." = "%@.";
 "%@: %@" = "%@: %@";
 "%d entries" = "%d개 항목";
@@ -31,26 +26,17 @@
 "%d lists off" = "목록 %d개 꺼짐";
 "%d rule" = "규칙 %d개";
 "%d rules" = "규칙 %d개";
-"%d script off" = "스크립트 %d개 꺼짐";
 "%d script update(s) failed" = "스크립트 %d개 업데이트 실패";
-"%d scripts off" = "스크립트 %d개 꺼짐";
-"%d update(s) available" = "업데이트 %d개 사용 가능";
-"%d update(s) found" = "업데이트 %d개 발견됨";
-"%d userscripts selected" = "유저스크립트 %d개 선택됨";
 "%d." = "%d.";
 "%d/%d" = "%d/%d";
 "(%@ rules)" = "(규칙 %@개)";
-"(%@ source → %@ expanded rules)" = "(소스 규칙 %@개 → 확장 규칙 %@개)";
 "%@ rules" = "규칙 %@개";
-"%@ source → %@ expanded rules" = "소스 규칙 %@개 → 확장 규칙 %@개";
-"(%@) source rules)" = "(%@) 소스 규칙)";
 "(\\(sourceCount.formatted()) source rules)" = "(\\(sourceCount.formatted()) 소스 규칙)";
 "(pending)" = "(대기 중)";
 "1." = "1.";
 "1h" = "1시간";
 "2." = "2.";
 "7d" = "7일";
-"Autoplay on" = "자동 재생 켬";
 "\\(filteredEntries.count) entries" = "\\(filteredEntries.count)개 항목";
 "\\(index + 1)." = "\\(index + 1).";
 "\\(Int(refreshProgress * 100))%" = "\\(Int(refreshProgress * 100))%";
@@ -117,7 +103,6 @@
 "Anti-Adblock List" = "Anti-Adblock List";
 "Applied" = "적용됨";
 "Applied Rules" = "적용된 규칙";
-"Applies To (%d)" = "적용 대상 (%d)";
 "Apply" = "적용";
 "Apply & Finish" = "적용 및 완료";
 "Apply already in progress." = "이미 적용 중입니다.";
@@ -126,12 +111,10 @@
 "Apply Changes and Quit" = "변경 사항 적용 및 종료";
 "Apply Failed" = "적용 실패";
 "Try Again" = "다시 시도";
-"Apply rules on this site" = "이 사이트에서 규칙 적용";
 "Apply your pending changes" = "보류 중인 변경 사항 적용";
 "Applying filters..." = "필터 적용 중...";
 "Applying filters...\n(This may take a while)" = "필터 적용 중...\n(시간이 걸릴 수 있음)";
 "Auto Update" = "자동 업데이트";
-"Auto-Update Filters" = "필터 자동 업데이트";
 "Automatic Updates" = "자동 업데이트";
 "AutoUpdate" = "자동 업데이트";
 "Available Updates" = "사용 가능한 업데이트";
@@ -150,11 +133,8 @@
 "Beta" = "Beta";
 "BGAppRefresh" = "백그라운드 앱 새로 고침";
 "BGProcessing" = "백그라운드 처리";
-"Blocked requests (%d)" = "차단된 요청 (%d)";
-"Blocked: %d" = "차단됨: %d";
 "Blocking" = "차단";
 "Blocking is paused" = "차단이 일시정지되었습니다";
-"Blocking Level: %@" = "차단 수준: %@";
 "Blocking paused" = "차단 일시정지됨";
 "Blocking resumed" = "차단이 다시 시작됨";
 "Blocks ads and trackers on various Macedonian websites." = "다양한 마케도니아 웹사이트에서 광고와 추적기를 차단합니다.";
@@ -176,16 +156,13 @@
 "Cancel" = "취소";
 "Category" = "카테고리";
 "Subcategory" = "하위 카테고리";
-"Element Zapper changes take full effect after the next apply." = "요소 제거기의 변경 사항은 다음 적용 후 완전히 적용됩니다.";
 "Check for Updates" = "업데이트 확인";
 "Checked %@" = "%@ 확인됨";
 "Checked %@ ago" = "%@ 전 확인됨";
 "Checking background agent…" = "백그라운드 에이전트 확인 중…";
 "Checking for Updates" = "업데이트 확인 중";
 "Checking for updates..." = "업데이트 확인 중";
-"Checking for updates... (%d/%d)" = "업데이트 확인 중 (%d/%d)";
 "Checking for script updates..." = "스크립트 업데이트 확인 중";
-"Checking for script updates... (%d/%d)" = "스크립트 업데이트 확인 중 (%d/%d)";
 "Checks for wBlock filter updates and applies them when available." = "wBlock 필터 업데이트를 확인하고 있으면 적용합니다.";
 "Clear" = "지우기";
 "close" = "닫기";
@@ -200,9 +177,7 @@
 "Copy URL" = "URL 복사";
 "Copied" = "복사됨";
 "Could not resolve URL from dropped item." = "놓은 항목에서 URL을 확인할 수 없습니다.";
-"Country: %@" = "국가: %@";
 "current match" = "현재 일치";
-"Current Safari rules: %@ (near limit)" = "현재 Safari 규칙: %@(한도에 가까움)";
 "Custom" = "사용자 지정";
 "Custom Filter" = "맞춤 필터";
 "Custom filter with URL already exists" = "해당 URL의 맞춤 필터가 이미 존재합니다";
@@ -225,7 +200,6 @@
 "Downloaded %d update" = "업데이트 %d개 다운로드됨";
 "Downloaded %d updates" = "업데이트 %d개 다운로드됨";
 "Downloaded updates before applying" = "적용 전에 업데이트를 다운로드했습니다";
-"Downloading %d update(s)..." = "업데이트 %d개 다운로드 중...";
 "Downloading selected scripts..." = "선택한 스크립트 다운로드 중...";
 "Downloading selected updates..." = "선택한 업데이트 다운로드 중...";
 "due now" = "지금 실행 예정";
@@ -242,14 +216,12 @@
 "Edit" = "편집";
 "Editor" = "편집기";
 "Use Editor" = "편집기 사용";
-"Element zapper" = "요소 제거기";
 "Enable" = "활성화";
 "Enable 'wBlock Scripts' → Always Allow on Every Website" = "'wBlock Scripts' 활성화 → 모든 웹사이트에서 항상 허용";
 "Enable all 5 Content Blocker extensions" = "5개의 콘텐츠 차단기 확장 프로그램 모두 활성화";
 "Enable Beta Userscript?" = "베타 유저스크립트를 활성화할까요?";
 "Enable the Safari extensions so wBlock can block ads and run userscripts." = "광고 차단과 유저스크립트 실행을 위해 Safari 확장 프로그램을 활성화하세요.";
 "Enabled" = "활성화됨";
-"Enabled Lists" = "활성화된 목록";
 "Error" = "오류";
 "Error checking update for script" = "스크립트 업데이트 확인 중 오류가 발생했습니다";
 "Error fetching filter" = "필터를 가져오는 중 오류가 발생했습니다";
@@ -258,8 +230,6 @@
 "Every %d days" = "%d일마다";
 "Every %d hours" = "%d시간마다";
 "Every %dd %dh" = "%d일 %d시간마다";
-"Every 1 day" = "1일마다";
-"Every 1 hour" = "1시간마다";
 "example.com" = "example.com";
 "Execution: %@" = "실행: %@";
 "Existing filter lists will be skipped." = "기존 필터 목록은 건너뜁니다.";
@@ -270,9 +240,7 @@
 "The contents of local filter list \"%@\" are unavailable. Recover the list on the original device and create a new backup." = "로컬 필터 목록 “%@”의 내용을 사용할 수 없습니다. 원래 기기에서 목록을 복구하고 새 백업을 만드세요.";
 "The backup has no usable contents for these lists. They will be skipped when restoring. %@" = "백업에 다음 목록의 사용 가능한 내용이 없습니다. 복원 시 건너뜁니다. %@";
 "Export Settings…" = "설정 내보내기…";
-"Extension Slots" = "확장 프로그램 슬롯";
 "Rule Types" = "규칙 유형";
-"Network and element hiding rules count toward Safari's limit. wBlock Scripts applies its rules on its own, and URL parameter rules have a separate limit of %@." = "네트워크 및 요소 숨기기 규칙은 Safari 한도에 포함됩니다. wBlock Scripts는 자체적으로 규칙을 적용하며, URL 매개변수 규칙에는 별도로 %@개의 한도가 있습니다.";
 "Extensions" = "확장 프로그램";
 "Failed" = "실패";
 "Failed saving user list" = "사용자 목록 저장에 실패했습니다";
@@ -302,7 +270,6 @@
 "Failed to save downloaded filter" = "다운로드한 필터 저장에 실패했습니다";
 "Failed to save user list." = "사용자 목록을 저장하지 못했습니다.";
 "Failed to start disabled sites monitor" = "비활성화된 사이트 모니터를 시작하지 못했습니다";
-"Failed to update %d script(s)." = "스크립트 %d개를 업데이트하지 못했습니다.";
 "Failed to update script" = "스크립트 업데이트에 실패했습니다";
 "Fanboy's Annoyances Filter" = "Fanboy's Annoyances Filter";
 "Fanboy's Anti-AI Suggestions" = "Fanboy's Anti-AI Suggestions";
@@ -330,7 +297,6 @@
 "FilterApply" = "필터 적용";
 "Filtering off" = "필터링 끔";
 "Filters" = "필터";
-"Filters: %d / Userscripts: %d" = "필터: %d / 유저스크립트: %d";
 "Filters Auto-Disabled" = "필터 자동 비활성화됨";
 "Filters update in the background, but timing is approximate. Force-quitting wBlock from the app switcher may prevent background updates until you reopen the app." = "필터는 백그라운드에서 업데이트되지만 시점은 대략적입니다. 앱 전환기에서 wBlock을 강제 종료하면 다시 열 때까지 백그라운드 업데이트가 막힐 수 있습니다.";
 "FilterUpdate" = "필터 업데이트";
@@ -338,7 +304,6 @@
 "Finnish ad blocking filter list." = "핀란드 광고 차단 필터 목록.";
 "Foreground Catch-up" = "포그라운드 보충 실행";
 "Foreign" = "해외";
-"Found %d update(s) available." = "사용 가능한 업데이트 %d개를 찾았습니다.";
 "Frellwit's Swedish Filter" = "Frellwit's Swedish Filter";
 "go" = "이동";
 "Go to line" = "줄로 이동";
@@ -373,7 +338,6 @@
 "Invalid URL provided: %@" = "제공된 URL이 잘못되었습니다: %@";
 "KAD - Anti-Scam" = "KAD - Anti-Scam";
 "Keep All" = "모두 유지";
-"Keeps filters updating when wBlock isn't running. Turn off to avoid a persistent login item; updates will then only run while wBlock is open." = "wBlock이 실행 중이 아닐 때도 필터를 계속 업데이트합니다. 상주 로그인 항목을 원하지 않으면 끄세요. 그러면 업데이트는 wBlock이 열려 있는 동안에만 실행됩니다.";
 "Keeps the app in portrait even if the device is rotated." = "기기를 돌려도 앱을 세로 방향으로 유지합니다.";
 "Languages: %@" = "언어: %@";
 "Languages: \\(languageSummary)" = "언어: \\(languageSummary)";
@@ -397,7 +361,6 @@
 "Multipurpose" = "다목적";
 "N/A" = "해당 없음";
 "Name" = "이름";
-"Near Safari limit: %@" = "Safari 제한에 가까움: %@";
 "Network" = "네트워크";
 "never" = "없음";
 "Next" = "다음";
@@ -414,7 +377,6 @@
 "No logs found" = "로그 없음";
 "No matching extensions for selected filters." = "선택한 필터와 일치하는 확장 프로그램이 없습니다.";
 "No matching userscripts" = "일치하는 유저스크립트 없음";
-"No Site Settings" = "사이트 설정 없음";
 "No submit attempt yet" = "아직 제출 시도가 없습니다";
 "No updates available" = "사용 가능한 업데이트가 없습니다";
 "No updates available." = "사용 가능한 업데이트가 없습니다.";
@@ -427,7 +389,6 @@
 "on line" = "줄";
 "$1 of $2" = "$2개 중 $1개";
 "Online Security Filter" = "Online Security Filter";
-"Only community-maintained lists are available for %@. Enable them if you're comfortable." = "%@에 대해서는 커뮤니티 관리 목록만 사용할 수 있습니다. 괜찮으시다면 활성화하세요.";
 "Only pasted user lists can be edited." = "붙여넣은 사용자 목록만 편집할 수 있습니다.";
 "Open Login Items" = "로그인 항목 열기";
 "Open Safari Extension Settings" = "Safari 확장 프로그램 설정 열기";
@@ -436,8 +397,6 @@
 "Paste" = "붙여넣기";
 "Paste one or more filter URLs, one per line." = "한 줄에 하나씩, 하나 이상의 필터 URL을 붙여넣으세요.";
 "Pause Blocking" = "차단 일시정지";
-"Enabled Userscripts & Userstyles" = "활성화된 유저스크립트 및 유저스타일";
-"Pause Blocking is on while any selected component is paused. Resume restores all components." = "선택한 구성 요소 중 하나라도 일시정지되면 차단 일시정지가 켜집니다. 다시 시작하면 모든 구성 요소가 복원됩니다.";
 "Pausing blocking..." = "차단을 일시정지하는 중…";
 "Peter Lowe's Blocklist" = "Peter Lowe's Blocklist";
 "Dandelion Sprout's Anti-Malware List" = "Dandelion Sprout's Anti-Malware List";
@@ -458,12 +417,10 @@
 "Ready" = "준비됨";
 "Ready." = "준비됨.";
 "Received %@, %@ %@" = "%@ 수신, %@ %@";
-"Received %@, waiting for completion" = "%@ 수신, 완료 대기 중";
 "Recommended" = "권장";
 "Recorded" = "기록됨";
 "Refresh" = "새로 고침";
 "Regional" = "지역";
-"Regional filters: %@" = "지역 필터: %@";
 "Registered" = "등록됨";
 "Registration: %@" = "등록: %@";
 "Reload phase had failures; continuing with advanced rules processing" = "다시 로드 단계에 실패가 있음; 고급 규칙 처리를 계속합니다";
@@ -499,8 +456,6 @@
 "Romanian ad blocking filter subscription." = "루마니아어 광고 차단 필터 구독.";
 "Rule limit exceeded for blocker" = "차단기의 규칙 한도를 초과했습니다";
 "Rules" = "규칙";
-"Run on this site" = "이 사이트에서 실행";
-"Safari allows 150,000 rules per content blocker. wBlock fills as few as it can, since each one in use makes Safari slower." = "Safari는 콘텐츠 차단기마다 150,000개의 규칙을 허용합니다. 사용하는 차단기가 늘수록 Safari가 느려지므로 wBlock은 가능한 한 적은 수만 채웁니다.";
 "Safari Rule Capacity" = "Safari 규칙 용량";
 "Safari Rules" = "Safari 규칙";
 "Safari → Settings → Extensions" = "Safari → 설정 → 확장 프로그램";
@@ -522,8 +477,6 @@
 "Settings → Apps → Safari → Extensions" = "설정 → 앱 → Safari → 확장 프로그램";
 "Setup Instructions" = "설정 지침";
 "Show Enabled Only" = "활성화된 항목만 보기";
-"Showing preview (%@ of %@)" = "미리보기 표시 중(%@ / %@)";
-"Showing preview (%@) of %@))" = "미리보기 표시 중 (%@ / %@))";
 "Showing preview (\\(formatFileSize(previewLength)) of \\(formatFileSize(script.content.count)))" = "미리보기 표시 중 (\\(formatFileSize(previewLength)) / \\(formatFileSize(script.content.count)))";
 "Site Settings" = "사이트 설정";
 "Size:" = "크기:";
@@ -576,7 +529,6 @@
 "Auto-update: %@" = "자동 업데이트: %@";
 "That doesn't look like a filter list." = "필터 목록이 아닌 것 같습니다.";
 "That name is already used by another filter list." = "해당 이름은 이미 다른 필터 목록에서 사용 중입니다.";
-"The %@ userscript requires the %@" = "%@ 유저스크립트는 %@이(가) 필요합니다";
 "The \\(bypassScript.name) userscript requires the \\(filterName)" = "\\(bypassScript.name) 유저스크립트는 \\(filterName)이(가) 필요합니다";
 "The following filters were automatically disabled:
 
@@ -590,8 +542,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "The following filters were automatically disabled:\\n\\n%@\\n\\nTo re-enable these filters, disable other large filters and apply changes again." = "다음 필터는 자동으로 비활성화되었습니다.\\n\\n%@\\n\\n이러한 필터를 다시 활성화하려면 다른 대형 필터를 비활성화하고 변경 사항을 다시 적용하세요.";
 "This list covers websites for Norway, Denmark, Iceland, Danish territories, and the Sami indigenous population." = "이 목록에는 노르웨이, 덴마크, 아이슬란드, 덴마크 영토 및 사미 원주민을 위한 웹사이트가 포함되어 있습니다.";
 "This may take a while" = "시간이 조금 걸릴 수 있습니다";
-"This removes all settings for %@." = "%@의 모든 설정이 제거됩니다.";
-"This removes the whitelist entry, userscript exceptions, and zapper rules for %@." = "%@의 허용 목록 항목, 유저스크립트 예외, 요소 제거기 규칙을 삭제합니다.";
 "This will remove all filters, userscripts, and preferences, then relaunch the onboarding flow." = "이 작업은 모든 필터, 유저스크립트, 설정을 제거한 다음 온보딩 흐름을 다시 시작합니다.";
 "Timed out" = "시간 초과";
 "tinyShield helps block ads reinserted by Ad-Shield on matching sites." = "tinyShield는 해당 사이트에서 Ad-Shield가 다시 삽입한 광고를 차단하는 데 도움이 됩니다.";
@@ -599,9 +549,7 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Title" = "제목";
 "Title is required." = "이름이 필요합니다.";
 "Too many pending tasks" = "보류 중인 작업이 너무 많습니다";
-"Total Capacity" = "총 용량";
 "Trace" = "추적";
-"Trust: %@" = "신뢰도: %@";
 "Trust: \\(trust.capitalized)" = "신뢰도: \\(trust.capitalized)";
 "Unable to access shared container" = "공유 컨테이너에 접근할 수 없습니다";
 "Unapplied Filter Changes" = "적용되지 않은 필터 변경 사항";
@@ -609,8 +557,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Undo" = "실행 취소";
 "Redo" = "다시 실행";
 "Element Zapper" = "요소 제거기";
-"No Element Zapper Rules" = "요소 제거기 규칙 없음";
-"Use the element zapper in the wBlock popup in Safari to hide page elements." = "Safari의 wBlock 팝업에서 요소 제거기를 사용해 페이지 요소를 숨기세요.";
 "Update" = "업데이트";
 "Update Filters" = "필터 업데이트";
 "Update Interval" = "업데이트 간격";
@@ -624,8 +570,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Updating disabled sites..." = "비활성화된 사이트 업데이트 중...";
 "Updating…" = "업데이트 중…";
 "URL" = "URL";
-"URL Patterns (%@)" = "URL 패턴 (%@)";
-"URL Patterns (%d)" = "URL 패턴(%d)";
 "URL Patterns (\\(script.matches.count))" = "URL 패턴 (\\(script.matches.count))";
 "URLs" = "URL";
 "Use existing iCloud setup?" = "기존 iCloud 설정을 사용할까요?";
@@ -635,7 +579,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "User list is empty." = "사용자 목록이 비어 있습니다.";
 "User list not found." = "사용자 목록을 찾을 수 없습니다.";
 "User list updated. Apply changes to enable it." = "사용자 목록이 업데이트되었습니다. 활성화하려면 변경 사항을 적용하세요.";
-"User list." = "사용자 목록.";
 "Userscript" = "유저스크립트";
 "UserScript" = "유저스크립트";
 "Userscripts" = "유저스크립트";
@@ -658,18 +601,10 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Warning" = "경고";
 "wBlock" = "wBlock";
 "wBlock filter update started." = "wBlock 필터 업데이트를 시작했습니다.";
-"wBlock Scripts must be enabled and set to 'Always Allow on All Websites' for userscripts and advanced blocking." = "유저스크립트와 고급 차단을 위해 wBlock Scripts를 활성화하고 '모든 웹사이트에서 항상 허용'으로 설정해야 합니다.";
 "wBlock will fetch and enable the script automatically." = "wBlock이 자동으로 스크립트를 가져와 활성화합니다.";
-"We don't have language data for %@. Try enabling filters manually if you see regional ads." = "%@에 대한 언어 데이터가 없습니다. 지역 광고가 보이면 필터를 수동으로 활성화해 보세요.";
-"We don't have regional filters for %@." = "%@에 대한 지역 필터가 없습니다.";
-"We found an existing wBlock configuration in iCloud (%@). You can skip onboarding and use that instead." = "iCloud에서 기존 wBlock 구성(%@)을 찾았습니다. 온보딩을 건너뛰고 해당 구성을 사용할 수 있습니다.";
 "We found an existing wBlock configuration in iCloud (\\(remoteConfigUpdatedAtText)). You can skip onboarding and use that instead." = "iCloud에서 기존 wBlock 구성(\\(remoteConfigUpdatedAtText))을 찾았습니다. 온보딩을 건너뛰고 해당 구성을 사용할 수 있습니다.";
 "Web extension %@" = "웹 확장 프로그램 %@";
-"Get Started" = "시작하기";
-"The end of Safari ad-blocking B.S." = "Safari 광고 차단의 말도 안 되는 문제는 이제 끝입니다.";
-"Welcome to wBlock!" = "wBlock에 오신 것을 환영합니다!";
 "Whitelist" = "허용 목록";
-"Whitelist a site here, or adjust userscripts per site from the wBlock popup in Safari." = "여기에서 사이트를 허용 목록에 추가하거나, Safari의 wBlock 팝업에서 사이트별 유저스크립트를 조정하세요.";
 "Whitelisted" = "허용 목록에 추가됨";
 "Wrap Lines" = "줄 바꿈";
 "On" = "켬";
@@ -677,7 +612,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "You're already using the latest filters." = "이미 최신 필터를 사용 중입니다.";
 "You have unapplied filter changes in wBlock. Tap to apply them now!" = "wBlock에 적용되지 않은 필터 변경 사항이 있습니다. 지금 탭하여 적용하세요!";
 "You have unapplied filter changes. Do you want to apply them before quitting?" = "적용되지 않은 필터 변경 사항이 있습니다. 종료하기 전에 적용하시겠습니까?";
-"Zapper rules (%d)" = "요소 제거기 규칙 (%d)";
 "·" = "·";
 "×%d" = "×%d";
 "Auto-update: overdue (will run on next trigger)" = "자동 업데이트: 지연됨 (다음 트리거 시 실행)";
@@ -701,8 +635,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 
 /* Auto-update controls */
 "Auto-Update" = "자동 업데이트";
-"Auto-Update Filters & Userscripts" = "필터 및 유저스크립트 자동 업데이트";
-"Update Now" = "지금 업데이트";
 
 /* Add mode controls */
 "Text" = "텍스트";
@@ -714,9 +646,7 @@ To re-enable these filters, disable other large filters and apply changes again.
 /* Issue 508 UI */
 "Disable Essential Filter?" = "필수 필터를 비활성화할까요?";
 "Replace Existing Content?" = "기존 콘텐츠를 바꿀까요?";
-"Clear Element Zapper Rules?" = "요소 제거기 규칙을 지울까요?";
 "Pasting will replace the existing content." = "붙여넣으면 기존 내용이 바뀝니다.";
-"Clear Element Zapper Rules" = "요소 제거기 규칙 지우기";
 "Advanced" = "고급";
 "FAQ" = "자주 묻는 질문";
 "Report Issues" = "문제 신고";
@@ -769,7 +699,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "1 Update Applied" = "1개의 업데이트 적용됨";
 "%d Updates Applied" = "%d개의 업데이트 적용됨";
 "Cosmetic Filtering" = "코스메틱 필터링";
-"Hides ad placeholders and other page elements with CSS. Turning this off leaves only network blocking, which uses fewer rules and less CPU." = "광고 자리 표시자와 기타 페이지 요소를 CSS로 숨깁니다. 끄면 네트워크 차단만 남아 규칙 수와 CPU 사용량이 줄어듭니다.";
 "Replace Titles" = "제목 바꾸기";
 "Replace Thumbnails" = "미리보기 이미지 바꾸기";
 "Random Frame When No Thumbnail" = "미리보기가 없으면 임의의 프레임";
@@ -787,7 +716,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "All extensions reloaded." = "모든 확장 프로그램을 다시 불러왔습니다.";
 "%@ still failed to reload. Safari may need a restart." = "%@ 다시 불러오기에 계속 실패합니다. Safari를 재시작해야 할 수 있습니다.";
 "Apply Without Checking for Updates" = "업데이트 확인 없이 적용";
-"(%@ rules, %@ unique)" = "(규칙 %@개, 고유 %@개)";
 "Features: All" = "기능: 모두";
 "Features: %d off" = "기능: %d개 꺼짐";
 "Chapters" = "챕터";
@@ -815,7 +743,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Last Successful Update" = "마지막으로 성공한 업데이트";
 
 
-"Pause All Components" = "모든 구성 요소 일시정지";
 
 "Blocks clickbait titles and thumbnails on YouTube and replaces them with accurate ones from the DeArrow community." = "YouTube의 낚시성 제목과 썸네일을 차단하고 DeArrow 커뮤니티가 제공하는 정확한 것으로 바꿉니다.";
 
@@ -852,7 +779,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "%@ applied" = "%@개 적용됨";
 
 
-"Source rules submitted to the converter at last apply, not Safari’s final rule count." = "마지막 적용 시 변환기에 제출된 소스 규칙이며, Safari의 최종 규칙 수가 아닙니다.";
 
 
 
@@ -869,8 +795,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Edit Info" = "정보 편집";
 
 "Autoplay" = "자동 재생";
-"Autoplay off" = "자동 재생 꺼짐";
-"Userscripts off" = "유저스크립트 꺼짐";
 "Websites" = "웹사이트";
 "Next update: %@" = "다음 업데이트: %@";
 "Next update" = "다음 업데이트";
@@ -917,7 +841,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 /* Shown under a sync setting while a sync is running */
 "Available when the current sync finishes." = "현재 동기화가 끝나면 사용할 수 있습니다.";
 "Generic Rules" = "일반 규칙";
-"Hides elements on every site with rules that don't name one. Turning this off keeps site-specific hiding and makes pages lighter, especially busy web apps." = "사이트를 지정하지 않는 규칙으로 모든 사이트의 요소를 숨깁니다. 끄면 사이트별 숨기기는 유지되고, 특히 무거운 웹 앱에서 페이지가 가벼워집니다.";
 "This filter blocks tracking pixels in email clients." = "이 필터는 이메일 클라이언트에서 추적 픽셀을 차단합니다.";
 
 /* Add Filter List: Find */
@@ -941,7 +864,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Export…" = "내보내기…";
 "Import…" = "가져오기…";
 "Excluded Sites" = "제외한 사이트";
-"Cosmetic filtering applies only on these sites." = "코스메틱 필터링은 이 사이트에서만 적용됩니다.";
 
 "uBlock filters – Ads" = "uBlock filters – Ads";
 "uBlock filters – Privacy" = "uBlock filters – Privacy";
@@ -1085,7 +1007,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Gets past paywalls on English-language news sites, and some in other languages." = "영어 뉴스 사이트와 일부 다른 언어의 뉴스 사이트에서 유료 구독 장벽을 우회합니다.";
 "Blocks Twitch ads." = "Twitch 광고를 차단합니다.";
 "Content Filtering" = "콘텐츠 필터링";
-"Each site includes its subdomains." = "각 사이트에는 하위 도메인도 포함됩니다.";
 "Keeps filters updating while wBlock is closed. Turn off to update only while wBlock is open." = "wBlock이 닫혀 있어도 필터가 계속 업데이트됩니다. 끄면 wBlock이 열려 있을 때만 업데이트됩니다.";
 "About Dark Reader" = "Dark Reader 정보";
 "Donate to Dark Reader" = "Dark Reader 후원하기";
@@ -1096,16 +1017,13 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Opens the publisher's regular page instead of its AMP version, from the AdGuard project." = "AMP 버전 대신 게시자의 일반 페이지를 엽니다. AdGuard 프로젝트에서 제공합니다.";
 "Disable AMP" = "Disable AMP";
 "wBlock on this site" = "이 사이트에서 wBlock 사용";
-"Autoplay on this site" = "이 사이트에서 자동 재생";
 "AdGuard URL Tracking Protection Filter" = "AdGuard/uBO – URL Tracking Protection";
 "When off, wBlock leaves this list at its current version." = "끄면 wBlock이 이 목록을 현재 버전으로 유지합니다.";
 "When off, wBlock leaves this script at its current version." = "끄면 wBlock이 이 스크립트를 현재 버전으로 유지합니다.";
 "No sites selected, so this list is off." = "선택한 사이트가 없어 이 목록이 꺼져 있습니다.";
 "No sites selected, so this script is off." = "선택한 사이트가 없어 이 스크립트가 꺼져 있습니다.";
-"No sites selected, so cosmetic filtering is off." = "선택한 사이트가 없어 외형 필터링이 꺼져 있습니다.";
 "This list skips these sites." = "이 목록은 이 사이트들을 건너뜁니다.";
 "This script skips these sites, even selected ones." = "이 스크립트는 선택된 사이트라도 이 사이트들을 건너뜁니다.";
-"Cosmetic filtering skips these sites. Network blocking still applies." = "외형 필터링은 이 사이트들을 건너뜁니다. 네트워크 차단은 계속 적용됩니다.";
 "Sites include their subdomains. Use * for any top-level domain, as in amazon.*." = "사이트에는 하위 도메인이 포함됩니다. 모든 최상위 도메인에는 *를 사용하세요(예: amazon.*).";
 "Sites include their subdomains. Use * for any top-level domain, as in amazon.*. Reload the page after a change." = "사이트에는 하위 도메인이 포함됩니다. 모든 최상위 도메인에는 *를 사용하세요(예: amazon.*). 변경 후 페이지를 새로고침하세요.";
 "Status" = "상태";
@@ -1118,10 +1036,7 @@ To re-enable these filters, disable other large filters and apply changes again.
 /* 4.0 upgrade notice */
 "Welcome to wBlock 4.0" = "wBlock 4.0에 오신 것을 환영합니다";
 "Got It" = "확인";
-"Why things changed" = "바뀐 이유";
-"wBlock used AdGuard's converter to turn filter lists into Safari rules. It skips rules written only for uBlock Origin. That meant many uBO lists didn't work fully in wBlock." = "wBlock은 AdGuard의 변환기를 사용해 필터 목록을 Safari 규칙으로 바꿨습니다. 이 과정에서 uBlock Origin용으로만 작성된 규칙은 건너뛰었습니다. 그래서 많은 uBO 목록이 wBlock에서 완전히 작동하지 않았습니다.";
 "A new engine" = "새로운 엔진";
-"wBlock's new engine reads lists like uBlock Origin. Your enabled AdGuard lists were swapped for matching uBO lists." = "wBlock의 새 엔진은 uBlock Origin처럼 목록을 읽습니다. 사용 중이던 AdGuard 목록은 대응하는 uBO 목록으로 바뀌었습니다.";
 "What stays the same" = "그대로인 것";
 "Your custom lists, userscripts, Element Zapper rules, and site settings stay with you, aside from a few retired lists removed for compatibility. Most AdGuard lists remain available under Show All Lists if you want them back." = "호환성을 위해 제거된 일부 중단 목록을 제외하면 사용자 지정 목록, 유저스크립트, Element Zapper 규칙 및 사이트 설정은 그대로 유지됩니다. 대부분의 AdGuard 목록은 모든 목록 보기에서 계속 사용할 수 있습니다.";
 "Resuming blocking timed out. Try again." = "차단 다시 시작이 시간 초과되었습니다. 다시 시도해 주세요.";
@@ -1136,7 +1051,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 /* Basic / Advanced mode (#404) */
 "Basic" = "기본";
 "Mode" = "모드";
-"Switching modes keeps all your current settings active." = "전환해도 켜 둔 항목은 그대로 유지됩니다.";
 "Blocks video and audio from starting automatically until you interact with the page. Off uses Safari's default behavior." = "페이지와 상호작용할 때까지 동영상과 오디오가 자동으로 시작되지 않도록 차단합니다. 끄면 Safari의 기본 동작을 사용합니다.";
 "Extras" = "추가 기능";
 "Blocks most ads on websites and videos." = "웹사이트의 배너, 동영상 광고 및 팝언더를 차단합니다.";
@@ -1172,11 +1086,8 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Hides AI summaries on search pages" = "AI 요약 상자 및 검색 개요";
 "Hides AI chat and assistant buttons on sites" = "페이지 내 AI 도우미 프롬프트 및 버튼";
 "Removes AI sidebars and widgets" = "AI 생성 사이드바 및 추천";
-"Partly on" = "일부 켜짐";
 "More" = "더 보기";
 "%d lists" = "%d개 목록";
-"What this blocks" = "차단 항목";
-"Active lists" = "활성 목록";
 "Reset to Recommended" = "권장 설정으로 재설정";
 "All %d lists" = "전체 %d개 목록";
 "Turn on wBlock in Safari" = "Safari에서 wBlock 켜기";
@@ -1186,8 +1097,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Allow wBlock Scripts" = "wBlock Scripts 허용";
 "Extras and some ad blocking need the wBlock Scripts extension enabled." = "추가 기능과 일부 광고 차단에는 이 Safari 확장 프로그램이 필요합니다.";
 "Protection Paused" = "보호 일시 중지됨";
-"Blocking is paused right now; you can toggle it again to resume blocking." = "현재 아무것도 차단되지 않고 있습니다.";
-"Some blocking is paused right now; you can toggle it again to resume." = "일부 보호 기능이 잠시 꺼져 있습니다.";
 "Too many filters on" = "필터가 너무 많이 켜짐";
 "Safari has reached its rule limit so some rules won't be loaded; try turning off a category." = "Safari 제한으로 인해 일부 규칙이 건너뛰어집니다. 카테고리를 꺼서 해결하세요.";
 "Applying Filters…" = "필터 적용 중…";
@@ -1206,18 +1115,9 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Safari Extensions" = "Safari 확장 프로그램";
 "Check in Safari Settings" = "Safari 설정에서 확인";
 "Filter Lists" = "필터 목록";
-"Not updated yet" = "아직 업데이트되지 않음";
 "Video" = "동영상";
 "Reading" = "읽기";
-"Manage All Userscripts" = "모든 유저스크립트 관리";
 "Enable Beta Feature?" = "베타 기능을 켜시겠습니까?";
-"Select which setup suits you." = "wBlock 설정 방법을 선택하세요.";
-"Set it up for me" = "자동으로 설정";
-"Simple on/off switches, with preconfigured sets of filter lists." = "간단한 스위치. wBlock이 목록을 선택하고 변경 사항을 자동으로 적용합니다.";
-"I'll choose filter lists myself" = "필터 목록 직접 선택";
-"You configure your own filter lists by name, add custom ones, and see rule counts." = "모든 목록, 규칙 수 및 수동 적용.";
-"You can switch to Advanced or Basic at any time in Settings." = "설정에서 언제든지 전환할 수 있습니다.";
-"Here are your selected starting options (change later)." = "기본 설정을 확인하세요. 나중에 언제든지 변경할 수 있습니다.";
 "Safari is ready" = "Safari 준비 완료";
 "Cookie Notices is recommended by default. The other filters can sometimes break parts of a website." = "기본적으로 쿠키 알림이 권장됩니다. 다른 필터는 일부 웹사이트 기능을 깨뜨릴 수 있습니다.";
 "Stricter Blocking" = "더 엄격한 차단";
@@ -1230,22 +1130,9 @@ To re-enable these filters, disable other large filters and apply changes again.
 "%d custom lists" = "사용자 지정 목록 %d개";
 "1 list" = "목록 1개";
 "Basic and Advanced modes" = "기본 및 고급 모드";
-"Basic is wBlock's new simpler view, alongside the full Advanced interface. You stayed in Advanced so nothing moved, and you can switch anytime in Settings or try Basic below." = "기본 모드는 전체 고급 화면과 함께 제공되는 wBlock의 새로운 간편 보기입니다. 기존 화면이 바뀌지 않도록 고급 모드를 유지했으며, 언제든 설정에서 전환하거나 아래에서 기본 모드를 사용해 볼 수 있습니다.";
 "This upgrade replaces the AdGuard converter with wBlock's own engine built for uBlock Origin rules, so more rules work in Safari. Your enabled AdGuard lists are swapped for matching uBO lists once downloaded." = "이번 업데이트에서는 AdGuard 변환기 대신 uBlock Origin 규칙용 wBlock 자체 엔진을 사용해 더 많은 규칙이 Safari에서 동작합니다. 사용 중이던 AdGuard 목록은 다운로드가 완료되면 해당하는 uBO 목록으로 교체됩니다.";
-"Try Basic Mode" = "기본 모드 사용해 보기";
 "Standard" = "표준";
-"Same engine and filter lists either way. You can switch anytime in Settings." = "어느 쪽을 선택해도 같은 엔진과 필터 목록을 사용합니다. 설정에서 언제든지 전환할 수 있습니다.";
-"Choose filter lists myself" = "필터 목록 직접 선택";
-"wBlock sets up recommended blocking for you." = "wBlock이 권장 차단 구성을 자동으로 설정합니다.";
 "A simpler wBlock" = "더 간편해진 wBlock";
-"wBlock now opens in Standard mode, with a few switches in place of the long list. It uses the same engine, and every list and userscript you had on is still on. If you want the full list view, switch to Advanced below or anytime in Settings." = "이제 wBlock은 긴 목록 대신 몇 개의 스위치로 구성된 표준 모드로 열립니다. 같은 엔진을 사용하며 켜 두었던 모든 목록과 유저스크립트도 그대로 유지됩니다. 전체 목록 보기를 원하면 아래나 설정에서 고급 모드로 전환하세요.";
-"Standard and Advanced modes" = "표준 및 고급 모드";
-"wBlock has a new Standard mode with a few switches in place of the long list. You have custom lists or userscripts, so you stayed in Advanced and nothing moved. Standard blocks the same things. Try it below or anytime in Settings." = "wBlock에 긴 목록 대신 몇 개의 스위치로 조작하는 새 표준 모드가 추가되었습니다. 사용자 지정 목록이나 유저스크립트가 있어 기존처럼 고급 모드를 유지했습니다. 표준 모드도 동일하게 차단합니다. 아래나 설정에서 사용해 보세요.";
-"Use Advanced Mode" = "고급 모드 사용";
-"Try Standard Mode" = "표준 모드 사용해 보기";
-"Standard is best for most people. Both modes block the same things, and switching never changes your filters. Advanced adds manual control of lists and userscripts." = "대부분의 사용자에게는 표준 모드가 가장 좋습니다. 두 모드 모두 동일하게 차단하며 전환해도 필터가 바뀌지 않습니다. 고급 모드에서는 목록과 유저스크립트를 직접 관리할 수 있습니다.";
-"Switch to Advanced Mode" = "고급 모드로 전환";
-"Here are your starting options. You can change any of them later." = "기본 시작 옵션입니다. 나중에 언제든 변경할 수 있습니다.";
 "Protection" = "보호";
 "Works alongside EasyList." = "EasyList와 함께 작동합니다.";
 "Recommended for iPhone." = "iPhone에 권장됩니다.";
@@ -1267,7 +1154,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Discord" = "Discord";
 "Show All Lists" = "모든 목록 표시";
 "Shows every filter list and userscript, with search, reordering, custom lists, and a manual Apply button." = "검색, 순서 변경, 사용자 지정 목록 및 수동 적용 버튼과 함께 모든 필터 목록과 유저스크립트를 표시합니다.";
-"Show All Userscripts" = "모든 유저스크립트 표시";
 "Welcome to wBlock" = "wBlock에 오신 것을 환영합니다";
 "Recommended blocking is ready. Change anything now or later." = "권장 차단 설정이 준비되었습니다. 지금 또는 나중에 언제든 변경할 수 있습니다.";
 "Choose Filter Lists Myself" = "필터 목록 직접 선택";
@@ -1340,3 +1226,127 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Userscripts only" = "유저스크립트만";
 "When on, regex redirect rules sync through iCloud. Turn this off to keep redirects on this device." = "켜면 정규식 리디렉션 규칙이 iCloud를 통해 동기화됩니다. 이 기기에만 보관하려면 끄세요.";
 "Block Autoplay" = "자동 재생 차단";
+
+/* 4.0.1 localization updates */
+"Userscripts & Userstyles" = "사용자 스크립트 및 스타일";
+"All blocking features are paused." = "모든 차단 기능이 일시 중지되었습니다.";
+"Paused: %@." = "일시 중지됨: %@.";
+"Block Ads" = "광고 차단";
+"Block Trackers" = "추적기 차단";
+"Block Malware & Scams" = "악성코드 및 사기 차단";
+"Block Cookie Notices" = "쿠키 알림 차단";
+"Block Pop-ups" = "팝업 차단";
+"Block Mobile App Banners" = "모바일 앱 배너 차단";
+"Block Social Widgets" = "소셜 위젯 차단";
+"Block Chat Widgets" = "채팅 위젯 차단";
+"Block General Annoyances" = "일반 방해 요소 차단";
+"Block AI Content" = "AI 콘텐츠 차단";
+"Off on this site" = "이 사이트에서 꺼짐";
+"On for this site only" = "이 사이트에서만 켜짐";
+"Off here (matches default)" = "여기서 꺼짐(기본값과 동일)";
+"On here (matches default)" = "여기서 켜짐(기본값과 동일)";
+"Off in Settings" = "설정에서 꺼짐";
+"Filter list off on this site" = "이 사이트에서 필터 목록 꺼짐";
+"Filter list on for this site only" = "이 사이트에서만 필터 목록 켜짐";
+"Userscript off on this site" = "이 사이트에서 사용자 스크립트 꺼짐";
+"Userscript on for this site only" = "이 사이트에서만 사용자 스크립트 켜짐";
+"Element Zapper rule" = "Element Zapper 규칙";
+"Edit Element Zapper Rule" = "Element Zapper 규칙 편집";
+"CSS selector" = "CSS 선택자";
+"Add Override" = "예외 추가";
+"Add Site Override" = "사이트 예외 추가";
+"No Site Overrides" = "사이트 예외 없음";
+"No Matching Overrides" = "일치하는 예외 없음";
+"Add per-site overrides here or configure them from the wBlock button in Safari." = "여기에서 사이트별 예외를 추가하거나 Safari의 wBlock 버튼에서 구성하세요.";
+"Enter a valid domain name (for example, example.com)." = "올바른 도메인 이름을 입력하세요(예: example.com).";
+"Enter a website domain or URL. Overrides apply to the domain and its subdomains." = "웹사이트 도메인 또는 URL을 입력하세요. 예외는 해당 도메인과 하위 도메인에 적용됩니다.";
+"Applies to %@" = "%@에 적용";
+"Turn off to disable all blocking and scripts on this site." = "끄면 이 사이트의 모든 차단과 스크립트가 비활성화됩니다.";
+"This removes all overrides and Element Zapper rules for %@." = "%@의 모든 예외와 Element Zapper 규칙을 제거합니다.";
+"Features" = "기능";
+"Website" = "웹사이트";
+"Show" = "표시";
+"1 item" = "1개 항목";
+"%d items" = "%d개 항목";
+"On for %d selected item(s)" = "선택한 %d개 항목에서만 켜짐";
+"Updates automatically even while filter list automatic updates are off in Settings." = "설정에서 필터 목록 자동 업데이트가 꺼져 있어도 자동으로 업데이트됩니다.";
+"Filter list automatic updates are off in Settings. Turn on to update only this list automatically." = "설정에서 필터 목록 자동 업데이트가 꺼져 있습니다. 이 목록만 자동으로 업데이트하려면 켜세요.";
+"Updates automatically even while userscript automatic updates are off in Settings." = "설정에서 사용자 스크립트 자동 업데이트가 꺼져 있어도 자동으로 업데이트됩니다.";
+"Userscript automatic updates are off in Settings. Turn on to update only this script automatically." = "설정에서 사용자 스크립트 자동 업데이트가 꺼져 있습니다. 이 스크립트만 자동으로 업데이트하려면 켜세요.";
+"Adjust individual components in Settings." = "설정에서 개별 구성 요소를 조정하세요.";
+"%@ is paused." = "%@이(가) 일시 중지되었습니다.";
+"%@ are paused." = "%@이(가) 일시 중지되었습니다.";
+"1 update available" = "업데이트 1개 사용 가능";
+"%d updates available" = "업데이트 %d개 사용 가능";
+"1 script update failed" = "스크립트 업데이트 1개 실패";
+"%d script updates failed" = "스크립트 업데이트 %d개 실패";
+"Found 1 update available." = "사용 가능한 업데이트 1개를 찾았습니다.";
+"Found %d updates available." = "사용 가능한 업데이트 %d개를 찾았습니다.";
+"Show all scripts" = "모든 스크립트 표시";
+"Show enabled scripts only" = "활성화된 스크립트만 표시";
+"Disable Ambient Mode" = "앰비언트 모드 비활성화";
+"Disable Autoplay" = "자동 재생 비활성화";
+"Disable Stable Volume" = "일정한 음량 비활성화";
+"Unable to load script" = "스크립트를 불러올 수 없음";
+"Enable Logging" = "로깅 활성화";
+"Show Date" = "날짜 표시";
+"Delete Entries After" = "항목 삭제 주기";
+"30 Days" = "30일";
+"Logging is Off" = "로깅이 꺼져 있음";
+"No Matching Logs" = "일치하는 로그 없음";
+"Turn on Enable Logging in Log Options to record activity." = "활동을 기록하려면 로그 옵션에서 '로깅 활성화'를 켜세요.";
+"Try a different filter or search term." = "다른 필터나 검색어를 시도해 보세요.";
+"Redirects" = "리디렉션";
+"Add Redirect" = "리디렉션 추가";
+"Edit Redirect" = "리디렉션 편집";
+"No Regex Redirects" = "정규식 리디렉션 없음";
+"No Matching Redirects" = "일치하는 리디렉션 없음";
+"Applied to Safari" = "Safari에 적용됨";
+"Applying to Safari…" = "Safari에 적용 중…";
+"Apply Now" = "지금 적용";
+"Unapplied Changes" = "적용되지 않은 변경 사항";
+"Apply pending filter and redirect changes to Safari." = "대기 중인 필터 및 리디렉션 변경 사항을 Safari에 적용합니다.";
+"Changes apply automatically, or apply now to force a rebuild." = "변경 사항은 자동으로 적용되며, 지금 적용을 눌러 강제로 다시 빌드할 수 있습니다.";
+"Filtering is paused" = "필터링이 일시 중지됨";
+"Resume filtering to apply redirect rules in Safari." = "Safari에 리디렉션 규칙을 적용하려면 필터링을 재개하세요.";
+"Could not save redirect rules" = "리디렉션 규칙을 저장할 수 없음";
+"Safari Redirects" = "Safari 리디렉션";
+"Safari Address Bar" = "Safari 주소창";
+"Safari default" = "Safari 기본값";
+"Search Engine" = "검색 엔진";
+"Search URL" = "검색 URL";
+"Quick Fill" = "빠른 입력";
+"Built-in Presets" = "내장 프리셋";
+"Presets" = "프리셋";
+"Pattern" = "패턴";
+"Match pattern" = "일치 패턴";
+"Exclude pattern" = "제외 패턴";
+"Exclude pattern (optional)" = "제외 패턴(선택 사항)";
+"Redirect to" = "리디렉션 대상";
+"Pages only" = "페이지만";
+"Applies only when navigating to a page, not to images or subresources." = "이미지나 하위 리소스가 아닌 페이지 이동 시에만 적용됩니다.";
+"Example" = "예시";
+"Redirect matching URLs automatically using regular expressions or built-in presets." = "정규식 또는 내장 프리셋을 사용하여 일치하는 URL을 자동으로 리디렉션합니다.";
+"Redirects apply automatically in Safari using regular expressions and capture groups ($1, $2, …). Requires Safari 17 or later." = "정규식과 캡처 그룹($1, $2, …)을 사용하여 Safari에서 자동으로 리디렉션을 적용합니다. Safari 17 이상이 필요합니다.";
+"Requires Safari 17 or later." = "Safari 17 이상이 필요합니다.";
+"Pick an engine to fill the URL, or enter your own instance such as SearXNG." = "검색 엔진을 선택해 URL을 채우거나 SearXNG 같은 직접 호스팅 인스턴스를 입력하세요.";
+"Select one or more presets to add. You can edit or disable them afterward." = "추가할 프리셋을 하나 이상 선택하세요. 나중에 편집하거나 비활성화할 수 있습니다.";
+"This search engine redirect is already added." = "이 검색 엔진 리디렉션은 이미 추가되었습니다.";
+"Match: " = "일치: ";
+"Redirect: " = "리디렉션: ";
+"Already in wBlock as “%@”." = "이미 wBlock에 “%@”(으)로 등록되어 있습니다.";
+"Invalid URL." = "유효하지 않은 URL입니다.";
+"File exceeds the %d MB limit." = "파일이 %d MB 제한을 초과했습니다.";
+"The response was empty." = "응답이 비어 있습니다.";
+"Response is not valid UTF-8." = "응답이 유효한 UTF-8이 아닙니다.";
+"Style imports nest too deeply." = "스타일 가져오기 중첩이 너무 깊습니다.";
+"Couldn't download the imported style \"%@\"." = "가져온 스타일 \"%@\"을(를) 다운로드할 수 없습니다.";
+"Userstyle compiler process terminated unexpectedly." = "사용자 스타일 컴파일러 프로세스가 예기치 않게 종료되었습니다.";
+"iCloud Sync is unavailable on this device." = "이 기기에서는 iCloud 동기화를 사용할 수 없습니다.";
+"This iCloud sync data was created by a newer version of wBlock. Update wBlock on this device to sync." = "이 iCloud 동기화 데이터는 최신 버전의 wBlock에서 생성되었습니다. 동기화하려면 이 기기의 wBlock을 업데이트하세요.";
+"Apply cancelled by user" = "사용자가 적용을 취소했습니다";
+"Apply cancelled to release file locks before suspension" = "일시 중단 전에 파일 잠금을 해제하기 위해 적용이 취소되었습니다";
+"Dropped removeparam rules over Safari's dynamic rule limit" = "Safari의 동적 규칙 제한을 초과하는 removeparam 규칙이 제외되었습니다";
+"Total" = "합계";
+"URL Patterns" = "URL 패턴";
+"Applies To" = "적용 대상";

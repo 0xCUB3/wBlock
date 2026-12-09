@@ -139,7 +139,7 @@ struct ContentView: View {
 
     private var safariCapacityFraction: Double {
         guard !filtersPaused, hasAppliedFilters else { return 0 }
-        return filterManager.safariRuleCapacityFraction
+        return max(filterManager.safariRuleCapacityFraction, filterManager.maxSafariByteCapacityFraction)
     }
 
     private var applyChangesSymbolName: String {
@@ -2766,10 +2766,14 @@ struct RuleCapacityPopoverView: View {
         totalCapacity > 0 ? min(Double(sourceRulesCount) / Double(totalCapacity), 1.0) : 0
     }
 
+    private var worstCapacityFraction: Double {
+        filtersPaused ? 0 : max(capacityFraction, filterManager.maxSafariByteCapacityFraction)
+    }
+
     private var capacityPercentColor: Color {
         if filtersPaused || isUnapplied { return .secondary }
-        if capacityFraction >= 0.9 { return .red }
-        if capacityFraction >= 0.8 { return .orange }
+        if worstCapacityFraction >= 0.9 { return .red }
+        if worstCapacityFraction >= 0.8 { return .orange }
         return .secondary
     }
 
@@ -2906,10 +2910,16 @@ struct RuleCapacityPopoverView: View {
                 Divider()
 
                 VStack(spacing: 8) {
+                    let sizeLimit = ContentBlockerService.safariContentBlockerJSONSizeLimit
                     ForEach(targets, id: \.slot) { target in
                         let count = filtersPaused ? 0 : (filterManager.ruleCountsByExtension[target.bundleIdentifier] ?? 0)
                         let slotHiding = filtersPaused ? 0 : (filterManager.appliedRuleCounts?.elementHidingByTarget[target.bundleIdentifier] ?? 0)
+                        let slotBytes = (filtersPaused || count == 0) ? 0 : (filterManager.appliedRuleCounts?.jsonBytesByTarget[target.bundleIdentifier] ?? 0)
+                        let sizeFraction = sizeLimit > 0 ? min(Double(slotBytes) / Double(sizeLimit), 1.0) : 0
+                        let isByteApproaching = !filtersPaused && sizeLimit > 0
+                            && (sizeFraction >= 0.8 || filterManager.extensionsApproachingLimit.contains(target.bundleIdentifier))
                         let ruleColor: Color = (!filtersPaused && count >= ContentBlockerService.safariContentBlockerRuleLimit) ? .red : .secondary
+                        let sizeColor: Color = sizeFraction >= 0.9 ? .red : (isByteApproaching ? .orange : .secondary)
 
                         VStack(alignment: .leading, spacing: 3) {
                             HStack(spacing: 4) {
@@ -2927,6 +2937,15 @@ struct RuleCapacityPopoverView: View {
                                 capacity: ContentBlockerService.safariContentBlockerRuleLimit
                             )
                             .frame(height: 4)
+
+                            if !isUnapplied && sizeLimit > 0 {
+                                HStack {
+                                    Spacer()
+                                    Text("\(Self.formattedMegabytes(slotBytes)) / \(AppFilterManager.megabytes(sizeLimit)) MB")
+                                        .font(.caption2.monospacedDigit())
+                                        .foregroundStyle(sizeColor)
+                                }
+                            }
                         }
                     }
                 }
@@ -3032,6 +3051,13 @@ struct RuleCapacityPopoverView: View {
         Text(title)
             .font(.footnote.weight(.semibold))
             .foregroundStyle(.secondary)
+    }
+
+    private static func formattedMegabytes(_ bytes: Int) -> String {
+        if bytes > 0 && bytes < 50_000 {
+            return "<\(AppFilterManager.megabytes(100_000))"
+        }
+        return AppFilterManager.megabytes(bytes)
     }
 
     @ViewBuilder

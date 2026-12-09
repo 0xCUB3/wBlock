@@ -1,6 +1,3 @@
-"Edit Element Rule" = "Editează regula elementului";
-"CSS Selector" = "Selector CSS";
-"The rule could not be saved. It may have changed or already exist." = "Regula nu a putut fi salvată. Este posibil să fi fost modificată sau să existe deja.";
 
 "Apply on" = "Aplică pe";
 "All matching sites" = "Toate site-urile corespunzătoare";
@@ -22,8 +19,6 @@
 "%@ %@" = "%@ %@";
 "%@ %@, %@" = "%@ %@, %@";
 "%@ entries" = "%@ intrări";
-"%@%" = "%@%";
-"%@)%" = "%@)%";
 "%@." = "%@.";
 "%@: %@" = "%@: %@";
 "%d entries" = "%d intrări";
@@ -31,26 +26,17 @@
 "%d lists off" = "%d liste dezactivate";
 "%d rule" = "%d regulă";
 "%d rules" = "%d reguli";
-"%d script off" = "%d script dezactivat";
 "%d script update(s) failed" = "%d actualizări de scripturi au eșuat";
-"%d scripts off" = "%d scripturi dezactivate";
-"%d update(s) available" = "%d actualizări disponibile";
-"%d update(s) found" = "%d actualizări găsite";
-"%d userscripts selected" = "%d scripturi de utilizator selectate";
 "%d." = "%d.";
 "%d/%d" = "%d/%d";
 "(%@ rules)" = "(%@ reguli)";
-"(%@ source → %@ expanded rules)" = "(%@ reguli sursă → %@ reguli extinse)";
 "%@ rules" = "%@ reguli";
-"%@ source → %@ expanded rules" = "%@ reguli sursă → %@ reguli extinse";
-"(%@) source rules)" = "(%@) reguli sursă)";
 "(\\(sourceCount.formatted()) source rules)" = "(\\(sourceCount.formatted()) reguli sursă)";
 "(pending)" = "(în așteptare)";
 "1." = "1.";
 "1h" = "1h";
 "2." = "2.";
 "7d" = "7d";
-"Autoplay on" = "Redare automată activată";
 "\\(filteredEntries.count) entries" = "\\(filteredEntries.count) intrări";
 "\\(index + 1)." = "\\(index + 1).";
 "\\(Int(refreshProgress * 100))%" = "\\(Int(refreshProgress * 100))%";
@@ -117,7 +103,6 @@
 "Anti-Adblock List" = "Anti-Adblock List";
 "Applied" = "Aplicat";
 "Applied Rules" = "Reguli aplicate";
-"Applies To (%d)" = "Se aplică la (%d)";
 "Apply" = "Aplică";
 "Apply & Finish" = "Aplică și finalizează";
 "Apply already in progress." = "Aplicarea este deja în curs.";
@@ -126,12 +111,10 @@
 "Apply Changes and Quit" = "Aplică modificările și ieși";
 "Apply Failed" = "Aplicarea a eșuat";
 "Try Again" = "Încearcă din nou";
-"Apply rules on this site" = "Aplică regulile pe acest site";
 "Apply your pending changes" = "Aplică modificările în așteptare";
 "Applying filters..." = "Se aplică filtre...";
 "Applying filters...\n(This may take a while)" = "Se aplică filtre...\n(Acest lucru poate dura ceva timp)";
 "Auto Update" = "Actualizare automată";
-"Auto-Update Filters" = "Actualizare automată filtre";
 "Automatic Updates" = "Actualizări automate";
 "AutoUpdate" = "Actualizare automată";
 "Available Updates" = "Actualizări disponibile";
@@ -150,11 +133,8 @@
 "Beta" = "Beta";
 "BGAppRefresh" = "Actualizează aplicația de fundal";
 "BGProcessing" = "Procesare în fundal";
-"Blocked requests (%d)" = "Solicitări blocate (%d)";
-"Blocked: %d" = "Blocate: %d";
 "Blocking" = "Blocare";
 "Blocking is paused" = "Blocarea este în pauză";
-"Blocking Level: %@" = "Nivel de blocare: %@";
 "Blocking paused" = "Blocare în pauză";
 "Blocking resumed" = "Blocare reluată";
 "Blocks ads and trackers on various Macedonian websites." = "Blochează reclamele și instrumentele de urmărire pe diverse site-uri web macedonene.";
@@ -176,16 +156,13 @@
 "Cancel" = "Anulează";
 "Category" = "Categorie";
 "Subcategory" = "Subcategorie";
-"Element Zapper changes take full effect after the next apply." = "Modificările Eliminatorului de elemente intră complet în vigoare după următoarea aplicare.";
 "Check for Updates" = "Verifică actualizările";
 "Checked %@" = "Verificat %@";
 "Checked %@ ago" = "Verificat acum %@";
 "Checking background agent…" = "Se verifică agentul de fundal…";
 "Checking for Updates" = "Se verifică actualizările";
 "Checking for updates..." = "Se verifică actualizări";
-"Checking for updates... (%d/%d)" = "Se verifică actualizări (%d/%d)";
 "Checking for script updates..." = "Se verifică actualizările scripturilor";
-"Checking for script updates... (%d/%d)" = "Se verifică actualizările scripturilor (%d/%d)";
 "Checks for wBlock filter updates and applies them when available." = "Verifică actualizările filtrelor wBlock și le aplică atunci când sunt disponibile.";
 "Clear" = "Șterge";
 "close" = "închide";
@@ -200,9 +177,7 @@
 "Copy URL" = "Copiază URL-ul";
 "Copied" = "Copiat";
 "Could not resolve URL from dropped item." = "URL-ul nu a putut fi rezolvat din elementul plasat.";
-"Country: %@" = "Țară: %@";
 "current match" = "potrivirea curentă";
-"Current Safari rules: %@ (near limit)" = "Reguli Safari actuale: %@ (aproape limită)";
 "Custom" = "Personalizat";
 "Custom Filter" = "Filtru personalizat";
 "Custom filter with URL already exists" = "Există deja un filtru personalizat cu acest URL";
@@ -225,7 +200,6 @@
 "Downloaded %d update" = "S-a descărcat %d actualizare";
 "Downloaded %d updates" = "S-au descărcat %d actualizări";
 "Downloaded updates before applying" = "Actualizări descărcate înainte de aplicare";
-"Downloading %d update(s)..." = "Se descarcă %d actualizări...";
 "Downloading selected scripts..." = "Se descarcă scripturile selectate...";
 "Downloading selected updates..." = "Se descarcă actualizările selectate...";
 "due now" = "scadent acum";
@@ -242,14 +216,12 @@
 "Edit" = "Editează";
 "Editor" = "Editor";
 "Use Editor" = "Folosește editorul";
-"Element zapper" = "Eliminator de elemente";
 "Enable" = "Activează";
 "Enable 'wBlock Scripts' → Always Allow on Every Website" = "Activează 'wBlock Scripts' → Permite întotdeauna pe fiecare site web";
 "Enable all 5 Content Blocker extensions" = "Activează toate cele 5 extensii de tip blocant de conținut";
 "Enable Beta Userscript?" = "Activezi scriptul de utilizator beta?";
 "Enable the Safari extensions so wBlock can block ads and run userscripts." = "Activează extensiile Safari ca wBlock să poată bloca reclamele și să ruleze scripturi de utilizator.";
 "Enabled" = "Activat";
-"Enabled Lists" = "Liste activate";
 "Error" = "Eroare";
 "Error checking update for script" = "Eroare la verificarea actualizării scriptului";
 "Error fetching filter" = "Eroare la preluarea filtrului";
@@ -258,8 +230,6 @@
 "Every %d days" = "La fiecare %d zile";
 "Every %d hours" = "La fiecare %d ore";
 "Every %dd %dh" = "La fiecare %dd %dh";
-"Every 1 day" = "La fiecare 1 zi";
-"Every 1 hour" = "La fiecare 1 oră";
 "example.com" = "example.com";
 "Execution: %@" = "Executare: %@";
 "Existing filter lists will be skipped." = "Listele de filtre existente vor fi omise.";
@@ -270,9 +240,7 @@
 "The contents of local filter list \"%@\" are unavailable. Recover the list on the original device and create a new backup." = "Conținutul listei locale de filtre „%@” nu este disponibil. Recuperează lista pe dispozitivul original și creează o nouă copie de rezervă.";
 "The backup has no usable contents for these lists. They will be skipped when restoring. %@" = "Copia de rezervă nu conține date utilizabile pentru aceste liste. Vor fi omise la restaurare. %@";
 "Export Settings…" = "Exportă setările…";
-"Extension Slots" = "Sloturi de extensie";
 "Rule Types" = "Tipuri de reguli";
-"Network and element hiding rules count toward Safari's limit. wBlock Scripts applies its rules on its own, and URL parameter rules have a separate limit of %@." = "Regulile de rețea și de ascundere a elementelor se numără în limita Safari. wBlock Scripts își aplică singur regulile, iar regulile pentru parametrii URL au o limită separată de %@.";
 "Extensions" = "Extensii";
 "Failed" = "Eșuat";
 "Failed saving user list" = "Salvarea listei de utilizator a eșuat";
@@ -302,7 +270,6 @@
 "Failed to save downloaded filter" = "Salvarea filtrului descărcat a eșuat";
 "Failed to save user list." = "Nu s-a putut salva lista de utilizator.";
 "Failed to start disabled sites monitor" = "Pornirea monitorului site-urilor dezactivate a eșuat";
-"Failed to update %d script(s)." = "Nu s-au putut actualiza %d scripturi.";
 "Failed to update script" = "Actualizarea scriptului a eșuat";
 "Fanboy's Annoyances Filter" = "Fanboy's Annoyances Filter";
 "Fanboy's Anti-AI Suggestions" = "Fanboy's Anti-AI Suggestions";
@@ -330,7 +297,6 @@
 "FilterApply" = "Aplicare filtre";
 "Filtering off" = "Filtrarea dezactivată";
 "Filters" = "Filtre";
-"Filters: %d / Userscripts: %d" = "Filtre: %d / Scripturi de utilizator: %d";
 "Filters Auto-Disabled" = "Filtre dezactivate automat";
 "Filters update in the background, but timing is approximate. Force-quitting wBlock from the app switcher may prevent background updates until you reopen the app." = "Filtrele se actualizează în fundal, dar momentul este aproximativ. Închiderea forțată a wBlock din comutatorul de aplicații poate împiedica actualizările de fundal până când redeschizi aplicația.";
 "FilterUpdate" = "Actualizare filtre";
@@ -338,7 +304,6 @@
 "Finnish ad blocking filter list." = "Listă de filtre finlandeză pentru blocarea reclamelor.";
 "Foreground Catch-up" = "Recuperare în prim-plan";
 "Foreign" = "Străine";
-"Found %d update(s) available." = "S-au găsit %d actualizări disponibile.";
 "Frellwit's Swedish Filter" = "Frellwit's Swedish Filter";
 "go" = "Salt";
 "Go to line" = "Salt la linia";
@@ -373,7 +338,6 @@
 "Invalid URL provided: %@" = "URL nevalid furnizat: %@";
 "KAD - Anti-Scam" = "KAD - Anti-Scam";
 "Keep All" = "Păstrează tot";
-"Keeps filters updating when wBlock isn't running. Turn off to avoid a persistent login item; updates will then only run while wBlock is open." = "Menține filtrele actualizate când wBlock nu rulează. Dezactivează pentru a evita un element de conectare persistent; actualizările vor rula atunci doar cât timp wBlock este deschis.";
 "Keeps the app in portrait even if the device is rotated." = "Păstrează aplicația în modul portret chiar dacă dispozitivul este rotit.";
 "Languages: %@" = "Limbi: %@";
 "Languages: \\(languageSummary)" = "Limbi: \\(languageSummary)";
@@ -397,7 +361,6 @@
 "Multipurpose" = "Polivalent";
 "N/A" = "N/A";
 "Name" = "Nume";
-"Near Safari limit: %@" = "Aproape de limita Safari: %@";
 "Network" = "Rețea";
 "never" = "niciodată";
 "Next" = "Următorul";
@@ -414,7 +377,6 @@
 "No logs found" = "Nu s-au găsit jurnale";
 "No matching extensions for selected filters." = "Nu există extensii potrivite pentru filtrele selectate.";
 "No matching userscripts" = "Niciun script de utilizator potrivit";
-"No Site Settings" = "Nicio setare de site";
 "No submit attempt yet" = "Nicio încercare de trimitere încă";
 "No updates available" = "Nicio actualizare disponibilă";
 "No updates available." = "Nu există actualizări disponibile.";
@@ -427,7 +389,6 @@
 "on line" = "la linia";
 "$1 of $2" = "$1 din $2";
 "Online Security Filter" = "Online Security Filter";
-"Only community-maintained lists are available for %@. Enable them if you're comfortable." = "Pentru %@ sunt disponibile doar liste menținute de comunitate. Activează-le dacă te simți confortabil.";
 "Only pasted user lists can be edited." = "Numai listele de utilizator lipite pot fi editate.";
 "Open Login Items" = "Deschide Elementele de conectare";
 "Open Safari Extension Settings" = "Deschide setările extensiilor Safari";
@@ -456,12 +417,10 @@
 "Ready" = "Gata";
 "Ready." = "Gata.";
 "Received %@, %@ %@" = "Primit %@, %@ %@";
-"Received %@, waiting for completion" = "Primit %@, în așteptarea finalizării";
 "Recommended" = "Recomandat";
 "Recorded" = "Înregistrat";
 "Refresh" = "Reîmprospătează";
 "Regional" = "Regionale";
-"Regional filters: %@" = "Filtre regionale: %@";
 "Registered" = "Înregistrat";
 "Registration: %@" = "Înregistrare: %@";
 "Reload phase had failures; continuing with advanced rules processing" = "Faza de reîncărcare a avut eșecuri; continuă procesarea regulilor avansate";
@@ -497,8 +456,6 @@
 "Romanian ad blocking filter subscription." = "Abonament la filtrul românesc de blocare a reclamelor.";
 "Rule limit exceeded for blocker" = "Limita de reguli depășită pentru blocant";
 "Rules" = "Reguli";
-"Run on this site" = "Rulează pe acest site";
-"Safari allows 150,000 rules per content blocker. wBlock fills as few as it can, since each one in use makes Safari slower." = "Safari permite 150.000 de reguli pentru fiecare blocant de conținut. wBlock umple cât mai puține, deoarece fiecare folosit încetinește Safari.";
 "Safari Rule Capacity" = "Capacitate reguli Safari";
 "Safari Rules" = "Reguli Safari";
 "Safari → Settings → Extensions" = "Safari → Configurări → Extensii";
@@ -520,8 +477,6 @@
 "Settings → Apps → Safari → Extensions" = "Configurări → Aplicații → Safari → Extensii";
 "Setup Instructions" = "Instrucțiuni de configurare";
 "Show Enabled Only" = "Arată doar elementele activate";
-"Showing preview (%@ of %@)" = "Se afișează previzualizarea (%@ din %@)";
-"Showing preview (%@) of %@))" = "Se afișează previzualizarea (%@) din %@))";
 "Showing preview (\\(formatFileSize(previewLength)) of \\(formatFileSize(script.content.count)))" = "Se afișează previzualizarea (\\(formatFileSize(previewLength)) din \\(formatFileSize(script.content.count)))";
 "Site Settings" = "Setări site";
 "Size:" = "Dimensiune:";
@@ -574,7 +529,6 @@
 "Auto-update: %@" = "Actualizare automată: %@";
 "That doesn't look like a filter list." = "Nu arată ca o listă de filtre.";
 "That name is already used by another filter list." = "Acest nume este deja folosit de altă listă de filtre.";
-"The %@ userscript requires the %@" = "Scriptul de utilizator %@ necesită %@";
 "The \\(bypassScript.name) userscript requires the \\(filterName)" = "Scriptul de utilizator \\(bypassScript.name) necesită \\(filterName)";
 "The following filters were automatically disabled:
 
@@ -588,8 +542,6 @@ Pentru a le reactiva, dezactivează alte filtre mari și aplică din nou modific
 "The following filters were automatically disabled:\\n\\n%@\\n\\nTo re-enable these filters, disable other large filters and apply changes again." = "Următoarele filtre au fost dezactivate automat:\\n\\n%@\\n\\nPentru a reactiva aceste filtre, dezactivează alte filtre mari și aplică din nou modificările.";
 "This list covers websites for Norway, Denmark, Iceland, Danish territories, and the Sami indigenous population." = "Această listă acoperă site-uri web pentru Norvegia, Danemarca, Islanda, teritoriile daneze și populația indigenă Sami.";
 "This may take a while" = "Acest lucru poate dura ceva timp";
-"This removes all settings for %@." = "Aceasta elimină toate setările pentru %@.";
-"This removes the whitelist entry, userscript exceptions, and zapper rules for %@." = "Aceasta elimină intrarea din lista de permisiuni, excepțiile pentru scripturi de utilizator și regulile Eliminatorului de elemente pentru %@.";
 "This will remove all filters, userscripts, and preferences, then relaunch the onboarding flow." = "Aceasta va elimina toate filtrele, scripturile de utilizator și preferințele, apoi va relansa configurarea inițială.";
 "Timed out" = "Timp expirat";
 "tinyShield helps block ads reinserted by Ad-Shield on matching sites." = "tinyShield ajută la blocarea reclamelor reintroduse de Ad-Shield pe site-urile corespunzătoare.";
@@ -597,9 +549,7 @@ Pentru a le reactiva, dezactivează alte filtre mari și aplică din nou modific
 "Title" = "Titlu";
 "Title is required." = "Numele este obligatoriu.";
 "Too many pending tasks" = "Prea multe sarcini în așteptare";
-"Total Capacity" = "Capacitate totală";
 "Trace" = "Urmărire";
-"Trust: %@" = "Încredere: %@";
 "Trust: \\(trust.capitalized)" = "Încredere: \\(trust.capitalized)";
 "Unable to access shared container" = "Nu se poate accesa containerul partajat";
 "Unapplied Filter Changes" = "Modificări neaplicate ale filtrelor";
@@ -607,8 +557,6 @@ Pentru a le reactiva, dezactivează alte filtre mari și aplică din nou modific
 "Undo" = "Anulează";
 "Redo" = "Refă";
 "Element Zapper" = "Eliminator de elemente";
-"No Element Zapper Rules" = "Nu există reguli ale Eliminatorului de elemente";
-"Use the element zapper in the wBlock popup in Safari to hide page elements." = "Folosește Eliminatorul de elemente din popup-ul wBlock din Safari pentru a ascunde elemente de pe pagină.";
 "Update" = "Actualizează";
 "Update Filters" = "Actualizează filtrele";
 "Update Interval" = "Interval de actualizare";
@@ -622,8 +570,6 @@ Pentru a le reactiva, dezactivează alte filtre mari și aplică din nou modific
 "Updating disabled sites..." = "Se actualizează site-urile dezactivate...";
 "Updating…" = "Se actualizează…";
 "URL" = "URL";
-"URL Patterns (%@)" = "Modele URL (%@)";
-"URL Patterns (%d)" = "Modele URL (%d)";
 "URL Patterns (\\(script.matches.count))" = "Modele URL (\\(script.matches.count))";
 "URLs" = "URL-uri";
 "Use existing iCloud setup?" = "Folosești configurarea iCloud existentă?";
@@ -633,7 +579,6 @@ Pentru a le reactiva, dezactivează alte filtre mari și aplică din nou modific
 "User list is empty." = "Lista de utilizator este goală.";
 "User list not found." = "Lista de utilizator nu a fost găsită.";
 "User list updated. Apply changes to enable it." = "Lista de utilizator a fost actualizată. Aplică modificările pentru a o activa.";
-"User list." = "Listă de utilizator.";
 "Userscript" = "Script de utilizator";
 "UserScript" = "Script de utilizator";
 "Userscripts" = "Scripturi de utilizator";
@@ -656,18 +601,10 @@ Pentru a le reactiva, dezactivează alte filtre mari și aplică din nou modific
 "Warning" = "Avertisment";
 "wBlock" = "wBlock";
 "wBlock filter update started." = "Actualizarea filtrelor wBlock a început.";
-"wBlock Scripts must be enabled and set to 'Always Allow on All Websites' for userscripts and advanced blocking." = "wBlock Scripts trebuie să fie activat și setat la 'Permite întotdeauna pe toate site-urile web' pentru scripturi de utilizator și blocare avansată.";
 "wBlock will fetch and enable the script automatically." = "wBlock va prelua și activa scriptul automat.";
-"We don't have language data for %@. Try enabling filters manually if you see regional ads." = "Nu avem date de limbă pentru %@. Încearcă să activezi manual filtrele dacă vezi reclame regionale.";
-"We don't have regional filters for %@." = "Nu avem filtre regionale pentru %@.";
-"We found an existing wBlock configuration in iCloud (%@). You can skip onboarding and use that instead." = "Am găsit o configurație wBlock existentă în iCloud (%@). Poți sări peste configurarea inițială și să o folosești pe aceea.";
 "We found an existing wBlock configuration in iCloud (\\(remoteConfigUpdatedAtText)). You can skip onboarding and use that instead." = "Am găsit o configurație wBlock existentă în iCloud (\\(remoteConfigUpdatedAtText)). Poți sări peste configurarea inițială și să o folosești pe aceea.";
 "Web extension %@" = "Extensie web %@";
-"Get Started" = "Începe";
-"The end of Safari ad-blocking B.S." = "Sfârșitul prostiilor blocării reclamelor în Safari.";
-"Welcome to wBlock!" = "Bine ai venit în wBlock!";
 "Whitelist" = "Listă de permisiuni";
-"Whitelist a site here, or adjust userscripts per site from the wBlock popup in Safari." = "Adaugă un site în lista de permisiuni aici sau ajustează scripturile de utilizator pentru fiecare site din popup-ul wBlock din Safari.";
 "Whitelisted" = "Permis";
 "Wrap Lines" = "Încadrare linii";
 "On" = "Activat";
@@ -675,7 +612,6 @@ Pentru a le reactiva, dezactivează alte filtre mari și aplică din nou modific
 "You're already using the latest filters." = "Folosești deja cele mai recente filtre.";
 "You have unapplied filter changes in wBlock. Tap to apply them now!" = "Ai modificări de filtre neaplicate în wBlock. Atinge pentru a le aplica acum!";
 "You have unapplied filter changes. Do you want to apply them before quitting?" = "Ai modificări de filtre neaplicate. Vrei să le aplici înainte de a ieși?";
-"Zapper rules (%d)" = "Reguli ale Eliminatorului de elemente (%d)";
 "·" = "·";
 "×%d" = "×%d";
 "Auto-update: overdue (will run on next trigger)" = "Actualizare automată: întârziată (va rula la următoarea declanșare)";
@@ -699,8 +635,6 @@ Pentru a le reactiva, dezactivează alte filtre mari și aplică din nou modific
 
 /* Auto-update controls */
 "Auto-Update" = "Actualizare automată";
-"Auto-Update Filters & Userscripts" = "Actualizare automată filtre și scripturi de utilizator";
-"Update Now" = "Actualizează acum";
 
 /* Add mode controls */
 "Text" = "Text";
@@ -712,9 +646,7 @@ Pentru a le reactiva, dezactivează alte filtre mari și aplică din nou modific
 /* Issue 508 UI */
 "Disable Essential Filter?" = "Dezactivezi filtrul esențial?";
 "Replace Existing Content?" = "Înlocuiești conținutul existent?";
-"Clear Element Zapper Rules?" = "Ștergi regulile Eliminatorului de elemente?";
 "Pasting will replace the existing content." = "Lipirea va înlocui conținutul existent.";
-"Clear Element Zapper Rules" = "Șterge regulile Eliminatorului de elemente";
 "Advanced" = "Avansat";
 "FAQ" = "Întrebări frecvente";
 "Report Issues" = "Raportează probleme";
@@ -733,8 +665,6 @@ Pentru a le reactiva, dezactivează alte filtre mari și aplică din nou modific
 /* Userscript display categories */
 "Functionality" = "Funcționalitate";
 "Appearance" = "Aspect";
-"Enabled Userscripts & Userstyles" = "Scripturi și stiluri de utilizator activate";
-"Pause Blocking is on while any selected component is paused. Resume restores all components." = "Pauza blocării este activă cât timp orice componentă selectată este pusă pe pauză. Reluarea reactivează toate componentele.";
 
 /* Userstyle compiler diagnostics */
 "Choose a .user.js, .js, .user.css, .less, or .styl file." = "Alege un fișier .user.js, .js, .user.css, .less sau .styl.";
@@ -769,7 +699,6 @@ Pentru a le reactiva, dezactivează alte filtre mari și aplică din nou modific
 "1 Update Applied" = "1 actualizare aplicată";
 "%d Updates Applied" = "%d actualizări aplicate";
 "Cosmetic Filtering" = "Filtrare cosmetică";
-"Hides ad placeholders and other page elements with CSS. Turning this off leaves only network blocking, which uses fewer rules and less CPU." = "Ascunde spațiile pentru reclame și alte elemente ale paginii prin CSS. Dezactivat, rămâne doar blocarea de rețea, care folosește mai puține reguli și mai puțin procesor.";
 "Replace Titles" = "Înlocuiește titlurile";
 "Replace Thumbnails" = "Înlocuiește miniaturile";
 "Random Frame When No Thumbnail" = "Cadru aleatoriu fără miniatură";
@@ -787,7 +716,6 @@ Pentru a le reactiva, dezactivează alte filtre mari și aplică din nou modific
 "All extensions reloaded." = "Toate extensiile au fost reîncărcate.";
 "%@ still failed to reload. Safari may need a restart." = "%@ tot nu se reîncarcă. Safari poate necesita o repornire.";
 "Apply Without Checking for Updates" = "Aplică fără a verifica actualizările";
-"(%@ rules, %@ unique)" = "(%@ reguli, %@ unice)";
 "Features: All" = "Funcții: Toate";
 "Features: %d off" = "Funcții: %d oprite";
 "Chapters" = "Capitole";
@@ -815,7 +743,6 @@ Pentru a le reactiva, dezactivează alte filtre mari și aplică din nou modific
 "Last Successful Update" = "Ultima actualizare reușită";
 
 
-"Pause All Components" = "Întrerupe toate componentele";
 
 "Blocks clickbait titles and thumbnails on YouTube and replaces them with accurate ones from the DeArrow community." = "Blochează titlurile și miniaturile clickbait de pe YouTube și le înlocuiește cu variante corecte de la comunitatea DeArrow.";
 
@@ -852,7 +779,6 @@ Pentru a le reactiva, dezactivează alte filtre mari și aplică din nou modific
 "%@ applied" = "%@ aplicate";
 
 
-"Source rules submitted to the converter at last apply, not Safari’s final rule count." = "Reguli sursă trimise convertorului la ultima aplicare, nu numărul final de reguli Safari.";
 
 
 
@@ -869,8 +795,6 @@ Pentru a le reactiva, dezactivează alte filtre mari și aplică din nou modific
 "Edit Info" = "Editează informațiile";
 
 "Autoplay" = "Redare automată";
-"Autoplay off" = "Redare automată dezactivată";
-"Userscripts off" = "Scripturi de utilizator dezactivate";
 "Websites" = "Site-uri";
 "Next update: %@" = "Următoarea actualizare: %@";
 "Next update" = "Următoarea actualizare";
@@ -917,7 +841,6 @@ Pentru a le reactiva, dezactivează alte filtre mari și aplică din nou modific
 /* Shown under a sync setting while a sync is running */
 "Available when the current sync finishes." = "Disponibil după ce se termină sincronizarea curentă.";
 "Generic Rules" = "Reguli generice";
-"Hides elements on every site with rules that don't name one. Turning this off keeps site-specific hiding and makes pages lighter, especially busy web apps." = "Ascunde elemente pe toate site-urile cu reguli care nu numesc un site. Dezactivarea păstrează ascunderea specifică fiecărui site și face paginile mai ușoare, mai ales aplicațiile web complexe.";
 "This filter blocks tracking pixels in email clients." = "Acest filtru blochează pixelii de urmărire în clienți de e-mail.";
 
 /* Add Filter List: Find */
@@ -941,7 +864,6 @@ Pentru a le reactiva, dezactivează alte filtre mari și aplică din nou modific
 "Export…" = "Exportă…";
 "Import…" = "Importă…";
 "Excluded Sites" = "Site-uri excluse";
-"Cosmetic filtering applies only on these sites." = "Filtrarea cosmetică se aplică doar pe aceste site-uri.";
 
 "uBlock filters – Ads" = "uBlock filters – Ads";
 "uBlock filters – Privacy" = "uBlock filters – Privacy";
@@ -1085,7 +1007,6 @@ Pentru a le reactiva, dezactivează alte filtre mari și aplică din nou modific
 "Gets past paywalls on English-language news sites, and some in other languages." = "Ocolește paywall-urile de pe site-urile de știri în limba engleză și pe unele în alte limbi.";
 "Blocks Twitch ads." = "Blochează reclamele Twitch.";
 "Content Filtering" = "Filtrarea conținutului";
-"Each site includes its subdomains." = "Fiecare site include subdomeniile sale.";
 "Keeps filters updating while wBlock is closed. Turn off to update only while wBlock is open." = "Păstrează filtrele actualizate cât timp wBlock este închis. Dezactivează pentru a actualiza doar cât timp wBlock este deschis.";
 "About Dark Reader" = "Despre Dark Reader";
 "Donate to Dark Reader" = "Donează pentru Dark Reader";
@@ -1096,16 +1017,13 @@ Pentru a le reactiva, dezactivează alte filtre mari și aplică din nou modific
 "Opens the publisher's regular page instead of its AMP version, from the AdGuard project." = "Deschide pagina obișnuită a editorului în locul versiunii AMP. Din proiectul AdGuard.";
 "Disable AMP" = "Disable AMP";
 "wBlock on this site" = "wBlock pe acest site";
-"Autoplay on this site" = "Redare automată pe acest site";
 "AdGuard URL Tracking Protection Filter" = "AdGuard/uBO – URL Tracking Protection";
 "When off, wBlock leaves this list at its current version." = "Când este oprit, wBlock păstrează versiunea actuală a acestei liste.";
 "When off, wBlock leaves this script at its current version." = "Când este oprit, wBlock păstrează versiunea actuală a acestui script.";
 "No sites selected, so this list is off." = "Niciun site selectat, deci această listă este oprită.";
 "No sites selected, so this script is off." = "Niciun site selectat, deci acest script este oprit.";
-"No sites selected, so cosmetic filtering is off." = "Niciun site selectat, deci filtrarea cosmetică este oprită.";
 "This list skips these sites." = "Această listă omite aceste site-uri.";
 "This script skips these sites, even selected ones." = "Acest script omite aceste site-uri, chiar și pe cele selectate.";
-"Cosmetic filtering skips these sites. Network blocking still applies." = "Filtrarea cosmetică omite aceste site-uri. Blocarea rețelei se aplică în continuare.";
 "Sites include their subdomains. Use * for any top-level domain, as in amazon.*." = "Site-urile includ subdomeniile lor. Folosește * pentru orice domeniu de nivel superior, ca în amazon.*.";
 "Sites include their subdomains. Use * for any top-level domain, as in amazon.*. Reload the page after a change." = "Site-urile includ subdomeniile lor. Folosește * pentru orice domeniu de nivel superior, ca în amazon.*. Reîncarcă pagina după o modificare.";
 "Status" = "Stare";
@@ -1118,10 +1036,7 @@ Pentru a le reactiva, dezactivează alte filtre mari și aplică din nou modific
 /* 4.0 upgrade notice */
 "Welcome to wBlock 4.0" = "Bine ai venit la wBlock 4.0";
 "Got It" = "OK";
-"Why things changed" = "De ce s-au schimbat lucrurile";
-"wBlock used AdGuard's converter to turn filter lists into Safari rules. It skips rules written only for uBlock Origin. That meant many uBO lists didn't work fully in wBlock." = "wBlock folosea convertorul AdGuard ca să transforme listele de filtre în reguli pentru Safari. Sărea peste regulile scrise doar pentru uBlock Origin, așa că multe liste uBO nu funcționau complet în wBlock.";
 "A new engine" = "Un motor nou";
-"wBlock's new engine reads lists like uBlock Origin. Your enabled AdGuard lists were swapped for matching uBO lists." = "Noul motor al wBlock citește listele ca uBlock Origin. Listele AdGuard activate au fost înlocuite cu listele uBO corespunzătoare.";
 "What stays the same" = "Ce rămâne la fel";
 "Your custom lists, userscripts, Element Zapper rules, and site settings stay with you, aside from a few retired lists removed for compatibility. Most AdGuard lists remain available under Show All Lists if you want them back." = "Listele personalizate, userscripturile, regulile Element Zapper și setările site-urilor rămân cu tine, cu excepția câtorva liste retrase eliminate pentru compatibilitate. Majoritatea listelor AdGuard rămân disponibile în Afișează toate listele.";
 "Resuming blocking timed out. Try again." = "Reluarea blocării a expirat. Încearcă din nou.";
@@ -1136,7 +1051,6 @@ Pentru a le reactiva, dezactivează alte filtre mari și aplică din nou modific
 /* Basic / Advanced mode (#404) */
 "Basic" = "De bază";
 "Mode" = "Mod";
-"Switching modes keeps all your current settings active." = "Comutarea păstrează tot ce ai activat deja.";
 "Blocks video and audio from starting automatically until you interact with the page. Off uses Safari's default behavior." = "Blochează pornirea automată a videoclipurilor și a sunetului până când interacționezi cu pagina. Dezactivat folosește comportamentul implicit al Safari.";
 "Extras" = "Suplimente";
 "Blocks most ads on websites and videos." = "Blochează bannerele, reclamele video și ferestrele pop-under.";
@@ -1172,11 +1086,8 @@ Pentru a le reactiva, dezactivează alte filtre mari și aplică din nou modific
 "Hides AI summaries on search pages" = "Casete de rezumat și prezentări AI";
 "Hides AI chat and assistant buttons on sites" = "Butoane și sugestii de asistenți AI în pagini";
 "Removes AI sidebars and widgets" = "Bare laterale și sugestii generate de AI";
-"Partly on" = "Parțial activ";
 "More" = "Mai multe";
 "%d lists" = "%d liste";
-"What this blocks" = "Ce blochează";
-"Active lists" = "Liste active";
 "Reset to Recommended" = "Resetează la recomandate";
 "All %d lists" = "Toate cele %d liste";
 "Turn on wBlock in Safari" = "Activează wBlock în Safari";
@@ -1186,8 +1097,6 @@ Pentru a le reactiva, dezactivează alte filtre mari și aplică din nou modific
 "Allow wBlock Scripts" = "Permite wBlock Scripts";
 "Extras and some ad blocking need the wBlock Scripts extension enabled." = "Suplimentele și o parte din blocarea reclamelor au nevoie de această extensie Safari.";
 "Protection Paused" = "Protecție în pauză";
-"Blocking is paused right now; you can toggle it again to resume blocking." = "Nu se blochează nimic acum.";
-"Some blocking is paused right now; you can toggle it again to resume." = "O parte din protecție este oprită momentan.";
 "Too many filters on" = "Prea multe filtre active";
 "Safari has reached its rule limit so some rules won't be loaded; try turning off a category." = "Safari are o limită, așa că unele reguli sunt omise. Oprește o categorie pentru a rezolva.";
 "Applying Filters…" = "Se aplică filtre…";
@@ -1206,18 +1115,9 @@ Pentru a le reactiva, dezactivează alte filtre mari și aplică din nou modific
 "Safari Extensions" = "Extensii Safari";
 "Check in Safari Settings" = "Verifică în setările Safari";
 "Filter Lists" = "Liste de filtre";
-"Not updated yet" = "Neactualizat încă";
 "Video" = "Video";
 "Reading" = "Lectură";
-"Manage All Userscripts" = "Gestionează toate scripturile";
 "Enable Beta Feature?" = "Activezi funcția beta?";
-"Select which setup suits you." = "Alege cum dorești să configurezi wBlock.";
-"Set it up for me" = "Configurează pentru mine";
-"Simple on/off switches, with preconfigured sets of filter lists." = "Comutatoare simple. wBlock alege listele și aplică automat modificările.";
-"I'll choose filter lists myself" = "Voi alege singur listele de filtre";
-"You configure your own filter lists by name, add custom ones, and see rule counts." = "Toate listele, numărul de reguli și aplicare manuală.";
-"You can switch to Advanced or Basic at any time in Settings." = "Poți comuta oricând în Setări.";
-"Here are your selected starting options (change later)." = "Verifică opțiunile implicite. Le poți schimba oricând mai târziu.";
 "Safari is ready" = "Safari este gata";
 "Cookie Notices is recommended by default. The other filters can sometimes break parts of a website." = "Notificările despre cookie-uri sunt recomandate implicit. Celelalte filtre pot afecta uneori părți ale unui site.";
 "Stricter Blocking" = "Blocare mai strictă";
@@ -1230,22 +1130,9 @@ Pentru a le reactiva, dezactivează alte filtre mari și aplică din nou modific
 "%d custom lists" = "%d liste personalizate";
 "1 list" = "1 listă";
 "Basic and Advanced modes" = "Modurile Simplu și Avansat";
-"Basic is wBlock's new simpler view, alongside the full Advanced interface. You stayed in Advanced so nothing moved, and you can switch anytime in Settings or try Basic below." = "Simplu este noua interfață mai curată a wBlock, alături de vederea Avansată completă. Ai rămas în Avansat ca să nu se schimbe nimic și poți comuta oricând din Configurări sau poți încerca Simplu mai jos.";
 "This upgrade replaces the AdGuard converter with wBlock's own engine built for uBlock Origin rules, so more rules work in Safari. Your enabled AdGuard lists are swapped for matching uBO lists once downloaded." = "Această actualizare înlocuiește convertorul AdGuard cu motorul propriu al wBlock pentru reguli uBlock Origin, astfel încât mai multe reguli funcționează în Safari. Listele AdGuard active sunt înlocuite cu listele uBO corespunzătoare după descărcare.";
-"Try Basic Mode" = "Încearcă modul Simplu";
 "Standard" = "Standard";
-"Same engine and filter lists either way. You can switch anytime in Settings." = "Același motor și aceleași liste de filtre în ambele moduri. Poți comuta oricând din Configurări.";
-"Choose filter lists myself" = "Aleg singur listele de filtre";
-"wBlock sets up recommended blocking for you." = "wBlock configurează blocarea recomandată pentru tine.";
 "A simpler wBlock" = "Un wBlock mai simplu";
-"wBlock now opens in Standard mode, with a few switches in place of the long list. It uses the same engine, and every list and userscript you had on is still on. If you want the full list view, switch to Advanced below or anytime in Settings." = "wBlock se deschide acum în modul Standard, cu câteva comutatoare în locul listei lungi. Folosește același motor, iar toate listele și scripturile active au rămas pornite. Dacă vrei lista completă, comută la Avansat mai jos sau din Configurări.";
-"Standard and Advanced modes" = "Modurile Standard și Avansat";
-"wBlock has a new Standard mode with a few switches in place of the long list. You have custom lists or userscripts, so you stayed in Advanced and nothing moved. Standard blocks the same things. Try it below or anytime in Settings." = "wBlock are un nou mod Standard cu câteva comutatoare în locul listei lungi. Ai liste sau scripturi personalizate, așa că ai rămas în Avansat fără modificări. Standard blochează aceleași lucruri. Încearcă-l mai jos sau din Configurări.";
-"Use Advanced Mode" = "Folosește modul Avansat";
-"Try Standard Mode" = "Încearcă modul Standard";
-"Standard is best for most people. Both modes block the same things, and switching never changes your filters. Advanced adds manual control of lists and userscripts." = "Standard este potrivit pentru majoritatea utilizatorilor. Ambele moduri blochează aceleași lucruri, iar comutarea nu schimbă filtrele. Avansat adaugă control manual pentru liste și scripturi.";
-"Switch to Advanced Mode" = "Comută la modul Avansat";
-"Here are your starting options. You can change any of them later." = "Iată opțiunile de început. Le poți schimba pe oricare mai târziu.";
 "Protection" = "Protecție";
 "Works alongside EasyList." = "Funcționează împreună cu EasyList.";
 "Recommended for iPhone." = "Recomandat pentru iPhone.";
@@ -1267,7 +1154,6 @@ Pentru a le reactiva, dezactivează alte filtre mari și aplică din nou modific
 "Discord" = "Discord";
 "Show All Lists" = "Afișează toate listele";
 "Shows every filter list and userscript, with search, reordering, custom lists, and a manual Apply button." = "Afișează fiecare listă de filtre și script de utilizator, cu căutare, reordonare, liste personalizate și buton manual de Aplicare.";
-"Show All Userscripts" = "Afișează toate scripturile de utilizator";
 "Welcome to wBlock" = "Bun venit în wBlock";
 "Recommended blocking is ready. Change anything now or later." = "Blocarea recomandată este pregătită. Poți schimba orice acum sau mai târziu.";
 "Choose Filter Lists Myself" = "Aleg singur listele de filtre";
@@ -1340,3 +1226,127 @@ Pentru a le reactiva, dezactivează alte filtre mari și aplică din nou modific
 "Userscripts only" = "Doar scripturi de utilizator";
 "When on, regex redirect rules sync through iCloud. Turn this off to keep redirects on this device." = "Când este activat, regulile de redirecționare Regex se sincronizează prin iCloud. Dezactivează pentru a păstra redirecționările doar pe acest dispozitiv.";
 "Block Autoplay" = "Blochează redarea automată";
+
+/* 4.0.1 localization updates */
+"Userscripts & Userstyles" = "Userscripturi și Userstyle-uri";
+"All blocking features are paused." = "Toate funcțiile de blocare sunt întrerupte temporar.";
+"Paused: %@." = "În pauză: %@.";
+"Block Ads" = "Blochează reclamele";
+"Block Trackers" = "Blochează elementele de urmărire";
+"Block Malware & Scams" = "Blochează malware și escrocherii";
+"Block Cookie Notices" = "Blochează notificările cookie";
+"Block Pop-ups" = "Blochează ferestrele pop-up";
+"Block Mobile App Banners" = "Blochează bannerele de aplicații mobile";
+"Block Social Widgets" = "Blochează widgeturile sociale";
+"Block Chat Widgets" = "Blochează widgeturile de chat";
+"Block General Annoyances" = "Blochează elementele deranjante";
+"Block AI Content" = "Blochează conținutul AI";
+"Off on this site" = "Dezactivat pe acest site";
+"On for this site only" = "Activat doar pe acest site";
+"Off here (matches default)" = "Dezactivat aici (implicit)";
+"On here (matches default)" = "Activat aici (implicit)";
+"Off in Settings" = "Dezactivat în Configurări";
+"Filter list off on this site" = "Listă de filtre dezactivată pe acest site";
+"Filter list on for this site only" = "Listă de filtre activată doar pe acest site";
+"Userscript off on this site" = "Userscript dezactivat pe acest site";
+"Userscript on for this site only" = "Userscript activat doar pe acest site";
+"Element Zapper rule" = "Regulă Element Zapper";
+"Edit Element Zapper Rule" = "Editează regula Element Zapper";
+"CSS selector" = "Selector CSS";
+"Add Override" = "Adaugă excepție";
+"Add Site Override" = "Adaugă excepție pentru site";
+"No Site Overrides" = "Nicio excepție pentru site-uri";
+"No Matching Overrides" = "Nicio excepție potrivită";
+"Add per-site overrides here or configure them from the wBlock button in Safari." = "Adaugă excepții pe site aici sau configurează-le din butonul wBlock din Safari.";
+"Enter a valid domain name (for example, example.com)." = "Introdu un nume de domeniu valid (de exemplu, example.com).";
+"Enter a website domain or URL. Overrides apply to the domain and its subdomains." = "Introdu un domeniu sau URL. Excepțiile se aplică domeniului și subdomeniilor sale.";
+"Applies to %@" = "Se aplică la %@";
+"Turn off to disable all blocking and scripts on this site." = "Dezactivează pentru a opri toate blocările și scripturile pe acest site.";
+"This removes all overrides and Element Zapper rules for %@." = "Elimină toate excepțiile și regulile Element Zapper pentru %@.";
+"Features" = "Funcții";
+"Website" = "Site web";
+"Show" = "Afișează";
+"1 item" = "1 element";
+"%d items" = "%d elemente";
+"On for %d selected item(s)" = "Activat pentru %d element(e) selectat(e)";
+"Updates automatically even while filter list automatic updates are off in Settings." = "Se actualizează automat chiar și atunci când actualizările automate pentru liste sunt dezactivate în Configurări.";
+"Filter list automatic updates are off in Settings. Turn on to update only this list automatically." = "Actualizările automate pentru liste sunt dezactivate în Configurări. Activează pentru a actualiza automat doar această listă.";
+"Updates automatically even while userscript automatic updates are off in Settings." = "Se actualizează automat chiar și atunci când actualizările automate pentru userscripturi sunt dezactivate în Configurări.";
+"Userscript automatic updates are off in Settings. Turn on to update only this script automatically." = "Actualizările automate pentru userscripturi sunt dezactivate în Configurări. Activează pentru a actualiza automat doar acest script.";
+"Adjust individual components in Settings." = "Ajustează componentele individuale în Configurări.";
+"%@ is paused." = "%@ este în pauză.";
+"%@ are paused." = "%@ sunt în pauză.";
+"1 update available" = "1 actualizare disponibilă";
+"%d updates available" = "%d actualizări disponibile";
+"1 script update failed" = "1 actualizare de script a eșuat";
+"%d script updates failed" = "%d actualizări de scripturi au eșuat";
+"Found 1 update available." = "S-a găsit 1 actualizare disponibilă.";
+"Found %d updates available." = "S-au găsit %d actualizări disponibile.";
+"Show all scripts" = "Afișează toate scripturile";
+"Show enabled scripts only" = "Afișează doar scripturile activate";
+"Disable Ambient Mode" = "Dezactivează modul ambiental";
+"Disable Autoplay" = "Dezactivează redarea automată";
+"Disable Stable Volume" = "Dezactivează volumul stabil";
+"Unable to load script" = "Scriptul nu a putut fi încărcat";
+"Enable Logging" = "Activează jurnalizarea";
+"Show Date" = "Afișează data";
+"Delete Entries After" = "Șterge intrările după";
+"30 Days" = "30 de zile";
+"Logging is Off" = "Jurnalizarea este dezactivată";
+"No Matching Logs" = "Niciun jurnal potrivit";
+"Turn on Enable Logging in Log Options to record activity." = "Activează «Activează jurnalizarea» în Opțiuni jurnal pentru a înregistra activitatea.";
+"Try a different filter or search term." = "Încearcă un alt filtru sau termen de căutare.";
+"Redirects" = "Redirecționări";
+"Add Redirect" = "Adaugă redirecționare";
+"Edit Redirect" = "Editează redirecționarea";
+"No Regex Redirects" = "Nicio redirecționare Regex";
+"No Matching Redirects" = "Nicio redirecționare potrivită";
+"Applied to Safari" = "Aplicat în Safari";
+"Applying to Safari…" = "Se aplică în Safari…";
+"Apply Now" = "Aplică acum";
+"Unapplied Changes" = "Modificări neaplicate";
+"Apply pending filter and redirect changes to Safari." = "Aplică în Safari modificările în așteptare pentru filtre și redirecționări.";
+"Changes apply automatically, or apply now to force a rebuild." = "Modificările se aplică automat, sau apasă Aplică acum pentru a forța reconstrucția.";
+"Filtering is paused" = "Filtrarea este în pauză";
+"Resume filtering to apply redirect rules in Safari." = "Reia filtrarea pentru a aplica regulile de redirecționare în Safari.";
+"Could not save redirect rules" = "Nu s-au putut salva regulile de redirecționare";
+"Safari Redirects" = "Redirecționări Safari";
+"Safari Address Bar" = "Bara de adrese Safari";
+"Safari default" = "Implicit Safari";
+"Search Engine" = "Motor de căutare";
+"Search URL" = "URL de căutare";
+"Quick Fill" = "Completare rapidă";
+"Built-in Presets" = "Presetări integrate";
+"Presets" = "Presetări";
+"Pattern" = "Model";
+"Match pattern" = "Model de potrivire";
+"Exclude pattern" = "Model de excludere";
+"Exclude pattern (optional)" = "Model de excludere (opțional)";
+"Redirect to" = "Redirecționează la";
+"Pages only" = "Doar pagini";
+"Applies only when navigating to a page, not to images or subresources." = "Se aplică doar la navigarea către o pagină, nu și imaginilor sau subresurselor.";
+"Example" = "Exemplu";
+"Redirect matching URLs automatically using regular expressions or built-in presets." = "Redirecționează automat URL-urile potrivite folosind expresii regulate sau presetări integrate.";
+"Redirects apply automatically in Safari using regular expressions and capture groups ($1, $2, …). Requires Safari 17 or later." = "Redirecționările se aplică automat în Safari cu expresii regulate și grupuri de captură ($1, $2, …). Necesită Safari 17 sau ulterior.";
+"Requires Safari 17 or later." = "Necesită Safari 17 sau ulterior.";
+"Pick an engine to fill the URL, or enter your own instance such as SearXNG." = "Alege un motor pentru a completa URL-ul sau introdu propria instanță, precum SearXNG.";
+"Select one or more presets to add. You can edit or disable them afterward." = "Selectează una sau mai multe presetări de adăugat. Le poți edita sau dezactiva ulterior.";
+"This search engine redirect is already added." = "Această redirecționare de motor de căutare este deja adăugată.";
+"Match: " = "Potrivire: ";
+"Redirect: " = "Redirecționare: ";
+"Already in wBlock as “%@”." = "Există deja în wBlock ca „%@”.";
+"Invalid URL." = "URL nevalid.";
+"File exceeds the %d MB limit." = "Fișierul depășește limita de %d MB.";
+"The response was empty." = "Răspunsul a fost gol.";
+"Response is not valid UTF-8." = "Răspunsul nu este UTF-8 valid.";
+"Style imports nest too deeply." = "Importurile de stil sunt imbricate prea adânc.";
+"Couldn't download the imported style \"%@\"." = "Nu s-a putut descărca stilul importat „%@”.";
+"Userstyle compiler process terminated unexpectedly." = "Procesul compilatorului userstyle s-a oprit neașteptat.";
+"iCloud Sync is unavailable on this device." = "Sincronizarea iCloud nu este disponibilă pe acest dispozitiv.";
+"This iCloud sync data was created by a newer version of wBlock. Update wBlock on this device to sync." = "Aceste date iCloud au fost create cu o versiune mai nouă de wBlock. Actualizează wBlock pe acest dispozitiv pentru a sincroniza.";
+"Apply cancelled by user" = "Aplicare anulată de utilizator";
+"Apply cancelled to release file locks before suspension" = "Aplicare anulată pentru a elibera blocările de fișiere înainte de suspendare";
+"Dropped removeparam rules over Safari's dynamic rule limit" = "S-au omis reguli removeparam peste limita dinamică Safari";
+"Total" = "Total";
+"URL Patterns" = "Modele URL";
+"Applies To" = "Se aplică la";

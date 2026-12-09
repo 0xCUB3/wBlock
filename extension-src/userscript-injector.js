@@ -2411,8 +2411,6 @@ if (window.wBlockUserscriptInjectorHasRun) {
             const cfg = this.buildGMConfig(script, false);
             const exposePageGlobals = cfg.exposePageGlobals;
             return `(function() {
-    const xhrBridgeId = '';
-    const portBridgeId = '';
     const __g = (${PAGE_GM_RUNTIME_SRC})(${JSON.stringify(cfg)});
     const { GM, GM_info, GM_getValue, GM_setValue, GM_deleteValue, GM_listValues, GM_getResourceURL, GM_getResourceUrl, GM_getResourceText, GM_addElement, GM_addValueChangeListener, GM_removeValueChangeListener, GM_addStyle, GM_setClipboard, GM_openInTab, GM_notification, GM_download, GM_xmlhttpRequest, GM_xmlHttpRequest, GM_registerMenuCommand, GM_unregisterMenuCommand, unsafeWindow, __runWindow } = __g;
     var __wBlockRunUserScript = function(${exposePageGlobals ? 'window' : ''}) {

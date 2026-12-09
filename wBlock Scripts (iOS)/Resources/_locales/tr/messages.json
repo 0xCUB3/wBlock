@@ -278,17 +278,9 @@
     "message": "Bu sitede otomatik oynatmayı engelle",
     "description": "Label for the per-site autoplay switch; overrides the global default either way."
   },
-  "popup_more": {
-    "message": "Daha Fazla",
-    "description": "Disclosure button label for additional per-site controls in the popup."
-  },
   "popup_cosmetic_filtering": {
     "message": "Kozmetik Filtreleme",
     "description": "Label for the per-site cosmetic filtering switch inside the popup's More section."
-  },
-  "popup_cosmetic_filtering_off_globally": {
-    "message": "Kozmetik filtreleme Ayarlar'da kapalı.",
-    "description": "Hint shown under the cosmetic filtering switch when cosmetic filtering is disabled globally in Settings."
   },
   "popup_status_pending": {
     "message": "Beklemede"
@@ -298,5 +290,55 @@
   },
   "popup_warning_open_app_to_finish_update": {
     "message": "Güncellemeyi tamamlamak ve betik ile kozmetik engellemeyi geri yüklemek için wBlock’u açın."
+  },
+  "popup_filter_categories_heading": {
+    "message": "Kategoriler",
+    "description": "Heading inside the Content Filtering popup dropdown when showing filter categories."
+  },
+  "popup_filter_lists_heading": {
+    "message": "Filtre Listeleri",
+    "description": "Heading inside the Content Filtering popup dropdown when showing individual filter lists."
+  },
+  "popup_show_lists": {
+    "message": "Listeleri Göster",
+    "description": "Button to switch the Content Filtering dropdown from categories to individual filter lists."
+  },
+  "popup_show_categories": {
+    "message": "Kategorileri Göster",
+    "description": "Button to switch the Content Filtering dropdown from individual filter lists back to categories."
+  },
+  "popup_override_on_site": {
+    "message": "Yalnızca bu site için açık",
+    "description": "Caption shown under a feature switch that is enabled only for the current site while off globally."
+  },
+  "popup_override_off_site": {
+    "message": "Bu sitede kapalı",
+    "description": "Caption shown under a feature switch that is excluded on the current site while on globally."
+  },
+  "popup_override_saved": {
+    "message": "Site tercihi kaydedildi",
+    "description": "Caption shown when a site has a saved override that currently matches the global default."
+  },
+  "popup_override_off_globally": {
+    "message": "Ayarlar’da kapalı",
+    "description": "Caption shown when a feature is disabled globally in Settings and has no override for this site."
+  },
+  "popup_follows_settings": {
+    "message": "Ayarlar varsayılanlarını izler",
+    "description": "Footer summary shown when the current site has no per-site overrides."
+  },
+  "popup_override_count_one": {
+    "message": "Bu sitede 1 istisna",
+    "description": "Footer summary shown when the current site has one per-site override."
+  },
+  "popup_override_count_other": {
+    "message": "Bu sitede $COUNT$ istisna",
+    "description": "Footer summary shown when the current site has multiple per-site overrides.",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "3"
+      }
+    }
   }
 }

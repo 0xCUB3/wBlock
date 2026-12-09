@@ -278,17 +278,9 @@
     "message": "이 사이트에서 자동 재생 차단",
     "description": "Label for the per-site autoplay switch; overrides the global default either way."
   },
-  "popup_more": {
-    "message": "더 보기",
-    "description": "Disclosure button label for additional per-site controls in the popup."
-  },
   "popup_cosmetic_filtering": {
     "message": "요소 숨김 필터링",
     "description": "Label for the per-site cosmetic filtering switch inside the popup's More section."
-  },
-  "popup_cosmetic_filtering_off_globally": {
-    "message": "설정에서 요소 숨김 필터링이 꺼져 있습니다.",
-    "description": "Hint shown under the cosmetic filtering switch when cosmetic filtering is disabled globally in Settings."
   },
   "popup_status_pending": {
     "message": "대기 중"
@@ -298,5 +290,55 @@
   },
   "popup_warning_open_app_to_finish_update": {
     "message": "업데이트를 마치고 스크립트 및 코스메틱 차단을 복원하려면 wBlock을 여세요."
+  },
+  "popup_filter_categories_heading": {
+    "message": "카테고리",
+    "description": "Heading inside the Content Filtering popup dropdown when showing filter categories."
+  },
+  "popup_filter_lists_heading": {
+    "message": "필터 목록",
+    "description": "Heading inside the Content Filtering popup dropdown when showing individual filter lists."
+  },
+  "popup_show_lists": {
+    "message": "목록 보기",
+    "description": "Button to switch the Content Filtering dropdown from categories to individual filter lists."
+  },
+  "popup_show_categories": {
+    "message": "카테고리 보기",
+    "description": "Button to switch the Content Filtering dropdown from individual filter lists back to categories."
+  },
+  "popup_override_on_site": {
+    "message": "이 사이트에서만 켜짐",
+    "description": "Caption shown under a feature switch that is enabled only for the current site while off globally."
+  },
+  "popup_override_off_site": {
+    "message": "이 사이트에서 꺼짐",
+    "description": "Caption shown under a feature switch that is excluded on the current site while on globally."
+  },
+  "popup_override_saved": {
+    "message": "사이트 설정 저장됨",
+    "description": "Caption shown when a site has a saved override that currently matches the global default."
+  },
+  "popup_override_off_globally": {
+    "message": "설정에서 꺼짐",
+    "description": "Caption shown when a feature is disabled globally in Settings and has no override for this site."
+  },
+  "popup_follows_settings": {
+    "message": "설정 기본값 따름",
+    "description": "Footer summary shown when the current site has no per-site overrides."
+  },
+  "popup_override_count_one": {
+    "message": "이 사이트의 예외 1개",
+    "description": "Footer summary shown when the current site has one per-site override."
+  },
+  "popup_override_count_other": {
+    "message": "이 사이트의 예외 $COUNT$개",
+    "description": "Footer summary shown when the current site has multiple per-site overrides.",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "3"
+      }
+    }
   }
 }

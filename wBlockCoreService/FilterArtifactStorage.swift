@@ -19,15 +19,25 @@ public enum FilterArtifactStorage {
     /// Atomic replacement creates a new inode, so set the flag after every write.
     /// A `sibling` that starts with the same bytes, such as a blocker's base rules
     /// and its output, shares the disk blocks of that prefix with the new file.
-    /// Pass `knownSharedPrefix` when the caller already knows the matching prefix
-    /// length to skip `mmap`+`memcmp` scanning of multi-MB files.
+    /// Pass `knownSharedPrefix` together with `expectedSiblingStamp` when the caller
+    /// already knows the matching prefix length for that exact sibling file, so `writeClone`
+    /// can verify `fstat(source)` on the opened fd and skip `mmap`+`memcmp` scanning.
     static func write(
         _ data: Data,
         to url: URL,
         sharingBlocksWith sibling: URL? = nil,
-        knownSharedPrefix: Int? = nil
+        knownSharedPrefix: Int? = nil,
+        expectedSiblingStamp: FileStamp? = nil
     ) throws {
-        if sibling.flatMap({ try? writeClone(data, to: url, from: $0, knownSharedPrefix: knownSharedPrefix) }) != true {
+        if sibling.flatMap({
+            try? writeClone(
+                data,
+                to: url,
+                from: $0,
+                knownSharedPrefix: knownSharedPrefix,
+                expectedSiblingStamp: expectedSiblingStamp
+            )
+        }) != true {
             try data.write(to: url, options: .atomic)
         }
         excludeFromBackup(url)
@@ -40,7 +50,8 @@ public enum FilterArtifactStorage {
         _ data: Data,
         to url: URL,
         from sibling: URL,
-        knownSharedPrefix: Int?
+        knownSharedPrefix: Int?,
+        expectedSiblingStamp: FileStamp?
     ) throws -> Bool {
         let source = open(sibling.path, O_RDONLY)
         guard source >= 0 else { return false }
@@ -49,7 +60,10 @@ public enum FilterArtifactStorage {
         guard fstat(source, &info) == 0, info.st_size > 0 else { return false }
         let sourceSize = Int(info.st_size)
         let shared: Int
-        if let known = knownSharedPrefix, known >= 0, known <= data.count, known <= sourceSize {
+        if let known = knownSharedPrefix,
+           let expectedSiblingStamp,
+           FileStamp(info: info) == expectedSiblingStamp,
+           known >= 0, known <= data.count, known <= sourceSize {
             shared = known
         } else {
             guard let mapped = mmap(nil, sourceSize, PROT_READ, MAP_PRIVATE, source, 0), mapped != MAP_FAILED else {

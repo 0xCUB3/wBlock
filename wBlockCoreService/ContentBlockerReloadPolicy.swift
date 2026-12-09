@@ -6,9 +6,13 @@ public enum ContentBlockerReloadPolicy {
     private static let prefix = "wBlock.reloadFailureStreak."
 
     /// Platform-aware reload concurrency: 5 on roomy macOS, 3 on constrained macOS,
-    /// 2 on >4 GB iOS, 1 on <=4 GB iOS.
+    /// and 1 on iOS so Safari's iOS content-blocker compiler reloads one slot at a time.
     public static func defaultConcurrency(interactive: Bool = true) -> Int {
+        #if os(macOS)
         CompilationScope.targetCapacity(interactive: interactive)
+        #else
+        1
+        #endif
     }
 
     public static func failureStreak(identifier: String, groupIdentifier: String) -> Int {

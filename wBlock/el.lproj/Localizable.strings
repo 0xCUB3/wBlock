@@ -1,6 +1,3 @@
-"Edit Element Rule" = "Επεξεργασία κανόνα στοιχείου";
-"CSS Selector" = "Επιλογέας CSS";
-"The rule could not be saved. It may have changed or already exist." = "Δεν ήταν δυνατή η αποθήκευση του κανόνα. Ίσως έχει αλλάξει ή υπάρχει ήδη.";
 
 "Apply on" = "Εφαρμογή σε";
 "All matching sites" = "Όλους τους αντίστοιχους ιστοτόπους";
@@ -22,8 +19,6 @@
 "%@ %@" = "%@ %@";
 "%@ %@, %@" = "%@ %@, %@";
 "%@ entries" = "%@ καταχωρήσεις";
-"%@%" = "%@%";
-"%@)%" = "%@)%";
 "%@." = "%@.";
 "%@: %@" = "%@: %@";
 "%d entries" = "%d καταχωρήσεις";
@@ -31,26 +26,17 @@
 "%d lists off" = "%d λίστες ανενεργές";
 "%d rule" = "%d κανόνας";
 "%d rules" = "%d κανόνες";
-"%d script off" = "%d κώδικας ανενεργός";
 "%d script update(s) failed" = "Ενημερώσεις κώδικα που απέτυχαν: %d";
-"%d scripts off" = "%d κώδικες ανενεργοί";
-"%d update(s) available" = "Διαθέσιμες ενημερώσεις: %d";
-"%d update(s) found" = "Ενημερώσεις που βρέθηκαν: %d";
-"%d userscripts selected" = "%d επιλεγμένοι κώδικες χρήστη";
 "%d." = "%d.";
 "%d/%d" = "%d/%d";
 "(%@ rules)" = "(%@ κανόνες)";
-"(%@ source → %@ expanded rules)" = "(%@ κανόνες πηγής → %@ αναπτυγμένοι κανόνες)";
 "%@ rules" = "%@ κανόνες";
-"%@ source → %@ expanded rules" = "%@ κανόνες πηγής → %@ αναπτυγμένοι κανόνες";
-"(%@) source rules)" = "(%@) κανόνες πηγής)";
 "(\\(sourceCount.formatted()) source rules)" = "(\\(sourceCount.formatted()) κανόνες πηγής)";
 "(pending)" = "(σε εκκρεμότητα)";
 "1." = "1.";
 "1h" = "1 ώρα";
 "2." = "2.";
 "7d" = "7 ημέρες";
-"Autoplay on" = "Αυτόματη αναπαραγωγή ενεργή";
 "\\(filteredEntries.count) entries" = "\\(filteredEntries.count) καταχωρήσεις";
 "\\(index + 1)." = "\\(index + 1).";
 "\\(Int(refreshProgress * 100))%" = "\\(Int(refreshProgress * 100))%";
@@ -117,7 +103,6 @@
 "Anti-Adblock List" = "Anti-Adblock List";
 "Applied" = "Εφαρμοσμένο";
 "Applied Rules" = "Εφαρμοσμένοι Κανόνες";
-"Applies To (%d)" = "Ισχύει για (%d)";
 "Apply" = "Εφαρμογή";
 "Apply & Finish" = "Εφαρμογή & Ολοκλήρωση";
 "Apply already in progress." = "Η εφαρμογή βρίσκεται ήδη σε εξέλιξη.";
@@ -126,12 +111,10 @@
 "Apply Changes and Quit" = "Εφαρμογή αλλαγών και έξοδος";
 "Apply Failed" = "Η εφαρμογή απέτυχε";
 "Try Again" = "Δοκιμάστε ξανά";
-"Apply rules on this site" = "Εφαρμογή κανόνων σε αυτόν τον ιστότοπο";
 "Apply your pending changes" = "Εφαρμογή των εκκρεμών αλλαγών σας";
 "Applying filters..." = "Εφαρμογή φίλτρων...";
 "Applying filters...\n(This may take a while)" = "Εφαρμογή φίλτρων...\n(Αυτό μπορεί να διαρκέσει λίγο)";
 "Auto Update" = "Αυτόματη Ενημέρωση";
-"Auto-Update Filters" = "Αυτόματη Ενημέρωση Φίλτρων";
 "Automatic Updates" = "Αυτόματες ενημερώσεις";
 "AutoUpdate" = "Αυτόματη Ενημέρωση";
 "Available Updates" = "Διαθέσιμες ενημερώσεις";
@@ -150,11 +133,8 @@
 "Beta" = "Beta";
 "BGAppRefresh" = "Ανανέωση εφαρμογής στο παρασκήνιο";
 "BGProcessing" = "Επεξεργασία στο παρασκήνιο";
-"Blocked requests (%d)" = "Αποκλεισμένα αιτήματα (%d)";
-"Blocked: %d" = "Αποκλεισμένα: %d";
 "Blocking" = "Αποκλεισμός";
 "Blocking is paused" = "Ο αποκλεισμός είναι σε παύση";
-"Blocking Level: %@" = "Επίπεδο Αποκλεισμού: %@";
 "Blocking paused" = "Ο αποκλεισμός τέθηκε σε παύση";
 "Blocking resumed" = "Ο αποκλεισμός συνεχίστηκε";
 "Blocks ads and trackers on various Macedonian websites." = "Αποκλείει διαφημίσεις και προγράμματα παρακολούθησης σε διάφορους ιστότοπους της Μακεδονίας.";
@@ -176,16 +156,13 @@
 "Cancel" = "Ακύρωση";
 "Category" = "Κατηγορία";
 "Subcategory" = "Υποκατηγορία";
-"Element Zapper changes take full effect after the next apply." = "Οι αλλαγές στο εργαλείο απόκρυψης στοιχείων εφαρμόζονται πλήρως μετά την επόμενη εφαρμογή.";
 "Check for Updates" = "Έλεγχος για ενημερώσεις";
 "Checked %@" = "Ελέγχθηκε %@";
 "Checked %@ ago" = "Ελέγχθηκε πριν από %@";
 "Checking background agent…" = "Έλεγχος πράκτορα παρασκηνίου…";
 "Checking for Updates" = "Έλεγχος για ενημερώσεις";
 "Checking for updates..." = "Έλεγχος για ενημερώσεις";
-"Checking for updates... (%d/%d)" = "Έλεγχος για ενημερώσεις (%d/%d)";
 "Checking for script updates..." = "Έλεγχος για ενημερώσεις κώδικα";
-"Checking for script updates... (%d/%d)" = "Έλεγχος για ενημερώσεις κώδικα (%d/%d)";
 "Checks for wBlock filter updates and applies them when available." = "Ελέγχει για ενημερώσεις φίλτρων του wBlock και τις εφαρμόζει όταν είναι διαθέσιμες.";
 "Clear" = "Εκκαθάριση";
 "close" = "κλείσιμο";
@@ -200,9 +177,7 @@
 "Copy URL" = "Αντιγραφή URL";
 "Copied" = "Αντιγράφηκε";
 "Could not resolve URL from dropped item." = "Δεν ήταν δυνατή η επίλυση URL από το στοιχείο που αποτέθηκε.";
-"Country: %@" = "Χώρα: %@";
 "current match" = "τρέχουσα αντιστοίχιση";
-"Current Safari rules: %@ (near limit)" = "Τρέχοντες κανόνες Safari: %@ (κοντά στο όριο)";
 "Custom" = "Προσαρμοσμένο";
 "Custom Filter" = "Προσαρμοσμένο φίλτρο";
 "Custom filter with URL already exists" = "Υπάρχει ήδη προσαρμοσμένο φίλτρο με αυτό το URL";
@@ -225,7 +200,6 @@
 "Downloaded %d update" = "Λήφθηκε %d ενημέρωση";
 "Downloaded %d updates" = "Λήφθηκαν %d ενημερώσεις";
 "Downloaded updates before applying" = "Λήφθηκαν ενημερώσεις πριν από την εφαρμογή";
-"Downloading %d update(s)..." = "Λήψη ενημερώσεων: %d...";
 "Downloading selected scripts..." = "Λήψη επιλεγμένων κωδίκων...";
 "Downloading selected updates..." = "Λήψη επιλεγμένων ενημερώσεων...";
 "due now" = "εκκρεμεί τώρα";
@@ -242,14 +216,12 @@
 "Edit" = "Επεξεργασία";
 "Editor" = "Επεξεργαστής";
 "Use Editor" = "Χρήση επεξεργαστή";
-"Element zapper" = "Εργαλείο απόκρυψης στοιχείων";
 "Enable" = "Ενεργοποίηση";
 "Enable 'wBlock Scripts' → Always Allow on Every Website" = "Ενεργοποίηση 'wBlock Scripts' → Να επιτρέπονται πάντα σε κάθε ιστότοπο";
 "Enable all 5 Content Blocker extensions" = "Ενεργοποίηση και των 5 επεκτάσεων αποκλειστή περιεχομένου";
 "Enable Beta Userscript?" = "Ενεργοποίηση beta κώδικα χρήστη;";
 "Enable the Safari extensions so wBlock can block ads and run userscripts." = "Ενεργοποιήστε τις επεκτάσεις του Safari ώστε το wBlock να μπορεί να αποκλείει διαφημίσεις και να εκτελεί κώδικες χρήστη.";
 "Enabled" = "Ενεργοποιημένο";
-"Enabled Lists" = "Ενεργοποιημένες λίστες";
 "Error" = "Σφάλμα";
 "Error checking update for script" = "Σφάλμα κατά τον έλεγχο ενημέρωσης κώδικα";
 "Error fetching filter" = "Σφάλμα κατά τη λήψη φίλτρου";
@@ -258,8 +230,6 @@
 "Every %d days" = "Κάθε %d ημέρες";
 "Every %d hours" = "Κάθε %d ώρες";
 "Every %dd %dh" = "Κάθε %dd %dh";
-"Every 1 day" = "Κάθε 1 ημέρα";
-"Every 1 hour" = "Κάθε 1 ώρα";
 "example.com" = "example.com";
 "Execution: %@" = "Εκτέλεση: %@";
 "Existing filter lists will be skipped." = "Οι υπάρχουσες λίστες φίλτρων θα παραλειφθούν.";
@@ -270,9 +240,7 @@
 "The contents of local filter list \"%@\" are unavailable. Recover the list on the original device and create a new backup." = "Το περιεχόμενο της τοπικής λίστας φίλτρων \"%@\" δεν είναι διαθέσιμο. Ανακτήστε τη λίστα στην αρχική συσκευή και δημιουργήστε νέο αντίγραφο ασφαλείας.";
 "The backup has no usable contents for these lists. They will be skipped when restoring. %@" = "Το αντίγραφο ασφαλείας δεν περιέχει χρησιμοποιήσιμο περιεχόμενο για αυτές τις λίστες. Θα παραλειφθούν κατά την επαναφορά. %@";
 "Export Settings…" = "Εξαγωγή ρυθμίσεων…";
-"Extension Slots" = "Θέσεις επέκτασης";
 "Rule Types" = "Τύποι κανόνων";
-"Network and element hiding rules count toward Safari's limit. wBlock Scripts applies its rules on its own, and URL parameter rules have a separate limit of %@." = "Οι κανόνες δικτύου και απόκρυψης στοιχείων μετρούν στο όριο του Safari. Το wBlock Scripts εφαρμόζει τους κανόνες του μόνο του, και οι κανόνες παραμέτρων URL έχουν ξεχωριστό όριο %@.";
 "Extensions" = "Επεκτάσεις";
 "Failed" = "Απέτυχε";
 "Failed saving user list" = "Αποτυχία αποθήκευσης λίστας χρήστη";
@@ -302,7 +270,6 @@
 "Failed to save downloaded filter" = "Αποτυχία αποθήκευσης ληφθέντος φίλτρου";
 "Failed to save user list." = "Αποτυχία αποθήκευσης λίστας χρήστη.";
 "Failed to start disabled sites monitor" = "Αποτυχία εκκίνησης παρακολούθησης απενεργοποιημένων ιστότοπων";
-"Failed to update %d script(s)." = "Αποτυχία ενημέρωσης κωδίκων: %d.";
 "Failed to update script" = "Αποτυχία ενημέρωσης κώδικα";
 "Fanboy's Annoyances Filter" = "Fanboy's Annoyances Filter";
 "Fanboy's Anti-AI Suggestions" = "Fanboy's Anti-AI Suggestions";
@@ -330,7 +297,6 @@
 "FilterApply" = "Εφαρμογή φίλτρου";
 "Filtering off" = "Το φιλτράρισμα είναι απενεργοποιημένο";
 "Filters" = "Φίλτρα";
-"Filters: %d / Userscripts: %d" = "Φίλτρα: %d / Κώδικες χρήστη: %d";
 "Filters Auto-Disabled" = "Φίλτρα αυτόματα απενεργοποιημένα";
 "Filters update in the background, but timing is approximate. Force-quitting wBlock from the app switcher may prevent background updates until you reopen the app." = "Τα φίλτρα ενημερώνονται στο παρασκήνιο, αλλά ο χρονισμός είναι κατά προσέγγιση. Αν κλείσετε αναγκαστικά το wBlock από τον εναλλάκτη εφαρμογών, οι ενημερώσεις παρασκηνίου μπορεί να σταματήσουν μέχρι να ανοίξετε ξανά την εφαρμογή.";
 "FilterUpdate" = "Ενημέρωση φίλτρου";
@@ -338,7 +304,6 @@
 "Finnish ad blocking filter list." = "Φινλανδική λίστα φίλτρων αποκλεισμού διαφημίσεων.";
 "Foreground Catch-up" = "Ανάκτηση στο προσκήνιο";
 "Foreign" = "Άλλες γλώσσες";
-"Found %d update(s) available." = "Βρέθηκαν διαθέσιμες ενημερώσεις: %d.";
 "Frellwit's Swedish Filter" = "Frellwit's Swedish Filter";
 "go" = "Μετάβαση";
 "Go to line" = "Μετάβαση στη γραμμή";
@@ -373,7 +338,6 @@
 "Invalid URL provided: %@" = "Παρέχεται μη έγκυρη διεύθυνση URL: %@";
 "KAD - Anti-Scam" = "KAD - Anti-Scam";
 "Keep All" = "Διατήρηση όλων";
-"Keeps filters updating when wBlock isn't running. Turn off to avoid a persistent login item; updates will then only run while wBlock is open." = "Διατηρεί τα φίλτρα ενημερωμένα όταν το wBlock δεν εκτελείται. Απενεργοποιήστε το για να αποφύγετε ένα μόνιμο στοιχείο σύνδεσης· οι ενημερώσεις θα εκτελούνται τότε μόνο όσο το wBlock είναι ανοιχτό.";
 "Keeps the app in portrait even if the device is rotated." = "Διατηρεί την εφαρμογή σε κατακόρυφο προσανατολισμό, ακόμα και αν η συσκευή περιστραφεί.";
 "Languages: %@" = "Γλώσσες: %@";
 "Languages: \\(languageSummary)" = "Γλώσσες: \\(languageSummary)";
@@ -397,7 +361,6 @@
 "Multipurpose" = "Πολλαπλών χρήσεων";
 "N/A" = "Μ/Δ";
 "Name" = "Όνομα";
-"Near Safari limit: %@" = "Κοντά στο όριο του Safari: %@";
 "Network" = "Δίκτυο";
 "never" = "ποτέ";
 "Next" = "Επόμενο";
@@ -414,7 +377,6 @@
 "No logs found" = "Δεν βρέθηκαν αρχεία καταγραφής";
 "No matching extensions for selected filters." = "Δεν υπάρχουν αντίστοιχες επεκτάσεις για επιλεγμένα φίλτρα.";
 "No matching userscripts" = "Δεν υπάρχουν αντίστοιχοι κώδικες χρήστη";
-"No Site Settings" = "Δεν υπάρχουν ρυθμίσεις ιστότοπου";
 "No submit attempt yet" = "Δεν υπάρχει ακόμη προσπάθεια υποβολής";
 "No updates available" = "Δεν υπάρχουν διαθέσιμες ενημερώσεις";
 "No updates available." = "Δεν υπάρχουν διαθέσιμες ενημερώσεις.";
@@ -427,7 +389,6 @@
 "on line" = "στη γραμμή";
 "$1 of $2" = "$1 από $2";
 "Online Security Filter" = "Online Security Filter";
-"Only community-maintained lists are available for %@. Enable them if you're comfortable." = "Μόνο λίστες που διατηρούνται από την κοινότητα είναι διαθέσιμες για %@. Ενεργοποιήστε τις αν νιώθετε άνετα.";
 "Only pasted user lists can be edited." = "Μόνο οι επικολλημένες λίστες χρήστη μπορούν να υποστούν επεξεργασία.";
 "Open Login Items" = "Άνοιγμα στοιχείων σύνδεσης";
 "Open Safari Extension Settings" = "Άνοιγμα ρυθμίσεων επεκτάσεων Safari";
@@ -436,8 +397,6 @@
 "Paste" = "Επικόλληση";
 "Paste one or more filter URLs, one per line." = "Επικολλήστε μία ή περισσότερες διευθύνσεις URL φίλτρου, μία ανά γραμμή.";
 "Pause Blocking" = "Παύση αποκλεισμού";
-"Enabled Userscripts & Userstyles" = "Ενεργοί κώδικες χρήστη και στυλ χρήστη";
-"Pause Blocking is on while any selected component is paused. Resume restores all components." = "Η παύση αποκλεισμού είναι ενεργή όσο οποιοδήποτε επιλεγμένο στοιχείο βρίσκεται σε παύση. Η συνέχιση επαναφέρει όλα τα στοιχεία.";
 "Pausing blocking..." = "Παύση αποκλεισμού…";
 "Peter Lowe's Blocklist" = "Peter Lowe's Blocklist";
 "Dandelion Sprout's Anti-Malware List" = "Dandelion Sprout's Anti-Malware List";
@@ -458,12 +417,10 @@
 "Ready" = "Έτοιμο";
 "Ready." = "Έτοιμο.";
 "Received %@, %@ %@" = "Ελήφθη %@, %@ %@";
-"Received %@, waiting for completion" = "Ελήφθη %@, αναμονή για ολοκλήρωση";
 "Recommended" = "Συνιστάται";
 "Recorded" = "Καταγράφηκε";
 "Refresh" = "Ανανέωση";
 "Regional" = "Τοπικά";
-"Regional filters: %@" = "Τοπικά φίλτρα: %@";
 "Registered" = "Καταχωρήθηκε";
 "Registration: %@" = "Καταχώριση: %@";
 "Reload phase had failures; continuing with advanced rules processing" = "Η φάση επαναφόρτωσης είχε αποτυχίες· συνέχεια με επεξεργασία προηγμένων κανόνων";
@@ -499,8 +456,6 @@
 "Romanian ad blocking filter subscription." = "Ρουμανική συνδρομή φίλτρου αποκλεισμού διαφημίσεων.";
 "Rule limit exceeded for blocker" = "Υπέρβαση ορίου κανόνων για τον αποκλειστή";
 "Rules" = "Κανόνες";
-"Run on this site" = "Εκτέλεση σε αυτόν τον ιστότοπο";
-"Safari allows 150,000 rules per content blocker. wBlock fills as few as it can, since each one in use makes Safari slower." = "Το Safari επιτρέπει 150.000 κανόνες ανά αποκλειστή περιεχομένου. Το wBlock γεμίζει όσο το δυνατόν λιγότερους, αφού κάθε ένας που χρησιμοποιείται κάνει το Safari πιο αργό.";
 "Safari Rule Capacity" = "Χωρητικότητα κανόνων Safari";
 "Safari Rules" = "Κανόνες Safari";
 "Safari → Settings → Extensions" = "Safari → Ρυθμίσεις → Επεκτάσεις";
@@ -522,8 +477,6 @@
 "Settings → Apps → Safari → Extensions" = "Ρυθμίσεις → Εφαρμογές → Safari → Επεκτάσεις";
 "Setup Instructions" = "Οδηγίες εγκατάστασης";
 "Show Enabled Only" = "Εμφάνιση μόνο ενεργών";
-"Showing preview (%@ of %@)" = "Εμφάνιση προεπισκόπησης (%@ από %@)";
-"Showing preview (%@) of %@))" = "Εμφάνιση προεπισκόπησης (%@) από %@))";
 "Showing preview (\\(formatFileSize(previewLength)) of \\(formatFileSize(script.content.count)))" = "Εμφάνιση προεπισκόπησης (\\(formatFileSize(previewLength)) από \\(formatFileSize(script.content.count)))";
 "Site Settings" = "Ρυθμίσεις ιστότοπου";
 "Size:" = "Μέγεθος:";
@@ -576,7 +529,6 @@
 "Auto-update: %@" = "Αυτόματη ενημέρωση: %@";
 "That doesn't look like a filter list." = "Δεν μοιάζει με λίστα φίλτρων.";
 "That name is already used by another filter list." = "Αυτό το όνομα χρησιμοποιείται ήδη από μια άλλη λίστα φίλτρων.";
-"The %@ userscript requires the %@" = "Ο κώδικας χρήστη %@ απαιτεί το %@";
 "The \\(bypassScript.name) userscript requires the \\(filterName)" = "Ο κώδικας χρήστη \\(bypassScript.name) απαιτεί το \\(filterName)";
 "The following filters were automatically disabled:
 
@@ -590,8 +542,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "The following filters were automatically disabled:\\n\\n%@\\n\\nTo re-enable these filters, disable other large filters and apply changes again." = "Τα ακόλουθα φίλτρα απενεργοποιήθηκαν αυτόματα:\\n\\n%@\\n\\nΓια να ενεργοποιήσετε ξανά αυτά τα φίλτρα, απενεργοποιήστε άλλα μεγάλα φίλτρα και εφαρμόστε ξανά τις αλλαγές.";
 "This list covers websites for Norway, Denmark, Iceland, Danish territories, and the Sami indigenous population." = "Αυτή η λίστα καλύπτει ιστότοπους για τη Νορβηγία, τη Δανία, την Ισλανδία, τα δανικά εδάφη και τον αυτόχθονα πληθυσμό των Σάμι.";
 "This may take a while" = "Αυτό μπορεί να διαρκέσει λίγο";
-"This removes all settings for %@." = "Αυτό καταργεί όλες τις ρυθμίσεις για το %@.";
-"This removes the whitelist entry, userscript exceptions, and zapper rules for %@." = "Αυτό καταργεί την καταχώρηση της λίστας επιτρεπόμενων, τις εξαιρέσεις κωδίκων χρήστη και τους κανόνες του εργαλείου απόκρυψης στοιχείων για το %@.";
 "This will remove all filters, userscripts, and preferences, then relaunch the onboarding flow." = "Αυτό θα αφαιρέσει όλα τα φίλτρα, τους κώδικες χρήστη και τις προτιμήσεις και έπειτα θα ξεκινήσει ξανά τη ροή αρχικής ρύθμισης.";
 "Timed out" = "Έληξε ο χρόνος";
 "tinyShield helps block ads reinserted by Ad-Shield on matching sites." = "Το tinyShield βοηθά στον αποκλεισμό διαφημίσεων που επανεισάγονται από το Ad-Shield σε αντίστοιχους ιστότοπους.";
@@ -599,9 +549,7 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Title" = "Τίτλος";
 "Title is required." = "Απαιτείται όνομα.";
 "Too many pending tasks" = "Πάρα πολλές εκκρεμείς εργασίες";
-"Total Capacity" = "Συνολική χωρητικότητα";
 "Trace" = "Ιχνηλάτηση";
-"Trust: %@" = "Εμπιστοσύνη: %@";
 "Trust: \\(trust.capitalized)" = "Εμπιστοσύνη: \\(trust.capitalized)";
 "Unable to access shared container" = "Δεν είναι δυνατή η πρόσβαση στο κοινόχρηστο κοντέινερ";
 "Unapplied Filter Changes" = "Μη εφαρμοσμένες αλλαγές φίλτρου";
@@ -609,8 +557,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Undo" = "Αναίρεση";
 "Redo" = "Επανάληψη";
 "Element Zapper" = "Εργαλείο απόκρυψης στοιχείων";
-"No Element Zapper Rules" = "Δεν υπάρχουν κανόνες του εργαλείου απόκρυψης στοιχείων";
-"Use the element zapper in the wBlock popup in Safari to hide page elements." = "Χρησιμοποιήστε το εργαλείο απόκρυψης στοιχείων στο αναδυόμενο παράθυρο του wBlock στο Safari για να αποκρύψετε στοιχεία σελίδας.";
 "Update" = "Ενημέρωση";
 "Update Filters" = "Ενημέρωση φίλτρων";
 "Update Interval" = "Διάστημα ενημέρωσης";
@@ -624,8 +570,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Updating disabled sites..." = "Ενημέρωση απενεργοποιημένων ιστότοπων...";
 "Updating…" = "Γίνεται ενημέρωση…";
 "URL" = "URL";
-"URL Patterns (%@)" = "Μοτίβα URL (%@)";
-"URL Patterns (%d)" = "Μοτίβα URL (%d)";
 "URL Patterns (\\(script.matches.count))" = "Μοτίβα URL (\\(script.matches.count))";
 "URLs" = "Διευθύνσεις URL";
 "Use existing iCloud setup?" = "Χρήση υπάρχουσας ρύθμισης iCloud;";
@@ -635,7 +579,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "User list is empty." = "Η λίστα χρήστη είναι κενή.";
 "User list not found." = "Η λίστα χρήστη δεν βρέθηκε.";
 "User list updated. Apply changes to enable it." = "Η λίστα χρήστη ενημερώθηκε. Εφαρμόστε τις αλλαγές για να την ενεργοποιήσετε.";
-"User list." = "Λίστα χρήστη.";
 "Userscript" = "Κώδικας χρήστη";
 "UserScript" = "Κώδικας χρήστη";
 "Userscripts" = "Κώδικες χρήστη";
@@ -658,18 +601,10 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Warning" = "Προειδοποίηση";
 "wBlock" = "wBlock";
 "wBlock filter update started." = "Η ενημέρωση φίλτρων του wBlock ξεκίνησε.";
-"wBlock Scripts must be enabled and set to 'Always Allow on All Websites' for userscripts and advanced blocking." = "Το wBlock Scripts πρέπει να είναι ενεργοποιημένο και να οριστεί σε «Να επιτρέπεται πάντα σε όλους τους ιστότοπους» για userscripts και προηγμένο αποκλεισμό.";
 "wBlock will fetch and enable the script automatically." = "Το wBlock θα ανακτήσει και θα ενεργοποιήσει αυτόματα τον κώδικα.";
-"We don't have language data for %@. Try enabling filters manually if you see regional ads." = "Δεν έχουμε δεδομένα γλώσσας για το %@. Δοκιμάστε να ενεργοποιήσετε τα φίλτρα χειροκίνητα αν βλέπετε τοπικές διαφημίσεις.";
-"We don't have regional filters for %@." = "Δεν έχουμε τοπικά φίλτρα για %@.";
-"We found an existing wBlock configuration in iCloud (%@). You can skip onboarding and use that instead." = "Βρήκαμε μια υπάρχουσα διαμόρφωση wBlock στο iCloud (%@). Μπορείτε να παραλείψετε την αρχική ρύθμιση και να χρησιμοποιήσετε αυτήν.";
 "We found an existing wBlock configuration in iCloud (\\(remoteConfigUpdatedAtText)). You can skip onboarding and use that instead." = "Βρήκαμε μια υπάρχουσα διαμόρφωση wBlock στο iCloud (\\(remoteConfigUpdatedAtText)). Μπορείτε να παραλείψετε την αρχική ρύθμιση και να χρησιμοποιήσετε αυτήν.";
 "Web extension %@" = "Επέκταση web %@";
-"Get Started" = "Έναρξη";
-"The end of Safari ad-blocking B.S." = "Το τέλος της ανοησίας με τον αποκλεισμό διαφημίσεων στο Safari";
-"Welcome to wBlock!" = "Καλώς ορίσατε στο wBlock!";
 "Whitelist" = "Λίστα επιτρεπόμενων";
-"Whitelist a site here, or adjust userscripts per site from the wBlock popup in Safari." = "Προσθέστε έναν ιστότοπο στη λίστα επιτρεπόμενων εδώ ή προσαρμόστε τους κώδικες χρήστη ανά ιστότοπο από το αναδυόμενο παράθυρο του wBlock στο Safari.";
 "Whitelisted" = "Στη λίστα επιτρεπόμενων";
 "Wrap Lines" = "Αναδίπλωση γραμμών";
 "On" = "Ενεργό";
@@ -677,7 +612,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "You're already using the latest filters." = "Έχετε ήδη τα τελευταία φίλτρα.";
 "You have unapplied filter changes in wBlock. Tap to apply them now!" = "Έχετε μη εφαρμοσμένες αλλαγές φίλτρου στο wBlock. Πατήστε για να τις εφαρμόσετε τώρα!";
 "You have unapplied filter changes. Do you want to apply them before quitting?" = "Έχετε μη εφαρμοσμένες αλλαγές φίλτρων. Θέλετε να τις εφαρμόσετε πριν από την έξοδο;";
-"Zapper rules (%d)" = "Κανόνες εργαλείου απόκρυψης στοιχείων (%d)";
 "·" = "·";
 "×%d" = "×%d";
 "Auto-update: overdue (will run on next trigger)" = "Αυτόματη ενημέρωση: εκπρόθεσμη (θα εκτελεστεί στην επόμενη ενεργοποίηση)";
@@ -701,8 +635,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 
 /* Auto-update controls */
 "Auto-Update" = "Αυτόματη ενημέρωση";
-"Auto-Update Filters & Userscripts" = "Αυτόματη ενημέρωση φίλτρων και κωδίκων χρήστη";
-"Update Now" = "Ενημέρωση τώρα";
 
 /* Add mode controls */
 "Text" = "Κείμενο";
@@ -714,9 +646,7 @@ To re-enable these filters, disable other large filters and apply changes again.
 /* Issue 508 UI */
 "Disable Essential Filter?" = "Απενεργοποίηση απαραίτητου φίλτρου;";
 "Replace Existing Content?" = "Αντικατάσταση υπάρχοντος περιεχομένου;";
-"Clear Element Zapper Rules?" = "Εκκαθάριση κανόνων εργαλείου απόκρυψης στοιχείων;";
 "Pasting will replace the existing content." = "Η επικόλληση θα αντικαταστήσει το υπάρχον περιεχόμενο.";
-"Clear Element Zapper Rules" = "Εκκαθάριση κανόνων εργαλείου απόκρυψης στοιχείων";
 "Advanced" = "Για προχωρημένους";
 "FAQ" = "Συχνές ερωτήσεις";
 "Report Issues" = "Αναφορά προβλημάτων";
@@ -769,7 +699,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "1 Update Applied" = "Εφαρμόστηκε 1 ενημέρωση";
 "%d Updates Applied" = "Εφαρμόστηκαν %d ενημερώσεις";
 "Cosmetic Filtering" = "Αισθητικό φιλτράρισμα";
-"Hides ad placeholders and other page elements with CSS. Turning this off leaves only network blocking, which uses fewer rules and less CPU." = "Κρύβει θέσεις διαφημίσεων και άλλα στοιχεία σελίδας με CSS. Αν απενεργοποιηθεί, μένει μόνο ο αποκλεισμός δικτύου, που χρησιμοποιεί λιγότερους κανόνες και λιγότερη CPU.";
 "Replace Titles" = "Αντικατάσταση τίτλων";
 "Replace Thumbnails" = "Αντικατάσταση μικρογραφιών";
 "Random Frame When No Thumbnail" = "Τυχαίο καρέ χωρίς μικρογραφία";
@@ -787,7 +716,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "All extensions reloaded." = "Όλες οι επεκτάσεις φορτώθηκαν ξανά.";
 "%@ still failed to reload. Safari may need a restart." = "Η επαναφόρτωση του %@ εξακολουθεί να αποτυγχάνει. Ίσως χρειάζεται επανεκκίνηση του Safari.";
 "Apply Without Checking for Updates" = "Εφαρμογή χωρίς έλεγχο ενημερώσεων";
-"(%@ rules, %@ unique)" = "(%@ κανόνες, %@ μοναδικοί)";
 "Features: All" = "Λειτουργίες: Όλες";
 "Features: %d off" = "Λειτουργίες: %d ανενεργές";
 "Chapters" = "Κεφάλαια";
@@ -815,7 +743,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Last Successful Update" = "Τελευταία επιτυχής ενημέρωση";
 
 
-"Pause All Components" = "Παύση όλων των στοιχείων";
 
 "Blocks clickbait titles and thumbnails on YouTube and replaces them with accurate ones from the DeArrow community." = "Αποκλείει παραπλανητικούς τίτλους και μικρογραφίες στο YouTube και τα αντικαθιστά με ακριβή από την κοινότητα του DeArrow.";
 
@@ -852,7 +779,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "%@ applied" = "%@ εφαρμόστηκαν";
 
 
-"Source rules submitted to the converter at last apply, not Safari’s final rule count." = "Πηγαίοι κανόνες που υποβλήθηκαν στον μετατροπέα κατά την τελευταία εφαρμογή, όχι το τελικό πλήθος κανόνων του Safari.";
 
 
 
@@ -869,8 +795,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Edit Info" = "Επεξεργασία πληροφοριών";
 
 "Autoplay" = "Αυτόματη αναπαραγωγή";
-"Autoplay off" = "Αυτόματη αναπαραγωγή ανενεργή";
-"Userscripts off" = "Κώδικες χρήστη ανενεργοί";
 "Websites" = "Ιστότοποι";
 "Next update: %@" = "Επόμενη ενημέρωση: %@";
 "Next update" = "Επόμενη ενημέρωση";
@@ -917,7 +841,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 /* Shown under a sync setting while a sync is running */
 "Available when the current sync finishes." = "Διαθέσιμο όταν ολοκληρωθεί ο τρέχων συγχρονισμός.";
 "Generic Rules" = "Γενικοί κανόνες";
-"Hides elements on every site with rules that don't name one. Turning this off keeps site-specific hiding and makes pages lighter, especially busy web apps." = "Κρύβει στοιχεία σε κάθε ιστότοπο με κανόνες που δεν ορίζουν ιστότοπο. Αν το απενεργοποιήσετε, η απόκρυψη ανά ιστότοπο παραμένει και οι σελίδες γίνονται πιο ελαφριές, ειδικά οι απαιτητικές εφαρμογές ιστού.";
 "This filter blocks tracking pixels in email clients." = "Αυτό το φίλτρο αποκλείει pixels παρακολούθησης σε πελάτες ηλεκτρονικού ταχυδρομείου.";
 
 /* Add Filter List: Find */
@@ -941,7 +864,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Export…" = "Εξαγωγή…";
 "Import…" = "Εισαγωγή…";
 "Excluded Sites" = "Εξαιρούμενοι ιστότοποι";
-"Cosmetic filtering applies only on these sites." = "Το αισθητικό φιλτράρισμα εφαρμόζεται μόνο σε αυτούς τους ιστότοπους.";
 
 "uBlock filters – Ads" = "uBlock filters – Ads";
 "uBlock filters – Privacy" = "uBlock filters – Privacy";
@@ -1085,7 +1007,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Gets past paywalls on English-language news sites, and some in other languages." = "Παρακάμπτει τα paywall σε αγγλόφωνους ειδησεογραφικούς ιστότοπους και σε ορισμένους σε άλλες γλώσσες.";
 "Blocks Twitch ads." = "Αποκλείει διαφημίσεις του Twitch.";
 "Content Filtering" = "Φιλτράρισμα περιεχομένου";
-"Each site includes its subdomains." = "Κάθε ιστότοπος περιλαμβάνει τους υποτομείς του.";
 "Keeps filters updating while wBlock is closed. Turn off to update only while wBlock is open." = "Διατηρεί την ενημέρωση των φίλτρων όταν το wBlock είναι κλειστό. Απενεργοποιήστε για ενημέρωση μόνο όταν το wBlock είναι ανοιχτό.";
 "About Dark Reader" = "Σχετικά με το Dark Reader";
 "Donate to Dark Reader" = "Δωρεά στο Dark Reader";
@@ -1096,16 +1017,13 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Opens the publisher's regular page instead of its AMP version, from the AdGuard project." = "Ανοίγει την κανονική σελίδα του εκδότη αντί για την έκδοση AMP, από το έργο AdGuard.";
 "Disable AMP" = "Disable AMP";
 "wBlock on this site" = "wBlock σε αυτόν τον ιστότοπο";
-"Autoplay on this site" = "Αυτόματη αναπαραγωγή σε αυτόν τον ιστότοπο";
 "AdGuard URL Tracking Protection Filter" = "AdGuard/uBO – URL Tracking Protection";
 "When off, wBlock leaves this list at its current version." = "Όταν είναι ανενεργό, το wBlock κρατά την τρέχουσα έκδοση αυτής της λίστας.";
 "When off, wBlock leaves this script at its current version." = "Όταν είναι ανενεργό, το wBlock κρατά την τρέχουσα έκδοση αυτού του σεναρίου.";
 "No sites selected, so this list is off." = "Δεν έχουν επιλεγεί ιστότοποι, οπότε αυτή η λίστα είναι ανενεργή.";
 "No sites selected, so this script is off." = "Δεν έχουν επιλεγεί ιστότοποι, οπότε αυτό το σενάριο είναι ανενεργό.";
-"No sites selected, so cosmetic filtering is off." = "Δεν έχουν επιλεγεί ιστότοποι, οπότε το κοσμητικό φιλτράρισμα είναι ανενεργό.";
 "This list skips these sites." = "Αυτή η λίστα παραλείπει αυτούς τους ιστότοπους.";
 "This script skips these sites, even selected ones." = "Αυτό το σενάριο παραλείπει αυτούς τους ιστότοπους, ακόμη και τους επιλεγμένους.";
-"Cosmetic filtering skips these sites. Network blocking still applies." = "Το κοσμητικό φιλτράρισμα παραλείπει αυτούς τους ιστότοπους. Ο αποκλεισμός δικτύου εξακολουθεί να ισχύει.";
 "Sites include their subdomains. Use * for any top-level domain, as in amazon.*." = "Οι ιστότοποι περιλαμβάνουν τους υποτομείς τους. Χρησιμοποιήστε * για οποιονδήποτε τομέα ανώτατου επιπέδου, όπως amazon.*.";
 "Sites include their subdomains. Use * for any top-level domain, as in amazon.*. Reload the page after a change." = "Οι ιστότοποι περιλαμβάνουν τους υποτομείς τους. Χρησιμοποιήστε * για οποιονδήποτε τομέα ανώτατου επιπέδου, όπως amazon.*. Φορτώστε ξανά τη σελίδα μετά από αλλαγή.";
 "Status" = "Κατάσταση";
@@ -1118,10 +1036,7 @@ To re-enable these filters, disable other large filters and apply changes again.
 /* 4.0 upgrade notice */
 "Welcome to wBlock 4.0" = "Καλώς ήρθατε στο wBlock 4.0";
 "Got It" = "OK";
-"Why things changed" = "Γιατί άλλαξαν τα πράγματα";
-"wBlock used AdGuard's converter to turn filter lists into Safari rules. It skips rules written only for uBlock Origin. That meant many uBO lists didn't work fully in wBlock." = "Το wBlock χρησιμοποιούσε τον μετατροπέα της AdGuard για να μετατρέπει τις λίστες φίλτρων σε κανόνες για το Safari. Παρέλειπε τους κανόνες γραμμένους μόνο για το uBlock Origin, γι' αυτό πολλές λίστες του uBO δεν λειτουργούσαν πλήρως στο wBlock.";
 "A new engine" = "Μια νέα μηχανή";
-"wBlock's new engine reads lists like uBlock Origin. Your enabled AdGuard lists were swapped for matching uBO lists." = "Η νέα μηχανή του wBlock διαβάζει τις λίστες όπως το uBlock Origin. Οι ενεργοποιημένες λίστες της AdGuard αντικαταστάθηκαν με αντίστοιχες λίστες του uBO.";
 "What stays the same" = "Τι μένει ίδιο";
 "Your custom lists, userscripts, Element Zapper rules, and site settings stay with you, aside from a few retired lists removed for compatibility. Most AdGuard lists remain available under Show All Lists if you want them back." = "Οι προσαρμοσμένες λίστες, τα σενάρια χρήστη, οι κανόνες Element Zapper και οι ρυθμίσεις ιστότοπων παραμένουν, εκτός από λίγες καταργημένες λίστες που αφαιρέθηκαν για συμβατότητα. Οι περισσότερες λίστες AdGuard παραμένουν διαθέσιμες στην Εμφάνιση όλων των λιστών.";
 "Resuming blocking timed out. Try again." = "Έληξε ο χρόνος για τη συνέχιση του αποκλεισμού. Δοκιμάστε ξανά.";
@@ -1136,7 +1051,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 /* Basic / Advanced mode (#404) */
 "Basic" = "Βασική";
 "Mode" = "Λειτουργία";
-"Switching modes keeps all your current settings active." = "Η αλλαγή διατηρεί όλα όσα έχετε ενεργοποιήσει.";
 "Blocks video and audio from starting automatically until you interact with the page. Off uses Safari's default behavior." = "Μπλοκάρει την αυτόματη έναρξη βίντεο και ήχου μέχρι να αλληλεπιδράσετε με τη σελίδα. Όταν είναι ανενεργό, χρησιμοποιεί την προεπιλεγμένη συμπεριφορά του Safari.";
 "Extras" = "Επιπλέον";
 "Blocks most ads on websites and videos." = "Αποκλείει banner, διαφημίσεις βίντεο και αναδυόμενα παράθυρα.";
@@ -1172,11 +1086,8 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Hides AI summaries on search pages" = "Πλαίσια σύνοψης AI και επισκοπήσεις αναζήτησης";
 "Hides AI chat and assistant buttons on sites" = "Κουμπιά και προτροπές βοηθών AI σε σελίδες";
 "Removes AI sidebars and widgets" = "Πλευρικές στήλες και προτάσεις από AI";
-"Partly on" = "Μερικώς ενεργό";
 "More" = "Περισσότερα";
 "%d lists" = "%d λίστες";
-"What this blocks" = "Τι αποκλείει";
-"Active lists" = "Ενεργές λίστες";
 "Reset to Recommended" = "Επαναφορά στα προτεινόμενα";
 "All %d lists" = "Όλες οι %d λίστες";
 "Turn on wBlock in Safari" = "Ενεργοποιήστε το wBlock στο Safari";
@@ -1186,8 +1097,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Allow wBlock Scripts" = "Επιτρέψτε το wBlock Scripts";
 "Extras and some ad blocking need the wBlock Scripts extension enabled." = "Τα Επιπλέον και μέρος του αποκλεισμού χρειάζονται αυτήν την επέκταση Safari.";
 "Protection Paused" = "Η προστασία είναι σε παύση";
-"Blocking is paused right now; you can toggle it again to resume blocking." = "Δεν αποκλείεται τίποτα αυτή τη στιγμή.";
-"Some blocking is paused right now; you can toggle it again to resume." = "Μέρος της προστασίας είναι προσωρινά απενεργοποιημένο.";
 "Too many filters on" = "Πάρα πολλά ενεργά φίλτρα";
 "Safari has reached its rule limit so some rules won't be loaded; try turning off a category." = "Το Safari έχει όριο κανόνων, οπότε ορισμένοι παραλείπονται. Απενεργοποιήστε μια κατηγορία.";
 "Applying Filters…" = "Εφαρμογή φίλτρων…";
@@ -1206,18 +1115,9 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Safari Extensions" = "Επεκτάσεις Safari";
 "Check in Safari Settings" = "Έλεγχος στις ρυθμίσεις Safari";
 "Filter Lists" = "Λίστες φίλτρων";
-"Not updated yet" = "Δεν ενημερώθηκε ακόμα";
 "Video" = "Βίντεο";
 "Reading" = "Ανάγνωση";
-"Manage All Userscripts" = "Διαχείριση όλων των userscripts";
 "Enable Beta Feature?" = "Ενεργοποίηση λειτουργίας Beta;";
-"Select which setup suits you." = "Επιλέξτε πώς θέλετε να ρυθμίσετε το wBlock.";
-"Set it up for me" = "Ρύθμιση για μένα";
-"Simple on/off switches, with preconfigured sets of filter lists." = "Απλοί διακόπτες. Το wBlock επιλέγει τις λίστες και εφαρμόζει αυτόματα τις αλλαγές.";
-"I'll choose filter lists myself" = "Θα επιλέξω μόνος μου λίστες φίλτρων";
-"You configure your own filter lists by name, add custom ones, and see rule counts." = "Όλες οι λίστες, πλήθος κανόνων και χειροκίνητη εφαρμογή.";
-"You can switch to Advanced or Basic at any time in Settings." = "Μπορείτε να το αλλάξετε ανά πάσα στιγμή στις Ρυθμίσεις.";
-"Here are your selected starting options (change later)." = "Ελέγξτε τις προεπιλογές σας. Μπορείτε να τις αλλάξετε αργότερα.";
 "Safari is ready" = "Το Safari είναι έτοιμο";
 "Cookie Notices is recommended by default. The other filters can sometimes break parts of a website." = "Οι Ειδοποιήσεις Cookie συνιστώνται από προεπιλογή. Τα υπόλοιπα φίλτρα μπορεί μερικές φορές να επηρεάσουν μέρη ενός ιστότοπου.";
 "Stricter Blocking" = "Αυστηρότερος αποκλεισμός";
@@ -1230,22 +1130,9 @@ To re-enable these filters, disable other large filters and apply changes again.
 "%d custom lists" = "%d προσαρμοσμένες λίστες";
 "1 list" = "1 λίστα";
 "Basic and Advanced modes" = "Βασική και Προηγμένη λειτουργία";
-"Basic is wBlock's new simpler view, alongside the full Advanced interface. You stayed in Advanced so nothing moved, and you can switch anytime in Settings or try Basic below." = "Η Βασική είναι η νέα πιο απλή προβολή του wBlock δίπλα στην πλήρη Προηγμένη διεπαφή. Παρέμεινες στην Προηγμένη ώστε να μην αλλάξει τίποτα, και μπορείς να αλλάξεις όποτε θέλεις από τις Ρυθμίσεις ή να δοκιμάσεις τη Βασική παρακάτω.";
 "This upgrade replaces the AdGuard converter with wBlock's own engine built for uBlock Origin rules, so more rules work in Safari. Your enabled AdGuard lists are swapped for matching uBO lists once downloaded." = "Αυτή η αναβάθμιση αντικαθιστά τον μετατροπέα του AdGuard με τη νέα μηχανή του wBlock για κανόνες uBlock Origin, ώστε να λειτουργούν περισσότεροι κανόνες στο Safari. Οι ενεργές λίστες AdGuard αντικαθίστανται από αντίστοιχες λίστες uBO μόλις ληφθούν.";
-"Try Basic Mode" = "Δοκίμασε τη Βασική λειτουργία";
 "Standard" = "Τυπική";
-"Same engine and filter lists either way. You can switch anytime in Settings." = "Ίδια μηχανή και λίστες φίλτρων και στις δύο περιπτώσεις. Μπορείς να αλλάξεις όποτε θέλεις από τις Ρυθμίσεις.";
-"Choose filter lists myself" = "Επιλογή λιστών φίλτρων από εμένα";
-"wBlock sets up recommended blocking for you." = "Το wBlock ρυθμίζει τον προτεινόμενο αποκλεισμό για εσένα.";
 "A simpler wBlock" = "Ένα πιο απλό wBlock";
-"wBlock now opens in Standard mode, with a few switches in place of the long list. It uses the same engine, and every list and userscript you had on is still on. If you want the full list view, switch to Advanced below or anytime in Settings." = "Το wBlock ανοίγει τώρα στην Τυπική λειτουργία, με λίγους διακόπτες αντί για τη μεγάλη λίστα. Χρησιμοποιεί την ίδια μηχανή και κάθε λίστα και userscript που είχες ενεργό παραμένει ενεργό. Αν θέλεις την πλήρη προβολή λιστών, άλλαξε σε Προηγμένη παρακάτω ή από τις Ρυθμίσεις.";
-"Standard and Advanced modes" = "Τυπική και Προηγμένη λειτουργία";
-"wBlock has a new Standard mode with a few switches in place of the long list. You have custom lists or userscripts, so you stayed in Advanced and nothing moved. Standard blocks the same things. Try it below or anytime in Settings." = "Το wBlock διαθέτει μια νέα Τυπική λειτουργία με λίγους διακόπτες αντί για τη μεγάλη λίστα. Έχεις προσαρμοσμένες λίστες ή userscripts, οπότε παρέμεινες στην Προηγμένη χωρίς αλλαγές. Η Τυπική μπλοκάρει τα ίδια πράγματα. Δοκίμασέ τη παρακάτω ή στις Ρυθμίσεις.";
-"Use Advanced Mode" = "Χρήση Προηγμένης λειτουργίας";
-"Try Standard Mode" = "Δοκίμασε την Τυπική λειτουργία";
-"Standard is best for most people. Both modes block the same things, and switching never changes your filters. Advanced adds manual control of lists and userscripts." = "Η Τυπική είναι η καλύτερη επιλογή για τους περισσότερους. Και οι δύο λειτουργίες μπλοκάρουν τα ίδια και η αλλαγή δεν επηρεάζει τα φίλτρα σου. Η Προηγμένη προσθέτει χειροκίνητο έλεγχο λιστών και userscripts.";
-"Switch to Advanced Mode" = "Εναλλαγή σε Προηγμένη λειτουργία";
-"Here are your starting options. You can change any of them later." = "Αυτές είναι οι αρχικές σου επιλογές. Μπορείς να αλλάξεις οποιαδήποτε αργότερα.";
 "Protection" = "Προστασία";
 "Works alongside EasyList." = "Λειτουργεί παράλληλα με την EasyList.";
 "Recommended for iPhone." = "Προτείνεται για iPhone.";
@@ -1267,7 +1154,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Discord" = "Discord";
 "Show All Lists" = "Εμφάνιση όλων των λιστών";
 "Shows every filter list and userscript, with search, reordering, custom lists, and a manual Apply button." = "Εμφανίζει κάθε λίστα φίλτρων και userscript, με αναζήτηση, αναδιάταξη, προσαρμοσμένες λίστες και χειροκίνητο κουμπί Εφαρμογής.";
-"Show All Userscripts" = "Εμφάνιση όλων των userscripts";
 "Welcome to wBlock" = "Καλώς ήρθατε στο wBlock";
 "Recommended blocking is ready. Change anything now or later." = "Ο προτεινόμενος αποκλεισμός είναι έτοιμος. Άλλαξε ό,τι θέλεις τώρα ή αργότερα.";
 "Choose Filter Lists Myself" = "Να επιλέξω μόνος μου τις λίστες φίλτρων";
@@ -1340,3 +1226,127 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Userscripts only" = "Μόνο κώδικες χρήστη";
 "When on, regex redirect rules sync through iCloud. Turn this off to keep redirects on this device." = "Όταν είναι ενεργό, οι κανόνες ανακατεύθυνσης Regex συγχρονίζονται μέσω iCloud. Απενεργοποιήστε το για να μείνουν μόνο σε αυτή τη συσκευή.";
 "Block Autoplay" = "Αποκλεισμός αυτόματης αναπαραγωγής";
+
+/* 4.0.1 localization updates */
+"Userscripts & Userstyles" = "Userscripts & Userstyles";
+"All blocking features are paused." = "Όλες οι λειτουργίες αποκλεισμού έχουν τεθεί σε παύση.";
+"Paused: %@." = "Σε παύση: %@.";
+"Block Ads" = "Αποκλεισμός διαφημίσεων";
+"Block Trackers" = "Αποκλεισμός ιχνηλατών";
+"Block Malware & Scams" = "Αποκλεισμός κακόβουλου λογισμικού και απατών";
+"Block Cookie Notices" = "Αποκλεισμός ειδοποιήσεων cookie";
+"Block Pop-ups" = "Αποκλεισμός αναδυόμενων παραθύρων";
+"Block Mobile App Banners" = "Αποκλεισμός banner εφαρμογών κινητού";
+"Block Social Widgets" = "Αποκλεισμός κοινωνικών widget";
+"Block Chat Widgets" = "Αποκλεισμός widget συνομιλίας";
+"Block General Annoyances" = "Αποκλεισμός γενικών ενοχλήσεων";
+"Block AI Content" = "Αποκλεισμός περιεχομένου AI";
+"Off on this site" = "Ανενεργό σε αυτόν τον ιστότοπο";
+"On for this site only" = "Ενεργό μόνο σε αυτόν τον ιστότοπο";
+"Off here (matches default)" = "Ανενεργό εδώ (προεπιλογή)";
+"On here (matches default)" = "Ενεργό εδώ (προεπιλογή)";
+"Off in Settings" = "Ανενεργό στις Ρυθμίσεις";
+"Filter list off on this site" = "Λίστα φίλτρων ανενεργή σε αυτόν τον ιστότοπο";
+"Filter list on for this site only" = "Λίστα φίλτρων ενεργή μόνο σε αυτόν τον ιστότοπο";
+"Userscript off on this site" = "Userscript ανενεργό σε αυτόν τον ιστότοπο";
+"Userscript on for this site only" = "Userscript ενεργό μόνο σε αυτόν τον ιστότοπο";
+"Element Zapper rule" = "Κανόνας Element Zapper";
+"Edit Element Zapper Rule" = "Επεξεργασία κανόνα Element Zapper";
+"CSS selector" = "Επιλογέας CSS";
+"Add Override" = "Προσθήκη εξαίρεσης";
+"Add Site Override" = "Προσθήκη εξαίρεσης ιστότοπου";
+"No Site Overrides" = "Καμία εξαίρεση ιστότοπου";
+"No Matching Overrides" = "Καμία αντίστοιχη εξαίρεση";
+"Add per-site overrides here or configure them from the wBlock button in Safari." = "Προσθέστε εξαιρέσεις ανά ιστότοπο εδώ ή ρυθμίστε τες από το κουμπί wBlock στο Safari.";
+"Enter a valid domain name (for example, example.com)." = "Εισαγάγετε ένα έγκυρο όνομα τομέα (για παράδειγμα, example.com).";
+"Enter a website domain or URL. Overrides apply to the domain and its subdomains." = "Εισαγάγετε έναν τομέα ή URL. Οι εξαιρέσεις ισχύουν για τον τομέα και τους υποτομείς του.";
+"Applies to %@" = "Ισχύει για %@";
+"Turn off to disable all blocking and scripts on this site." = "Απενεργοποιήστε το για να σταματήσετε κάθε αποκλεισμό και σενάριο σε αυτόν τον ιστότοπο.";
+"This removes all overrides and Element Zapper rules for %@." = "Καταργεί όλες τις εξαιρέσεις και τους κανόνες Element Zapper για %@.";
+"Features" = "Λειτουργίες";
+"Website" = "Ιστότοπος";
+"Show" = "Εμφάνιση";
+"1 item" = "1 στοιχείο";
+"%d items" = "%d στοιχεία";
+"On for %d selected item(s)" = "Ενεργό για %d επιλεγμένο(-α) στοιχείο(-α)";
+"Updates automatically even while filter list automatic updates are off in Settings." = "Ενημερώνεται αυτόματα ακόμη κι αν οι αυτόματες ενημερώσεις λιστών φίλτρων είναι ανενεργές στις Ρυθμίσεις.";
+"Filter list automatic updates are off in Settings. Turn on to update only this list automatically." = "Οι αυτόματες ενημερώσεις λιστών φίλτρων είναι ανενεργές στις Ρυθμίσεις. Ενεργοποιήστε για αυτόματη ενημέρωση μόνο αυτής της λίστας.";
+"Updates automatically even while userscript automatic updates are off in Settings." = "Ενημερώνεται αυτόματα ακόμη κι αν οι αυτόματες ενημερώσεις userscript είναι ανενεργές στις Ρυθμίσεις.";
+"Userscript automatic updates are off in Settings. Turn on to update only this script automatically." = "Οι αυτόματες ενημερώσεις userscript είναι ανενεργές στις Ρυθμίσεις. Ενεργοποιήστε για αυτόματη ενημέρωση μόνο αυτού του σεναρίου.";
+"Adjust individual components in Settings." = "Προσαρμόστε μεμονωμένα στοιχεία στις Ρυθμίσεις.";
+"%@ is paused." = "Το %@ είναι σε παύση.";
+"%@ are paused." = "Τα %@ είναι σε παύση.";
+"1 update available" = "1 διαθέσιμη ενημέρωση";
+"%d updates available" = "%d διαθέσιμες ενημερώσεις";
+"1 script update failed" = "Απέτυχε 1 ενημέρωση σεναρίου";
+"%d script updates failed" = "Απέτυχαν %d ενημερώσεις σεναρίων";
+"Found 1 update available." = "Βρέθηκε 1 διαθέσιμη ενημέρωση.";
+"Found %d updates available." = "Βρέθηκαν %d διαθέσιμες ενημερώσεις.";
+"Show all scripts" = "Εμφάνιση όλων των σεναρίων";
+"Show enabled scripts only" = "Εμφάνιση μόνο ενεργών σεναρίων";
+"Disable Ambient Mode" = "Απενεργοποίηση λειτουργίας περιβάλλοντος";
+"Disable Autoplay" = "Απενεργοποίηση αυτόματης αναπαραγωγής";
+"Disable Stable Volume" = "Απενεργοποίηση σταθερής έντασης";
+"Unable to load script" = "Αδυναμία φόρτωσης σεναρίου";
+"Enable Logging" = "Ενεργοποίηση καταγραφής";
+"Show Date" = "Εμφάνιση ημερομηνίας";
+"Delete Entries After" = "Διαγραφή καταχωρήσεων μετά από";
+"30 Days" = "30 ημέρες";
+"Logging is Off" = "Η καταγραφή είναι ανενεργή";
+"No Matching Logs" = "Κανένα αντίστοιχο αρχείο καταγραφής";
+"Turn on Enable Logging in Log Options to record activity." = "Ενεργοποιήστε την «Ενεργοποίηση καταγραφής» στις Επιλογές καταγραφής για καταγραφή δραστηριότητας.";
+"Try a different filter or search term." = "Δοκιμάστε διαφορετικό φίλτρο ή όρο αναζήτησης.";
+"Redirects" = "Ανακατευθύνσεις";
+"Add Redirect" = "Προσθήκη ανακατεύθυνσης";
+"Edit Redirect" = "Επεξεργασία ανακατεύθυνσης";
+"No Regex Redirects" = "Καμία ανακατεύθυνση Regex";
+"No Matching Redirects" = "Καμία αντίστοιχη ανακατεύθυνση";
+"Applied to Safari" = "Εφαρμόστηκε στο Safari";
+"Applying to Safari…" = "Εφαρμογή στο Safari…";
+"Apply Now" = "Εφαρμογή τώρα";
+"Unapplied Changes" = "Μη εφαρμοσμένες αλλαγές";
+"Apply pending filter and redirect changes to Safari." = "Εφαρμόστε τις εκκρεμείς αλλαγές φίλτρων και ανακατευθύνσεων στο Safari.";
+"Changes apply automatically, or apply now to force a rebuild." = "Οι αλλαγές εφαρμόζονται αυτόματα ή πατήστε Εφαρμογή τώρα για άμεση αναδόμηση.";
+"Filtering is paused" = "Το φιλτράρισμα είναι σε παύση";
+"Resume filtering to apply redirect rules in Safari." = "Συνεχίστε το φιλτράρισμα για να εφαρμοστούν οι κανόνες ανακατεύθυνσης στο Safari.";
+"Could not save redirect rules" = "Αδυναμία αποθήκευσης κανόνων ανακατεύθυνσης";
+"Safari Redirects" = "Ανακατευθύνσεις Safari";
+"Safari Address Bar" = "Γραμμή διευθύνσεων Safari";
+"Safari default" = "Προεπιλογή Safari";
+"Search Engine" = "Μηχανή αναζήτησης";
+"Search URL" = "URL αναζήτησης";
+"Quick Fill" = "Γρήγορη συμπλήρωση";
+"Built-in Presets" = "Ενσωματωμένες προεπιλογές";
+"Presets" = "Προεπιλογές";
+"Pattern" = "Μοτίβο";
+"Match pattern" = "Μοτίβο αντιστοίχισης";
+"Exclude pattern" = "Μοτίβο εξαίρεσης";
+"Exclude pattern (optional)" = "Μοτίβο εξαίρεσης (προαιρετικό)";
+"Redirect to" = "Ανακατεύθυνση σε";
+"Pages only" = "Μόνο σελίδες";
+"Applies only when navigating to a page, not to images or subresources." = "Ισχύει μόνο κατά την πλοήγηση σε σελίδα, όχι σε εικόνες ή υποπόρους.";
+"Example" = "Παράδειγμα";
+"Redirect matching URLs automatically using regular expressions or built-in presets." = "Αυτόματη ανακατεύθυνση αντίστοιχων URL με κανονικές εκφράσεις ή ενσωματωμένες προεπιλογές.";
+"Redirects apply automatically in Safari using regular expressions and capture groups ($1, $2, …). Requires Safari 17 or later." = "Οι ανακατευθύνσεις εφαρμόζονται αυτόματα στο Safari με κανονικές εκφράσεις και ομάδες σύλληψης ($1, $2, …). Απαιτεί Safari 17 ή νεότερο.";
+"Requires Safari 17 or later." = "Απαιτεί Safari 17 ή νεότερο.";
+"Pick an engine to fill the URL, or enter your own instance such as SearXNG." = "Επιλέξτε μηχανή για συμπλήρωση του URL ή εισαγάγετε το δικό σας παράδειγμα, όπως SearXNG.";
+"Select one or more presets to add. You can edit or disable them afterward." = "Επιλέξτε μία ή περισσότερες προεπιλογές για προσθήκη. Μπορείτε να τις επεξεργαστείτε ή να τις απενεργοποιήσετε αργότερα.";
+"This search engine redirect is already added." = "Αυτή η ανακατεύθυνση μηχανής αναζήτησης έχει ήδη προστεθεί.";
+"Match: " = "Αντιστοίχιση: ";
+"Redirect: " = "Ανακατεύθυνση: ";
+"Already in wBlock as “%@”." = "Υπάρχει ήδη στο wBlock ως «%@».";
+"Invalid URL." = "Μη έγκυρο URL.";
+"File exceeds the %d MB limit." = "Το αρχείο υπερβαίνει το όριο των %d MB.";
+"The response was empty." = "Η απάντηση ήταν κενή.";
+"Response is not valid UTF-8." = "Η απάντηση δεν είναι έγκυρο UTF-8.";
+"Style imports nest too deeply." = "Οι εισαγωγές στυλ είναι υπερβολικά ένθετες.";
+"Couldn't download the imported style \"%@\"." = "Αδυναμία λήψης του εισαγόμενου στυλ «%@».";
+"Userstyle compiler process terminated unexpectedly." = "Η διεργασία μεταγλώττισης userstyle τερματίστηκε απροσδόκητα.";
+"iCloud Sync is unavailable on this device." = "Ο συγχρονισμός iCloud δεν είναι διαθέσιμος σε αυτή τη συσκευή.";
+"This iCloud sync data was created by a newer version of wBlock. Update wBlock on this device to sync." = "Αυτά τα δεδομένα συγχρονισμού iCloud δημιουργήθηκαν από νεότερη έκδοση του wBlock. Ενημερώστε το wBlock σε αυτή τη συσκευή για συγχρονισμό.";
+"Apply cancelled by user" = "Η εφαρμογή ακυρώθηκε από τον χρήστη";
+"Apply cancelled to release file locks before suspension" = "Η εφαρμογή ακυρώθηκε για αποδέσμευση κλειδωμάτων αρχείων πριν από την αναστολή";
+"Dropped removeparam rules over Safari's dynamic rule limit" = "Παραλείφθηκαν κανόνες removeparam πέρα από το δυναμικό όριο του Safari";
+"Total" = "Σύνολο";
+"URL Patterns" = "Μοτίβα URL";
+"Applies To" = "Ισχύει για";

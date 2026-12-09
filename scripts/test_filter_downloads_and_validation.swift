@@ -203,6 +203,20 @@ struct FilterDownloadsAndValidationSuite {
         try FilterArtifactStorage.write(prefix, to: rules, sharingBlocksWith: root.appendingPathComponent("missing"))
         expect(try Data(contentsOf: rules) == prefix && Data(contentsOf: base) == prefix, "missing sibling fallback")
 
+        // Stale sibling stamp must fall back to byte comparison instead of splicing a mismatched prefix.
+        let originalStamp = FileStamp.capture(at: base)
+        let expectedOut = prefix + Data("tail".utf8)
+        let replacedBase = Data((0..<300_000).map { UInt8(truncatingIfNeeded: ($0 &* 17) ^ 0xA5) })
+        try FilterArtifactStorage.write(replacedBase, to: base)
+        try FilterArtifactStorage.write(
+            expectedOut,
+            to: rules,
+            sharingBlocksWith: base,
+            knownSharedPrefix: prefix.count,
+            expectedSiblingStamp: originalStamp
+        )
+        expect(try Data(contentsOf: rules) == expectedOut, "mismatched sibling stamp must not corrupt output")
+
         let legacy = try make("rules_ads_ios.base.json")
         let custom = try make("custom-\(UUID()).txt", old: true), settings = try make("ProtobufData", folder: true), unknown = try make("temp_notes.txt", old: true)
         let scratch = root.appendingPathComponent("Library/Caches/FilterCompilation")

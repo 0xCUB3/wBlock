@@ -2398,6 +2398,14 @@ public enum WebExtensionRequestHandler {
             )).sorted()
         }
         let hasAnyZapperHostState = !manager.getZapperDomains().isEmpty
+        let filtersPaused = BlockingPauseStore.isPaused(.filters)
+        let warmDisabledHosts = Array(Set(
+            (manager.disabledSites + manager.filterDisabledSites)
+                .compactMap { DisabledSitesNormalizer.normalizedDomain($0) }
+        )).sorted()
+        let warmFilterStateKey = filtersPaused
+            ? "paused"
+            : warmDisabledHosts.joined(separator: ",")
         return [
             "ok": true,
             "userScriptsActive": hasEnabledUserScripts,
@@ -2409,6 +2417,8 @@ public enum WebExtensionRequestHandler {
             "zapperHosts": activeZapperHosts,
             "zapperPaused": zapperPaused,
             "hasAnyZapperHostState": hasAnyZapperHostState,
+            "filtersPaused": filtersPaused,
+            "warmFilterStateKey": warmFilterStateKey,
         ]
     }
 

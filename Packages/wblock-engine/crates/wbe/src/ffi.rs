@@ -697,7 +697,7 @@ mod tests {
                 "targets": [{"slot": 1, "lists": [{"list": 0}]}, {"slot": 2, "lists": []}]
             }).to_string());
             // Three blocks cannot fit two blockers of one rule each; two could.
-            let plan = wbe_plan_new(request("||one.example^\n||two.example^\n||three.example^").as_ptr(), ptr::null());
+            let plan = wbe_plan_new(request("||one.example^$script\n||two.example^$script\n||three.example^$script").as_ptr(), ptr::null());
             assert!(!plan.is_null(), "{}", last_error());
             let capacity = CStr::from_ptr(wbe_plan_capacity_json(plan)).to_str().unwrap();
             let capacity: serde_json::Value = serde_json::from_str(capacity).unwrap();
@@ -714,11 +714,11 @@ mod tests {
             wbe_compile_free(result);
             wbe_plan_free(plan);
 
-            let request = c(r#"{"safari":[18,0],"limits":{"rules":1},"lists":[{"id":"list","text":"||one.example^"}],"targets":[{"slot":1,"lists":[{"list":0}]}]}"#);
+            let request = c(r#"{"safari":[18,0],"limits":{"rules":1},"lists":[{"id":"list","text":"||one.example^$script"}],"targets":[{"slot":1,"lists":[{"list":0}]}]}"#);
             let plan = wbe_plan_new(request.as_ptr(), ptr::null());
             assert!(!plan.is_null(), "{}", last_error());
             assert!(wbe_plan_capacity_json(plan).is_null());
-            let extras = c(r#"[{"text":"||two.example^"}]"#);
+            let extras = c(r#"[{"text":"||two.example^$script"}]"#);
             assert!(wbe_plan_compile_target(plan, 0, extras.as_ptr(), false, 0, ptr::null()).is_null());
             assert!(last_error().contains("capacity exceeded"));
             wbe_plan_free(plan);

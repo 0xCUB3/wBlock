@@ -1,6 +1,3 @@
-"Edit Element Rule" = "Öğe kuralını düzenle";
-"CSS Selector" = "CSS seçici";
-"The rule could not be saved. It may have changed or already exist." = "Kural kaydedilemedi. Değiştirilmiş olabilir veya zaten mevcut.";
 
 "Apply on" = "Uygulanacak siteler";
 "All matching sites" = "Eşleşen tüm siteler";
@@ -22,8 +19,6 @@
 "%@ %@" = "%@ %@";
 "%@ %@, %@" = "%@ %@, %@";
 "%@ entries" = "%@ girdi";
-"%@%" = "%@%";
-"%@)%" = "%@)%";
 "%@." = "%@.";
 "%@: %@" = "%@: %@";
 "%d entries" = "%d girdi";
@@ -31,26 +26,17 @@
 "%d lists off" = "%d liste kapalı";
 "%d rule" = "%d kural";
 "%d rules" = "%d kural";
-"%d script off" = "%d betik kapalı";
 "%d script update(s) failed" = "%d betik güncellenemedi";
-"%d scripts off" = "%d betik kapalı";
-"%d update(s) available" = "%d güncelleme mevcut";
-"%d update(s) found" = "%d güncelleme bulundu";
-"%d userscripts selected" = "%d kullanıcı betiği seçildi";
 "%d." = "%d.";
 "%d/%d" = "%d/%d";
 "(%@ rules)" = "(%@ kural)";
-"(%@ source → %@ expanded rules)" = "(%@ kaynak → %@ genişletilmiş kural)";
 "%@ rules" = "%@ kural";
-"%@ source → %@ expanded rules" = "%@ kaynak → %@ genişletilmiş kural";
-"(%@) source rules)" = "(%@) kaynak kural)";
 "(\\(sourceCount.formatted()) source rules)" = "(\\(sourceCount.formatted()) kaynak kural)";
 "(pending)" = "(beklemede)";
 "1." = "1.";
 "1h" = "1s";
 "2." = "2.";
 "7d" = "7g";
-"Autoplay on" = "Otomatik oynatma açık";
 "\\(filteredEntries.count) entries" = "\\(filteredEntries.count) girdi";
 "\\(index + 1)." = "\\(index + 1).";
 "\\(Int(refreshProgress * 100))%" = "\\(Int(refreshProgress * 100))%";
@@ -117,7 +103,6 @@
 "Anti-Adblock List" = "Anti-Adblock List";
 "Applied" = "Uygulandı";
 "Applied Rules" = "Uygulanan kurallar";
-"Applies To (%d)" = "Şunlara uygulanır (%d)";
 "Apply" = "Uygula";
 "Apply & Finish" = "Uygula ve bitir";
 "Apply already in progress." = "Uygulama zaten devam ediyor.";
@@ -126,12 +111,10 @@
 "Apply Changes and Quit" = "Değişiklikleri uygula ve çık";
 "Apply Failed" = "Uygulanamadı";
 "Try Again" = "Tekrar dene";
-"Apply rules on this site" = "Kuralları bu sitede uygula";
 "Apply your pending changes" = "Bekleyen değişikliklerinizi uygulayın";
 "Applying filters..." = "Filtreler uygulanıyor...";
 "Applying filters...\n(This may take a while)" = "Filtreler uygulanıyor...\n(Bu biraz zaman alabilir)";
 "Auto Update" = "Otomatik güncelleme";
-"Auto-Update Filters" = "Filtreleri otomatik güncelle";
 "Automatic Updates" = "Otomatik güncelleme";
 "AutoUpdate" = "Otomatik güncelleme";
 "Available Updates" = "Mevcut güncellemeler";
@@ -150,11 +133,8 @@
 "Beta" = "Beta";
 "BGAppRefresh" = "Arka planda uygulama yenileme";
 "BGProcessing" = "Arka planda işleme";
-"Blocked requests (%d)" = "Engellenen istek (%d)";
-"Blocked: %d" = "Engellenen: %d";
 "Blocking" = "Engelleme";
 "Blocking is paused" = "Engelleme duraklatıldı";
-"Blocking Level: %@" = "Engelleme düzeyi: %@";
 "Blocking paused" = "Engelleme duraklatıldı";
 "Blocking resumed" = "Engelleme sürdürüldü";
 "Blocks ads and trackers on various Macedonian websites." = "Çeşitli Makedon sitelerindeki reklamları ve izleyicileri engeller.";
@@ -176,16 +156,13 @@
 "Cancel" = "İptal";
 "Category" = "Kategori";
 "Subcategory" = "Alt Kategori";
-"Element Zapper changes take full effect after the next apply." = "Öğe gizleyici değişiklikleri, bir sonraki uygulama işleminden sonra etkinleşecektir.";
 "Check for Updates" = "Güncellemeleri denetle";
 "Checked %@" = "%@ kontrol edildi";
 "Checked %@ ago" = "%@ önce denetlendi";
 "Checking background agent…" = "Arka plan görevi kontrol ediliyor…";
 "Checking for Updates" = "Güncellemeler denetleniyor";
 "Checking for updates..." = "Güncellemeler denetleniyor";
-"Checking for updates... (%d/%d)" = "Güncellemeler denetleniyor (%d/%d)";
 "Checking for script updates..." = "Betik güncellemeleri denetleniyor";
-"Checking for script updates... (%d/%d)" = "Betik güncellemeleri denetleniyor (%d/%d)";
 "Checks for wBlock filter updates and applies them when available." = "wBlock filtre güncellemelerini kontrol eder ve mevcutsa uygular.";
 "Clear" = "Temizle";
 "close" = "kapat";
@@ -200,9 +177,7 @@
 "Copy URL" = "URL'yi kopyala";
 "Copied" = "Kopyalandı";
 "Could not resolve URL from dropped item." = "Sürüklenen öğeden URL çözümlenemedi.";
-"Country: %@" = "Ülke: %@";
 "current match" = "geçerli eşleşme";
-"Current Safari rules: %@ (near limit)" = "Mevcut Safari kuralı: %@ (sınıra yakın)";
 "Custom" = "Özel";
 "Custom Filter" = "Özel filtre";
 "Custom filter with URL already exists" = "Bu URL'ye sahip özel filtre listesi zaten var";
@@ -225,7 +200,6 @@
 "Downloaded %d update" = "%d güncellemesi indirildi";
 "Downloaded %d updates" = "%d güncellemesi indirildi";
 "Downloaded updates before applying" = "Uygulanmadan önce güncellemeler indirildi";
-"Downloading %d update(s)..." = "%d güncellemesi indiriliyor...";
 "Downloading selected scripts..." = "Seçilen betikler indiriliyor...";
 "Downloading selected updates..." = "Seçilen güncellemeler indiriliyor...";
 "due now" = "zamanı geldi";
@@ -242,14 +216,12 @@
 "Edit" = "Düzenle";
 "Editor" = "Düzenleyici";
 "Use Editor" = "Düzenleyiciyi kullan";
-"Element zapper" = "Öğe gizleyici";
 "Enable" = "Etkinleştir";
 "Enable 'wBlock Scripts' → Always Allow on Every Website" = "'wBlock Scripts' etkinleştirin → Tüm Web Sitelerinde Her Zaman İzin Ver";
 "Enable all 5 Content Blocker extensions" = "5 İçerik Engelleyici genişletmesinin tümünü etkinleştirin";
 "Enable Beta Userscript?" = "Beta kullanıcı betikleri etkinleştirilsin mi?";
 "Enable the Safari extensions so wBlock can block ads and run userscripts." = "wBlock'un reklamları engellemesi ve kullanıcı betik dosyalarını çalıştırabilmesi için Safari genişletmelerini etkinleştirin.";
 "Enabled" = "Etkin";
-"Enabled Lists" = "Etkin liste";
 "Error" = "Hata";
 "Error checking update for script" = "Betik güncellemesi denetlenirken hata oluştu";
 "Error fetching filter" = "Filtre alınırken hata oluştu";
@@ -258,8 +230,6 @@
 "Every %d days" = "Her %d günde";
 "Every %d hours" = "Her %d saatte";
 "Every %dd %dh" = "Her %dg %ds";
-"Every 1 day" = "Her 1 günde";
-"Every 1 hour" = "Her 1 saatte";
 "example.com" = "example.com";
 "Execution: %@" = "Çalıştırma: %@";
 "Existing filter lists will be skipped." = "Mevcut filtre listeleri atlanacaktır.";
@@ -270,9 +240,7 @@
 "The contents of local filter list \"%@\" are unavailable. Recover the list on the original device and create a new backup." = "\"%@\" yerel filtre listesinin içeriği kullanılamıyor. Listeyi orijinal cihazda kurtarın ve yeni bir yedek oluşturun.";
 "The backup has no usable contents for these lists. They will be skipped when restoring. %@" = "Yedek, bu listeler için kullanılabilir içerik barındırmıyor. Geri yükleme sırasında bu listeler atlanacak. %@";
 "Export Settings…" = "Ayarları dışa aktar…";
-"Extension Slots" = "Genişletme Modülleri";
 "Rule Types" = "Kural Türleri";
-"Network and element hiding rules count toward Safari's limit. wBlock Scripts applies its rules on its own, and URL parameter rules have a separate limit of %@." = "Ağ ve öğe gizleme kuralları, Safari'nin sınırına dahildir. wBlock Scripts kendi kurallarını uygular ve URL parametre kuralları %@ ile sınırlıdır.";
 "Extensions" = "Genişletmeler";
 "Failed" = "Başarısız";
 "Failed saving user list" = "Kullanıcı listesi kaydedilemedi";
@@ -302,7 +270,6 @@
 "Failed to save downloaded filter" = "İndirilen filtre kaydedilemedi";
 "Failed to save user list." = "Kullanıcı listesi kaydedilemedi.";
 "Failed to start disabled sites monitor" = "Devre dışı bırakılan sitelerde izleme başlatılamadı";
-"Failed to update %d script(s)." = "%d betik güncellenemedi.";
 "Failed to update script" = "Betik güncellenemedi";
 "Fanboy's Annoyances Filter" = "Fanboy's Annoyances Filter";
 "Fanboy's Anti-AI Suggestions" = "Fanboy's Anti-AI Suggestions";
@@ -330,7 +297,6 @@
 "FilterApply" = "Filtre uygulama";
 "Filtering off" = "Filtreleme kapalı";
 "Filters" = "Filtreler";
-"Filters: %d / Userscripts: %d" = "Filtre: %d / Kullanıcı betiği: %d";
 "Filters Auto-Disabled" = "Filtreler otomatik devre dışı bırakıldı";
 "Filters update in the background, but timing is approximate. Force-quitting wBlock from the app switcher may prevent background updates until you reopen the app." = "Filtreler arka planda güncellenir, ancak zamanlama yaklaşık değerdir. wBlock'u uygulamalar arası geçiş menüsünden kapatmak, siz uygulamayı yeniden açana kadar arka plan güncellemelerini durdurabilir.";
 "FilterUpdate" = "Filtreyi Güncelle";
@@ -338,7 +304,6 @@
 "Finnish ad blocking filter list." = "Fince reklam engelleme filtre listesi.";
 "Foreground Catch-up" = "Ön plan görevi";
 "Foreign" = "Bölgesel";
-"Found %d update(s) available." = "%d güncelleme bulundu.";
 "Frellwit's Swedish Filter" = "Frellwit's Swedish Filter";
 "go" = "Git";
 "Go to line" = "Satıra git";
@@ -373,7 +338,6 @@
 "Invalid URL provided: %@" = "Sağlanan URL geçersiz: %@";
 "KAD - Anti-Scam" = "KAD - Anti-Scam";
 "Keep All" = "Tümünü tut";
-"Keeps filters updating when wBlock isn't running. Turn off to avoid a persistent login item; updates will then only run while wBlock is open." = "wBlock çalışmadığında da filtrelerin güncellenmeye devam etmesini sağlar. Kalıcı bir başlangıç öğesi oluşmasını istemiyorsanız bu seçeneği kapatın; bu durumda güncellemeler yalnızca wBlock açıkken çalışır.";
 "Keeps the app in portrait even if the device is rotated." = "Cihaz döndürülse bile uygulamanın dikey kalmasını sağlar.";
 "Languages: %@" = "Dil: %@";
 "Languages: \\(languageSummary)" = "Dil: \\(languageSummary)";
@@ -397,7 +361,6 @@
 "Multipurpose" = "Çok amaçlı";
 "N/A" = "N/A";
 "Name" = "Ad";
-"Near Safari limit: %@" = "Safari sınırına yakın: %@";
 "Network" = "Ağ";
 "never" = "asla";
 "Next" = "Sonraki";
@@ -414,7 +377,6 @@
 "No logs found" = "Günlük bulunamadı";
 "No matching extensions for selected filters." = "Seçilen filtrelere uygun bir genişletme yok.";
 "No matching userscripts" = "Eşleşen kullanıcı betiği yok";
-"No Site Settings" = "Site ayarları yok";
 "No submit attempt yet" = "Henüz gönderim denemesi yok";
 "No updates available" = "Güncelleme yok";
 "No updates available." = "Güncelleme yok.";
@@ -427,7 +389,6 @@
 "on line" = "satırda";
 "$1 of $2" = "$2 içinde $1";
 "Online Security Filter" = "Online Security Filter";
-"Only community-maintained lists are available for %@. Enable them if you're comfortable." = "%@ için yalnızca topluluk tarafından yönetilen listeler mevcuttur. Dilerseniz bunları etkinleştirebilirsiniz.";
 "Only pasted user lists can be edited." = "Yalnızca yapıştırılan kullanıcı listeleri düzenlenebilir.";
 "Open Login Items" = "Giriş öğelerini aç";
 "Open Safari Extension Settings" = "Safari uzantı ayarlarını aç";
@@ -456,12 +417,10 @@
 "Ready" = "Hazır";
 "Ready." = "Hazır.";
 "Received %@, %@ %@" = "%@ alındı, %@ %@";
-"Received %@, waiting for completion" = "%@ alındı, tamamlanması bekleniyor";
 "Recommended" = "Önerilen";
 "Recorded" = "Kayıtlı";
 "Refresh" = "Yenile";
 "Regional" = "Bölgesel";
-"Regional filters: %@" = "Bölgesel filtreler: %@";
 "Registered" = "Kayıtlı";
 "Registration: %@" = "Kayıt: %@";
 "Reload phase had failures; continuing with advanced rules processing" = "Yeniden yükleme sürecinde hatalar oluştu; gelişmiş kuralların işlenmesine geçiliyor";
@@ -497,8 +456,6 @@
 "Romanian ad blocking filter subscription." = "Romence reklam engelleme filtre listesi.";
 "Rule limit exceeded for blocker" = "Engelleleyici için kural sınırına ulaşıldı";
 "Rules" = "Kural";
-"Run on this site" = "Bu sitede çalıştır";
-"Safari allows 150,000 rules per content blocker. wBlock fills as few as it can, since each one in use makes Safari slower." = "Safari her içerik engelleyici için 150.000 kurala izin verir. Kullanılan her engelleyici Safari'yi yavaşlattığı için wBlock mümkün olduğunca azını doldurur.";
 "Safari Rule Capacity" = "Safari kural kapasitesi";
 "Safari Rules" = "Safari kuralı";
 "Safari → Settings → Extensions" = "Safari → Ayarlar → Genişletmeler";
@@ -520,8 +477,6 @@
 "Settings → Apps → Safari → Extensions" = "Ayarlar → Uygulamalar → Safari → Genişletmeler";
 "Setup Instructions" = "Kurulum Talimatları";
 "Show Enabled Only" = "Sadece etkin olanları göster";
-"Showing preview (%@ of %@)" = "Ön izleme gösteriliyor (%@ / %@)";
-"Showing preview (%@) of %@))" = "Ön izleme gösteriliyor (%@) / %@))";
 "Showing preview (\\(formatFileSize(previewLength)) of \\(formatFileSize(script.content.count)))" = "Ön izleme gösteriliyor (\\(formatFileSize(previewLength)) / \\(formatFileSize(script.content.count)))";
 "Site Settings" = "Site ayarları";
 "Size:" = "Boyut:";
@@ -574,7 +529,6 @@
 "Auto-update: %@" = "Otomatik güncelleme: %@";
 "That doesn't look like a filter list." = "Bu bir filtre listesine benzemiyor.";
 "That name is already used by another filter list." = "Bu isim başka bir filtre listesi tarafından zaten kullanılıyor.";
-"The %@ userscript requires the %@" = "%@ kullanıcı betiği, %@ gerektiriyor";
 "The \\(bypassScript.name) userscript requires the \\(filterName)" = "\\(bypassScript.name) kullanıcı betiği, \\(filterName) gerektirir";
 "The following filters were automatically disabled:
 
@@ -588,8 +542,6 @@ Bu filtreleri yeniden etkinleştirmek için diğer büyük filtreleri devre dı�
 "The following filters were automatically disabled:\\n\\n%@\\n\\nTo re-enable these filters, disable other large filters and apply changes again." = "Aşağıdaki filtreler otomatik olarak devre dışı bırakıldı:\n\n%@\n\nBu filtreleri yeniden etkinleştirmek için diğer büyük filtreleri devre dışı bırakın ve değişiklikleri tekrar uygulayın.";
 "This list covers websites for Norway, Denmark, Iceland, Danish territories, and the Sami indigenous population." = "Bu liste Norveç, Danimarka, İzlanda, Danimarka bölgeleri ve Sami yerli halkına yönelik siteleri kapsar.";
 "This may take a while" = "Bu biraz zaman alabilir";
-"This removes all settings for %@." = "Bu, %@ için tüm ayarları kaldırır.";
-"This removes the whitelist entry, userscript exceptions, and zapper rules for %@." = "Bu işlem, %@ için izin listesi girdisini, kullanıcı betiği istisnalarını ve öğe gizleme kurallarını kaldırır.";
 "This will remove all filters, userscripts, and preferences, then relaunch the onboarding flow." = "Bu işlem tüm filtreleri, kullanıcı betiklerini ve tercihleri kaldıracak, ardından kurulum sürecini yeniden başlatacaktır.";
 "Timed out" = "Zaman aşımı";
 "tinyShield helps block ads reinserted by Ad-Shield on matching sites." = "tinyShield, Ad-Shield tarafından eşleşen sitelerde yeniden eklenen reklamları engellemeye yardımcı olur.";
@@ -597,9 +549,7 @@ Bu filtreleri yeniden etkinleştirmek için diğer büyük filtreleri devre dı�
 "Title" = "Başlık";
 "Title is required." = "Ad gereklidir.";
 "Too many pending tasks" = "Bekleyen çok fazla görev var";
-"Total Capacity" = "Toplam Kapasite";
 "Trace" = "İzleme";
-"Trust: %@" = "Güven: %@";
 "Trust: \\(trust.capitalized)" = "Güven: \\(trust.capitalized)";
 "Unable to access shared container" = "Paylaşılan kapsayıcıya erişilemiyor";
 "Unapplied Filter Changes" = "Uygulanmayan filtre değişiklikleri";
@@ -607,8 +557,6 @@ Bu filtreleri yeniden etkinleştirmek için diğer büyük filtreleri devre dı�
 "Undo" = "Geri al";
 "Redo" = "Yinele";
 "Element Zapper" = "Öğe gizleyici";
-"No Element Zapper Rules" = "Öğe gizleme kuralı yok";
-"Use the element zapper in the wBlock popup in Safari to hide page elements." = "Sayfa öğelerini gizlemek için Safari'deki wBlock açılır penceresinden öğe gizleyiciyi kullanın.";
 "Update" = "Güncelle";
 "Update Filters" = "Filtreleri Güncelle";
 "Update Interval" = "Güncelleme sıklığı";
@@ -622,8 +570,6 @@ Bu filtreleri yeniden etkinleştirmek için diğer büyük filtreleri devre dı�
 "Updating disabled sites..." = "Devre dışı bırakılan siteler güncelleniyor...";
 "Updating…" = "Güncelleniyor…";
 "URL" = "URL";
-"URL Patterns (%@)" = "URL kalıpları (%@)";
-"URL Patterns (%d)" = "URL kalıpları (%d)";
 "URL Patterns (\\(script.matches.count))" = "URL kalıpları (\\(script.matches.count))";
 "URLs" = "URL'ler";
 "Use existing iCloud setup?" = "Mevcut iCloud kurulumu kullanılsın mı?";
@@ -633,7 +579,6 @@ Bu filtreleri yeniden etkinleştirmek için diğer büyük filtreleri devre dı�
 "User list is empty." = "Kullanıcı listesi boş.";
 "User list not found." = "Kullanıcı listesi bulunamadı.";
 "User list updated. Apply changes to enable it." = "Kullanıcı listesi güncellendi. Etkinleştirmek için değişiklikleri uygulayın.";
-"User list." = "Kullanıcı listesi.";
 "Userscript" = "Kullanıcı betiği";
 "UserScript" = "Kullanıcı betiği";
 "Userscripts" = "Kullanıcı betikleri";
@@ -656,18 +601,10 @@ Bu filtreleri yeniden etkinleştirmek için diğer büyük filtreleri devre dı�
 "Warning" = "Uyarı";
 "wBlock" = "wBlock";
 "wBlock filter update started." = "wBlock filtre güncellemesi başlatıldı.";
-"wBlock Scripts must be enabled and set to 'Always Allow on All Websites' for userscripts and advanced blocking." = "Kullanıcı betikleri ve gelişmiş engelleme için wBlock Scripts'in etkin olması ve 'Tüm Web Sitelerinde Her Zaman İzin Ver' şeklinde ayarlanması gerekir.";
 "wBlock will fetch and enable the script automatically." = "wBlock, betiği otomatik olarak indirip etkinleştirecektir.";
-"We don't have language data for %@. Try enabling filters manually if you see regional ads." = "%@ için dil verimiz bulunmuyor. Bölgesel reklamlar görürseniz filtreleri el ile etkinleştirmeyi deneyin.";
-"We don't have regional filters for %@." = "%@ için bölgesel filtrelerimiz yok.";
-"We found an existing wBlock configuration in iCloud (%@). You can skip onboarding and use that instead." = "iCloud'da (%@) mevcut bir wBlock yapılandırması bulundu. İsterseniz kurulumu atlayıp bunu kullanabilirsiniz.";
 "We found an existing wBlock configuration in iCloud (\\(remoteConfigUpdatedAtText)). You can skip onboarding and use that instead." = "iCloud'da (\\(remoteConfigUpdatedAtText)) mevcut bir wBlock yapılandırması bulundu. Kurulum sürecini atlayıp bunun yerine onu kullanabilirsiniz.";
 "Web extension %@" = "Web genişletmesi %@";
-"Get Started" = "Başla";
-"The end of Safari ad-blocking B.S." = "Safari'deki reklam engelleme dertlerine son.";
-"Welcome to wBlock!" = "wBlock'a hoş geldiniz!";
 "Whitelist" = "İzin listesi";
-"Whitelist a site here, or adjust userscripts per site from the wBlock popup in Safari." = "Buradan izin listesine site ekleyebilir veya Safari'deki wBlock açılır penceresinden siteye özel kullanıcı betiği ayarlarını düzenleyebilirsiniz.";
 "Whitelisted" = "İzin listesinde";
 "Wrap Lines" = "Satırı kaydır";
 "On" = "Açık";
@@ -675,7 +612,6 @@ Bu filtreleri yeniden etkinleştirmek için diğer büyük filtreleri devre dı�
 "You're already using the latest filters." = "Zaten en güncel filtreleri kullanıyorsunuz.";
 "You have unapplied filter changes in wBlock. Tap to apply them now!" = "wBlock'ta uygulanmamış filtre değişiklikleriniz var. Uygulamak için şimdi dokunun!";
 "You have unapplied filter changes. Do you want to apply them before quitting?" = "Uygulanmamış filtre değişiklikleriniz var. Çıkmadan önce bunları uygulamak istiyor musunuz?";
-"Zapper rules (%d)" = "Gizleyici kuralı (%d)";
 "·" = "·";
 "×%d" = "×%d";
 "Auto-update: overdue (will run on next trigger)" = "Otomatik güncelleme: Gecikti (bir sonraki işlemde çalışacak)";
@@ -699,8 +635,6 @@ Bu filtreleri yeniden etkinleştirmek için diğer büyük filtreleri devre dı�
 
 /* Auto-update controls */
 "Auto-Update" = "Otomatik güncelleme";
-"Auto-Update Filters & Userscripts" = "Filtreleri ve kullanıcı betiklerini otomatik güncelle";
-"Update Now" = "Güncelle";
 
 /* Add mode controls */
 "Text" = "Metin";
@@ -712,9 +646,7 @@ Bu filtreleri yeniden etkinleştirmek için diğer büyük filtreleri devre dı�
 /* Issue 508 UI */
 "Disable Essential Filter?" = "Temel filtre devre dışı bırakılsın mı?";
 "Replace Existing Content?" = "Mevcut içeriğin üzerine yazılsın mı?";
-"Clear Element Zapper Rules?" = "Öğe gizleme kuralları temizlensin mi?";
 "Pasting will replace the existing content." = "Yapıştırma işlemi mevcut içeriğin yerini alacaktır.";
-"Clear Element Zapper Rules" = "Öğe gizleme kurallarını temizle";
 "Advanced" = "Gelişmiş";
 "FAQ" = "SSS";
 "Report Issues" = "Sorun bildir";
@@ -732,8 +664,6 @@ Bu filtreleri yeniden etkinleştirmek için diğer büyük filtreleri devre dı�
 /* Userscript display categories */
 "Functionality" = "İşlevsellik";
 "Appearance" = "Görünüm";
-"Enabled Userscripts & Userstyles" = "Etkin kullanıcı betikleri ve kullanıcı stilleri";
-"Pause Blocking is on while any selected component is paused. Resume restores all components." = "Engellemeyi Duraklat özelliği, seçilen herhangi bir bileşen duraklatıldığı sürece etkindir. Sürdür seçeneği tüm bileşenleri eski haline getirir.";
 
 /* Userstyle compiler diagnostics */
 "Choose a .user.js, .js, .user.css, .less, or .styl file." = "Bir .user.js, .js, .user.css, .less veya .styl dosyası seçin.";
@@ -768,7 +698,6 @@ Bu filtreleri yeniden etkinleştirmek için diğer büyük filtreleri devre dı�
 "1 Update Applied" = "1 güncelleme uygulandı";
 "%d Updates Applied" = "%d güncelleme uygulandı";
 "Cosmetic Filtering" = "Kozmetik filtreleme";
-"Hides ad placeholders and other page elements with CSS. Turning this off leaves only network blocking, which uses fewer rules and less CPU." = "CSS kullanarak reklam alanlarını ve sayfa öğelerini gizler. Kapatıldığında yalnızca ağ engellemesi çalışır; bu da daha az kural ve işlemci kullanımı demektir.";
 "Replace Titles" = "Başlıkları değiştir";
 "Replace Thumbnails" = "Kapakları değiştir";
 "Random Frame When No Thumbnail" = "Kapak resmi yoksa rastgele kare";
@@ -786,7 +715,6 @@ Bu filtreleri yeniden etkinleştirmek için diğer büyük filtreleri devre dı�
 "All extensions reloaded." = "Tüm genişletmeler yeniden yüklendi.";
 "%@ still failed to reload. Safari may need a restart." = "%@ yeniden yüklenemedi. Safari'yi kapatıp açmanız gerekebilir.";
 "Apply Without Checking for Updates" = "Güncellemeleri denetlemeden uygula";
-"(%@ rules, %@ unique)" = "(%@ kural, %@ benzersiz)";
 "Features: All" = "Özellikler: Tümü";
 "Features: %d off" = "Özellikler: %d kapalı";
 "Chapters" = "Bölümler";
@@ -814,7 +742,6 @@ Bu filtreleri yeniden etkinleştirmek için diğer büyük filtreleri devre dı�
 "Last Successful Update" = "Son başarılı güncelleme";
 
 
-"Pause All Components" = "Tüm bileşenleri duraklat";
 
 "Blocks clickbait titles and thumbnails on YouTube and replaces them with accurate ones from the DeArrow community." = "YouTube'daki tık tuzağı başlıkları ve küçük resimleri engeller, yerlerine DeArrow topluluğunun doğru olanlarını koyar.";
 
@@ -861,7 +788,6 @@ Bu filtreleri yeniden etkinleştirmek için diğer büyük filtreleri devre dı�
 "%@ applied" = "%@ uygulandı";
 
 
-"Source rules submitted to the converter at last apply, not Safari’s final rule count." = "Safari'nin son kural sayısı değil, son uygulamada dönüştürücüye gönderilen kaynak kurallardır.";
 
 
 
@@ -878,8 +804,6 @@ Bu filtreleri yeniden etkinleştirmek için diğer büyük filtreleri devre dı�
 "Edit Info" = "Bilgileri düzenle";
 
 "Autoplay" = "Otomatik oynatma";
-"Autoplay off" = "Otomatik oynatma kapalı";
-"Userscripts off" = "Kullanıcı betikleri kapalı";
 "Websites" = "Web siteleri";
 "Next update: %@" = "Sonraki güncelleme: %@";
 "Next update" = "Sonraki güncelleme";
@@ -926,7 +850,6 @@ Bu filtreleri yeniden etkinleştirmek için diğer büyük filtreleri devre dı�
 /* Shown under a sync setting while a sync is running */
 "Available when the current sync finishes." = "Mevcut eşitleme tamamlandığında kullanılabilir.";
 "Generic Rules" = "Genel kurallar";
-"Hides elements on every site with rules that don't name one. Turning this off keeps site-specific hiding and makes pages lighter, especially busy web apps." = "Genel kurallarla tüm sitelerdeki öğeleri gizler. Kapatırsanız sadece siteye özel kurallar çalışır ve özellikle yoğun siteler daha hızlı yüklenir.";
 "This filter blocks tracking pixels in email clients." = "Bu filtre, e-posta istemcilerindeki izleme piksellerini engeller.";
 
 /* Add Filter List: Find */
@@ -950,7 +873,6 @@ Bu filtreleri yeniden etkinleştirmek için diğer büyük filtreleri devre dı�
 "Export…" = "Dışa aktar…";
 "Import…" = "İçe aktar…";
 "Excluded Sites" = "Hariç tutulan siteler";
-"Cosmetic filtering applies only on these sites." = "Kozmetik filtreleme yalnızca bu sitelerde uygulanır.";
 
 "uBlock filters – Ads" = "uBlock filters – Ads";
 "uBlock filters – Privacy" = "uBlock filters – Privacy";
@@ -1094,7 +1016,6 @@ Bu filtreleri yeniden etkinleştirmek için diğer büyük filtreleri devre dı�
 "Gets past paywalls on English-language news sites, and some in other languages." = "İngilizce haber sitelerindeki ve diğer dillerdeki bazı sitelerdeki ücret duvarlarını aşar.";
 "Blocks Twitch ads." = "Twitch reklamlarını engeller.";
 "Content Filtering" = "İçerik filtreleme";
-"Each site includes its subdomains." = "Her site, alt alan adlarını da kapsar.";
 "Keeps filters updating while wBlock is closed. Turn off to update only while wBlock is open." = "wBlock kapalıyken filtreleri güncellemeye devam eder. Yalnızca wBlock açıkken güncellemek için kapatın.";
 "About Dark Reader" = "Dark Reader hakkında";
 "Donate to Dark Reader" = "Dark Reader'a bağış yap";
@@ -1105,16 +1026,13 @@ Bu filtreleri yeniden etkinleştirmek için diğer büyük filtreleri devre dı�
 "Opens the publisher's regular page instead of its AMP version, from the AdGuard project." = "AMP sürümü yerine yayıncının normal sayfasını açar. AdGuard projesinden.";
 "Disable AMP" = "Disable AMP";
 "wBlock on this site" = "Bu sitede wBlock";
-"Autoplay on this site" = "Bu sitede otomatik oynatma";
 "AdGuard URL Tracking Protection Filter" = "AdGuard/uBO – URL Tracking Protection";
 "When off, wBlock leaves this list at its current version." = "Kapalıyken wBlock bu listenin geçerli sürümünü korur.";
 "When off, wBlock leaves this script at its current version." = "Kapalıyken wBlock bu betiğin geçerli sürümünü korur.";
 "No sites selected, so this list is off." = "Site seçilmedi, bu yüzden bu liste kapalı.";
 "No sites selected, so this script is off." = "Site seçilmedi, bu yüzden bu betik kapalı.";
-"No sites selected, so cosmetic filtering is off." = "Site seçilmedi, bu yüzden kozmetik filtreleme kapalı.";
 "This list skips these sites." = "Bu liste bu siteleri atlar.";
 "This script skips these sites, even selected ones." = "Bu betik, seçili olsalar bile bu siteleri atlar.";
-"Cosmetic filtering skips these sites. Network blocking still applies." = "Kozmetik filtreleme bu siteleri atlar. Ağ engelleme yine de geçerlidir.";
 "Sites include their subdomains. Use * for any top-level domain, as in amazon.*." = "Siteler alt alan adlarını da kapsar. Herhangi bir üst düzey alan adı için * kullanın, örneğin amazon.*.";
 "Sites include their subdomains. Use * for any top-level domain, as in amazon.*. Reload the page after a change." = "Siteler alt alan adlarını da kapsar. Herhangi bir üst düzey alan adı için * kullanın, örneğin amazon.*. Değişiklikten sonra sayfayı yenileyin.";
 "Status" = "Durum";
@@ -1127,10 +1045,7 @@ Bu filtreleri yeniden etkinleştirmek için diğer büyük filtreleri devre dı�
 /* 4.0 upgrade notice */
 "Welcome to wBlock 4.0" = "wBlock 4.0'a hoş geldin";
 "Got It" = "Tamam";
-"Why things changed" = "Neler neden değişti";
-"wBlock used AdGuard's converter to turn filter lists into Safari rules. It skips rules written only for uBlock Origin. That meant many uBO lists didn't work fully in wBlock." = "wBlock, filtre listelerini Safari kurallarına dönüştürmek için AdGuard'ın dönüştürücüsünü kullanıyordu. uBlock Origin için yazılmış kuralları atlıyordu. Bu yüzden birçok uBO listesi wBlock'ta tam olarak çalışmıyordu.";
 "A new engine" = "Yeni bir motor";
-"wBlock's new engine reads lists like uBlock Origin. Your enabled AdGuard lists were swapped for matching uBO lists." = "wBlock'un yeni motoru listeleri uBlock Origin gibi okur. Etkin olan AdGuard listelerin yerine karşılık gelen uBO listeleri geçirildi.";
 "What stays the same" = "Değişmeyenler";
 "Your custom lists, userscripts, Element Zapper rules, and site settings stay with you, aside from a few retired lists removed for compatibility. Most AdGuard lists remain available under Show All Lists if you want them back." = "Uyumluluk için kaldırılan birkaç eski liste dışında özel listeleriniz, kullanıcı betikleriniz, Element Zapper kurallarınız ve site ayarlarınız korunur. Çoğu AdGuard listesi Tüm Listeleri Göster altında hâlâ kullanılabilir.";
 "Resuming blocking timed out. Try again." = "Engellemeyi sürdürme zaman aşımına uğradı. Tekrar dene.";
@@ -1145,7 +1060,6 @@ Bu filtreleri yeniden etkinleştirmek için diğer büyük filtreleri devre dı�
 /* Basic / Advanced mode (#404) */
 "Basic" = "Temel";
 "Mode" = "Mod";
-"Switching modes keeps all your current settings active." = "Mod değiştirmek açtığınız her şeyi korur.";
 "Blocks video and audio from starting automatically until you interact with the page. Off uses Safari's default behavior." = "Sayfayla etkileşime geçene kadar video ve sesin otomatik başlamasını engeller. Kapalıyken Safari'nin varsayılan davranışını kullanır.";
 "Extras" = "Ekstralar";
 "Blocks most ads on websites and videos." = "Web sitelerindeki afişleri, video reklamları ve arka plan pencerelerini engeller.";
@@ -1181,11 +1095,8 @@ Bu filtreleri yeniden etkinleştirmek için diğer büyük filtreleri devre dı�
 "Hides AI summaries on search pages" = "Yapay zeka özet kutuları ve arama özetleri";
 "Hides AI chat and assistant buttons on sites" = "Sayfa içi yapay zeka asistanı düğmeleri";
 "Removes AI sidebars and widgets" = "Yapay zeka kenar çubukları ve önerileri";
-"Partly on" = "Kısmen açık";
 "More" = "Daha fazla";
 "%d lists" = "%d liste";
-"What this blocks" = "Neleri engeller";
-"Active lists" = "Etkin listeler";
 "Reset to Recommended" = "Önerilenlere Sıfırla";
 "All %d lists" = "Tüm %d liste";
 "Turn on wBlock in Safari" = "wBlock'u Safari'de açın";
@@ -1195,8 +1106,6 @@ Bu filtreleri yeniden etkinleştirmek için diğer büyük filtreleri devre dı�
 "Allow wBlock Scripts" = "wBlock Scripts'e izin verin";
 "Extras and some ad blocking need the wBlock Scripts extension enabled." = "Ekstralar ve bazı reklam engellemeleri bu Safari uzantısını gerektirir.";
 "Protection Paused" = "Koruma duraklatıldı";
-"Blocking is paused right now; you can toggle it again to resume blocking." = "Şu anda hiçbir şey engellenmiyor.";
-"Some blocking is paused right now; you can toggle it again to resume." = "Korumanın bir kısmı şimdilik kapalı.";
 "Too many filters on" = "Çok fazla filtre açık";
 "Safari has reached its rule limit so some rules won't be loaded; try turning off a category." = "Safari'nin bir sınırı olduğundan bazı kurallar atlandı. Düzeltmek için bir kategoriyi kapatın.";
 "Applying Filters…" = "Filtreler uygulanıyor…";
@@ -1215,18 +1124,9 @@ Bu filtreleri yeniden etkinleştirmek için diğer büyük filtreleri devre dı�
 "Safari Extensions" = "Safari Uzantıları";
 "Check in Safari Settings" = "Safari Ayarlarında Kontrol Et";
 "Filter Lists" = "Filtre Listeleri";
-"Not updated yet" = "Henüz güncellenmedi";
 "Video" = "Video";
 "Reading" = "Okuma";
-"Manage All Userscripts" = "Tüm Kullanıcı Betiklerini Yönet";
 "Enable Beta Feature?" = "Beta Özelliği Etkinleştirilsin mi?";
-"Select which setup suits you." = "wBlock'u nasıl kurmak istediğinizi seçin.";
-"Set it up for me" = "Benim için kur";
-"Simple on/off switches, with preconfigured sets of filter lists." = "Basit anahtarlar. wBlock listeleri seçer ve değişiklikleri sizin için uygular.";
-"I'll choose filter lists myself" = "Filtre listelerini kendim seçeceğim";
-"You configure your own filter lists by name, add custom ones, and see rule counts." = "Tüm listeler, kural sayıları ve elle Uygulama.";
-"You can switch to Advanced or Basic at any time in Settings." = "Ayarlar'dan istediğiniz zaman değiştirebilirsiniz.";
-"Here are your selected starting options (change later)." = "Varsayılanlarınızı gözden geçirin. Bunları daha sonra değiştirebilirsiniz.";
 "Safari is ready" = "Safari hazır";
 "Cookie Notices is recommended by default. The other filters can sometimes break parts of a website." = "Çerez Bildirimleri varsayılan olarak önerilir. Diğer filtreler bazen bir web sitesinin bazı bölümlerini bozabilir.";
 "Stricter Blocking" = "Daha Sıkı Engelleme";
@@ -1239,22 +1139,9 @@ Bu filtreleri yeniden etkinleştirmek için diğer büyük filtreleri devre dı�
 "%d custom lists" = "%d özel liste";
 "1 list" = "1 liste";
 "Basic and Advanced modes" = "Temel ve Gelişmiş modlar";
-"Basic is wBlock's new simpler view, alongside the full Advanced interface. You stayed in Advanced so nothing moved, and you can switch anytime in Settings or try Basic below." = "Temel mod, tam Gelişmiş arayüzün yanında wBlock'un yeni ve daha sade görünümüdür. Hiçbir şeyin yeri değişmemesi için Gelişmiş modda kaldınız; istediğiniz zaman Ayarlar'dan geçiş yapabilir veya aşağıdan Temel modu deneyebilirsiniz.";
 "This upgrade replaces the AdGuard converter with wBlock's own engine built for uBlock Origin rules, so more rules work in Safari. Your enabled AdGuard lists are swapped for matching uBO lists once downloaded." = "Bu güncelleme, Safari'de daha fazla kuralın çalışması için AdGuard dönüştürücüsünü wBlock'un uBlock Origin kuralları için geliştirilmiş kendi motoruyla değiştirir. Etkin AdGuard listeleriniz indirildikten sonra eşleşen uBO listeleriyle değiştirilir.";
-"Try Basic Mode" = "Temel Modu Dene";
 "Standard" = "Standart";
-"Same engine and filter lists either way. You can switch anytime in Settings." = "Her iki modda da aynı motor ve filtre listeleri kullanılır. İstediğiniz zaman Ayarlar'dan geçiş yapabilirsiniz.";
-"Choose filter lists myself" = "Filtre listelerini kendim seçeyim";
-"wBlock sets up recommended blocking for you." = "wBlock sizin için önerilen engellemeyi ayarlar.";
 "A simpler wBlock" = "Daha sade bir wBlock";
-"wBlock now opens in Standard mode, with a few switches in place of the long list. It uses the same engine, and every list and userscript you had on is still on. If you want the full list view, switch to Advanced below or anytime in Settings." = "wBlock artık uzun liste yerine birkaç anahtar içeren Standart modda açılıyor. Aynı motoru kullanır ve açık olan tüm listelerinizle betikleriniz açık kalır. Tam liste görünümü için aşağıdan veya Ayarlar'dan Gelişmiş moda geçebilirsiniz.";
-"Standard and Advanced modes" = "Standart ve Gelişmiş modlar";
-"wBlock has a new Standard mode with a few switches in place of the long list. You have custom lists or userscripts, so you stayed in Advanced and nothing moved. Standard blocks the same things. Try it below or anytime in Settings." = "wBlock'ta uzun liste yerine birkaç anahtar sunan yeni bir Standart mod var. Özel listeleriniz veya betikleriniz olduğu için hiçbir şey değişmeden Gelişmiş modda kaldınız. Standart mod aynı şeyleri engeller. Aşağıdan veya Ayarlar'dan deneyebilirsiniz.";
-"Use Advanced Mode" = "Gelişmiş Modu Kullan";
-"Try Standard Mode" = "Standart Modu Dene";
-"Standard is best for most people. Both modes block the same things, and switching never changes your filters. Advanced adds manual control of lists and userscripts." = "Standart mod çoğu kişi için en iyisidir. İki mod da aynı şeyleri engeller ve geçiş yapmak filtrelerinizi değiştirmez. Gelişmiş mod listeler ve betikler üzerinde manuel kontrol sunar.";
-"Switch to Advanced Mode" = "Gelişmiş Moda Geç";
-"Here are your starting options. You can change any of them later." = "Başlangıç seçenekleriniz burada. İstediğinizi daha sonra değiştirebilirsiniz.";
 "Protection" = "Koruma";
 "Works alongside EasyList." = "EasyList ile birlikte çalışır.";
 "Recommended for iPhone." = "iPhone için önerilir.";
@@ -1276,7 +1163,6 @@ Bu filtreleri yeniden etkinleştirmek için diğer büyük filtreleri devre dı�
 "Discord" = "Discord";
 "Show All Lists" = "Tüm Listeleri Göster";
 "Shows every filter list and userscript, with search, reordering, custom lists, and a manual Apply button." = "Arama, yeniden sıralama, özel listeler ve manuel Uygula düğmesiyle tüm filtre listelerini ve kullanıcı betiklerini gösterir.";
-"Show All Userscripts" = "Tüm Kullanıcı Betiklerini Göster";
 "Welcome to wBlock" = "wBlock'a Hoş Geldiniz";
 "Recommended blocking is ready. Change anything now or later." = "Önerilen engelleme hazır. İstediğinizi şimdi veya daha sonra değiştirebilirsiniz.";
 "Choose Filter Lists Myself" = "Filtre Listelerini Kendim Seçeyim";
@@ -1349,3 +1235,127 @@ Bu filtreleri yeniden etkinleştirmek için diğer büyük filtreleri devre dı�
 "Userscripts only" = "Yalnızca kullanıcı betikleri";
 "When on, regex redirect rules sync through iCloud. Turn this off to keep redirects on this device." = "Açıkken regex yönlendirme kuralları iCloud üzerinden eşitlenir. Yönlendirmeleri yalnızca bu aygıtta tutmak için bunu kapatın.";
 "Block Autoplay" = "Otomatik oynatmayı engelle";
+
+/* 4.0.1 localization updates */
+"Userscripts & Userstyles" = "Kullanıcı Betikleri ve Stilleri";
+"All blocking features are paused." = "Tüm engelleme özellikleri duraklatıldı.";
+"Paused: %@." = "Duraklatıldı: %@.";
+"Block Ads" = "Reklamları Engelle";
+"Block Trackers" = "İzleyicileri Engelle";
+"Block Malware & Scams" = "Kötü Amaçlı Yazılım ve Dolandırıcılıkları Engelle";
+"Block Cookie Notices" = "Çerez Bildirimlerini Engelle";
+"Block Pop-ups" = "Açılır Pencereleri Engelle";
+"Block Mobile App Banners" = "Mobil Uygulama Afişlerini Engelle";
+"Block Social Widgets" = "Sosyal Araç Takımlarını Engelle";
+"Block Chat Widgets" = "Sohbet Araç Takımlarını Engelle";
+"Block General Annoyances" = "Genel Rahatsız Edicileri Engelle";
+"Block AI Content" = "Yapay Zeka İçeriğini Engelle";
+"Off on this site" = "Bu sitede kapalı";
+"On for this site only" = "Yalnızca bu site için açık";
+"Off here (matches default)" = "Burada kapalı (varsayılanla aynı)";
+"On here (matches default)" = "Burada açık (varsayılanla aynı)";
+"Off in Settings" = "Ayarlar’da kapalı";
+"Filter list off on this site" = "Filtre listesi bu sitede kapalı";
+"Filter list on for this site only" = "Filtre listesi yalnızca bu site için açık";
+"Userscript off on this site" = "Kullanıcı betiği bu sitede kapalı";
+"Userscript on for this site only" = "Kullanıcı betiği yalnızca bu site için açık";
+"Element Zapper rule" = "Element Zapper kuralı";
+"Edit Element Zapper Rule" = "Element Zapper Kuralını Düzenle";
+"CSS selector" = "CSS seçicisi";
+"Add Override" = "İstisna Ekle";
+"Add Site Override" = "Site İstisnası Ekle";
+"No Site Overrides" = "Site İstisnası Yok";
+"No Matching Overrides" = "Eşleşen İstisna Yok";
+"Add per-site overrides here or configure them from the wBlock button in Safari." = "Site bazlı istisnaları buradan ekleyin veya Safari’deki wBlock düğmesinden yapılandırın.";
+"Enter a valid domain name (for example, example.com)." = "Geçerli bir alan adı girin (örneğin, example.com).";
+"Enter a website domain or URL. Overrides apply to the domain and its subdomains." = "Bir web sitesi alan adı veya URL girin. İstisnalar alan adına ve alt alan adlarına uygulanır.";
+"Applies to %@" = "%@ için geçerli";
+"Turn off to disable all blocking and scripts on this site." = "Bu sitedeki tüm engellemeleri ve betikleri kapatmak için devre dışı bırakın.";
+"This removes all overrides and Element Zapper rules for %@." = "%@ için tüm istisnalar ve Element Zapper kuralları kaldırılır.";
+"Features" = "Özellikler";
+"Website" = "Web Sitesi";
+"Show" = "Göster";
+"1 item" = "1 öğe";
+"%d items" = "%d öğe";
+"On for %d selected item(s)" = "Seçili %d öğe için açık";
+"Updates automatically even while filter list automatic updates are off in Settings." = "Ayarlar’da filtre listesi otomatik güncellemeleri kapalı olsa bile otomatik güncellenir.";
+"Filter list automatic updates are off in Settings. Turn on to update only this list automatically." = "Ayarlar’da filtre listesi otomatik güncellemeleri kapalı. Yalnızca bu listeyi otomatik güncellemek için açın.";
+"Updates automatically even while userscript automatic updates are off in Settings." = "Ayarlar’da kullanıcı betiği otomatik güncellemeleri kapalı olsa bile otomatik güncellenir.";
+"Userscript automatic updates are off in Settings. Turn on to update only this script automatically." = "Ayarlar’da kullanıcı betiği otomatik güncellemeleri kapalı. Yalnızca bu betiği otomatik güncellemek için açın.";
+"Adjust individual components in Settings." = "Tek tek bileşenleri Ayarlar’dan düzenleyin.";
+"%@ is paused." = "%@ duraklatıldı.";
+"%@ are paused." = "%@ duraklatıldı.";
+"1 update available" = "1 güncelleme mevcut";
+"%d updates available" = "%d güncelleme mevcut";
+"1 script update failed" = "1 betik güncellemesi başarısız oldu";
+"%d script updates failed" = "%d betik güncellemesi başarısız oldu";
+"Found 1 update available." = "1 güncelleme bulundu.";
+"Found %d updates available." = "%d güncelleme bulundu.";
+"Show all scripts" = "Tüm betikleri göster";
+"Show enabled scripts only" = "Yalnızca etkin betikleri göster";
+"Disable Ambient Mode" = "Ambiyans Modunu Devre Dışı Bırak";
+"Disable Autoplay" = "Otomatik Oynatmayı Devre Dışı Bırak";
+"Disable Stable Volume" = "Sabit Ses Düzeyini Devre Dışı Bırak";
+"Unable to load script" = "Betik yüklenemedi";
+"Enable Logging" = "Günlük Kaydını Etkinleştir";
+"Show Date" = "Tarihi Göster";
+"Delete Entries After" = "Kayıtları Şu Süre Sonra Sil";
+"30 Days" = "30 Gün";
+"Logging is Off" = "Günlük Kaydı Kapalı";
+"No Matching Logs" = "Eşleşen Günlük Yok";
+"Turn on Enable Logging in Log Options to record activity." = "Etkinliği kaydetmek için Günlük Seçenekleri’nden Günlük Kaydını Etkinleştir’i açın.";
+"Try a different filter or search term." = "Farklı bir filtre veya arama terimi deneyin.";
+"Redirects" = "Yönlendirmeler";
+"Add Redirect" = "Yönlendirme Ekle";
+"Edit Redirect" = "Yönlendirmeyi Düzenle";
+"No Regex Redirects" = "Regex Yönlendirmesi Yok";
+"No Matching Redirects" = "Eşleşen Yönlendirme Yok";
+"Applied to Safari" = "Safari’ye Uygulandı";
+"Applying to Safari…" = "Safari’ye Uygulanıyor…";
+"Apply Now" = "Şimdi Uygula";
+"Unapplied Changes" = "Uygulanmamış Değişiklikler";
+"Apply pending filter and redirect changes to Safari." = "Bekleyen filtre ve yönlendirme değişikliklerini Safari’ye uygulayın.";
+"Changes apply automatically, or apply now to force a rebuild." = "Değişiklikler otomatik olarak uygulanır veya yeniden oluşturmayı zorlamak için Şimdi Uygula’ya dokunun.";
+"Filtering is paused" = "Filtreleme duraklatıldı";
+"Resume filtering to apply redirect rules in Safari." = "Yönlendirme kurallarını Safari’ye uygulamak için filtrelemeyi sürdürün.";
+"Could not save redirect rules" = "Yönlendirme kuralları kaydedilemedi";
+"Safari Redirects" = "Safari Yönlendirmeleri";
+"Safari Address Bar" = "Safari Adres Çubuğu";
+"Safari default" = "Safari varsayılanı";
+"Search Engine" = "Arama Motoru";
+"Search URL" = "Arama URL’si";
+"Quick Fill" = "Hızlı Doldur";
+"Built-in Presets" = "Yerleşik Ön Ayarlar";
+"Presets" = "Ön Ayarlar";
+"Pattern" = "Desen";
+"Match pattern" = "Eşleşme deseni";
+"Exclude pattern" = "Hariç tutma deseni";
+"Exclude pattern (optional)" = "Hariç tutma deseni (isteğe bağlı)";
+"Redirect to" = "Yönlendirme hedefi";
+"Pages only" = "Yalnızca sayfalar";
+"Applies only when navigating to a page, not to images or subresources." = "Yalnızca bir sayfaya giderken uygulanır, görsellere veya alt kaynaklara değil.";
+"Example" = "Örnek";
+"Redirect matching URLs automatically using regular expressions or built-in presets." = "Düzenli ifadeler veya yerleşik ön ayarlarla eşleşen URL’leri otomatik olarak yönlendirin.";
+"Redirects apply automatically in Safari using regular expressions and capture groups ($1, $2, …). Requires Safari 17 or later." = "Yönlendirmeler, düzenli ifadeler ve yakalama grupları ($1, $2, …) kullanılarak Safari’de otomatik olarak uygulanır. Safari 17 veya üzeri gerekir.";
+"Requires Safari 17 or later." = "Safari 17 veya üzeri gerekir.";
+"Pick an engine to fill the URL, or enter your own instance such as SearXNG." = "URL’yi doldurmak için bir arama motoru seçin veya SearXNG gibi kendi örneğinizi girin.";
+"Select one or more presets to add. You can edit or disable them afterward." = "Eklemek için bir veya daha fazla ön ayar seçin. Daha sonra düzenleyebilir veya kapatabilirsiniz.";
+"This search engine redirect is already added." = "Bu arama motoru yönlendirmesi zaten ekli.";
+"Match: " = "Eşleşme: ";
+"Redirect: " = "Yönlendirme: ";
+"Already in wBlock as “%@”." = "wBlock’ta zaten “%@” olarak mevcut.";
+"Invalid URL." = "Geçersiz URL.";
+"File exceeds the %d MB limit." = "Dosya %d MB sınırını aşıyor.";
+"The response was empty." = "Yanıt boştu.";
+"Response is not valid UTF-8." = "Yanıt geçerli bir UTF-8 değil.";
+"Style imports nest too deeply." = "Stil içe aktarmaları çok derin iç içe geçmiş.";
+"Couldn't download the imported style \"%@\"." = "İçe aktarılan “%@” stili indirilemedi.";
+"Userstyle compiler process terminated unexpectedly." = "Kullanıcı stili derleyici işlemi beklenmedik şekilde sonlandı.";
+"iCloud Sync is unavailable on this device." = "iCloud Eşzamanlama bu aygıtta kullanılamıyor.";
+"This iCloud sync data was created by a newer version of wBlock. Update wBlock on this device to sync." = "Bu iCloud eşzamanlama verileri wBlock’un daha yeni bir sürümüyle oluşturuldu. Eşzamanlamak için bu aygıtta wBlock’u güncelleyin.";
+"Apply cancelled by user" = "Uygulama kullanıcı tarafından iptal edildi";
+"Apply cancelled to release file locks before suspension" = "Askıya almadan önce dosya kilitlerini serbest bırakmak için uygulama iptal edildi";
+"Dropped removeparam rules over Safari's dynamic rule limit" = "Safari’nin dinamik kural sınırını aşan removeparam kuralları atlandı";
+"Total" = "Toplam";
+"URL Patterns" = "URL Desenleri";
+"Applies To" = "Uygulandığı Yer";
