@@ -446,9 +446,23 @@ pub struct Slot {
 
 impl Capacity {
     pub fn message(&self) -> String {
-        format!("selection exceeds content blocker budgets after bounded repacking ({} rules, {} bytes per slot); measured slots: {}",
-            self.rules, self.bytes,
-            self.slots.iter().map(|s| format!("{} rules/{} bytes", s.rules, s.bytes)).collect::<Vec<_>>().join(", "))
+        let slots = self
+            .slots
+            .iter()
+            .map(|s| format!("{} rules/{} bytes", s.rules, s.bytes))
+            .collect::<Vec<_>>()
+            .join(", ");
+        if self.bytes == 0 {
+            format!(
+                "selection exceeds content blocker budget after bounded repacking ({} rules per slot); measured slots: {slots}",
+                self.rules
+            )
+        } else {
+            format!(
+                "selection exceeds content blocker budgets after bounded repacking ({} rules, {} bytes per slot); measured slots: {slots}",
+                self.rules, self.bytes
+            )
+        }
     }
 }
 
@@ -460,7 +474,7 @@ pub struct Limits {
     /// Safari's rule limit per content blocker. 0 for a blocker built outside
     /// the shared plan: every blocker then keeps its own lists' blocks.
     pub rules: usize,
-    /// The app's budget for a blocker's JSON.
+    /// The app's budget for a blocker's JSON. 0 disables the byte cap (macOS).
     pub bytes: usize,
 }
 
@@ -547,7 +561,7 @@ impl Size {
     }
 
     fn within(self, limits: &Limits) -> bool {
-        self.rules <= limits.rules as f64 && self.bytes <= limits.bytes as f64
+        self.rules <= limits.rules as f64 && (limits.bytes == 0 || self.bytes <= limits.bytes as f64)
     }
 
     const SHARED: (f64, f64, f64) = (1.5, 100.0, 8.5);
@@ -567,12 +581,18 @@ impl Size {
     }
 
     fn fits(self, limits: &Limits) -> bool {
-        self.rules <= limits.rules as f64 * Size::ROOM && self.bytes <= limits.bytes as f64 * Size::ROOM
+        self.rules <= limits.rules as f64 * Size::ROOM
+            && (limits.bytes == 0 || self.bytes <= limits.bytes as f64 * Size::ROOM)
     }
 
     /// The fraction of the tighter limit this size uses.
     fn ratio(self, limits: &Limits) -> f64 {
-        (self.rules / limits.rules as f64).max(self.bytes / limits.bytes as f64)
+        let rules = self.rules / limits.rules as f64;
+        if limits.bytes == 0 {
+            rules
+        } else {
+            rules.max(self.bytes / limits.bytes as f64)
+        }
     }
 }
 
@@ -707,6 +727,9 @@ impl Plan {
         let size = Size::of(output);
         if self.limits.rules == 0 || size.within(&self.limits) {
             Ok(())
+        } else if self.limits.bytes == 0 {
+            Err(format!("content blocker capacity exceeded: {} rules (budget: {} rules)",
+                size.rules, self.limits.rules))
         } else {
             Err(format!("content blocker capacity exceeded: {} rules, {} bytes (budgets: {} rules, {} bytes)",
                 size.rules, size.bytes, self.limits.rules, self.limits.bytes))
@@ -846,9 +869,14 @@ impl Plan {
                 return Some(sizes);
             }
             for ((weight, size), base) in weights.iter_mut().zip(&sizes).zip(fixed) {
-                let bytes = (limits.bytes as f64 - base.bytes) / (size.bytes - base.bytes).max(1.0);
                 let rules = (limits.rules as f64 - base.rules) / (size.rules - base.rules).max(1.0);
-                *weight *= bytes.min(rules).max(0.0);
+                let scale = if limits.bytes == 0 {
+                    rules
+                } else {
+                    let bytes = (limits.bytes as f64 - base.bytes) / (size.bytes - base.bytes).max(1.0);
+                    bytes.min(rules)
+                };
+                *weight *= scale.max(0.0);
             }
             last = Some(shares);
         }
@@ -948,12 +976,17 @@ impl Plan {
         // leaving every blocker as full as the others, in 64ths so that an
         // update seldom moves a block.
         let others: Vec<usize> = (0..self.targets.len()).filter(|&t| t != target).collect();
+        let (taken_load, kept_load, rest_load) = if self.limits.bytes == 0 {
+            (taken.rules, kept.rules, rest.rules)
+        } else {
+            (taken.bytes, kept.bytes, rest.bytes)
+        };
         for count in 0..=others.len() {
             let part = match count {
                 0 => 1.0,
-                _ if rest.bytes == 0.0 => 0.0,
+                _ if rest_load == 0.0 => 0.0,
                 n => {
-                    let even = (rest.bytes + n as f64 * (kept.bytes - taken.bytes)) / ((n + 1) as f64 * rest.bytes);
+                    let even = (rest_load + n as f64 * (kept_load - taken_load)) / ((n + 1) as f64 * rest_load);
                     (even.clamp(0.0, 1.0) * 64.0).round() / 64.0
                 }
             };
@@ -3889,6 +3922,25 @@ mod tests {
         });
         assert!(plan.replicated_cache.iter().all(|slot| slot.get().is_some()));
         assert_eq!(plan.replicated(0).as_ptr(), ptr0);
+    }
+
+    #[test]
+    fn zero_byte_limit_enforces_only_rule_budget() {
+        let text = format!("||uncapped-bytes.example^\n{}", wide_text(0));
+        let mut request = one_list_request(&text);
+        request.limits = Limits { rules: share_of_rules(&request, 0.6), bytes: 0 };
+        let plan = Plan::with_cache(request.clone(), &ParseCache::default());
+        plan.check_capacity().expect("zero byte limit should allow rebalancing by rules alone");
+        for t in 0..plan.target_count() {
+            let compiled = plan.compile_target(t, &[]);
+            assert!(compiled.output.webkit.as_str().len() > 0);
+            plan.check_output(&compiled.output).expect("target output should fit rule-only budget");
+        }
+
+        request.limits = Limits { rules: 1, bytes: 0 };
+        let too_small = Plan::with_cache(request, &ParseCache::default());
+        let err = too_small.check_capacity().expect_err("rule limit must still reject overflow");
+        assert!(!err.contains("0 bytes"), "rule-only capacity error should omit zero byte budget: {err}");
     }
 }
 

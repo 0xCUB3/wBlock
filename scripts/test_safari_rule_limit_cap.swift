@@ -16,9 +16,13 @@ struct SafariRuleLimitCapTests {
             let limits = ContentBlockerService.nativePlanLimits(disabledSites: sites)
             expectEqual(limits.rules + reserved.ruleCount, ContentBlockerService.safariContentBlockerRuleLimit,
                         "planning reserves exactly the normalized site-exception rule count")
-            expectEqual(limits.bytes + (reserved.ruleCount == 0 ? 0 : reserved.json.count - 1),
-                        ContentBlockerService.safariContentBlockerJSONSizeLimit,
-                        "planning reserves the serialized exceptions and join comma")
+            if ContentBlockerService.safariContentBlockerJSONSizeLimit > 0 {
+                expectEqual(limits.bytes + (reserved.ruleCount == 0 ? 0 : reserved.json.count - 1),
+                            ContentBlockerService.safariContentBlockerJSONSizeLimit,
+                            "planning reserves the serialized exceptions and join comma")
+            } else {
+                expectEqual(limits.bytes, 0, "macOS disables the per-blocker JSON byte cap")
+            }
         }
 
         let threeRuleJSON = compactJSON([

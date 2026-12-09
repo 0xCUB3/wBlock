@@ -2869,7 +2869,7 @@ struct RuleCapacityPopoverView: View {
                             )
                             .frame(height: 4)
 
-                            if !isUnapplied {
+                            if !isUnapplied && sizeLimit > 0 {
                                 HStack {
                                     Spacer()
                                     Text("\(Self.formattedMegabytes(slotBytes)) / \(AppFilterManager.megabytes(sizeLimit)) MB")

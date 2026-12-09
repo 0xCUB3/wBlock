@@ -113,9 +113,12 @@ public enum ContentBlockerMappingService {
         struct Item { let filter: FilterList; let order: Int; let shard: ContentBlockerShard?; let cost: Double }
         var items: [Item] = []
         for (order, filter) in ordered.enumerated() {
-            // Cost in whole blockers: rule count and JSON size both count.
-            let cost = Double(max(0, filter.sourceRuleCount ?? 0)) / Double(shardBudget)
-                + Double(max(0, filter.sourceSizeBytes ?? 0)) / Double(sourceByteBudget)
+            // Cost in whole blockers: rule count always counts, and JSON size counts on platforms with a byte budget.
+            let ruleCost = Double(max(0, filter.sourceRuleCount ?? 0)) / Double(shardBudget)
+            let byteCost = sourceByteBudget > 0
+                ? Double(max(0, filter.sourceSizeBytes ?? 0)) / Double(sourceByteBudget)
+                : 0
+            let cost = ruleCost + byteCost
             let split = cost * Double(shardBudget) / Double(budget)
             let parts = Int(min(Double(targets.count), max(1, split.rounded(.up))))
             for index in 0..<parts {

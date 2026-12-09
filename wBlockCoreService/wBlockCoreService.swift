@@ -115,25 +115,30 @@ private struct StoredTargetSourceRuleProvenance: Codable {
     public static let approachingRuleLimitThreshold = Int(Double(safariContentBlockerRuleLimit) * 0.8)
 
     /// AdGuard for iOS uses these loader-memory budgets (SafariConverterLib #56).
-    /// This is a byte budget, not Safari's documented rule-count limit.
+    /// macOS Safari has no per-extension JSON byte cap, only the 150,000-rule limit.
     public static let safariContentBlockerJSONSizeLimit: Int = {
         #if os(iOS)
         if #available(iOS 17.0, *) {
             if #unavailable(iOS 17.2) { return 10_000_000 }
         }
-        #endif
         return 19_000_000
+        #else
+        return 0
+        #endif
     }()
 
     /// Leave exact room for the site exceptions Swift appends after compilation.
     static func nativePlanLimits(disabledSites: [String]) -> (rules: Int, bytes: Int) {
         let reserved = finalizeContentBlockerJSON(baseJSON: Data("[]".utf8), disabledSites: disabledSites,
                                                 knownBaseCount: 0, ruleLimit: .max)
+        // Zero disables engine limits; an exhausted budget must stay bounded.
+        let rules = max(1, safariContentBlockerRuleLimit - reserved.ruleCount)
+        guard safariContentBlockerJSONSizeLimit > 0 else {
+            return (rules, 0)
+        }
         // Joining two nonempty arrays adds one comma in place of their brackets.
         let bytes = reserved.ruleCount == 0 ? 0 : reserved.json.count - 1
-        // Zero disables engine limits; an exhausted budget must stay bounded.
-        return (max(1, safariContentBlockerRuleLimit - reserved.ruleCount),
-                max(1, safariContentBlockerJSONSizeLimit - bytes))
+        return (rules, max(1, safariContentBlockerJSONSizeLimit - bytes))
     }
 
     public struct ContentBlockerSizeLimitError: Error, Sendable {
@@ -142,6 +147,7 @@ private struct StoredTargetSourceRuleProvenance: Codable {
     }
 
     static func validateContentBlockerSize(_ byteCount: Int) throws {
+        guard safariContentBlockerJSONSizeLimit > 0 else { return }
         guard byteCount <= safariContentBlockerJSONSizeLimit else {
             throw ContentBlockerSizeLimitError(byteCount: byteCount, limit: safariContentBlockerJSONSizeLimit)
         }
@@ -2235,7 +2241,8 @@ www.youtube.com#%#//scriptlet('trusted-youtube-backoff-recovery')
                 // fits the current budgets, but if it exceeds them we must let
                 // the plan measure the lists alone instead of rejecting or
                 // rebalancing over stale zapper rules.
-                if saved.includesOwnRules, followsPlan, saved.rules > limits.rules || saved.bytes > limits.bytes {
+                if saved.includesOwnRules, followsPlan,
+                   saved.rules > limits.rules || (limits.bytes > 0 && saved.bytes > limits.bytes) {
                     return NSNull()
                 }
                 // The engine compares these as 16 lowercase hex digits, its `{:016x}` form.
