@@ -20,7 +20,19 @@ pub use parse::parse_line;
 /// Version of everything the engine writes: Safari JSON, runtime rules, and
 /// the serialized per-page engine. Bump it whenever any of them changes for
 /// the same input, so callers discard outputs cached by an older engine.
-pub const OUTPUT_VERSION: u32 = 43;
+pub const OUTPUT_VERSION: u32 = 44;
+
+/// Whether `host` equals `domain` or is a subdomain of it.
+#[inline]
+pub(crate) fn host_within(host: &str, domain: &str) -> bool {
+    host.strip_suffix(domain)
+        .is_some_and(|rest| rest.is_empty() || rest.ends_with('.'))
+}
+
+/// `host` and every parent domain suffix (`a.b.c` -> `a.b.c`, `b.c`, `c`).
+pub(crate) fn host_labels(host: &str) -> impl Iterator<Item = &str> {
+    std::iter::successors(Some(host), |h| h.split_once('.').map(|(_, rest)| rest))
+}
 
 /// The registrable domain (eTLD+1) of `host`, or `None` for a public suffix
 /// or an invalid name.

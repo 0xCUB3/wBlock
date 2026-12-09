@@ -45,10 +45,6 @@ pub struct WkTrigger {
     pub if_top_url: Option<Vec<String>>,
     #[serde(rename = "unless-top-url", skip_serializing_if = "Option::is_none")]
     pub unless_top_url: Option<Vec<String>>,
-    #[serde(rename = "if-frame-url", skip_serializing_if = "Option::is_none")]
-    pub if_frame_url: Option<Vec<String>>,
-    #[serde(rename = "unless-frame-url", skip_serializing_if = "Option::is_none")]
-    pub unless_frame_url: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, PartialOrd, Ord)]
@@ -62,13 +58,32 @@ pub enum WkResourceType {
     Script,
     Font,
     Raw,
-    SvgDocument,
     Media,
-    Popup,
     Ping,
     Fetch,
     Websocket,
     Other,
+}
+
+impl WkResourceType {
+    #[inline]
+    pub(crate) fn json_bytes(self) -> &'static [u8] {
+        match self {
+            Self::Document => b"\"document\"",
+            Self::TopDocument => b"\"top-document\"",
+            Self::ChildDocument => b"\"child-document\"",
+            Self::Image => b"\"image\"",
+            Self::StyleSheet => b"\"style-sheet\"",
+            Self::Script => b"\"script\"",
+            Self::Font => b"\"font\"",
+            Self::Raw => b"\"raw\"",
+            Self::Media => b"\"media\"",
+            Self::Ping => b"\"ping\"",
+            Self::Fetch => b"\"fetch\"",
+            Self::Websocket => b"\"websocket\"",
+            Self::Other => b"\"other\"",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, PartialOrd, Ord)]
@@ -78,6 +93,16 @@ pub enum WkLoadType {
     ThirdParty,
 }
 
+impl WkLoadType {
+    #[inline]
+    pub(crate) fn json_bytes(self) -> &'static [u8] {
+        match self {
+            Self::FirstParty => b"\"first-party\"",
+            Self::ThirdParty => b"\"third-party\"",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, PartialOrd, Ord)]
 #[serde(rename_all = "kebab-case")]
 pub enum WkLoadContext {
@@ -85,14 +110,22 @@ pub enum WkLoadContext {
     ChildFrame,
 }
 
+impl WkLoadContext {
+    #[inline]
+    pub(crate) fn json_bytes(self) -> &'static [u8] {
+        match self {
+            Self::TopFrame => b"\"top-frame\"",
+            Self::ChildFrame => b"\"child-frame\"",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "kebab-case")]
 pub enum WkAction {
     Block,
-    BlockCookies,
     CssDisplayNone { selector: String },
     IgnorePreviousRules,
-    MakeHttps,
 }
 
 /// Safari major.minor, e.g. 16.4. Features are gated on it because an older
@@ -152,12 +185,16 @@ impl WebkitJson {
         self.json
     }
 
-    /// `json` is a complete, valid JSON array of `rules` objects.
-    pub(crate) fn from_bytes(json: Vec<u8>, rules: usize) -> Self {
-        Self {
-            json: ascii_only(String::from_utf8(json).expect("JSON is UTF-8")),
-            rules,
-        }
+    /// `json` is a complete, valid ASCII JSON array of `rules` objects.
+    pub(crate) fn from_ascii_bytes(json: Vec<u8>, rules: usize) -> Self {
+        debug_assert!(json.is_ascii(), "WebkitJson must be ASCII-only");
+        // Safety: every byte is verified ASCII (< 0x80), which is valid UTF-8.
+        let json = if json.is_ascii() {
+            unsafe { String::from_utf8_unchecked(json) }
+        } else {
+            ascii_only(String::from_utf8(json).expect("JSON is UTF-8"))
+        };
+        Self { json, rules }
     }
 
     /// The rules of `parts`, in order, as one list.
@@ -178,6 +215,60 @@ impl WebkitJson {
         json.push(']');
         Self { json, rules }
     }
+}
+
+/// Writes `s` as an ASCII-only JSON string literal (quoting `s`, escaping JSON
+/// special chars and writing any non-ASCII code point as `\uXXXX` UTF-16 units)
+/// directly into `out`, so the whole output buffer never needs a second pass.
+pub(crate) fn write_json_str(out: &mut Vec<u8>, s: &str) {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    out.push(b'"');
+    let bytes = s.as_bytes();
+    let mut start = 0;
+    let mut i = 0;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b >= 0x20 && b < 0x80 && b != b'"' && b != b'\\' {
+            i += 1;
+            continue;
+        }
+        if start < i {
+            out.extend_from_slice(&bytes[start..i]);
+        }
+        if b < 0x80 {
+            match b {
+                b'"' => out.extend_from_slice(b"\\\""),
+                b'\\' => out.extend_from_slice(b"\\\\"),
+                b'\x08' => out.extend_from_slice(b"\\b"),
+                b'\x0c' => out.extend_from_slice(b"\\f"),
+                b'\n' => out.extend_from_slice(b"\\n"),
+                b'\r' => out.extend_from_slice(b"\\r"),
+                b'\t' => out.extend_from_slice(b"\\t"),
+                _ => out.extend_from_slice(&[b'\\', b'u', b'0', b'0', HEX[(b >> 4) as usize], HEX[(b & 0xf) as usize]]),
+            }
+            i += 1;
+        } else {
+            let ch = s[i..].chars().next().expect("valid UTF-8");
+            let mut units = [0u16; 2];
+            for u in ch.encode_utf16(&mut units) {
+                let u = *u;
+                out.extend_from_slice(&[
+                    b'\\',
+                    b'u',
+                    HEX[((u >> 12) & 0xf) as usize],
+                    HEX[((u >> 8) & 0xf) as usize],
+                    HEX[((u >> 4) & 0xf) as usize],
+                    HEX[(u & 0xf) as usize],
+                ]);
+            }
+            i += ch.len_utf8();
+        }
+        start = i;
+    }
+    if start < bytes.len() {
+        out.extend_from_slice(&bytes[start..]);
+    }
+    out.push(b'"');
 }
 
 /// `json` with every non-ASCII character written as a `\u` escape, which

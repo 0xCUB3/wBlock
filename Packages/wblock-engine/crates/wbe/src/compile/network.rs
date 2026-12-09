@@ -14,7 +14,6 @@ use crate::ast::{
 };
 use crate::webkit::{SafariVersion, WkLoadContext, WkLoadType, WkResourceType};
 use rustc_hash::{FxHashMap, FxHasher};
-use serde::Serialize;
 use std::collections::hash_map::Entry as MapEntry;
 use std::hash::Hasher;
 
@@ -73,8 +72,9 @@ impl Context {
         let DomainMatcher::Hostname(host) = domain else {
             return !self.generic_pages.is_empty();
         };
-        let under = |a: &str, b: &str| a.strip_suffix(b).is_some_and(|rest| rest.is_empty() || rest.ends_with('.'));
-        self.generic_pages.iter().any(|page| under(host, page) || under(page, host))
+        self.generic_pages
+            .iter()
+            .any(|page| crate::host_within(host, page) || crate::host_within(page, host))
     }
 
     pub(crate) fn merge(&mut self, other: Context) {
@@ -98,6 +98,7 @@ fn genericblock_host(r: &NetworkRule) -> Option<String> {
 
 /// Compiles one network rule of a blocker whose `ctx` covers every rule.
 /// A dropped rule records its reason in `stats`.
+#[cfg(test)]
 pub(crate) fn emit_rule(
     ctx: &Context,
     safari: SafariVersion,
@@ -106,7 +107,7 @@ pub(crate) fn emit_rule(
     stats: &mut Stats,
 ) {
     for rule in surviving(ctx, rule) {
-        if let Err(reason) = compile_rule(&rule, safari, ctx, out, None) {
+        if let Err(reason) = compile_rule(&rule, safari, ctx, out, None, false) {
             stats.drop(&reason);
         }
     }
@@ -222,6 +223,7 @@ fn compile_rule(
     ctx: &Context,
     out: &mut Emitted,
     tier: Option<Tier>,
+    use_barrier: bool,
 ) -> Result<(), String> {
     match &r.action {
         NetworkAction::Block
@@ -246,10 +248,10 @@ fn compile_rule(
         // `@@...$elemhide,script` also allows the scripts it matches. The
         // page exception already covers `$document`'s own request.
         let types = r.types.difference(ResourceTypes::DOC);
-        let requests = NetworkRule { scope: ExceptionScope::empty(), types, ..r.clone() };
-        let page = compile_scope(r, v, out);
+        let page = compile_scope(r, v, out, use_barrier);
         if !types.is_empty() {
-            compile_rule(&requests, v, ctx, out, tier)?;
+            let requests = NetworkRule { scope: ExceptionScope::empty(), types, ..r.clone() };
+            compile_rule(&requests, v, ctx, out, tier, use_barrier)?;
         }
         return page;
     }
@@ -269,7 +271,7 @@ fn compile_rule(
         return Err("dnr:method".into());
     }
     if !exception && !r.denyallow.is_empty() {
-        return compile_denyallow(r, v, ctx, out);
+        return compile_denyallow(r, v, ctx, out, use_barrier);
     }
     if !exception
         && tier.is_none()
@@ -278,35 +280,16 @@ fn compile_rule(
         && url_filter(&r.pattern).is_none()
     {
         if let Some((block_body, allow_body)) = split_negative_lookahead(&r.pattern.body) {
-            return compile_negative_lookahead(r, block_body, allow_body, v, ctx, out);
+            return compile_negative_lookahead(r, block_body, allow_body, v, ctx, out, use_barrier);
         }
     }
     let party = party(r.party, exception)?;
     let urls = urls(r, exception)?;
     let conds = domain_conds(&r.from, v, exception)?;
     let types = effective_types(r);
-    // Safari Content Blockers have no strict-blocking interstitial or bypass UI
-    // (especially inside SFSafariViewController), so untyped `||host^` rules
-    // never target top-level `document` navigation (#1234). Explicit `$document`
-    // and `$all` rules still target top-level documents.
-    // On Safari 26+, `type_triggers(DEFAULT_TYPES, v)` is already one rule using
-    // `child-document` + `raw`. On Safari 15-18, omit the secondary `child-frame`
-    // trigger for bare `||host^` rules so host lists stay 1 rule per host.
     let host_only_rule = host_only(&r.pattern).is_some();
     let bare_host_default = r.types.is_empty() && r.negated_types.is_empty() && host_only_rule;
-    let type_triggers = if bare_host_default && !v.at_least(26, 0) {
-        type_triggers(types.difference(ResourceTypes::FRAME), v)
-    } else {
-        type_triggers(types, v)
-    };
-    if type_triggers.is_empty() {
-        // An exception without a type WebKit can match cancels nothing.
-        return if exception {
-            Ok(())
-        } else {
-            Err(type_drop_reason(types, v))
-        };
-    }
+
     let (ignore, default) = if exception {
         (true, if r.important { Tier::ImportantException } else { Tier::Exception })
     } else if r.important {
@@ -322,14 +305,174 @@ fn compile_rule(
     let anchor = split_host(&r.pattern)
         .filter(|(_, rest)| !exception && r.to.is_empty() && rest.starts_with(['^', '/', ':', '?']))
         .map(|(host, _)| host);
-    let unconstrained = host_only_rule && party.is_none() && !r.match_case && conds.iter().all(Option::is_none);
+    let unconstrained_base = host_only_rule && !r.match_case && conds.iter().all(Option::is_none);
+    let unconstrained = unconstrained_base && party.is_none();
+    let is_third_party = party == Some(WkLoadType::ThirdParty);
+    let bare_third_party_base = unconstrained_base && is_third_party;
+
+    if use_barrier {
+        let has_doc = types.contains(ResourceTypes::DOC);
+        let sub_types = types.difference(ResourceTypes::DOC);
+        let covers_default = sub_types.contains(DEFAULT_TYPES);
+        let mut emitted_any = false;
+
+        // Phase 1: non-top-document part. Default/untyped rules omit
+        // `resource-type` completely and rely on the single `TopDocBarrier`
+        // rule to prevent top-level navigation blocking.
+        if !sub_types.is_empty() {
+            if covers_default {
+                emitted_any = true;
+                if !ignore {
+                    out.used_barrier = true;
+                }
+                let bare_default = unconstrained;
+                let bare_3p = bare_third_party_base;
+                for url in &urls {
+                    for cond in &conds {
+                        if let Some(host) = &anchor {
+                            out.anchored.push(Anchored {
+                                entry: out.entries.len(),
+                                host: host.as_str().into(),
+                                bare_all: false,
+                                bare_default,
+                                bare_third_party: bare_3p,
+                                is_third_party,
+                                top_doc_phase: false,
+                                needs_all_to_subsume: false,
+                            });
+                        }
+                        emit(
+                            out,
+                            tier,
+                            &Trigger {
+                                url,
+                                case_sensitive: r.match_case,
+                                types: None,
+                                load_type: party,
+                                load_context: None,
+                                cond: cond.as_ref(),
+                            },
+                            ignore,
+                            v,
+                        );
+                    }
+                }
+            } else {
+                let sub_triggers = type_triggers(sub_types, v);
+                if !sub_triggers.is_empty() {
+                    emitted_any = true;
+                    for url in &urls {
+                        for (t_slice, context) in sub_triggers.iter() {
+                            for cond in &conds {
+                                if let Some(host) = &anchor {
+                                    out.anchored.push(Anchored {
+                                        entry: out.entries.len(),
+                                        host: host.as_str().into(),
+                                        bare_all: false,
+                                        bare_default: false,
+                                        bare_third_party: false,
+                                        is_third_party,
+                                        top_doc_phase: false,
+                                        needs_all_to_subsume: false,
+                                    });
+                                }
+                                emit(
+                                    out,
+                                    tier,
+                                    &Trigger {
+                                        url,
+                                        case_sensitive: r.match_case,
+                                        types: Some(t_slice),
+                                        load_type: party,
+                                        load_context: context,
+                                        cond: cond.as_ref(),
+                                    },
+                                    ignore,
+                                    v,
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Phase 3: explicit `$document` / `$all` top-document rules sit after
+        // the barrier so they still block top-level navigation.
+        if has_doc {
+            emitted_any = true;
+            let top_tier = tier.top_doc();
+            let (doc_types, doc_context): (&[WkResourceType], Option<WkLoadContext>) =
+                if v.at_least(26, 0) {
+                    (&[WkResourceType::TopDocument], None)
+                } else {
+                    (&[WkResourceType::Document], Some(WkLoadContext::TopFrame))
+                };
+            for url in &urls {
+                for cond in &conds {
+                    if let Some(host) = &anchor {
+                        out.anchored.push(Anchored {
+                            entry: out.entries.len(),
+                            host: host.as_str().into(),
+                            bare_all: unconstrained,
+                            bare_default: false,
+                            bare_third_party: bare_third_party_base,
+                            is_third_party,
+                            top_doc_phase: true,
+                            needs_all_to_subsume: true,
+                        });
+                    }
+                    emit(
+                        out,
+                        top_tier,
+                        &Trigger {
+                            url,
+                            case_sensitive: r.match_case,
+                            types: Some(doc_types),
+                            load_type: party,
+                            load_context: doc_context,
+                            cond: cond.as_ref(),
+                        },
+                        ignore,
+                        v,
+                    );
+                }
+            }
+        }
+
+        if !emitted_any {
+            return if exception {
+                Ok(())
+            } else {
+                Err(type_drop_reason(types, v))
+            };
+        }
+        return Ok(());
+    }
+
+    // Non-barrier path (slots carrying `css-display-none`, Safari < 15, or tiny rule sets):
+    // untyped `||host^` rules never target top-level `document` navigation (#1234).
+    let triggers = if bare_host_default && !v.at_least(26, 0) {
+        type_triggers(types.difference(ResourceTypes::FRAME), v)
+    } else {
+        type_triggers(types, v)
+    };
+    if triggers.is_empty() {
+        // An exception without a type WebKit can match cancels nothing.
+        return if exception {
+            Ok(())
+        } else {
+            Err(type_drop_reason(types, v))
+        };
+    }
     let bare_all = unconstrained && types.contains(ResourceTypes::DOC | NETWORK_TYPES);
     let bare_default = bare_host_default && unconstrained;
+    let bare_3p = bare_third_party_base && types.contains(DEFAULT_TYPES.difference(ResourceTypes::FRAME));
     for url in &urls {
-        for (types, context) in &type_triggers {
-            let needs_all_to_subsume = types.contains(&WkResourceType::Document)
-                || types.contains(&WkResourceType::TopDocument)
-                || (!v.at_least(26, 0) && types.contains(&WkResourceType::ChildDocument));
+        for (t_slice, context) in triggers.iter() {
+            let needs_all_to_subsume = t_slice.contains(&WkResourceType::Document)
+                || t_slice.contains(&WkResourceType::TopDocument)
+                || (!v.at_least(26, 0) && t_slice.contains(&WkResourceType::ChildDocument));
             for cond in &conds {
                 if let Some(host) = &anchor {
                     out.anchored.push(Anchored {
@@ -337,6 +480,9 @@ fn compile_rule(
                         host: host.as_str().into(),
                         bare_all,
                         bare_default,
+                        bare_third_party: bare_3p && !needs_all_to_subsume,
+                        is_third_party,
+                        top_doc_phase: false,
                         needs_all_to_subsume,
                     });
                 }
@@ -346,9 +492,9 @@ fn compile_rule(
                     &Trigger {
                         url,
                         case_sensitive: r.match_case,
-                        types: (!types.is_empty()).then_some(types.as_slice()),
+                        types: (!t_slice.is_empty()).then_some(t_slice),
                         load_type: party,
-                        load_context: *context,
+                        load_context: context,
                         cond: cond.as_ref(),
                     },
                     ignore,
@@ -376,6 +522,7 @@ fn compile_denyallow(
     v: SafariVersion,
     ctx: &Context,
     out: &mut Emitted,
+    use_barrier: bool,
 ) -> Result<(), String> {
     if !r.pattern.is_match_all() || r.from.include.is_empty() {
         return Err("dnr:denyallow".into());
@@ -393,7 +540,7 @@ fn compile_denyallow(
     };
     let arena = out.arena();
     let mark = (out.arenas[arena].len(), out.entries.len());
-    let result = compile_rule(&block, v, ctx, out, Some(block_tier)).and_then(|()| {
+    let result = compile_rule(&block, v, ctx, out, Some(block_tier), use_barrier).and_then(|()| {
         r.denyallow.iter().try_for_each(|host| {
             let allow = NetworkRule {
                 exception: true,
@@ -405,7 +552,7 @@ fn compile_denyallow(
                 },
                 ..block.clone()
             };
-            compile_rule(&allow, v, ctx, out, Some(allow_tier))
+            compile_rule(&allow, v, ctx, out, Some(allow_tier), use_barrier)
         })
     });
     if result.is_err() {
@@ -428,6 +575,7 @@ fn compile_negative_lookahead(
     v: SafariVersion,
     ctx: &Context,
     out: &mut Emitted,
+    use_barrier: bool,
 ) -> Result<(), String> {
     let block = NetworkRule {
         pattern: Pattern {
@@ -461,8 +609,8 @@ fn compile_negative_lookahead(
     };
     let arena = out.arena();
     let mark = (out.arenas[arena].len(), out.entries.len());
-    let result = compile_rule(&block, v, ctx, out, Some(block_tier))
-        .and_then(|()| compile_rule(&allow, v, ctx, out, Some(allow_tier)));
+    let result = compile_rule(&block, v, ctx, out, Some(block_tier), use_barrier)
+        .and_then(|()| compile_rule(&allow, v, ctx, out, Some(allow_tier), use_barrier));
     if result.is_err() {
         out.arenas[arena].truncate(mark.0);
         out.entries.truncate(mark.1);
@@ -475,30 +623,50 @@ fn compile_negative_lookahead(
 /// ignore-previous-rules over every type, conditioned on the page URL.
 /// `$specifichide` is widened to `$elemhide`, which also cancels generic
 /// hides.
-fn compile_scope(r: &NetworkRule, v: SafariVersion, out: &mut Emitted) -> Result<(), String> {
+fn compile_scope(
+    r: &NetworkRule,
+    v: SafariVersion,
+    out: &mut Emitted,
+    use_barrier: bool,
+) -> Result<(), String> {
     let generic = r.scope.contains(ExceptionScope::GENERICBLOCK);
     if let Some(host) = genericblock_host(r).filter(|_| generic) {
-        // Copying the host into every generic block as unless-domain made
-        // WebKit's NFA-to-DFA step crash ContentBlockerLoader (EasyList, uBO
-        // filters and AdGuard Base in one blocker). Documents and frames are
-        // left out: an ignore on the page's document load would also cancel
-        // its hides, so generic blocks of subframes stay.
         let cond = Cond::IfDomain(vec![format!("*{host}")]);
-        for (types, context) in type_triggers(DEFAULT_TYPES.difference(ResourceTypes::FRAME), v) {
+        if use_barrier {
+            // Cosmetic-free barrier blocker: omitting `resource-type` saves bytes
+            // and also covers subframes without touching any hides.
+            out.used_barrier = true;
             emit(
                 out,
                 Tier::GenericBlockException,
                 &Trigger {
                     url: ".*",
                     case_sensitive: false,
-                    types: Some(&types),
+                    types: None,
                     load_type: None,
-                    load_context: context,
+                    load_context: None,
                     cond: Some(&cond),
                 },
                 true,
                 v,
             );
+        } else {
+            for (types, context) in type_triggers(DEFAULT_TYPES.difference(ResourceTypes::FRAME), v).iter() {
+                emit(
+                    out,
+                    Tier::GenericBlockException,
+                    &Trigger {
+                        url: ".*",
+                        case_sensitive: false,
+                        types: Some(types),
+                        load_type: None,
+                        load_context: context,
+                        cond: Some(&cond),
+                    },
+                    true,
+                    v,
+                );
+            }
         }
     }
     let remaining = r.scope.difference(ExceptionScope::GENERICBLOCK);
@@ -529,10 +697,10 @@ fn compile_scope(r: &NetworkRule, v: SafariVersion, out: &mut Emitted) -> Result
             let domains: Vec<_> = hostnames
                 .into_iter()
                 .filter_map(|d| {
-                    if labels(d).any(|s| s == host || host.ends_with('.') && s.starts_with(&host)) {
+                    if crate::host_labels(d).any(|s| s == host || host.ends_with('.') && s.starts_with(&host)) {
                         Some(format!("*{d}"))
                     } else {
-                        labels(&host).skip(1).any(|s| s == d).then(|| format!("*{host}"))
+                        crate::host_labels(&host).skip(1).any(|s| s == d).then(|| format!("*{host}"))
                     }
                 })
                 .collect();
@@ -585,11 +753,6 @@ fn page_cond(p: &Pattern, v: SafariVersion) -> Option<Cond> {
     Some(Cond::IfTopUrl(url_filter(p)?))
 }
 
-/// `host` and each parent of it: `a.b.c`, `b.c`, `c`.
-fn labels(host: &str) -> impl Iterator<Item = &str> {
-    std::iter::once(host).chain(host.match_indices('.').map(|(i, _)| &host[i + 1..]))
-}
-
 /// The lowercase hostname of a `||host^` pattern with nothing after the host.
 fn host_only(p: &Pattern) -> Option<String> {
     split_host(p)
@@ -617,10 +780,16 @@ pub(crate) fn split_host(p: &Pattern) -> Option<(String, &str)> {
 pub(super) struct Anchored {
     pub(super) entry: usize,
     host: Box<str>,
-    /// Unconstrained `||host^$all` block covering every resource type including top-document.
+    /// Unconstrained `||host^$all` (or Phase 3 `$document`) block.
     bare_all: bool,
     /// Unconstrained untyped `||host^` block covering default non-top-document types.
     bare_default: bool,
+    /// Unconstrained `||host^$3p` block covering third-party default types.
+    bare_third_party: bool,
+    /// True when this rule itself is `$3p` (eligible to be subsumed by `bare_third_party`).
+    is_third_party: bool,
+    /// True for Phase 3 (`TopDoc*`) entries; kept disjoint from Phase 1 subsumption.
+    top_doc_phase: bool,
     /// Requires `bare_all` (not just `bare_default`) to be safely subsumed.
     needs_all_to_subsume: bool,
 }
@@ -632,23 +801,53 @@ pub(super) struct Anchored {
 fn drop_subsumed(entries: &[Entry], anchored: &[Anchored], keep: &mut [bool]) {
     let mut bare_all: FxHashMap<&str, Tier> = FxHashMap::default();
     let mut bare_default: FxHashMap<&str, Tier> = FxHashMap::default();
+    let mut bare_3p: FxHashMap<&str, Tier> = FxHashMap::default();
+    let mut bare_top_doc: FxHashMap<&str, Tier> = FxHashMap::default();
+    let mut bare_top_doc_3p: FxHashMap<&str, Tier> = FxHashMap::default();
     for a in anchored {
         let tier = entries[a.entry].tier;
-        if a.bare_all {
+        if a.top_doc_phase {
+            if a.bare_all {
+                bare_top_doc.entry(&a.host).and_modify(|t| *t = (*t).max(tier)).or_insert(tier);
+            } else if a.bare_third_party {
+                bare_top_doc_3p.entry(&a.host).and_modify(|t| *t = (*t).max(tier)).or_insert(tier);
+            }
+        } else if a.bare_all {
             bare_all.entry(&a.host).and_modify(|t| *t = (*t).max(tier)).or_insert(tier);
             bare_default.entry(&a.host).and_modify(|t| *t = (*t).max(tier)).or_insert(tier);
         } else if a.bare_default {
             bare_default.entry(&a.host).and_modify(|t| *t = (*t).max(tier)).or_insert(tier);
+        } else if a.bare_third_party {
+            bare_3p.entry(&a.host).and_modify(|t| *t = (*t).max(tier)).or_insert(tier);
         }
     }
     for a in anchored {
         let tier = entries[a.entry].tier;
-        // A bare block is not covered by itself; its exact duplicates go in
-        // `dedupe_and_merge`.
-        let covered = labels(&a.host).any(|h| {
+        let covered = crate::host_labels(&a.host).any(|h| {
+            if a.top_doc_phase {
+                let by_all = {
+                    let self_same = h == &*a.host && a.bare_all;
+                    bare_top_doc.get(h).is_some_and(|&t| t > tier || (t == tier && !self_same))
+                };
+                if by_all {
+                    return true;
+                }
+                if a.is_third_party {
+                    let self_same = h == &*a.host && a.bare_third_party;
+                    return bare_top_doc_3p.get(h).is_some_and(|&t| t > tier || (t == tier && !self_same));
+                }
+                return false;
+            }
             let map = if a.needs_all_to_subsume { &bare_all } else { &bare_default };
             let self_same = h == &*a.host && (a.bare_all || (!a.needs_all_to_subsume && a.bare_default && !bare_all.get(h).is_some_and(|&t| t >= tier)));
-            map.get(h).is_some_and(|&t| t > tier || (t == tier && !self_same))
+            if map.get(h).is_some_and(|&t| t > tier || (t == tier && !self_same)) {
+                return true;
+            }
+            if a.is_third_party && !a.needs_all_to_subsume {
+                let self_same_3p = h == &*a.host && a.bare_third_party;
+                return bare_3p.get(h).is_some_and(|&t| t > tier || (t == tier && !self_same_3p));
+            }
+            false
         });
         if covered {
             keep[a.entry] = false;
@@ -730,7 +929,7 @@ fn domain_conds(
         }
         (hosts, tops, all)
     };
-    let (inc_hosts, inc_tops, inc_ok) = split(&list.include);
+    let (mut inc_hosts, mut inc_tops, inc_ok) = split(&list.include);
     if !inc_ok {
         // Dropping an include item would narrow the exception, so the
         // exception takes no domain condition at all.
@@ -744,6 +943,19 @@ fn domain_conds(
         if !list.exclude.is_empty() && !exception {
             return Err("dnr:domain".into());
         }
+        super::cosmetic::dedup_star_domains(&mut inc_hosts);
+        if !inc_tops.is_empty() {
+            inc_tops.sort_unstable();
+            inc_tops.dedup();
+        }
+        // On Safari 15+, ASCII hostnames and entities both compile to `if-top-url`,
+        // so mixed include lists fold into one single trigger.
+        if !inc_hosts.is_empty() && !inc_tops.is_empty() && top {
+            if let Some(mut urls) = inc_hosts.iter().map(|d| host_top_url(d)).collect::<Option<Vec<String>>>() {
+                urls.extend(inc_tops);
+                return Ok(vec![Some(Cond::IfTopUrl(urls))]);
+            }
+        }
         let mut alts = Vec::new();
         if !inc_hosts.is_empty() {
             alts.push(Some(Cond::IfDomain(inc_hosts)));
@@ -753,9 +965,14 @@ fn domain_conds(
         }
         return Ok(alts);
     }
-    let (exc_hosts, exc_tops, exc_ok) = split(&list.exclude);
+    let (mut exc_hosts, mut exc_tops, exc_ok) = split(&list.exclude);
     if !exc_ok && !exception {
         return Err("dnr:domain".into());
+    }
+    super::cosmetic::dedup_star_domains(&mut exc_hosts);
+    if !exc_tops.is_empty() {
+        exc_tops.sort_unstable();
+        exc_tops.dedup();
     }
     Ok(match (exc_hosts.is_empty(), exc_tops.is_empty()) {
         (true, true) => vec![None],
@@ -802,22 +1019,28 @@ fn emit(out: &mut Emitted, tier: Tier, t: &Trigger, ignore: bool, v: SafariVersi
     let bytes = &mut out.arenas[arena];
     let start = bytes.len();
     bytes.extend_from_slice(b"{\"trigger\":{\"url-filter\":");
-    json_write(bytes, t.url);
+    crate::webkit::write_json_str(bytes, t.url);
     if t.case_sensitive {
         bytes.extend_from_slice(b",\"url-filter-is-case-sensitive\":true");
     }
     if let Some(types) = t.types {
-        bytes.extend_from_slice(b",\"resource-type\":");
-        json_write(bytes, types);
+        bytes.extend_from_slice(b",\"resource-type\":[");
+        for (i, ty) in types.iter().enumerate() {
+            if i > 0 {
+                bytes.push(b',');
+            }
+            bytes.extend_from_slice(ty.json_bytes());
+        }
+        bytes.push(b']');
     }
     if let Some(party) = t.load_type {
         bytes.extend_from_slice(b",\"load-type\":[");
-        json_write(bytes, &party);
+        bytes.extend_from_slice(party.json_bytes());
         bytes.push(b']');
     }
     if let Some(context) = t.load_context {
         bytes.extend_from_slice(b",\"load-context\":[");
-        json_write(bytes, &context);
+        bytes.extend_from_slice(context.json_bytes());
         bytes.push(b']');
     }
     let head = bytes.len();
@@ -845,15 +1068,15 @@ fn emit(out: &mut Emitted, tier: Tier, t: &Trigger, ignore: bool, v: SafariVersi
             }
             Cond::UnlessDomain(list) => {
                 bytes.extend_from_slice(b",\"unless-domain\":");
-                json_write(bytes, list);
+                super::write_json_str_array(list, bytes);
             }
             Cond::IfTopUrl(list) => {
                 bytes.extend_from_slice(b",\"if-top-url\":");
-                json_write(bytes, list);
+                super::write_json_str_array(list, bytes);
             }
             Cond::UnlessTopUrl(list) => {
                 bytes.extend_from_slice(b",\"unless-top-url\":");
-                json_write(bytes, list);
+                super::write_json_str_array(list, bytes);
             }
         }
     }
@@ -884,10 +1107,6 @@ fn emit(out: &mut Emitted, tier: Tier, t: &Trigger, ignore: bool, v: SafariVersi
     });
 }
 
-fn json_write<T: Serialize + ?Sized>(bytes: &mut Vec<u8>, value: &T) {
-    serde_json::to_writer(bytes, value).expect("JSON writes to memory");
-}
-
 /// uBO's types for a rule. Negated types are removed from the positive set,
 /// or from the default set if none is given.
 fn effective_types(r: &NetworkRule) -> ResourceTypes {
@@ -899,31 +1118,73 @@ fn effective_types(r: &NetworkRule) -> ResourceTypes {
     base.difference(r.negated_types)
 }
 
+/// Stack-allocated trigger list (at most 2 entries: plain types + optional context trigger).
+struct TypeTriggers {
+    items: [([WkResourceType; 13], u8, Option<WkLoadContext>); 2],
+    len: u8,
+}
+
+impl TypeTriggers {
+    fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    fn iter(&self) -> impl Iterator<Item = (&[WkResourceType], Option<WkLoadContext>)> {
+        (0..self.len as usize).map(|i| {
+            let (ref buf, count, ctx) = self.items[i];
+            (&buf[..count as usize], ctx)
+        })
+    }
+}
+
 /// A WebKit resource-type list and the load-context it needs. A trigger with
 /// a context cannot share resource types with one without: `load-context`
 /// applies to the whole trigger, and `child-frame` also matches subresources
 /// inside child frames.
-fn type_triggers(
-    types: ResourceTypes,
-    v: SafariVersion,
-) -> Vec<(Vec<WkResourceType>, Option<WkLoadContext>)> {
+fn type_triggers(types: ResourceTypes, v: SafariVersion) -> TypeTriggers {
     let modern = v.at_least(15, 0);
     let safari26 = v.at_least(26, 0);
-    let mut plain = Vec::new();
+    let mut plain = [WkResourceType::Document; 13];
+    let mut plen = 0u8;
+    let mut push = |t: WkResourceType| {
+        if !plain[..plen as usize].contains(&t) {
+            plain[plen as usize] = t;
+            plen += 1;
+        }
+    };
+    let (doc, frame) = (
+        types.contains(ResourceTypes::DOC),
+        types.contains(ResourceTypes::FRAME),
+    );
+    let mut extra: Option<(WkResourceType, WkLoadContext)> = None;
+    if modern {
+        if doc && frame {
+            push(WkResourceType::Document);
+        } else if doc {
+            if safari26 {
+                push(WkResourceType::TopDocument);
+            } else {
+                extra = Some((WkResourceType::Document, WkLoadContext::TopFrame));
+            }
+        } else if frame {
+            if safari26 {
+                push(WkResourceType::ChildDocument);
+            } else {
+                extra = Some((WkResourceType::Document, WkLoadContext::ChildFrame));
+            }
+        }
+    }
     if types.contains(ResourceTypes::IMAGE) {
-        plain.push(WkResourceType::Image);
+        push(WkResourceType::Image);
     }
     if types.contains(ResourceTypes::CSS) {
-        plain.push(WkResourceType::StyleSheet);
+        push(WkResourceType::StyleSheet);
     }
     if types.contains(ResourceTypes::SCRIPT) {
-        plain.push(WkResourceType::Script);
+        push(WkResourceType::Script);
     }
     if types.contains(ResourceTypes::FONT) {
-        plain.push(WkResourceType::Font);
-    }
-    if types.contains(ResourceTypes::MEDIA) {
-        plain.push(WkResourceType::Media);
+        push(WkResourceType::Font);
     }
     // WebKit's `raw` expands to {fetch, websocket, other, ping} (ResourceLoadInfo.cpp),
     // saving 29 bytes per trigger whenever all four are present.
@@ -931,71 +1192,42 @@ fn type_triggers(
         && types.contains(ResourceTypes::PING | ResourceTypes::XHR | ResourceTypes::WEBSOCKET)
         && types.intersects(ResourceTypes::OTHER | ResourceTypes::OBJECT);
     if all_raw {
-        plain.push(WkResourceType::Raw);
-    } else {
+        push(WkResourceType::Raw);
+    }
+    if types.contains(ResourceTypes::MEDIA) {
+        push(WkResourceType::Media);
+    }
+    if !all_raw {
         if types.contains(ResourceTypes::PING) && v.at_least(14, 0) {
-            plain.push(WkResourceType::Ping);
+            push(WkResourceType::Ping);
         }
         if types.contains(ResourceTypes::XHR) {
-            plain.push(if modern {
-                WkResourceType::Fetch
-            } else {
-                WkResourceType::Raw
-            });
-        }
-        if types.intersects(ResourceTypes::OTHER | ResourceTypes::OBJECT) {
-            plain.push(if modern {
-                WkResourceType::Other
-            } else {
-                WkResourceType::Raw
-            });
+            push(if modern { WkResourceType::Fetch } else { WkResourceType::Raw });
         }
         if types.contains(ResourceTypes::WEBSOCKET) {
-            plain.push(if modern {
-                WkResourceType::Websocket
-            } else {
-                WkResourceType::Raw
-            });
+            push(if modern { WkResourceType::Websocket } else { WkResourceType::Raw });
+        }
+        if types.intersects(ResourceTypes::OTHER | ResourceTypes::OBJECT) {
+            push(if modern { WkResourceType::Other } else { WkResourceType::Raw });
         }
     }
-    // Before Safari 15 `document` also matches subframes, so documents cannot
-    // be targeted safely and are not emitted. Safari 26 added `top-document`
-    // and `child-document`, keeping subdocument/document rules in one trigger
-    // and matching direct child iframes (whose `load-context` is `top-frame`).
-    let (doc, frame) = (
-        types.contains(ResourceTypes::DOC),
-        types.contains(ResourceTypes::FRAME),
-    );
-    let mut triggers = Vec::new();
-    if modern {
-        if doc && frame {
-            plain.push(WkResourceType::Document);
-        } else if doc {
-            if safari26 {
-                plain.push(WkResourceType::TopDocument);
-            } else {
-                triggers.push((
-                    vec![WkResourceType::Document],
-                    Some(WkLoadContext::TopFrame),
-                ));
-            }
-        } else if frame {
-            if safari26 {
-                plain.push(WkResourceType::ChildDocument);
-            } else {
-                triggers.push((
-                    vec![WkResourceType::Document],
-                    Some(WkLoadContext::ChildFrame),
-                ));
-            }
-        }
+    if !modern {
+        // Preserve enum order when legacy Safari collapses XHR/Other/Websocket to Raw.
+        plain[..plen as usize].sort_unstable();
     }
-    plain.sort();
-    plain.dedup();
-    if !plain.is_empty() {
-        triggers.insert(0, (plain, None));
+    let mut items = [([WkResourceType::Document; 13], 0u8, None); 2];
+    let mut len = 0u8;
+    if plen > 0 {
+        items[len as usize] = (plain, plen, None);
+        len += 1;
     }
-    triggers
+    if let Some((t, ctx)) = extra {
+        let mut buf = [WkResourceType::Document; 13];
+        buf[0] = t;
+        items[len as usize] = (buf, 1, Some(ctx));
+        len += 1;
+    }
+    TypeTriggers { items, len }
 }
 
 fn type_drop_reason(types: ResourceTypes, v: SafariVersion) -> String {
@@ -1018,6 +1250,7 @@ pub(crate) fn compile_units<U>(
     units: usize,
     unit: U,
     safari: SafariVersion,
+    use_barrier: bool,
 ) -> (Emitted, Stats, Vec<String>)
 where
     U: Fn(usize) -> Vec<NetworkRule> + Sync,
@@ -1041,7 +1274,9 @@ where
                     r.types.remove(ResourceTypes::POPUP);
                     if r.types.is_empty() { continue; }
                 }
-                emit_rule(ctx, safari, r, &mut out, &mut stats);
+                if let Err(reason) = compile_rule(&r, safari, ctx, &mut out, None, use_barrier) {
+                    stats.drop(&reason);
+                }
             }
         }
         (out, stats, page)
@@ -1065,13 +1300,16 @@ where
 /// Rules are compared in emission order, and the arenas are compacted once
 /// the dropped ones are gone.
 fn dedupe_and_merge(out: &mut Emitted) {
-    let Emitted { arenas, entries, anchored } = out;
+    let Emitted { arenas, entries, anchored, .. } = out;
     let count = entries.len();
     let mut keep = vec![true; count];
     drop_subsumed(entries, &std::mem::take(anchored), &mut keep);
     let hashes = {
-        let (arenas, entries): (&[Vec<u8>], &[Entry]) = (arenas, entries);
+        let (arenas, entries, keep): (&[Vec<u8>], &[Entry], &[bool]) = (arenas, entries, &keep);
         super::parallel_indices(count, |j| {
+            if !keep[j] {
+                return 0;
+            }
             let e = &entries[j];
             let mut hasher = FxHasher::default();
             hasher.write(&arenas[e.arena as usize][e.start..e.end]);
@@ -1107,6 +1345,7 @@ fn dedupe_and_merge(out: &mut Emitted) {
     // An `if-domain` rule whose base (the rule without that key) matches an
     // earlier kept rule's adds its domains to that rule and is dropped.
     let mut merged: FxHashMap<(Tier, bool, Vec<u8>), usize> = FxHashMap::default();
+    let mut dirty_targets: Vec<usize> = Vec::new();
     for j in 0..count {
         if !keep[j] {
             continue;
@@ -1114,28 +1353,34 @@ fn dedupe_and_merge(out: &mut Emitted) {
         let entry = &entries[j];
         let Some(span) = &entry.domain else { continue };
         let arena = &arenas[entry.arena as usize];
-        let mut base = arena[entry.start..span.head].to_vec();
+        let mut base = Vec::with_capacity((span.head - entry.start) + (entry.end - span.tail));
+        base.extend_from_slice(&arena[entry.start..span.head]);
         base.extend_from_slice(&arena[span.tail..entry.end]);
         match merged.entry((entry.tier, span.top, base)) {
             MapEntry::Occupied(kept) => {
+                let target_idx = *kept.get();
                 let incoming = std::mem::take(
                     &mut entries[j].domain.as_mut().expect("if-domain rule").domains,
                 );
-                let target = entries[*kept.get()]
+                let target = entries[target_idx]
                     .domain
                     .as_mut()
                     .expect("merge target is an if-domain rule");
-                for d in incoming {
-                    if !target.domains.contains(&d) {
-                        target.domains.push(d);
-                        target.dirty = true;
-                    }
+                if !target.dirty {
+                    target.dirty = true;
+                    dirty_targets.push(target_idx);
                 }
+                target.domains.extend(incoming);
                 keep[j] = false;
             }
             MapEntry::Vacant(slot) => {
                 slot.insert(j);
             }
+        }
+    }
+    for idx in dirty_targets {
+        if let Some(span) = entries[idx].domain.as_deref_mut() {
+            super::cosmetic::dedup_star_domains(&mut span.domains);
         }
     }
     let mut index = 0;
@@ -1787,7 +2032,7 @@ mod tests {
     }
 
     #[test]
-    fn mixed_include_splits_into_two_triggers() {
+    fn mixed_include_unifies_into_one_if_top_url_trigger() {
         let rule = NetworkRule {
             from: DomainList {
                 include: vec![
@@ -1800,9 +2045,9 @@ mod tests {
             ..net("||t.com^")
         };
         let (out, _) = run(std::slice::from_ref(&rule), V15);
-        assert_eq!(out.len(), 2);
-        assert!(json(&out).contains(r#""if-top-url":["^[a-z]+://([a-z0-9._-]+\\.)?a\\.com[/:?#]"]"#));
-        assert!(json(&out).contains(r#""if-top-url":["#));
+        assert_eq!(out.len(), 1);
+        let text = json(&out);
+        assert!(text.contains(r#""if-top-url":["^[a-z]+://([a-z0-9._-]+\\.)?a\\.com[/:?#]","^[a-z]+://([a-z0-9._-]+\\.)?google\\.(com?\\.)?[^:/.]+[/:?#]"]"#), "{text}");
     }
 
     #[test]
