@@ -2067,6 +2067,33 @@
         return { userScripts: [], error: errorMessage };
       }
     }
+    if (message && message.action === "wblock:popupBlocker:openOptions") {
+      const url = typeof message.url === "string" ? message.url : "";
+      const allowedOptionsURLs = new Set([
+        "https://popupblocker.adguard.com/release/v1/options.html",
+        "https://popupblocker.adguard.com/beta/v1/options.html",
+        "https://popupblocker.adguard.com/options.html"
+      ]);
+      if (!allowedOptionsURLs.has(url)) {
+        return { ok: false, error: "Disallowed options URL" };
+      }
+      try {
+        if (browser.tabs && typeof browser.tabs.query === "function") {
+          const existingTabs = await browser.tabs.query({ url });
+          if (Array.isArray(existingTabs) && existingTabs.length > 0 && existingTabs[0].id != null) {
+            await browser.tabs.update(existingTabs[0].id, { active: true });
+            if (existingTabs[0].windowId != null && browser.windows && typeof browser.windows.update === "function") {
+              await browser.windows.update(existingTabs[0].windowId, { focused: true }).catch(() => {});
+            }
+            return { ok: true, reused: true };
+          }
+        }
+        await browser.tabs.create({ url, active: true });
+        return { ok: true, reused: false };
+      } catch (error) {
+        return { ok: false, error: String(error && error.message ? error.message : error) };
+      }
+    }
     if (message && (message.action === "setUserScriptStorageValue" || message.action === "deleteUserScriptStorageValue")) {
       const storageRequest = {
         action: message.action,

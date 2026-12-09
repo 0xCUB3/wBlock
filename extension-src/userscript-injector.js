@@ -112,6 +112,11 @@ function usesPageOnlyNetwork(script) {
 // allow/silence lists, and ordinary pages may change only their own host.
 const POPUP_BLOCKER_URLS = new Set(['release', 'beta'].map(channel =>
     `https://userscripts.adtidy.org/${channel}/popup-blocker/2.5/popupblocker.user.js`));
+const POPUP_BLOCKER_OPTIONS_URLS = new Set([
+    'https://popupblocker.adguard.com/release/v1/options.html',
+    'https://popupblocker.adguard.com/beta/v1/options.html',
+    'https://popupblocker.adguard.com/options.html'
+]);
 const POPUP_BLOCKER_ID = /^[A-Za-z0-9+/=]{1,64}$/;
 function isPopupBlockerPageScript(script) {
     return script && script.isLocal === false && POPUP_BLOCKER_URLS.has(script.sourceURL)
@@ -384,10 +389,15 @@ if (window.wBlockUserscriptInjectorHasRun) {
         setupStorageBridge() {
             this.tubeCleanerSettingsScript = null;
             this.popupBlockerScript = null;
+            this.lastPopupBlockerOptionsOpenAt = 0;
             this.pendingPageWrites = new Map();
             this.pageWritesFlushing = false;
             window.addEventListener('message', event => {
                 if (event.source !== window || !event.data) return;
+                if (event.data.type === 'wblock:popup-blocker-open-options') {
+                    this.handlePopupBlockerOpenOptions(event.data);
+                    return;
+                }
                 const write = event.data.type === 'wblock:tube-preferences' ? this.tubePreferenceWrite(event.data)
                     : event.data.type === 'wblock:popup-blocker-storage' ? this.popupBlockerWrite(event.data) : null;
                 if (!write) return;
@@ -396,6 +406,18 @@ if (window.wBlockUserscriptInjectorHasRun) {
                 this.pendingPageWrites.set(write.key, { ...write, generation: this.documentStartRequestGeneration });
                 if (!this.pageWritesFlushing) this.flushPageWrites();
             });
+        }
+
+        handlePopupBlockerOpenOptions(data) {
+            const script = this.popupBlockerScript;
+            if (!script || !isPopupBlockerPageScript(script)) return;
+            const url = typeof data.url === 'string' ? data.url : '';
+            if (!POPUP_BLOCKER_OPTIONS_URLS.has(url)) return;
+            if (typeof navigator !== 'undefined' && navigator.userActivation && !navigator.userActivation.hasBeenActive) return;
+            const now = Date.now();
+            if (now - this.lastPopupBlockerOptionsOpenAt < 2000) return;
+            this.lastPopupBlockerOptionsOpenAt = now;
+            browser.runtime.sendMessage({ action: 'wblock:popupBlocker:openOptions', url }).catch(() => {});
         }
 
         tubePreferenceWrite(data) {
@@ -2904,12 +2926,67 @@ if (window.wBlockUserscriptInjectorHasRun) {
     ${exposeGMGlobalsSuffix}
     ` : ``}
 
-    var __wBlockRunUserScript = function() {
+    ${exposePageGlobals ? `
+    // AdGuard Popup Blocker patches unsafeWindow.open in MAIN world, which would
+    // otherwise intercept its own alert UI calls to window.open ("Manage preferences..."
+    // and "Show <url>"). Shadow window.open inside the script with the pre-patch native
+    // open, and fall back to opening the official options tab via the extension if
+    // Safari's popup blocker suppresses window.open from the alert iframe's <select>.
+    const __wBlockOriginalOpen = window.open;
+    const __wBlockOriginalAnchorClick = typeof HTMLAnchorElement !== 'undefined' && HTMLAnchorElement.prototype
+        ? HTMLAnchorElement.prototype.click
+        : null;
+    const __wBlockPopupBlockerOptionsURLs = new Set([
+        'https://popupblocker.adguard.com/release/v1/options.html',
+        'https://popupblocker.adguard.com/beta/v1/options.html',
+        'https://popupblocker.adguard.com/options.html'
+    ]);
+    const __wBlockPopupBlockerWindow = typeof Proxy === 'function'
+        ? new Proxy(unsafeWindow, {
+            get(target, prop) {
+                if (prop === 'open') {
+                    return function(url, targetName, features) {
+                        let opened = null;
+                        try {
+                            opened = __wBlockOriginalOpen.call(target, url, targetName, features);
+                        } catch (_) {}
+                        if (opened) return opened;
+                        const href = typeof url === 'string' ? url : '';
+                        if (__wBlockPopupBlockerOptionsURLs.has(href)) {
+                            window.postMessage({ type: 'wblock:popup-blocker-open-options', url: href }, '*');
+                            return null;
+                        }
+                        if (href && __wBlockOriginalAnchorClick && typeof document !== 'undefined' && document.createElement) {
+                            try {
+                                const link = document.createElement('a');
+                                link.href = href;
+                                link.target = targetName || '_blank';
+                                link.rel = 'noopener';
+                                __wBlockOriginalAnchorClick.call(link);
+                            } catch (_) {}
+                        }
+                        return null;
+                    };
+                }
+                const value = Reflect.get(target, prop, target);
+                if (typeof value === 'function' && prop !== 'Proxy' && !('prototype' in value)) {
+                    return value.bind(target);
+                }
+                return value;
+            },
+            set(target, prop, value) {
+                return Reflect.set(target, prop, value, target);
+            }
+        })
+        : unsafeWindow;
+    ` : ''}
+
+    var __wBlockRunUserScript = function(${exposePageGlobals ? 'window' : ''}) {
         ${script.content}
     };
 
     try {
-        __wBlockRunUserScript();
+        __wBlockRunUserScript(${exposePageGlobals ? '__wBlockPopupBlockerWindow' : ''});
         wBlockLog('[wBlock UserScript] Finished executing: ${escapeForJS(script.name)}');
     } catch (error) {
         wBlockError('[wBlock UserScript Execution Error] in ${escapeForJS(script.name)}:', error);

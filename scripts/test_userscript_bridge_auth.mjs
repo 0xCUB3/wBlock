@@ -1143,6 +1143,78 @@ vm.runInContext(`__fire({type:'wblock:popup-blocker-storage',key:'silenced',rawV
 await tick();
 check('the options page edits whole lists', pbOptions.writes().length === 1 && JSON.parse(pbOptions.writes()[0].rawValue) === 'a.test,b.test');
 
+// AdGuard Popup Blocker's own Manage Preferences / Show Popup calls must bypass its
+// patched unsafeWindow.open, and fall back to opening the official options tab when
+// Safari blocks window.open from the alert iframe's <select> change event.
+{
+  const pbOpenScript = {
+    ...popupBlocker,
+    content: `
+      window.__popupHooks = true;
+      unsafeWindow.open = function() { window.__blockedByPopupBlocker = (window.__blockedByPopupBlocker || 0) + 1; return { mocked: true }; };
+      window.__openOptions = () => window.open('https://popupblocker.adguard.com/release/v1/options.html', '__popupBlocker_options_page__');
+      window.__showPopup = () => window.open('https://dest.test/page', '_blank');
+    `,
+  };
+  const pbOpen = await popupBlockerSandbox('https://ads.test/page', pbOpenScript);
+  const nativeCalls = [];
+  const posted = [];
+  let nativeReturn = { opened: true };
+  const pageEnv = {
+    location: { protocol: 'https:', hostname: 'ads.test', pathname: '/page', href: 'https://ads.test/page' },
+    open(url, target) { nativeCalls.push({ url, target }); return nativeReturn; },
+    postMessage(data) { posted.push(data); },
+    addEventListener() {},
+    removeEventListener() {},
+    document: { currentScript: null },
+    console,
+    setTimeout,
+    clearTimeout,
+    URL,
+    Promise,
+    Proxy,
+    Reflect,
+    Set,
+    Map,
+    JSON,
+    Object,
+    Array,
+    String,
+    Number,
+    Error,
+  };
+  pageEnv.window = pageEnv;
+  pageEnv.globalThis = pageEnv;
+  pageEnv.self = pageEnv;
+  vm.createContext(pageEnv);
+  vm.runInContext(pbOpen.wrapper, pageEnv);
+  const pageBlocked = pageEnv.open('https://ad-popup.test/', '_blank');
+  check('page calls to window.open still hit Popup Blocker trap', pageBlocked && pageBlocked.mocked === true && pageEnv.__blockedByPopupBlocker === 1);
+  const optionsResult = pageEnv.__openOptions();
+  const showResult = pageEnv.__showPopup();
+  check('Popup Blocker own Manage preferences and Show popup bypass its window.open trap',
+    optionsResult && optionsResult.opened === true
+    && showResult && showResult.opened === true
+    && pageEnv.__blockedByPopupBlocker === 1
+    && nativeCalls.length === 2
+    && nativeCalls[0].url === 'https://popupblocker.adguard.com/release/v1/options.html'
+    && nativeCalls[1].url === 'https://dest.test/page');
+  nativeReturn = null;
+  pageEnv.__openOptions();
+  check('blocked native window.open falls back to wblock:popup-blocker-open-options for official options URL',
+    posted.length === 1 && posted[0].type === 'wblock:popup-blocker-open-options'
+    && posted[0].url === 'https://popupblocker.adguard.com/release/v1/options.html');
+  vm.runInContext(`__fire({type:'wblock:popup-blocker-open-options',url:'https://evil.test/options.html'})`, pbOpen.sandbox);
+  await tick();
+  check('disallowed options URL is rejected by content script bridge',
+    !pbOpen.sandbox.__sentMessages.some(m => m.action === 'wblock:popupBlocker:openOptions'));
+  vm.runInContext(`__fire({type:'wblock:popup-blocker-open-options',url:'https://popupblocker.adguard.com/release/v1/options.html'})`, pbOpen.sandbox);
+  await tick();
+  check('official options URL forwards wblock:popupBlocker:openOptions to background',
+    pbOpen.sandbox.__sentMessages.filter(m => m.action === 'wblock:popupBlocker:openOptions'
+      && m.url === 'https://popupblocker.adguard.com/release/v1/options.html').length === 1);
+}
+
 // Sandboxed scripts feature-detect unsafeWindow to pick their page bridge (KISS Translator).
 for (const [grants, expected] of [[['GM.setValue', 'GM_getValue'], 'undefined'], [['GM.setValue', 'unsafeWindow'], 'object']]) {
   const probe = buildContentScriptSandbox(null, [{ ...fakeScript, id: `uw-${expected}`, injectInto: 'content', grant: grants,
