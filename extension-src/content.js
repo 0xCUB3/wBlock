@@ -308,6 +308,94 @@
     document.addEventListener('contextmenu', event => {
       globalThis.__wblockLastContextMenuTarget = typeof Element !== 'undefined' && event.target instanceof Element ? event.target : null;
     }, { capture: true, passive: true });
+
+    const parseFilterSubscriptionHref = rawHref => {
+      if (typeof rawHref !== 'string' || !rawHref) return null;
+      const normalized = rawHref
+        .trim()
+        .replace(/&amp;(?=(?:location|url|title|requiresLocation|requiresTitle)=)/gi, '&');
+      if (!normalized) return null;
+      let parsed;
+      try {
+        parsed = new URL(normalized);
+      } catch (_) {
+        return null;
+      }
+      const protocol = parsed.protocol.toLowerCase();
+      let acceptsURLAlias = false;
+      if (protocol === 'http:' || protocol === 'https:') {
+        const trimmedPath = parsed.pathname.replace(/^\/+|\/+$/g, '');
+        if (parsed.hostname.toLowerCase() !== 'subscribe.adblockplus.org' || trimmedPath !== '') {
+          return null;
+        }
+      } else if (protocol === 'abp:' || protocol === 'ubo:' || protocol === 'adguard:') {
+        if (!/^(?:abp|ubo|adguard):\/*subscribe\/*\?/i.test(normalized)) return null;
+      } else if (protocol === 'wblockapp:') {
+        if (!/^wblockapp:\/*subscribe\/*\?/i.test(normalized)) return null;
+        acceptsURLAlias = true;
+      } else {
+        return null;
+      }
+      const getParam = name => {
+        for (const [k, v] of parsed.searchParams.entries()) {
+          if (k.toLowerCase() === name) return v;
+        }
+        return null;
+      };
+      const rawLocation = getParam('location') ?? (acceptsURLAlias ? getParam('url') : null);
+      if (typeof rawLocation !== 'string' || !rawLocation.trim()) return null;
+      let targetURL;
+      try {
+        targetURL = new URL(rawLocation.trim());
+      } catch (_) {
+        return null;
+      }
+      if (targetURL.protocol !== 'https:' && targetURL.protocol !== 'http:') return null;
+      if (!targetURL.hostname || targetURL.hostname.toLowerCase() === 'subscribe.adblockplus.org') return null;
+      if (/\.(?:user\.js|m?js|cjs)$/i.test(targetURL.pathname)) return null;
+      const rawTitle = getParam('title');
+      const title = typeof rawTitle === 'string'
+        ? rawTitle.replace(/[\r\n]+/g, ' ').trim().slice(0, 200)
+        : '';
+      return { location: targetURL.href, title };
+    };
+
+    const buildSubscriptionAppURL = ({ location, title }) => {
+      const params = new URLSearchParams();
+      params.set('location', location);
+      if (title) params.set('title', title);
+      return `wblockapp://subscribe?${params.toString()}`;
+    };
+
+    if (/^https?:$/i.test(window.location?.protocol || '')) {
+      document.addEventListener('click', event => {
+        if (!event || event.isTrusted !== true || event.button !== 0) return;
+        if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.defaultPrevented) return;
+        const target = typeof Element !== 'undefined' && event.target instanceof Element
+          ? event.target.closest('a[href]')
+          : null;
+        if (!target) return;
+        const href = typeof target.href === 'string' && target.href
+          ? target.href
+          : (typeof target.getAttribute === 'function' ? target.getAttribute('href') : '');
+        const subscription = parseFilterSubscriptionHref(href);
+        if (!subscription) return;
+        event.preventDefault();
+        event.stopPropagation();
+        const fallbackURL = buildSubscriptionAppURL(subscription);
+        browser.runtime.sendMessage({
+          action: 'wblock:openFilterSubscription',
+          location: subscription.location,
+          title: subscription.title
+        }).then(response => {
+          if (!response || (response.ok !== true && response.error !== 'Rate limited')) {
+            window.location.href = fallbackURL;
+          }
+        }).catch(() => {
+          window.location.href = fallbackURL;
+        });
+      }, { capture: true });
+    }
   }
   window.addEventListener('pageshow', event => {
     if (event.persisted) void restoreFrameStyles();

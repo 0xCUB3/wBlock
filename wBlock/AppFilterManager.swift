@@ -242,6 +242,7 @@ class AppFilterManager: ObservableObject {
     @Published private(set) var lastBasicApplyFailed = false
     @Published private(set) var lastBasicApplyFailedFilterIDs: Set<UUID> = []
     @Published var activeDownloadingFilterIDs: Set<UUID> = []
+    @Published var pendingFilterSubscription: FilterListSubscriptionLink?
     @Published private(set) var showingBasicUpToDateStatus = false
     private var needsFollowUpBasicApply = false
     private var basicUpToDateTask: Task<Void, Never>?

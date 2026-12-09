@@ -17,6 +17,17 @@
 				<string>wblockapp</string>
 			</array>
 		</dict>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>com.alexanderskula.wblock.filter-subscription</string>
+			<key>CFBundleURLRole</key>
+			<string>Viewer</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>abp</string>
+				<string>ubo</string>
+			</array>
+		</dict>
 	</array>
 	<key>NSAppTransportSecurity</key>
 	<dict>

@@ -26,7 +26,26 @@ struct ContentView: View {
     // read here are followed on their own below.
     private let dataManager = ProtobufDataManager.shared
     @State private var filterLastModified = ProtobufDataManager.shared.filterLastModified
-    @State private var showingAddFilterSheet = false
+    enum AddFilterSheetPresentation: Identifiable, Equatable {
+        case manual
+        case subscription(FilterListSubscriptionLink)
+
+        var id: String {
+            switch self {
+            case .manual:
+                return "manual"
+            case .subscription(let link):
+                return "subscription:\(link.location.absoluteString)|\(link.title ?? "")"
+            }
+        }
+
+        var subscription: FilterListSubscriptionLink? {
+            if case .subscription(let link) = self { return link }
+            return nil
+        }
+    }
+
+    @State private var addFilterSheetPresentation: AddFilterSheetPresentation?
     @State private var showingHealthDetail = false
     @State private var isBasicHeroVisible = true
     @State private var downloadingFilterIDs: Set<UUID> = []
@@ -358,7 +377,7 @@ struct ContentView: View {
             .onReceive(NotificationCenter.default.publisher(for: .wBlockAddFilterListRequest)) { _ in
                 guard appMode == .advanced else { return }
                 selectedTab = 0
-                showingAddFilterSheet = true
+                addFilterSheetPresentation = .manual
             }
             .onReceive(NotificationCenter.default.publisher(for: .wBlockAddUserScriptRequest)) { _ in
                 guard appMode == .advanced else { return }
@@ -497,7 +516,7 @@ struct ContentView: View {
                 userScriptManager: userScriptManager,
                 dataManager: dataManager,
                 applyProgress: filterManager.applyProgressViewModel,
-                showingAddFilterSheet: $showingAddFilterSheet,
+                addFilterSheetPresentation: $addFilterSheetPresentation,
                 scenePhase: scenePhase
             ))
         .sheet(item: $editingCustomFilter) { filter in
@@ -757,7 +776,7 @@ struct ContentView: View {
             splitsApply: splitsApply
         ) {
             Button {
-                showingAddFilterSheet = true
+                addFilterSheetPresentation = .manual
             } label: {
                 Label("Add Filter", systemImage: "plus")
             }
@@ -1496,7 +1515,7 @@ struct ContentModifiers: ViewModifier {
     @ObservedObject var userScriptManager: UserScriptManager
     @ObservedObject var dataManager: ProtobufDataManager
     @ObservedObject var applyProgress: ApplyChangesViewModel
-    @Binding var showingAddFilterSheet: Bool
+    @Binding var addFilterSheetPresentation: ContentView.AddFilterSheetPresentation?
     let scenePhase: ScenePhase
 
     // Use explicit @State for sheet presentation to avoid computed binding issues
@@ -1542,8 +1561,11 @@ struct ContentModifiers: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .sheet(isPresented: $showingAddFilterSheet) {
-                AddFilterListView(filterManager: filterManager)
+            .sheet(item: $addFilterSheetPresentation) { presentation in
+                AddFilterListView(
+                    filterManager: filterManager,
+                    initialSubscription: presentation.subscription
+                )
             }
             .sheet(isPresented: Binding(
                 get: { progressSheetPresented },
@@ -1570,6 +1592,12 @@ struct ContentModifiers: ViewModifier {
             }
             .onChangeCompat(of: progressSheetPresented) { _, presented in
                 if !presented { presentUpgradeNoticeIfDue() }
+            }
+            .onChangeCompat(of: startupAlertsAllowed) { _, allowed in
+                if allowed { presentPendingFilterSubscriptionIfReady() }
+            }
+            .onChangeCompat(of: filterManager.pendingFilterSubscription) { _, _ in
+                presentPendingFilterSubscriptionIfReady()
             }
             .alert("Filters Auto-Disabled", isPresented: Binding(
                 get: { startupAlertsAllowed && filterManager.showingAutoDisabledAlert },
@@ -1724,6 +1752,15 @@ struct ContentModifiers: ViewModifier {
             canMarkNewInstall: dataManager.lastError == nil && !dataManager.didRecoverToDefaultData
         )
         presentUpgradeNoticeIfDue()
+        presentPendingFilterSubscriptionIfReady()
+    }
+
+    private func presentPendingFilterSubscriptionIfReady() {
+        guard hasPerformedInitialCheck,
+              startupAlertsAllowed,
+              let subscription = filterManager.pendingFilterSubscription else { return }
+        filterManager.pendingFilterSubscription = nil
+        addFilterSheetPresentation = .subscription(subscription)
     }
 
     /// SwiftUI shows one sheet at a time, so the notice waits while the apply sheet is up.
@@ -1779,18 +1816,32 @@ struct FilterListAddValidation {
 
 struct AddFilterListView: View {
     @ObservedObject var filterManager: AppFilterManager
+    let initialSubscription: FilterListSubscriptionLink?
 
+    @AppStorage(AppMode.storageKey) private var appMode: AppMode = .basic
 	@Environment(\.dismiss) private var dismiss
 	@FocusState private var urlFieldIsFocused: Bool
 
-    @State private var isReviewingURLs = false
+    @State private var isReviewingURLs: Bool
     @State private var urlCategories: [String: FilterListCategory] = [:]
     @State private var urlAnnoyanceTopics: [String: AnnoyanceTopic] = [:]
     @State private var urlLanguages: [String: Set<String>] = [:]
     @State private var userListAnnoyanceTopic: AnnoyanceTopic = .other
     @State private var userListLanguages: Set<String> = []
     @State private var urlEntryMode: URLEntryMode = .single
-    @State private var urlInput: String = ""
+    @State private var urlInput: String
+
+    init(filterManager: AppFilterManager, initialSubscription: FilterListSubscriptionLink? = nil) {
+        self.filterManager = filterManager
+        self.initialSubscription = initialSubscription
+        if let initialSubscription {
+            _urlInput = State(initialValue: initialSubscription.location.absoluteString)
+            _isReviewingURLs = State(initialValue: !filterManager.hasFilterList(at: initialSubscription.location))
+        } else {
+            _urlInput = State(initialValue: "")
+            _isReviewingURLs = State(initialValue: false)
+        }
+    }
     @State private var isReviewingText = false
     @State private var textMetadataState = EditorMetadataAutofillState()
     @State private var customURLNames: [String: String] = [:]
@@ -1921,12 +1972,17 @@ struct AddFilterListView: View {
         .onDisappear {
             urlReview.cancelMetadata()
         }
+        .onAppear {
+            #if os(macOS)
+            urlFieldIsFocused = addMode == .url && !isReviewingURLs
+            #endif
+            if isReviewingURLs {
+                fetchMetadataForCurrentURLs()
+            }
+        }
         #if os(macOS)
-	    .onAppear {
-	        urlFieldIsFocused = addMode == .url
-	    }
         .onChangeCompat(of: addMode) { _, newValue in
-            urlFieldIsFocused = newValue == .url
+            urlFieldIsFocused = newValue == .url && !isReviewingURLs
         }
         #endif
         .sheet(isPresented: $isShowingRulesEditor) {
@@ -1962,7 +2018,7 @@ struct AddFilterListView: View {
 
     private var backAction: (() -> Void)? {
         switch addMode {
-        case .url where isReviewingURLs:
+        case .url where isReviewingURLs && initialSubscription == nil:
             return {
                 isReviewingURLs = false
                 urlReview.cancelMetadata()
@@ -2149,6 +2205,9 @@ struct AddFilterListView: View {
     }
 
     private func finishAdding() {
+        if appMode == .basic {
+            filterManager.scheduleBasicAutoApply()
+        }
         Haptics.play(.success)
         dismiss()
     }
@@ -2324,7 +2383,25 @@ struct AddFilterListView: View {
 
     private func automaticName(for url: URL) -> String {
         let title = trimmed(urlReview.metadata[FilterListURLSupport.identityKey(for: url)]?.title)
-        return title.isEmpty ? defaultName(for: url) : title
+        if !title.isEmpty { return title }
+        if let suggested = suggestedSubscriptionTitle(for: url) { return suggested }
+        return defaultName(for: url)
+    }
+
+    private func suggestedSubscriptionTitle(for url: URL) -> String? {
+        if let initialSubscription,
+           FilterListURLSupport.isSameList(initialSubscription.location, url),
+           let title = initialSubscription.title {
+            return title
+        }
+        for line in urlInput.components(separatedBy: .newlines) {
+            if let link = FilterListSubscriptionLink.parse(line),
+               FilterListURLSupport.isSameList(link.location, url),
+               let title = link.title {
+                return title
+            }
+        }
+        return nil
     }
 
     private func nameBinding(for url: URL) -> Binding<String> {

@@ -42,6 +42,136 @@ public enum PurgedFilterLists {
     }
 }
 
+public struct FilterListSubscriptionLink: Equatable, Hashable, Sendable {
+    public static let supportedSchemes: Set<String> = ["abp", "ubo", "adguard", "wblockapp"]
+    public static let webRedirectHost = "subscribe.adblockplus.org"
+    private static let maximumTitleLength = 200
+
+    public let location: URL
+    public let title: String?
+
+    public init(location: URL, title: String? = nil) {
+        self.location = location
+        self.title = Self.sanitizedTitle(title)
+    }
+
+    public static func parse(_ url: URL) -> FilterListSubscriptionLink? {
+        parse(url.absoluteString)
+    }
+
+    public static func parse(_ rawValue: String) -> FilterListSubscriptionLink? {
+        let trimmed = rawValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+
+        let normalized = normalizingHTMLEscapedSeparators(trimmed)
+        guard let components = URLComponents(string: normalized),
+              let scheme = components.scheme?.lowercased() else {
+            return nil
+        }
+
+        let trimmedPath = components.path
+            .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+            .lowercased()
+
+        let acceptsURLAlias: Bool
+        switch scheme {
+        case "abp", "ubo", "adguard":
+            guard isSubscribeAction(host: components.host, trimmedPath: trimmedPath) else {
+                return nil
+            }
+            acceptsURLAlias = false
+        case "wblockapp":
+            guard isSubscribeAction(host: components.host, trimmedPath: trimmedPath) else {
+                return nil
+            }
+            acceptsURLAlias = true
+        case "http", "https":
+            guard components.host?.lowercased() == webRedirectHost, trimmedPath.isEmpty else {
+                return nil
+            }
+            acceptsURLAlias = false
+        default:
+            return nil
+        }
+
+        let queryItems = components.queryItems ?? []
+        let rawLocation = queryItems.first(where: { $0.name.caseInsensitiveCompare("location") == .orderedSame })?.value
+            ?? (acceptsURLAlias
+                ? queryItems.first(where: { $0.name.caseInsensitiveCompare("url") == .orderedSame })?.value
+                : nil)
+
+        guard let rawLocation,
+              let location = FilterListURLSupport.validatedRemoteURL(from: rawLocation) else {
+            return nil
+        }
+
+        let title = decodedFormQueryValue(named: "title", in: components)
+        return FilterListSubscriptionLink(location: location, title: title)
+    }
+
+    private static let formQueryValueAllowed: CharacterSet = {
+        var allowed = CharacterSet.urlQueryAllowed
+        allowed.remove(charactersIn: "+&=#")
+        return allowed
+    }()
+
+    public static func appURL(location: URL, title: String? = nil) -> URL? {
+        guard let validated = FilterListURLSupport.validatedRemoteURL(from: location.absoluteString),
+              let encodedLocation = validated.absoluteString.addingPercentEncoding(withAllowedCharacters: formQueryValueAllowed) else {
+            return nil
+        }
+        var components = URLComponents()
+        components.scheme = "wblockapp"
+        components.host = "subscribe"
+        var items = [URLQueryItem(name: "location", value: encodedLocation)]
+        if let cleanTitle = sanitizedTitle(title),
+           let encodedTitle = cleanTitle.addingPercentEncoding(withAllowedCharacters: formQueryValueAllowed) {
+            items.append(URLQueryItem(name: "title", value: encodedTitle))
+        }
+        components.percentEncodedQueryItems = items
+        return components.url
+    }
+
+    public static func sanitizedTitle(_ rawValue: String?) -> String? {
+        guard let rawValue else { return nil }
+        let singleLine = rawValue
+            .replacingOccurrences(of: "\r\n", with: " ")
+            .replacingOccurrences(of: "\n", with: " ")
+            .replacingOccurrences(of: "\r", with: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !singleLine.isEmpty else { return nil }
+        if singleLine.count > maximumTitleLength {
+            return String(singleLine.prefix(maximumTitleLength))
+        }
+        return singleLine
+    }
+
+    private static func isSubscribeAction(host: String?, trimmedPath: String) -> Bool {
+        if let host = host?.lowercased(), !host.isEmpty {
+            return host == "subscribe" && trimmedPath.isEmpty
+        }
+        return trimmedPath == "subscribe"
+    }
+
+    private static func normalizingHTMLEscapedSeparators(_ raw: String) -> String {
+        raw.replacingOccurrences(
+            of: #"&amp;(?=(?:location|url|title|requiresLocation|requiresTitle)=)"#,
+            with: "&",
+            options: [.regularExpression, .caseInsensitive]
+        )
+    }
+
+    private static func decodedFormQueryValue(named name: String, in components: URLComponents) -> String? {
+        if let encodedValue = components.percentEncodedQueryItems?
+            .first(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame })?.value {
+            let withSpaces = encodedValue.replacingOccurrences(of: "+", with: "%20")
+            return withSpaces.removingPercentEncoding ?? encodedValue
+        }
+        return components.queryItems?
+            .first(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame })?.value
+    }
+}
+
 public enum FilterListURLSupport {
     /// Key under which two list URLs count as the same list. Scheme, host
     /// case, a default port, a trailing slash, a fragment, dot segments and
@@ -115,6 +245,7 @@ public enum FilterListURLSupport {
               ["https", "http"].contains(scheme),
               let host = components.host,
               !host.isEmpty,
+              host.lowercased() != FilterListSubscriptionLink.webRedirectHost,
               !hasDisallowedScriptExtension(in: components.path),
               let url = components.url else {
             return nil
@@ -134,7 +265,8 @@ public enum FilterListURLSupport {
             let candidate = unwrappedURLLine(line)
             guard !candidate.isEmpty else { continue }
 
-            guard let url = validatedRemoteURL(from: candidate) else {
+            guard let url = FilterListSubscriptionLink.parse(candidate)?.location
+                ?? validatedRemoteURL(from: candidate) else {
                 invalidLineNumbers.append(index + 1)
                 continue
             }
@@ -258,7 +390,13 @@ public enum FilterListURLSupport {
 
     private static func isURLLineStart(_ line: String) -> Bool {
         let candidate = unwrappedURLLine(line).lowercased()
-        return candidate.hasPrefix("http://") || candidate.hasPrefix("https://") || candidate.hasPrefix("www.")
+        return candidate.hasPrefix("http://")
+            || candidate.hasPrefix("https://")
+            || candidate.hasPrefix("www.")
+            || candidate.hasPrefix("abp:")
+            || candidate.hasPrefix("ubo:")
+            || candidate.hasPrefix("adguard:")
+            || candidate.hasPrefix("wblockapp:")
     }
 
     /// A URL whose last path component names a file is already whole, so the

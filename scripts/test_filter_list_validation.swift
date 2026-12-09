@@ -274,7 +274,90 @@ struct FilterListValidationTests {
         expectUnsupportedFile("script.js", "expected JavaScript files to be rejected as filters")
         expectUnsupportedFile("rules.user.js", "expected userscript files to be rejected as filters")
 
+        // Filter list subscription links (ABP, uBlock Origin, AdGuard, wBlock).
+        expectSubscription(
+            "abp:subscribe?location=https%3A%2F%2Fexample.com%2Flist.txt&title=My%20Filter",
+            location: "https://example.com/list.txt",
+            title: "My Filter",
+            "expected opaque abp:subscribe links to parse"
+        )
+        expectSubscription(
+            "abp://subscribe/?location=https%3A%2F%2Fexample.com%2Flist.txt&title=My+Filter+%2B+Rules",
+            location: "https://example.com/list.txt",
+            title: "My Filter + Rules",
+            "expected hierarchical abp://subscribe links and + space encoding to parse"
+        )
+        expectSubscription(
+            "ubo:subscribe?location=https%3A%2F%2Fexample.com%2Fubo.txt&amp;title=FilterLists%20Fix",
+            location: "https://example.com/ubo.txt",
+            title: "FilterLists Fix",
+            "expected ubo:subscribe links and &amp;title= quirk to parse"
+        )
+        expectSubscription(
+            "adguard:subscribe?location=https%3A%2F%2Fexample.com%2Fag.txt&title=AdGuard%20List",
+            location: "https://example.com/ag.txt",
+            title: "AdGuard List",
+            "expected adguard:subscribe links to parse"
+        )
+        expectSubscription(
+            "https://subscribe.adblockplus.org/?location=https%3A%2F%2Fexample.com%2Flist.txt%3Fa%3D1%26b%3D2&title=Query%20List",
+            location: "https://example.com/list.txt?a=1&b=2",
+            title: "Query List",
+            "expected subscribe.adblockplus.org links with query parameters in location to parse"
+        )
+        expectSubscription(
+            "wblockapp://subscribe?url=https%3A%2F%2Fexample.com%2Fwb.txt",
+            location: "https://example.com/wb.txt",
+            title: nil,
+            "expected wblockapp://subscribe url= alias without title to parse"
+        )
+        let roundTripLocation = URL(string: "https://example.com/list.txt?a=1&b=2")!
+        guard let builtAppURL = FilterListSubscriptionLink.appURL(location: roundTripLocation, title: "Test + List"),
+              let parsedRoundTrip = FilterListSubscriptionLink.parse(builtAppURL) else {
+            fail("expected FilterListSubscriptionLink.appURL to build a round-trippable wblockapp://subscribe URL")
+        }
+        expectEqual(parsedRoundTrip.location, roundTripLocation, "expected round-trip location to match")
+        expectEqual(parsedRoundTrip.title, "Test + List", "expected round-trip title to preserve +")
+
+        expectInvalidSubscription("abp:other?location=https%3A%2F%2Fexample.com%2Flist.txt", "expected non-subscribe abp actions to be rejected")
+        expectInvalidSubscription("adguard://activate?location=https%3A%2F%2Fexample.com%2Flist.txt", "expected non-subscribe adguard deep links to be rejected")
+        expectInvalidSubscription("wblockapp://open?location=https%3A%2F%2Fexample.com%2Flist.txt", "expected non-subscribe wblockapp URLs to be rejected")
+        expectInvalidSubscription("abp:subscribe?location=javascript%3Aalert(1)&title=XSS", "expected javascript: location to be rejected")
+        expectInvalidSubscription("abp:subscribe?location=file%3A%2F%2F%2Fetc%2Fpasswd&title=File", "expected file:// location to be rejected")
+        expectInvalidSubscription("abp:subscribe?location=https%3A%2F%2Fexample.com%2Fevil.user.js&title=Script", "expected .user.js location to be rejected")
+        expectInvalidSubscription("https://subscribe.adblockplus.org/?location=https%3A%2F%2Fsubscribe.adblockplus.org%2F%3Flocation%3Dhttps%3A%2F%2Fexample.com%2Fa.txt", "expected nested subscribe redirect to be rejected")
+        expectInvalidURL("https://subscribe.adblockplus.org/", "expected bare subscribe.adblockplus.org not to pass validatedRemoteURL")
+        expectParsedURLs(
+            """
+            abp:subscribe?location=https%3A%2F%2Fexample.com%2Fone.txt&title=One
+            https://subscribe.adblockplus.org/?location=https%3A%2F%2Fexample.com%2Ftwo.txt&title=Two
+            https://subscribe.adblockplus.org/
+            """,
+            expected: ["https://example.com/one.txt", "https://example.com/two.txt"],
+            invalidLineNumbers: [3],
+            "expected parseRemoteURLs to unwrap valid subscribe links and reject broken ones"
+        )
+
         print("PASS")
+    }
+
+    private static func expectSubscription(
+        _ rawURL: String,
+        location expectedLocation: String,
+        title expectedTitle: String?,
+        _ message: String
+    ) {
+        guard let parsed = FilterListSubscriptionLink.parse(rawURL) else {
+            fail("\(message)\nfailed to parse: \(rawURL)")
+        }
+        expectEqual(parsed.location.absoluteString, expectedLocation, "\(message) (location)")
+        expectEqual(parsed.title, expectedTitle, "\(message) (title)")
+    }
+
+    private static func expectInvalidSubscription(_ rawURL: String, _ message: String) {
+        if let parsed = FilterListSubscriptionLink.parse(rawURL) {
+            fail("\(message)\nunexpectedly parsed: \(parsed)")
+        }
     }
 
     private static func expectValidURL(_ rawURL: String, _ message: String) {

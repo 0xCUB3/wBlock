@@ -104,15 +104,7 @@ struct wBlockApp: App {
                 }
                 #if os(iOS)
                 .onOpenURL { url in
-                    guard url.scheme == "wblockapp" else { return }
-                    if url.host == "update-filters" {
-                        pendingFilterUpdateRequest = true
-                        runPendingFilterUpdate()
-                    } else if url.host == "site-overrides" {
-                        let host = URLComponents(url: url, resolvingAgainstBaseURL: false)?
-                            .queryItems?.first(where: { $0.name == "host" })?.value
-                        NotificationCenter.default.post(name: .wBlockOpenSiteOverridesRequest, object: host)
-                    }
+                    handleIncomingURL(url)
                 }
                 .onChangeCompat(of: hasCompletedLaunchSetup) { _, _ in runPendingFilterUpdate() }
                 .onChangeCompat(of: filterManager.isLoading) { _, _ in runPendingFilterUpdate() }
@@ -120,12 +112,12 @@ struct wBlockApp: App {
                 #endif
                 #if os(macOS)
                 .onOpenURL { url in
-                    guard url.scheme == "wblockapp", url.host == "site-overrides" else { return }
-                    let host = URLComponents(url: url, resolvingAgainstBaseURL: false)?
-                        .queryItems?.first(where: { $0.name == "host" })?.value
-                    NotificationCenter.default.post(name: .wBlockOpenSiteOverridesRequest, object: host)
+                    handleIncomingURL(url)
                 }
-                .handlesExternalEvents(preferring: Set(["open", "site-overrides"]), allowing: Set(["*"]))
+                .handlesExternalEvents(
+                    preferring: Set(["open", "site-overrides", "subscribe", "abp:", "ubo:"]),
+                    allowing: Set(["*"])
+                )
                 .alert("Restart Onboarding?", isPresented: $showingRestartConfirmation) {
                     Button("Cancel", role: .cancel) {}
                     Button("Restart", role: .destructive) {
@@ -139,7 +131,7 @@ struct wBlockApp: App {
                 #endif
         }
         #if os(macOS)
-        .handlesExternalEvents(matching: Set(["open", "site-overrides"]))
+        .handlesExternalEvents(matching: Set(["open", "site-overrides", "subscribe", "abp:", "ubo:"]))
         #endif
         // The macOS and iPadOS menu bars, and hardware-keyboard shortcuts.
         .commands {
@@ -232,6 +224,26 @@ struct wBlockApp: App {
                 }
                 .disabled(filterManager.isReloadBusy)
             }
+        }
+    }
+
+    private func handleIncomingURL(_ url: URL) {
+        if let subscription = FilterListSubscriptionLink.parse(url) {
+            filterManager.pendingFilterSubscription = subscription
+            return
+        }
+        guard url.scheme?.lowercased() == "wblockapp" else { return }
+        #if os(iOS)
+        if url.host == "update-filters" {
+            pendingFilterUpdateRequest = true
+            runPendingFilterUpdate()
+            return
+        }
+        #endif
+        if url.host == "site-overrides" {
+            let host = URLComponents(url: url, resolvingAgainstBaseURL: false)?
+                .queryItems?.first(where: { $0.name == "host" })?.value
+            NotificationCenter.default.post(name: .wBlockOpenSiteOverridesRequest, object: host)
         }
     }
 

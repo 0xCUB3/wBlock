@@ -1745,6 +1745,7 @@
     });
     return gpcSync;
   };
+  let lastFilterSubscriptionOpenAt = 0;
   const handleMessages = async (request, sender) => {
     var _sender$tab, _sender$tab2;
     // Cast the incoming request to `Message`.
@@ -2066,6 +2067,58 @@
         console.error(`[wBlock] Failed to get userscripts: ${errorMessage}`, error);
         return { userScripts: [], error: errorMessage };
       }
+    }
+    if (message && message.action === "wblock:openFilterSubscription") {
+      const tabId = sender && sender.tab ? sender.tab.id : undefined;
+      if (typeof tabId !== "number"
+          || !Number.isSafeInteger(sender.frameId) || sender.frameId < 0
+          || typeof sender.url !== "string" || !/^https?:\/\//i.test(sender.url)) {
+        return { ok: false, error: "Filter subscription requires a verified web frame" };
+      }
+      const now = Date.now();
+      if (now - lastFilterSubscriptionOpenAt < 1000) {
+        return { ok: false, error: "Rate limited" };
+      }
+      const rawLocation = typeof message.location === "string" ? message.location.trim() : "";
+      let parsedLocation;
+      try {
+        parsedLocation = new URL(rawLocation);
+      } catch (_) {
+        return { ok: false, error: "Invalid subscription URL" };
+      }
+      if ((parsedLocation.protocol !== "https:" && parsedLocation.protocol !== "http:")
+          || !parsedLocation.hostname
+          || parsedLocation.hostname.toLowerCase() === "subscribe.adblockplus.org"
+          || /\.(?:user\.js|m?js|cjs)$/i.test(parsedLocation.pathname)) {
+        return { ok: false, error: "Disallowed subscription URL" };
+      }
+      const cleanTitle = typeof message.title === "string"
+        ? message.title.replace(/[\r\n]+/g, " ").trim().slice(0, 200)
+        : "";
+      lastFilterSubscriptionOpenAt = now;
+      const nativeMessage = {
+        action: "openApp",
+        destination: "subscribe",
+        location: parsedLocation.href
+      };
+      if (cleanTitle) nativeMessage.title = cleanTitle;
+      const nativeResponse = await sendPriorityNativeMessage(nativeMessage).catch(() => null);
+      if (nativeResponse && nativeResponse.ok === true) {
+        return { ok: true, openedBy: "native" };
+      }
+      const params = new URLSearchParams();
+      params.set("location", parsedLocation.href);
+      if (cleanTitle) params.set("title", cleanTitle);
+      const appURL = `wblockapp://subscribe?${params.toString()}`;
+      try {
+        if (browser.tabs && typeof browser.tabs.update === "function") {
+          await browser.tabs.update(tabId, { url: appURL });
+          return { ok: true, openedBy: "tab" };
+        }
+      } catch (error) {
+        return { ok: false, error: String(error && error.message ? error.message : error) };
+      }
+      return { ok: false, error: "Unable to open wBlock" };
     }
     if (message && message.action === "wblock:popupBlocker:openOptions") {
       const url = typeof message.url === "string" ? message.url : "";

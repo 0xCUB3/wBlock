@@ -912,9 +912,23 @@ public enum WebExtensionRequestHandler {
 
     private static func handleOpenApp(message: [String: Any?], context: NSExtensionContext) {
         #if os(macOS)
+        let destination = (message["destination"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if destination == "subscribe" {
+            guard let rawLocation = message["location"] as? String,
+                  let validatedLocation = FilterListURLSupport.validatedRemoteURL(from: rawLocation),
+                  let targetURL = FilterListSubscriptionLink.appURL(
+                      location: validatedLocation,
+                      title: message["title"] as? String
+                  ) else {
+                reply(context, ["ok": false, "error": "Invalid filter list subscription URL."])
+                return
+            }
+            let opened = NSWorkspace.shared.open(targetURL)
+            reply(context, ["ok": opened, "error": opened ? nil : "Could not open wBlock."])
+            return
+        }
         var components = URLComponents()
         components.scheme = "wblockapp"
-        let destination = (message["destination"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         if destination == "site-overrides" {
             components.host = "site-overrides"
             if let host = (message["host"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !host.isEmpty {

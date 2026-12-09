@@ -156,7 +156,7 @@ check_grep "procedural API use" "wbeProcedural" "${RES_DIR}/content.js"
 check_grep "procedural API use" "wbeProcedural" "${RES_DIR}/background.js"
 # background.js loads scriptlets/adguard.js on demand; the library itself must stay out of it.
 check_absent "bundled AdGuard runtime" "ExtendedCss|scriptletsMap" "${RES_DIR}/background.js"
-check_absent "retired AdGuard runtime" "adguard|ExtendedCss|getScriptletFunction|scriptletsMap" "${RES_DIR}/content.js"
+check_absent "retired AdGuard runtime" "tswebextension|adguardScriptlets|ExtendedCss|getScriptletFunction|scriptletsMap" "${RES_DIR}/content.js"
 check_grep "zapper core bridge" "__wblockZapperCore" "${RES_DIR}/zapper-content.js"
 check_grep "zapper picker bridge" "__wblockZapperCore" "${RES_DIR}/zapper-picker.js"
 check_absent "picker UI in lightweight zapper-content" "wblock-zapper-root|wblock-zapper-highlight|wblock-overflow" "${RES_DIR}/zapper-content.js"

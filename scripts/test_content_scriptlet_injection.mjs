@@ -414,14 +414,15 @@ const runLifecycleScenario = async ({ href, readyState, topLevel = true, title =
 };
 
 try {
+  const isAllowedHTTPDocumentListener = name => name === "contextmenu" || name === "click";
   const loading = await runLifecycleScenario({ href: "https://example.com/", readyState: "loading", pendingInit: true });
   check("top-level HTTP(S) documents preserve native lifecycle events",
-    loading.documentListeners.every(name => name === "contextmenu")
+    loading.documentListeners.every(isAllowedHTTPDocumentListener)
     && loading.windowListeners.every(name => name === "pageshow" || name === "pagehide"));
 
   const subframe = await runLifecycleScenario({ href: "https://example.com/frame", readyState: "loading", topLevel: false, pendingInit: true });
   check("HTTP(S) subframes preserve native lifecycle events",
-    subframe.documentListeners.every(name => name === "contextmenu")
+    subframe.documentListeners.every(isAllowedHTTPDocumentListener)
     && subframe.windowListeners.every(name => name === "pageshow"));
 
   const blankTop = await runLifecycleScenario({ href: "about:blank", readyState: "loading" });
@@ -441,12 +442,12 @@ try {
 
   const interactive = await runLifecycleScenario({ href: "https://example.com/interactive", readyState: "interactive" });
   check("interactive HTTP(S) documents do not add lifecycle listeners",
-    interactive.documentListeners.every(name => name === "contextmenu")
+    interactive.documentListeners.every(isAllowedHTTPDocumentListener)
     && interactive.windowListeners.every(name => name === "pageshow" || name === "pagehide"));
 
   const complete = await runLifecycleScenario({ href: "https://example.com/complete", readyState: "complete" });
   check("complete documents do not add lifecycle listeners",
-    complete.documentListeners.every(name => name === "contextmenu")
+    complete.documentListeners.every(isAllowedHTTPDocumentListener)
     && complete.windowListeners.every(name => name === "pageshow" || name === "pagehide"));
 
   const cloudflareFrame = await runLifecycleScenario({ href: "https://challenges.cloudflare.com/turnstile", readyState: "loading", topLevel: false });
