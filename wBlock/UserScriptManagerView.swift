@@ -139,7 +139,7 @@ enum BetaUserscriptWarning {
     static let acknowledgedKey = "wBlock.hasAcknowledgedBetaUserscriptWarning"
 
     private static var defaults: UserDefaults {
-        UserDefaults(suiteName: GroupIdentifier.shared.value) ?? .standard
+        GroupIdentifier.shared.sharedDefaults ?? .standard
     }
 
     static var hasAcknowledged: Bool {
@@ -203,21 +203,14 @@ struct UserScriptManagerView: View {
 
     private var displayedScripts: [UserScriptListItem] {
         let filteredByEnabled = showOnlyEnabled ? orderedScripts.filter(\.isEnabled) : orderedScripts
-        let filteredBySearch: [UserScriptListItem]
-
-        if trimmedSearchText.isEmpty {
-            filteredBySearch = filteredByEnabled
-        } else {
-            filteredBySearch = filteredByEnabled.filter { script in
-                script.localizedDisplayName.localizedCaseInsensitiveContains(trimmedSearchText)
-                    || script.localizedDisplayDescription.localizedCaseInsensitiveContains(trimmedSearchText)
-                    || (script.url?.absoluteString.localizedCaseInsensitiveContains(trimmedSearchText)
-                        ?? false)
-                    || (script.updateURL?.localizedCaseInsensitiveContains(trimmedSearchText) ?? false)
-            }
+        let query = trimmedSearchText
+        guard !query.isEmpty else { return filteredByEnabled }
+        return filteredByEnabled.filter { script in
+            script.localizedDisplayName.localizedCaseInsensitiveContains(query)
+                || script.localizedDisplayDescription.localizedCaseInsensitiveContains(query)
+                || (script.url?.absoluteString.localizedCaseInsensitiveContains(query) ?? false)
+                || (script.updateURL?.localizedCaseInsensitiveContains(query) ?? false)
         }
-
-        return filteredBySearch
     }
 
     private var orderedScripts: [UserScriptListItem] {
@@ -226,10 +219,12 @@ struct UserScriptManagerView: View {
         }, order: scriptDisplayOrder)
     }
 
-    private var displayedScriptSections: [UserScriptDisplaySection] {
+    private func displayedScriptSections(
+        from byCategory: [UserScriptDisplayCategory: [UserScriptListItem]]
+    ) -> [UserScriptDisplaySection] {
         UserScriptDisplayCategory.allCases.compactMap { category in
-            let matching = displayedScripts.filter { $0.displayCategory == category }
-            return matching.isEmpty ? nil : UserScriptDisplaySection(id: category, scripts: matching)
+            guard let matching = byCategory[category], !matching.isEmpty else { return nil }
+            return UserScriptDisplaySection(id: category, scripts: matching)
         }
     }
 
@@ -323,7 +318,8 @@ struct UserScriptManagerView: View {
 
     @ViewBuilder
     private var userScriptContent: some View {
-        let sections = displayedScriptSections
+        let byCategory = Dictionary(grouping: displayedScripts, by: \.displayCategory)
+        let sections = displayedScriptSections(from: byCategory)
         #if os(iOS)
         List {
             if !scripts.isEmpty {
@@ -363,7 +359,7 @@ struct UserScriptManagerView: View {
         )
         #else
         MacReorderableList(
-            sections: scripts.isEmpty || sections.isEmpty ? [] : macScriptSections,
+            sections: scripts.isEmpty || sections.isEmpty ? [] : macScriptSections(from: byCategory),
             header: scripts.isEmpty ? nil : AnyView(statsCardsView.padding(.horizontal, 20).padding(.top, 20)),
             emptyContent: scripts.isEmpty ? AnyView(emptyStateView.padding(.vertical, 40))
                 : (sections.isEmpty ? AnyView(noSearchResultsView.padding(.vertical, 40)) : nil),
@@ -402,9 +398,11 @@ struct UserScriptManagerView: View {
     }
 
     #if os(macOS)
-    private var macScriptSections: [MacListSection] {
+    private func macScriptSections(
+        from byCategory: [UserScriptDisplayCategory: [UserScriptListItem]]
+    ) -> [MacListSection] {
         UserScriptDisplayCategory.allCases.map { category in
-            let section = UserScriptDisplaySection(id: category, scripts: displayedScripts.filter { $0.displayCategory == category })
+            let section = UserScriptDisplaySection(id: category, scripts: byCategory[category] ?? [])
             return MacListSection(id: category.id, header: AnyView(displaySectionHeader(section)),
                                   rows: section.scripts.map { script in
                                       MacListRow(script.id, leavesSection: !script.isBuiltIn, onTap: {

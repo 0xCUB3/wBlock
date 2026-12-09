@@ -265,6 +265,14 @@ enum ForeignFilterOrganizer {
 }
 
 enum LocalizedFormatting {
+    private static func threadCached<T: AnyObject>(key: String, make: () -> T) -> T {
+        let dict = Thread.current.threadDictionary
+        if let existing = dict[key] as? T { return existing }
+        let created = make()
+        dict[key] = created
+        return created
+    }
+
     static func percent(_ value: Double) -> String {
         value.formatted(
             .percent
@@ -276,9 +284,14 @@ enum LocalizedFormatting {
     static func relativeDateTimeFormatter(unitsStyle: RelativeDateTimeFormatter.UnitsStyle = .full)
         -> RelativeDateTimeFormatter
     {
-        let formatter = RelativeDateTimeFormatter()
-        formatter.locale = .appCurrent
-        formatter.unitsStyle = unitsStyle
+        let locale = Locale.appCurrent
+        let formatter = threadCached(key: "wBlock.relDT.\(unitsStyle.rawValue)") {
+            let f = RelativeDateTimeFormatter()
+            f.unitsStyle = unitsStyle
+            f.locale = locale
+            return f
+        }
+        if formatter.locale != locale { formatter.locale = locale }
         return formatter
     }
 
@@ -287,34 +300,42 @@ enum LocalizedFormatting {
         unitsStyle: DateComponentsFormatter.UnitsStyle,
         maximumUnitCount: Int
     ) -> DateComponentsFormatter {
-        let formatter = DateComponentsFormatter()
-        formatter.allowedUnits = allowedUnits
-        formatter.unitsStyle = unitsStyle
-        formatter.maximumUnitCount = maximumUnitCount
-        formatter.zeroFormattingBehavior = .dropAll
-
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.locale = .appCurrent
-        formatter.calendar = calendar
-        return formatter
+        let locale = Locale.appCurrent
+        return threadCached(
+            key: "wBlock.dc.\(allowedUnits.rawValue).\(unitsStyle.rawValue).\(maximumUnitCount).\(locale.identifier)"
+        ) {
+            let f = DateComponentsFormatter()
+            f.allowedUnits = allowedUnits
+            f.unitsStyle = unitsStyle
+            f.maximumUnitCount = maximumUnitCount
+            f.zeroFormattingBehavior = .dropAll
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.locale = locale
+            f.calendar = calendar
+            return f
+        }
     }
 
     static func timeFormatter(timeStyle: DateFormatter.Style = .short) -> DateFormatter {
-        let formatter = DateFormatter()
-        formatter.locale = .appCurrent
-        formatter.timeStyle = timeStyle
-        formatter.dateStyle = .none
-        return formatter
+        dateTimeFormatter(dateStyle: .none, timeStyle: timeStyle)
     }
 
     static func dateTimeFormatter(
         dateStyle: DateFormatter.Style = .medium,
         timeStyle: DateFormatter.Style = .short
     ) -> DateFormatter {
-        let formatter = DateFormatter()
-        formatter.locale = .appCurrent
-        formatter.dateStyle = dateStyle
-        formatter.timeStyle = timeStyle
+        let locale = Locale.appCurrent
+        let timeZone = TimeZone.autoupdatingCurrent
+        let formatter = threadCached(key: "wBlock.dt.\(dateStyle.rawValue).\(timeStyle.rawValue)") {
+            let f = DateFormatter()
+            f.dateStyle = dateStyle
+            f.timeStyle = timeStyle
+            f.locale = locale
+            f.timeZone = timeZone
+            return f
+        }
+        if formatter.locale != locale { formatter.locale = locale }
+        if formatter.timeZone != timeZone { formatter.timeZone = timeZone }
         return formatter
     }
 }

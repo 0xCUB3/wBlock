@@ -1239,29 +1239,73 @@ public struct UserScript: Identifiable, Codable, Hashable, Sendable {
         updateURL = style.updateURL
     }
     
+    /// Pre-parsed URL match context reused across multiple scripts on the same frame
+    /// so `URLComponents` is allocated once instead of twice per script.
+    struct MatchTarget {
+        let rawURL: String
+        let comparableURL: String
+        let parsedURL: ParsedMatchURL
+        let comparableRange: NSRange
+        let rawURLRange: NSRange
+
+        init?(url: String) {
+            guard var components = URLComponents(string: url),
+                  let scheme = components.scheme?.lowercased(),
+                  let host = components.host?.lowercased()
+            else {
+                return nil
+            }
+            let hostWithPort = components.port.map { "\(host):\($0)" } ?? host
+            var pathAndSuffix = components.percentEncodedPath
+            if pathAndSuffix.isEmpty { pathAndSuffix = "/" }
+            if let query = components.percentEncodedQuery { pathAndSuffix += "?\(query)" }
+
+            let comparableURL: String
+            if components.fragment != nil {
+                components.fragment = nil
+                comparableURL = components.string ?? url
+            } else {
+                comparableURL = url
+            }
+
+            self.rawURL = url
+            self.comparableURL = comparableURL
+            self.parsedURL = ParsedMatchURL(
+                scheme: scheme,
+                host: host,
+                port: components.port,
+                hostWithPort: hostWithPort,
+                pathAndSuffix: pathAndSuffix
+            )
+            self.comparableRange = NSRange(location: 0, length: comparableURL.utf16.count)
+            self.rawURLRange = NSRange(location: 0, length: url.utf16.count)
+        }
+    }
+
     /// Check if userscript or userstyle matches a given URL
     public func matches(url: String) -> Bool {
-        let comparableURL = Self.urlWithoutFragment(url)
-        guard let parsedURL = Self.parsedMatchURL(from: comparableURL) else { return false }
-        let comparableRange = NSRange(location: 0, length: comparableURL.utf16.count)
-        let rawURLRange = NSRange(location: 0, length: url.utf16.count)
+        guard let target = MatchTarget(url: url) else { return false }
+        return matches(target: target)
+    }
 
+    func matches(target: MatchTarget) -> Bool {
         let isIncluded: Bool
         if isUserStyle {
-            isIncluded = UserStyleSupport.matches(serializedConditions: matches, url: url)
+            isIncluded = UserStyleSupport.matches(serializedConditions: matches, url: target.rawURL)
         } else {
-            isIncluded = indexedMatch(patterns: matches, kind: "include", url: comparableURL, parsedURL: parsedURL, urlRange: comparableRange) || indexedMatch(patterns: includes, kind: "include-glob", url: url,
-                              parsedURL: parsedURL, urlRange: rawURLRange, globs: true)
+            isIncluded = indexedMatch(patterns: matches, kind: "include", url: target.comparableURL, parsedURL: target.parsedURL, urlRange: target.comparableRange)
+                || indexedMatch(patterns: includes, kind: "include-glob", url: target.rawURL,
+                                parsedURL: target.parsedURL, urlRange: target.rawURLRange, globs: true)
         }
 
         guard isIncluded else { return false }
 
-        if indexedMatch(patterns: excludeMatches, kind: "exclude", url: comparableURL, parsedURL: parsedURL, urlRange: comparableRange) {
+        if indexedMatch(patterns: excludeMatches, kind: "exclude", url: target.comparableURL, parsedURL: target.parsedURL, urlRange: target.comparableRange) {
             return false
         }
 
-        if indexedMatch(patterns: excludes, kind: "exclude-glob", url: url,
-                        parsedURL: parsedURL, urlRange: rawURLRange, globs: true) {
+        if indexedMatch(patterns: excludes, kind: "exclude-glob", url: target.rawURL,
+                        parsedURL: target.parsedURL, urlRange: target.rawURLRange, globs: true) {
             return false
         }
 
@@ -1270,11 +1314,10 @@ public struct UserScript: Identifiable, Codable, Hashable, Sendable {
 
     /// Greasemonkey-style `@match` evaluation for a single pattern.
     static func matchesMatchPattern(_ pattern: String, url: String) -> Bool {
-        let comparableURL = urlWithoutFragment(url)
-        guard let parsedURL = parsedMatchURL(from: comparableURL) else { return false }
+        guard let target = MatchTarget(url: url) else { return false }
         return matchesPattern(
-            pattern: pattern, url: comparableURL, parsedURL: parsedURL,
-            urlRange: NSRange(location: 0, length: comparableURL.utf16.count))
+            pattern: pattern, url: target.comparableURL, parsedURL: target.parsedURL,
+            urlRange: target.comparableRange)
     }
 
     /// Greasemonkey-style `@include` glob evaluation for a single pattern.
@@ -1283,49 +1326,12 @@ public struct UserScript: Identifiable, Codable, Hashable, Sendable {
                               asciiURL: url.utf8.allSatisfy { $0 >= 32 && $0 < 127 })
     }
 
-    private static func urlWithoutFragment(_ url: String) -> String {
-        guard var components = URLComponents(string: url), components.fragment != nil else { return url }
-        components.fragment = nil
-        return components.string ?? url
-    }
-
-    private struct ParsedMatchURL {
+    struct ParsedMatchURL {
         let scheme: String
         let host: String
         let port: Int?
         let hostWithPort: String
         let pathAndSuffix: String
-    }
-
-    private static func parsedMatchURL(from url: String) -> ParsedMatchURL? {
-        guard let components = URLComponents(string: url),
-              let scheme = components.scheme?.lowercased(),
-              let host = components.host?.lowercased()
-        else {
-            return nil
-        }
-
-        let hostWithPort: String
-        if let port = components.port {
-            hostWithPort = "\(host):\(port)"
-        } else {
-            hostWithPort = host
-        }
-
-        var pathAndSuffix = components.percentEncodedPath
-        if pathAndSuffix.isEmpty {
-            pathAndSuffix = "/"
-        }
-        if let query = components.percentEncodedQuery {
-            pathAndSuffix += "?\(query)"
-        }
-        return ParsedMatchURL(
-            scheme: scheme,
-            host: host,
-            port: components.port,
-            hostWithPort: hostWithPort,
-            pathAndSuffix: pathAndSuffix
-        )
     }
 
     private static func matchesPattern(
@@ -1697,20 +1703,25 @@ public struct UserScript: Identifiable, Codable, Hashable, Sendable {
         return f
     }()
 
-    /// Returns a formatted string for the last updated date
-    public var lastUpdatedFormatted: String? {
-        guard let lastUpdated = lastUpdated else { return nil }
+    /// Formats a last-updated timestamp using shared formatters (reused by `FilterList`).
+    public static func formatLastUpdated(_ lastUpdated: Date?) -> String? {
+        guard let lastUpdated else { return nil }
 
         let now = Date()
         let calendar = Calendar.current
 
         if calendar.isDate(lastUpdated, inSameDayAs: now) {
-            return "Today at \(Self.timeFormatter.string(from: lastUpdated))"
+            return "Today at \(timeFormatter.string(from: lastUpdated))"
         } else if let daysDifference = calendar.dateComponents([.day], from: lastUpdated, to: now).day, daysDifference < 7 {
-            return Self.weekdayFormatter.string(from: lastUpdated)
+            return weekdayFormatter.string(from: lastUpdated)
         } else {
-            return Self.dateOnlyFormatter.string(from: lastUpdated)
+            return dateOnlyFormatter.string(from: lastUpdated)
         }
+    }
+
+    /// Returns a formatted string for the last updated date
+    public var lastUpdatedFormatted: String? {
+        Self.formatLastUpdated(lastUpdated)
     }
 }
 

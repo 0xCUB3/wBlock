@@ -956,32 +956,59 @@ public class UserScriptManager: ObservableObject {
         }
     }
 
-    private static func executionStampedPaths(
+    private static func captureExecutionRefreshState(
+        dataRevision: UInt64,
         directoryPaths: [String],
         scripts: [UserScript]
-    ) -> [String] {
-        var paths = directoryPaths
-        paths.reserveCapacity(directoryPaths.count + scripts.count * directoryPaths.count * 2)
-        for script in scripts where script.isEnabled {
-            let id = script.id.uuidString
-            let isStyle = script.isUserStyle || UserScript.detectsUserStyle(in: script.content)
+    ) -> ExecutionRefreshState {
+        var stampedPaths = directoryPaths
+        var stamps = directoryPaths.map(FileStamp.capture(atPath:))
+        stampedPaths.reserveCapacity(directoryPaths.count + scripts.count * 2)
+        stamps.reserveCapacity(directoryPaths.count + scripts.count * 2)
+
+        func trackFirstPresentFile(fileName: String) {
             for directory in directoryPaths {
-                paths.append("\(directory)/\(id).user.js")
-                paths.append("\(directory)/\(id).resources.json")
-                if isStyle {
-                    paths.append("\(directory)/\(id)\(compiledStyleSidecarSuffix)")
-                }
+                let path = "\(directory)/\(fileName)"
+                let stamp = FileStamp.capture(atPath: path)
+                stampedPaths.append(path)
+                stamps.append(stamp)
+                // Primary directory wins over fallbacks during hydration, so once the file
+                // is present in an earlier directory we don't need to stat later fallbacks.
+                if stamp != nil { break }
             }
         }
-        return paths
+
+        for script in scripts where script.isEnabled {
+            let id = script.id.uuidString
+            trackFirstPresentFile(fileName: "\(id).user.js")
+            if !script.resource.isEmpty {
+                trackFirstPresentFile(fileName: "\(id).resources.json")
+            }
+            if script.isUserStyle || UserScript.detectsUserStyle(in: script.content) {
+                trackFirstPresentFile(fileName: "\(id)\(compiledStyleSidecarSuffix)")
+            }
+        }
+        return ExecutionRefreshState(
+            dataRevision: dataRevision,
+            directoryPaths: directoryPaths,
+            stampedPaths: stampedPaths,
+            stamps: stamps
+        )
     }
 
     /// Reloads the authoritative userscript records after another process may have
     /// changed the shared container. Execution authorization must use this boundary,
     /// rather than relying on this process's cached array or revision counter.
-    public func refreshFromDiskForExecution() async {
+    public func refreshFromDiskForExecution(
+        alreadyRefreshedDataManager: ProtobufDataManager? = nil
+    ) async {
         await waitUntilReady()
-        let didRefreshData = await dataManager.refreshFromDiskIfModified()
+        let didRefreshData: Bool
+        if let fresh = alreadyRefreshedDataManager, fresh === dataManager {
+            didRefreshData = false
+        } else {
+            didRefreshData = await dataManager.refreshFromDiskIfModified()
+        }
         let dataRevision = dataManager.appDataRevision
         let directoryPaths = Self.scriptsDirectoryPaths()
         if !didRefreshData,
@@ -992,12 +1019,10 @@ public class UserScriptManager: ObservableObject {
         lastExecutionRefreshState = nil
         let generationBeforeHydrate = userScriptsChangeGeneration
         let diskScripts = dataManager.getUserScripts(includePersistedContent: true)
-        let stampedPaths = Self.executionStampedPaths(directoryPaths: directoryPaths, scripts: diskScripts)
-        let refreshState = ExecutionRefreshState(
+        let refreshState = Self.captureExecutionRefreshState(
             dataRevision: dataRevision,
             directoryPaths: directoryPaths,
-            stampedPaths: stampedPaths,
-            stamps: stampedPaths.map(FileStamp.capture(atPath:))
+            scripts: diskScripts
         )
         let hydratedScripts = await hydrateUserScriptsFromDisk(
             diskScripts,
@@ -1210,7 +1235,9 @@ public class UserScriptManager: ObservableObject {
             }
         } else {
             hydratedScript.replaceContentAndParseMetadata(content)
-            removeCompiledStyleArtifact(scriptID: script.id)
+            if script.isUserStyle {
+                removeCompiledStyleArtifact(scriptID: script.id)
+            }
         }
 
         // Parsing large scripts can allocate tens of thousands of metadata strings
@@ -1232,7 +1259,7 @@ public class UserScriptManager: ObservableObject {
 
     nonisolated private static let defaultScriptsDirectoryURLs: [URL] = {
         var urls: [URL] = []
-        if let group = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: GroupIdentifier.shared.value)?.appendingPathComponent("userscripts") {
+        if let group = GroupIdentifier.shared.sharedContainerURL?.appendingPathComponent("userscripts") {
             urls.append(group)
         }
         if let fallback = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?.appendingPathComponent("wBlock").appendingPathComponent("userscripts") {
@@ -1271,7 +1298,6 @@ public class UserScriptManager: ObservableObject {
             let url = compiledStyleURL(scriptID: scriptID, directory: directory)
             guard let data = try? Data(contentsOf: url), let artifact = try? JSONDecoder().decode(UserStyleCompiledArtifact.self, from: data) else { continue }
             if UserStylePreprocessorService.validate(artifact, for: request) {
-                writeCompiledStyleArtifact(artifact, scriptID: scriptID)
                 return artifact
             }
         }
@@ -1300,7 +1326,13 @@ public class UserScriptManager: ObservableObject {
     }
 
     nonisolated private static func removeCompiledStyleArtifact(scriptID: UUID) {
-        for directory in scriptsDirectoryURLs() { try? FileManager.default.removeItem(at: compiledStyleURL(scriptID: scriptID, directory: directory)) }
+        let fileManager = FileManager.default
+        for directory in scriptsDirectoryURLs() {
+            let url = compiledStyleURL(scriptID: scriptID, directory: directory)
+            if fileManager.fileExists(atPath: url.path) {
+                try? fileManager.removeItem(at: url)
+            }
+        }
     }
 
     /// Shared source is authoritative; private files are legacy fallbacks only.
@@ -1446,8 +1478,7 @@ public class UserScriptManager: ObservableObject {
         #if DEBUG
         if let override = Self.scriptsDirectoryOverrideForTesting { return override }
         #endif
-        return FileManager.default.containerURL(
-            forSecurityApplicationGroupIdentifier: sharedContainerIdentifier)?
+        return GroupIdentifier.shared.containerURL(for: sharedContainerIdentifier)?
             .appendingPathComponent("userscripts")
     }
     /// URL for fallback scripts directory in Application Support
@@ -1621,7 +1652,7 @@ public class UserScriptManager: ObservableObject {
 
     private func loadUserScripts() async {
         logger.info("📖 Loading userscripts from ProtobufDataManager...")
-        _ = await dataManager.refreshFromDiskIfModified(forceRead: true)
+        _ = await dataManager.refreshFromDiskIfModified(forceRead: false)
         userScripts = dataManager.getUserScripts(includePersistedContent: true)
         logger.info("📖 Loaded \(self.userScripts.count) userscripts from ProtobufDataManager")
         // Only a store that was read cleanly (never after a default fallback) is a complete list of scripts to keep.
@@ -4021,34 +4052,41 @@ public class UserScriptManager: ObservableObject {
 
     public func getEnabledUserScriptsForURL(_ url: String) -> [UserScript] {
         guard !BlockingPauseStore.isPaused(.userScripts) else { return [] }
-        let host = URL(string: url)?.host ?? ""
+        guard let target = UserScript.MatchTarget(url: url) else { return [] }
+        let host = target.parsedURL.host
+        guard !areUserScriptsDisabled(onHost: host) else { return [] }
+
+        #if DEBUG
         let enabledScripts = userScripts.filter { $0.isEnabled }
-        let matchingScripts = enabledScripts.filter { $0.matches(url: url) }
+        let matchingScripts = enabledScripts.filter { $0.matches(target: target) }
         let runnableScripts = matchingScripts.filter {
             !isUserScript($0, disabledOnHost: host)
                 && !isSuppressedOrOutsideScopedHosts($0, host: host)
         }
-
-        #if DEBUG
         logger.debug(
             "🎯 Userscript match summary for URL \(url, privacy: .public): enabled=\(enabledScripts.count), matched=\(matchingScripts.count), runnable=\(runnableScripts.count)"
         )
-        #endif
-
         return runnableScripts
+        #else
+        return userScripts.filter {
+            $0.isEnabled
+                && !isUserScript($0, disabledOnHost: host)
+                && $0.matches(target: target)
+                && !isSuppressedOrOutsideScopedHosts($0, host: host)
+        }
+        #endif
     }
 
     public func pageUserScripts(for url: String) -> [(script: UserScript, disabledForSite: Bool)] {
         guard !BlockingPauseStore.isPaused(.userScripts) else { return [] }
-        let host = URL(string: url)?.host ?? ""
-        let pageScripts = userScripts
-            .filter { $0.isEnabled && $0.matches(url: url) }
+        guard let target = UserScript.MatchTarget(url: url) else { return [] }
+        let host = target.parsedURL.host
+        return userScripts
+            .filter { $0.isEnabled && $0.matches(target: target) }
             .filter { !isSuppressedOrOutsideScopedHosts($0, host: host) }
             .map { script in
                 (script: script, disabledForSite: isUserScript(script, disabledOnHost: host))
             }
-
-        return pageScripts
     }
 
     private func isOfficialAdGuardExtra(_ script: UserScript) -> Bool {

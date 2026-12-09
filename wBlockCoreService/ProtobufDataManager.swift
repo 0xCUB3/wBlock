@@ -1203,14 +1203,14 @@ public class ProtobufDataManager: ObservableObject {
                 body
             )
             guard storageGeneration == generation else { return }
-            autoUpdateState = outcome.state
+            setAutoUpdateStateIfChanged(outcome.state)
             lastLoadedAutoUpdateStamp = outcome.stamp
         } catch {
             guard storageGeneration == generation else { return }
             // Keep in-memory state responsive even if the sidecar lock fails transiently.
             var fallback = autoUpdateState
             body(&fallback)
-            autoUpdateState = AutoUpdateStateStore.volatileCopy(from: fallback)
+            setAutoUpdateStateIfChanged(AutoUpdateStateStore.volatileCopy(from: fallback))
             logger.error("⚠️ Failed to persist auto-update sidecar: \(error.localizedDescription)")
         }
     }
@@ -1222,10 +1222,10 @@ public class ProtobufDataManager: ObservableObject {
             return
         }
         if let loaded = await diskStore.readAutoUpdateState(in: resolvedDataDirectoryURL) {
-            autoUpdateState = loaded.state
+            setAutoUpdateStateIfChanged(loaded.state)
             lastLoadedAutoUpdateStamp = loaded.stamp
         } else {
-            autoUpdateState = AutoUpdateStateStore.volatileCopy(from: appData.autoUpdate)
+            setAutoUpdateStateIfChanged(AutoUpdateStateStore.volatileCopy(from: appData.autoUpdate))
             lastLoadedAutoUpdateStamp = nil
         }
     }
@@ -1635,11 +1635,23 @@ public class ProtobufDataManager: ObservableObject {
     // MARK: - Published Properties
     @Published var appData = Wblock_Data_AppData() {
         didSet {
-            appDataRevision &+= 1
+            if appData != oldValue {
+                appDataRevision &+= 1
+            }
         }
     }
     @Published private(set) var autoUpdateState = Wblock_Data_AutoUpdateMetadata()
     private(set) var appDataRevision: UInt64 = 0
+
+    private func setAppDataIfChanged(_ newValue: Wblock_Data_AppData) {
+        guard newValue != appData else { return }
+        appData = newValue
+    }
+
+    private func setAutoUpdateStateIfChanged(_ newValue: Wblock_Data_AutoUpdateMetadata) {
+        guard newValue != autoUpdateState else { return }
+        autoUpdateState = newValue
+    }
 
     @Published public private(set) var isLoading = true
     @Published public private(set) var lastError: Error?
@@ -1728,9 +1740,11 @@ public class ProtobufDataManager: ObservableObject {
                 if let previousData = lastSavedData,
                    let previous = try? decodeAppData(previousData) {
                     // Keep unsaved app edits while importing extension writes.
-                    mergePersistedChanges(in: &appData, comparedTo: previous, from: loaded.appData)
+                    var merged = appData
+                    mergePersistedChanges(in: &merged, comparedTo: previous, from: loaded.appData)
+                    setAppDataIfChanged(merged)
                 } else {
-                    appData = loaded.appData
+                    setAppDataIfChanged(loaded.appData)
                 }
             }
             lastSavedData = loaded.rawData
@@ -1809,7 +1823,7 @@ public class ProtobufDataManager: ObservableObject {
     private func updateData(with block: (inout Wblock_Data_AppData) -> Void) async {
         var updatedData = await latestAppDataSnapshot()
         block(&updatedData)
-        appData = updatedData
+        setAppDataIfChanged(updatedData)
         saveData()
     }
 
@@ -1884,7 +1898,7 @@ public class ProtobufDataManager: ObservableObject {
             }
 
             guard writeGeneration == storageGeneration else { return false }
-            appData = finalAppData
+            setAppDataIfChanged(finalAppData)
             lastSavedData = finalRawData
             lastLoadedFileStamp = finalStamp
             lastError = nil
@@ -1923,7 +1937,7 @@ public class ProtobufDataManager: ObservableObject {
         if let override {
             return override
         }
-        if let containerURL = fileManager.containerURL(forSecurityApplicationGroupIdentifier: GroupIdentifier.shared.value) {
+        if let containerURL = GroupIdentifier.shared.containerURL(for: GroupIdentifier.shared.value, fileManager: fileManager) {
             return containerURL.appendingPathComponent("ProtobufData")
         } else {
             // Fallback to app support directory
@@ -1942,11 +1956,7 @@ public class ProtobufDataManager: ObservableObject {
             // Load protobuf data
             if await diskStore.fileExists(at: dataFileURL) {
                 let loaded = try await diskStore.readAppData(from: dataFileURL)
-
-                appData = loaded.appData
-                lastSavedData = loaded.rawData
-                lastLoadedFileStamp = loaded.stamp
-                lastError = nil
+                var loadedAppData = loaded.appData
 
                 logger.info("✅ Loaded protobuf data (\(loaded.rawData.count) bytes)")
 
@@ -1956,8 +1966,8 @@ public class ProtobufDataManager: ObservableObject {
                 // Migrate BPC userscript from gitflic to Greasy Fork
                 let oldBpcURL = "https://gitflic.ru/project/magnolia1234/bypass-paywalls-clean-filters/blob/raw?file=userscript%2Fbpc.en.user.js"
                 let newBpcURL = "https://greasyfork.org/scripts/542351-bypass-paywalls-clean-en/code/Bypass%20Paywalls%20Clean%20(EN).user.js"
-                if let bpcIndex = appData.userScripts.firstIndex(where: { $0.url == oldBpcURL }) {
-                    appData.userScripts[bpcIndex].url = newBpcURL
+                if let bpcIndex = loadedAppData.userScripts.firstIndex(where: { $0.url == oldBpcURL }) {
+                    loadedAppData.userScripts[bpcIndex].url = newBpcURL
                     logger.info("🔄 Migrated BPC userscript URL from gitflic to Greasy Fork")
                     needsSave = true
                 }
@@ -1965,11 +1975,16 @@ public class ProtobufDataManager: ObservableObject {
                 // Migrate the built-in BPC filter list from gitflic; a user-added list keeps its URL (#871).
                 let oldBpcFilterURL = "https://gitflic.ru/project/magnolia1234/bypass-paywalls-clean-filters/blob/raw?file=bpc-paywall-filter.txt"
                 let newBpcFilterURL = "https://pub-d303b9085c0b41b5aa749fc74609d4d9.r2.dev/bpc-paywall-filter.txt"
-                if let bpcFilterIndex = appData.filterLists.firstIndex(where: { $0.url == oldBpcFilterURL && !$0.isCustom }) {
-                    appData.filterLists[bpcFilterIndex].url = newBpcFilterURL
+                if let bpcFilterIndex = loadedAppData.filterLists.firstIndex(where: { $0.url == oldBpcFilterURL && !$0.isCustom }) {
+                    loadedAppData.filterLists[bpcFilterIndex].url = newBpcFilterURL
                     logger.info("🔄 Migrated BPC filter list URL from gitflic to Cloudflare proxy")
                     needsSave = true
                 }
+
+                setAppDataIfChanged(loadedAppData)
+                lastSavedData = loaded.rawData
+                lastLoadedFileStamp = loaded.stamp
+                lastError = nil
 
                 if needsSave {
                     await saveDataImmediately()
@@ -2001,7 +2016,7 @@ public class ProtobufDataManager: ObservableObject {
                 return
             }
 
-            appData = recovered.appData
+            setAppDataIfChanged(recovered.appData)
             lastSavedData = recovered.rawData
             lastLoadedFileStamp = recovered.stamp
             lastError = nil
@@ -2044,7 +2059,7 @@ public class ProtobufDataManager: ObservableObject {
         guard storageGeneration == resetGeneration else { return false }
         lastSavedData = nil
         lastLoadedFileStamp = nil
-        autoUpdateState = Wblock_Data_AutoUpdateMetadata()
+        setAutoUpdateStateIfChanged(Wblock_Data_AutoUpdateMetadata())
         lastLoadedAutoUpdateStamp = nil
         let storageResetResult = await UserScriptStorageManager.shared.reset()
         guard storageGeneration == resetGeneration else { return false }
@@ -2076,7 +2091,7 @@ public class ProtobufDataManager: ObservableObject {
             appData: makeDefaultData(), dataURL: dataFileURL,
             backupURL: backupFileURL, versionURL: dataVersionFileURL
         )
-        appData = loaded.appData
+        setAppDataIfChanged(loaded.appData)
         lastSavedData = loaded.rawData
         lastLoadedFileStamp = loaded.stamp
         lastError = nil
@@ -2086,7 +2101,7 @@ public class ProtobufDataManager: ObservableObject {
     private func createDefaultData(hasCompletedOnboarding: Bool = false, ruleCountsRevision: Int64 = 0) async -> Bool {
         var defaultData = makeDefaultData(hasCompletedOnboarding: hasCompletedOnboarding)
         defaultData.ruleCounts.revision = ruleCountsRevision
-        appData = defaultData
+        setAppDataIfChanged(defaultData)
         let saved = await saveDataImmediately()
         if saved {
             logger.info("✅ Created default data")
@@ -2183,13 +2198,15 @@ public class ProtobufDataManager: ObservableObject {
             ) {
                 guard writeGeneration == storageGeneration else { return false }
                 if appData == snapshot {
-                    appData = result.appData
+                    setAppDataIfChanged(result.appData)
                 } else {
+                    var merged = appData
                     mergePersistedChanges(
-                        in: &appData,
+                        in: &merged,
                         comparedTo: snapshot,
                         from: result.appData
                     )
+                    setAppDataIfChanged(merged)
                 }
                 lastSavedData = result.rawData
                 lastLoadedFileStamp = result.stamp
