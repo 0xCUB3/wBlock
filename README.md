@@ -34,7 +34,7 @@ A free, open-source ad blocker for Safari on Mac, iPhone, iPad, and Apple Vision
 <br>
 <br>
 
-[Features](#features) · [Screenshots](#screenshots) · [Install](#install) · [How it works](#how-it-works) · [FAQ](#faq) · [Support](#support)
+[Website](https://skula.me/project/wblock/) · [Features](#features) · [Screenshots](#screenshots) · [Install](#install) · [How it works](#how-it-works) · [FAQ](#faq) · [Support](#support)
 
 </div>
 
@@ -108,7 +108,7 @@ wBlock runs on macOS, iOS, iPadOS, and visionOS. iCloud sync covers filter lists
 wBlock collects no data. Safari applies the rules outside the app, and idle memory is about 40 MB.
 
 > [!TIP]
-> The [comparison guide](Adblock_Comparison.md) covers wBlock, uBlock Origin Lite, Wipr, and AdGuard.
+> The [comparison guide](Adblock_Comparison.md) ([web version](https://skula.me/blog/safari-ad-blocker-comparison/)) covers wBlock, uBlock Origin Lite, Wipr, and AdGuard.
 
 ## Screenshots
 
@@ -154,7 +154,7 @@ wBlock collects no data. Safari applies the rules outside the app, and idle memo
 
 ## Install
 
-The [App Store](https://apps.apple.com/us/app/wblock/id6746388723) version is the recommended way to install wBlock. It updates automatically and is signed and reviewed by Apple. On iPhone, iPad, and Apple Vision Pro, the App Store is the only way to get it.
+The [App Store](https://apps.apple.com/us/app/wblock-ad-blocker-for-safari/id6746388723) version is the recommended way to install wBlock. It updates automatically and is signed and reviewed by Apple. On iPhone, iPad, and Apple Vision Pro, the App Store is the only way to get it.
 
 On the Mac, you can also download the DMG from the [latest release](https://github.com/0xCUB3/wBlock/releases/latest) or use Homebrew:
 
@@ -303,7 +303,7 @@ wBlock is free and open source. If it's useful to you, you can support developme
 <br>
 <br>
 
-[Report a bug or request a feature](https://github.com/0xCUB3/wBlock/issues) · [Join the Discord](https://discord.gg/Y3yTFPpbXr) · [Privacy policy](PRIVACY_POLICY.md)
+[Website](https://skula.me/project/wblock/) · [Report a bug or request a feature](https://github.com/0xCUB3/wBlock/issues) · [Join the Discord](https://discord.gg/Y3yTFPpbXr) · [Privacy policy](PRIVACY_POLICY.md)
 
 </div>
 

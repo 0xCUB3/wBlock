@@ -1,6 +1,6 @@
 # Safari ad blocker comparison
 
-_Last checked December 5, 2026, against wBlock 4.0, uBlock Origin Lite, Wipr 2, AdGuard Mini, and AdGuard for iOS. I build wBlock, so weigh what follows accordingly._
+_Last checked December 5, 2026, against [wBlock 4.0](https://skula.me/project/wblock/), uBlock Origin Lite, Wipr 2, AdGuard Mini, and AdGuard for iOS (also published on [skula.me](https://skula.me/blog/safari-ad-blocker-comparison/)). I build wBlock, so weigh what follows accordingly._
 
 ## The short version
 
@@ -44,7 +44,7 @@ New installs start in Standard mode with Express Setup, a single protection over
 
 Even with Standard mode cutting down initial setup, wBlock still has more moving parts than Wipr, and optional userscripts or aggressive lists can break a site in ways a static blocklist will not.
 
-Sources: [wBlock on GitHub](https://github.com/0xCUB3/wBlock), [App Store](https://apps.apple.com/us/app/wblock/id6746388723), [Apple content blocker docs](https://developer.apple.com/documentation/safariservices/creating-a-content-blocker)
+Sources: [wBlock website](https://skula.me/project/wblock/), [wBlock on GitHub](https://github.com/0xCUB3/wBlock), [App Store](https://apps.apple.com/us/app/wblock-ad-blocker-for-safari/id6746388723), [Apple content blocker docs](https://developer.apple.com/documentation/safariservices/creating-a-content-blocker)
 
 ## uBlock Origin Lite
 
