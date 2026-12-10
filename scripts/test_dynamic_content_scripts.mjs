@@ -283,6 +283,7 @@ for (const [label, bgPath] of BACKGROUND_FILES) {
       JSON.stringify(rg?.js) === '["redirect-guard.js"]' && JSON.stringify(rg?.matches) === '["http://*/*","https://*/*"]'
         && rg?.world === "MAIN" && rg?.runAt === "document_start" && rg?.allFrames === false
         && rg.excludeMatches.includes("*://*.trusted.example/*") && rg.excludeMatches.includes("*://challenges.cloudflare.com/*")
+        && rg.excludeMatches.includes("*://search.brave.com/go/*")
         && JSON.stringify(rgOnly?.matches) === '["*://*.only-here.example/*"]'
         && !h.getRegistered().some((s) => s.id === "wblock-redirect-guard"));
   }

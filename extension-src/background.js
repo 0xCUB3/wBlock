@@ -1376,6 +1376,12 @@
   const ZAPPER_SCRIPT_ID = "wblock-zapper";
   const REDIRECT_GUARD_SCRIPT_ID = "wblock-redirect-guard";
   const REDIRECT_GUARD_DEFAULT_MATCHES = ["http://*/*", "https://*/*"];
+  const REDIRECT_GUARD_DEFAULT_EXCLUDES = [
+    "*://search.brave.com/go/*",
+    "*://www.bing.com/ck/a*",
+    "*://duckduckgo.com/l/*",
+    "*://*.duckduckgo.com/l/*"
+  ];
   const ZAPPER_HAS_RULES_CACHE_KEY = "wblock.zapperHasRules.v1";
   const ZAPPER_MAX_EXPLICIT_HOSTS = 128;
   const normalizeZapperScope = host => typeof host === "string"
@@ -1491,7 +1497,11 @@
       const redirectGuardActive = response.redirectGuardActive === true
         && redirectGuardMatches.length > 0
         && redirectGuardExcludedHosts.length <= ZAPPER_MAX_EXPLICIT_HOSTS;
-      const redirectGuardExcludeMatches = [...CLOUDFLARE_CHALLENGE_EXCLUDES, ...redirectGuardExcludedPatterns];
+      const redirectGuardExcludeMatches = [
+        ...CLOUDFLARE_CHALLENGE_EXCLUDES,
+        ...REDIRECT_GUARD_DEFAULT_EXCLUDES,
+        ...redirectGuardExcludedPatterns
+      ];
       const nativeHosts = Array.isArray(response.zapperHosts)
         ? response.zapperHosts.map(normalizeZapperScope).filter(Boolean)
         : [];
