@@ -8,7 +8,7 @@ import { fileURLToPath } from 'url';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const projectRoot = path.dirname(__dirname);
 
-const DEFAULT_VERSION = '2.5.1';
+const DEFAULT_VERSION = '3.0.0';
 const version = process.argv[2] || DEFAULT_VERSION;
 
 const outputDir = path.join(projectRoot, 'wBlock Scripts (iOS)', 'Resources', 'redirects');

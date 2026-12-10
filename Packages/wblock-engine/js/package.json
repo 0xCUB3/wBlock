@@ -7,8 +7,8 @@
     "bench": "node bench/bench.mjs"
   },
   "devDependencies": {
-    "@adguard/scriptlets": "2.5.1",
-    "esbuild": "^0.25.0",
+    "@adguard/scriptlets": "3.0.0",
+    "esbuild": "^0.28.2",
     "jsdom": "^26.0.0"
   }
 }
