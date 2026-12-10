@@ -11,7 +11,7 @@
     "description": "The display name for the extension."
   },
   "extension_description": {
-    "message": "YouTubeを含め、特に煩わしい広告やトラッキング手法をブロックします。",
+    "message": "YouTubeの広告をはじめ、特に煩わしい広告やトラッキング手法をブロックします。",
     "description": "Description of what the extension does."
   },
   "popup_status_loading": {
@@ -155,7 +155,7 @@
     "description": "Button label to close the element zapper and undo every hide made in this session."
   },
   "zapper_error_enter_selector": {
-    "message": "CSSセレクタを入力してください。",
+    "message": "CSSセレクターを入力してください。",
     "description": "Validation error shown when manual selector input is empty."
   },
   "zapper_error_rule_syntax_invalid": {
@@ -163,15 +163,15 @@
     "description": "Validation error shown when manual CSS rule syntax is invalid."
   },
   "zapper_error_selector_too_long": {
-    "message": "セレクタが長すぎます。",
+    "message": "セレクターが長すぎます。",
     "description": "Validation error shown when manual selector exceeds max length."
   },
   "zapper_error_selector_syntax_invalid": {
-    "message": "セレクタの構文が無効です。",
+    "message": "セレクターの構文が無効です。",
     "description": "Validation error shown when selector cannot be parsed."
   },
   "zapper_toast_rule_exists": {
-    "message": "ルールはすでに存在します。",
+    "message": "このルールはすでに登録されています。",
     "description": "Toast shown when trying to add a duplicate manual rule."
   },
   "zapper_toast_already_hidden": {
@@ -187,11 +187,11 @@
     "description": "Toast shown after hiding selected element and saving generated rule."
   },
   "zapper_toast_hidden_until_reload": {
-    "message": "再読み込みするまで非表示にします。",
+    "message": "再読み込みするまで非表示になります。",
     "description": "Toast shown after hiding an element that stays hidden only until the page reloads."
   },
   "zapper_prompt_enter_selector": {
-    "message": "このサイト用のCSSセレクタを入力",
+    "message": "このサイト用のCSSセレクターを入力",
     "description": "Prompt text shown when user adds a manual selector rule."
   },
   "zapper_toast_undone": {
@@ -272,14 +272,14 @@
   },
   "popup_autoplay": {
     "message": "自動再生をブロック",
-    "description": "Section title for the Autoplay controls in the popup; on by default."
+    "description": "Section title for the Block Autoplay controls in the popup; off by default."
   },
   "popup_autoplay_site": {
     "message": "このサイトで自動再生をブロック",
     "description": "Label for the per-site autoplay switch; overrides the global default either way."
   },
   "popup_cosmetic_filtering": {
-    "message": "コスメティックフィルター",
+    "message": "コスメティックフィルタリング",
     "description": "Label for the per-site cosmetic filtering switch inside the popup's More section."
   },
   "popup_status_pending": {
@@ -289,7 +289,7 @@
     "message": "アップデート保留中"
   },
   "popup_warning_open_app_to_finish_update": {
-    "message": "アップデートを完了し、スクリプトおよびコスメティックブロックを復元するには、wBlockを開いてください。"
+    "message": "アップデートを完了し、スクリプトおよびコスメティックフィルタリングによるブロックを復元するには、wBlockを開いてください。"
   },
   "popup_filter_categories_heading": {
     "message": "カテゴリ",
@@ -328,11 +328,11 @@
     "description": "Footer summary shown when the current site has no per-site overrides."
   },
   "popup_override_count_one": {
-    "message": "このサイトに 1 件の上書き",
+    "message": "このサイトに1件の上書き設定",
     "description": "Footer summary shown when the current site has one per-site override."
   },
   "popup_override_count_other": {
-    "message": "このサイトに $COUNT$ 件の上書き",
+    "message": "このサイトに$COUNT$件の上書き設定",
     "description": "Footer summary shown when the current site has multiple per-site overrides.",
     "placeholders": {
       "count": {
