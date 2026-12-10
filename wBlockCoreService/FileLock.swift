@@ -136,7 +136,7 @@ final class FileLock {
 /// iOS, so opening a second activity while a long-lived shield already blocks
 /// that queue deadlocks every nested `FileLock`. Sharing one ref-counted
 /// activity across both locks and shields avoids that deadlock completely.
-final class SuspensionGuard: @unchecked Sendable {
+public final class SuspensionGuard: @unchecked Sendable {
     enum EnterResult: Equatable {
         case acquired
         case suspensionImminent
@@ -146,11 +146,30 @@ final class SuspensionGuard: @unchecked Sendable {
     /// Starts an expiring activity and calls `body(false)` on another thread,
     /// holding its assertion until that call returns. `body(true)` comes
     /// instead, or concurrently, when suspension is imminent.
-    typealias BeginActivity = (_ body: @escaping @Sendable (_ expired: Bool) -> Void) -> Void
+    public typealias BeginActivity = @Sendable (_ body: @escaping @Sendable (_ expired: Bool) -> Void) -> Void
 
     #if os(iOS)
+    private static let providerLock = NSLock()
+    nonisolated(unsafe) private static var customProcessActivityProvider: BeginActivity?
+
+    /// Allows the iOS host app to back `SuspensionGuard.shared` with
+    /// `UIApplication.beginBackgroundTask` instead of `performExpiringActivity`,
+    /// which RunningBoard can still suspend across in a UIApplication process (0xdead10cc).
+    public static func installProcessActivityProvider(_ provider: @escaping BeginActivity) {
+        providerLock.lock()
+        customProcessActivityProvider = provider
+        providerLock.unlock()
+    }
+
     static let shared: SuspensionGuard? = SuspensionGuard { body in
-        ProcessInfo.processInfo.performExpiringActivity(withReason: "wBlock app group lock", using: body)
+        providerLock.lock()
+        let custom = customProcessActivityProvider
+        providerLock.unlock()
+        if let custom {
+            custom(body)
+        } else {
+            ProcessInfo.processInfo.performExpiringActivity(withReason: "wBlock app group lock", using: body)
+        }
     }
     #else
     static let shared: SuspensionGuard? = nil

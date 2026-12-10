@@ -40,6 +40,10 @@ extension Notification.Name {
     static let wBlockOpenSiteOverridesRequest = Notification.Name("wBlockOpenSiteOverridesRequest")
 }
 #if os(iOS)
+private struct UncheckedSendableBox<Value>: @unchecked Sendable {
+    let value: Value
+}
+
 @MainActor
 private final class BackgroundTaskHandle {
     private let application: UIApplication
@@ -568,6 +572,51 @@ extension AppDelegate: NSApplicationDelegate {
 #if os(iOS)
 extension AppDelegate: UIApplicationDelegate {
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
+        // Back app-group file locks with a real UIApplication background task on iOS
+        // so RunningBoard does not suspend the app while an App Group flock is held (0xdead10cc).
+        let appBox = UncheckedSendableBox(value: application)
+        SuspensionGuard.installProcessActivityProvider { body in
+            let stateLock = NSLock()
+            var taskID: UIBackgroundTaskIdentifier = .invalid
+            var expiring = false
+            var ended = false
+            let endTask: @Sendable (_ fromExpiration: Bool) -> Void = { fromExpiration in
+                stateLock.lock()
+                if !fromExpiration && expiring {
+                    stateLock.unlock()
+                    return
+                }
+                let id = taskID
+                guard !ended else { stateLock.unlock(); return }
+                ended = true
+                taskID = .invalid
+                stateLock.unlock()
+                guard id != .invalid else { return }
+                appBox.value.endBackgroundTask(id)
+            }
+            let id = appBox.value.beginBackgroundTask(withName: "wBlock app group lock") {
+                stateLock.lock()
+                expiring = true
+                stateLock.unlock()
+                DispatchQueue.global(qos: .userInitiated).async {
+                    body(true)
+                    endTask(true)
+                }
+            }
+            stateLock.lock()
+            if ended {
+                stateLock.unlock()
+                if id != .invalid { appBox.value.endBackgroundTask(id) }
+                return
+            }
+            taskID = id
+            stateLock.unlock()
+            DispatchQueue.global(qos: .userInitiated).async {
+                body(id == .invalid)
+                endTask(id == .invalid)
+            }
+        }
+
         UNUserNotificationCenter.current().delegate = self
         Task { await ConcurrentLogManager.shared.logLaunch() }
 
@@ -598,30 +647,24 @@ extension AppDelegate: UIApplicationDelegate {
     }
     
     @objc private func appDidEnterBackground() {
-        // Reuse the persisted due date rather than restarting the interval.
-        Task { @MainActor in
-            await rescheduleBackgroundTasks(reason: "EnterBackground")
-        }
-
-        // Flush any pending coalesced filter list saves and protobuf/iCloud writes
-        // inside a background task instead of letting suspension cut them short.
-        Task { await ConcurrentLogManager.shared.persistNow() }
-        flushProtobufDataForBackgroundTransition(reason: "EnterBackground")
+        // Run rescheduling, log persistence, and protobuf/iCloud flush inside ONE
+        // background task so no untracked Task holds an App Group FileLock after
+        // the background task ends (0xdead10cc).
+        flushDataForBackgroundTransition(reason: "EnterBackground", reschedule: true)
     }
 
     func applicationWillTerminate(_ application: UIApplication) {
-        Task { await ConcurrentLogManager.shared.persistNow() }
-        flushProtobufDataForBackgroundTransition(reason: "Terminate")
+        flushDataForBackgroundTransition(reason: "Terminate", reschedule: false)
     }
-    
+
     // MARK: - Background Task Management
-    
+
     @MainActor
-    private func flushProtobufDataForBackgroundTransition(reason: String) {
+    private func flushDataForBackgroundTransition(reason: String, reschedule: Bool) {
         let application = UIApplication.shared
 
         let backgroundTask = BackgroundTaskHandle(application: application)
-        let didStartBackgroundTask = backgroundTask.start(name: "wBlock protobuf save: \(reason)")
+        let didStartBackgroundTask = backgroundTask.start(name: "wBlock background flush: \(reason)")
 
         Task { @MainActor in
             var ended = false
@@ -633,11 +676,15 @@ extension AppDelegate: UIApplicationDelegate {
                 }
             }
 
+            if reschedule {
+                await rescheduleBackgroundTasks(reason: reason)
+            }
             await filterManager?.flushPendingSaveNow()
             let didSave = await ProtobufDataManager.shared.saveDataImmediately()
             if !didSave {
                 os_log("Failed to flush protobuf data during %{public}@", type: .error, reason)
             }
+            await ConcurrentLogManager.shared.persistNow()
             guard CloudSyncManager.shared.hasPendingUpload else {
                 endOnce()
                 return
@@ -691,21 +738,21 @@ extension AppDelegate: UIApplicationDelegate {
     }
 
     @MainActor
-    private func scheduleBackgroundFilterUpdate() {
+    private func scheduleBackgroundFilterUpdate() async {
         let request = BGAppRefreshTaskRequest(identifier: backgroundTaskIdentifier)
-        scheduleBackgroundUpdate(request: request, kind: .appRefresh)
+        await scheduleBackgroundUpdate(request: request, kind: .appRefresh)
     }
 
     @MainActor
-    private func scheduleBackgroundProcessingUpdate() {
+    private func scheduleBackgroundProcessingUpdate() async {
         let request = BGProcessingTaskRequest(identifier: backgroundProcessingIdentifier)
         request.requiresNetworkConnectivity = true
         request.requiresExternalPower = false // Don't require power - be more aggressive
-        scheduleBackgroundUpdate(request: request, kind: .processing)
+        await scheduleBackgroundUpdate(request: request, kind: .processing)
     }
 
     @MainActor
-    private func scheduleBackgroundUpdate(request: BGTaskRequest, kind: AutoUpdateDiagnosticTaskKind) {
+    private func scheduleBackgroundUpdate(request: BGTaskRequest, kind: AutoUpdateDiagnosticTaskKind) async {
         let data = ProtobufDataManager.shared
         guard !data.isLoading else { return }
         guard data.isAutoUpdateScheduleActive else {
@@ -739,12 +786,10 @@ extension AppDelegate: UIApplicationDelegate {
             } else {
                 os_log("Background filter update task scheduled successfully (delay: %.1f hrs)", type: .info, delaySeconds / 3600)
             }
-            Task { @MainActor in
-                await ProtobufDataManager.shared.recordAutoUpdateTaskScheduleAttempt(
-                    kind,
-                    result: .submitted
-                )
-            }
+            await ProtobufDataManager.shared.recordAutoUpdateTaskScheduleAttempt(
+                kind,
+                result: .submitted
+            )
         } catch let error as NSError {
             let details = taskScheduleFailureDetails(for: error)
             Task { await ConcurrentLogManager.shared.operation("background-submit", fields: ["task": request.identifier, "result": "failed", "domain": error.domain, "code": String(error.code)], level: .error) }
@@ -767,13 +812,11 @@ extension AppDelegate: UIApplicationDelegate {
             } else {
                 os_log("Failed to schedule background filter update: %{public}@", type: .error, error.localizedDescription)
             }
-            Task { @MainActor in
-                await ProtobufDataManager.shared.recordAutoUpdateTaskScheduleAttempt(
-                    kind,
-                    result: details.result,
-                    error: details.message
-                )
-            }
+            await ProtobufDataManager.shared.recordAutoUpdateTaskScheduleAttempt(
+                kind,
+                result: details.result,
+                error: details.message
+            )
         }
     }
     
@@ -843,11 +886,11 @@ extension AppDelegate: UIApplicationDelegate {
             kind: .appRefresh,
             trigger: "BGAppRefreshTask",
             onSuccess: { delegate in
-                delegate.scheduleBackgroundFilterUpdate()
-                delegate.scheduleBackgroundProcessingUpdate()
+                await delegate.scheduleBackgroundFilterUpdate()
+                await delegate.scheduleBackgroundProcessingUpdate()
             },
             onExpiration: { delegate in
-                delegate.scheduleBackgroundFilterUpdate()
+                await delegate.scheduleBackgroundFilterUpdate()
             }
         )
     }
@@ -859,11 +902,11 @@ extension AppDelegate: UIApplicationDelegate {
             kind: .processing,
             trigger: "BGProcessingTask",
             onSuccess: { delegate in
-                delegate.scheduleBackgroundFilterUpdate()
-                delegate.scheduleBackgroundProcessingUpdate()
+                await delegate.scheduleBackgroundFilterUpdate()
+                await delegate.scheduleBackgroundProcessingUpdate()
             },
             onExpiration: { delegate in
-                delegate.scheduleBackgroundProcessingUpdate()
+                await delegate.scheduleBackgroundProcessingUpdate()
             }
         )
     }
@@ -873,16 +916,14 @@ extension AppDelegate: UIApplicationDelegate {
         taskLabel: String,
         kind: AutoUpdateDiagnosticTaskKind,
         trigger: String,
-        onSuccess: @escaping @MainActor (AppDelegate) -> Void,
-        onExpiration: @escaping @MainActor (AppDelegate) -> Void
+        onSuccess: @escaping @MainActor (AppDelegate) async -> Void,
+        onExpiration: @escaping @MainActor (AppDelegate) async -> Void
     ) {
         os_log("%{public}@ started", type: .info, taskLabel)
-        Task { @MainActor in
-            self.scheduleBackgroundFilterUpdate()
-            self.scheduleBackgroundProcessingUpdate()
-        }
         let completionState = BGTaskCompletionState()
         let updateTask = Task {
+            await self.scheduleBackgroundFilterUpdate()
+            await self.scheduleBackgroundProcessingUpdate()
             await ProtobufDataManager.shared.recordAutoUpdateTaskStart(kind)
             let policy = self.backgroundAutoUpdatePolicy(kind: kind, trigger: trigger)
             let outcome = await self.runForcedAutoUpdate(trigger: trigger, policy: policy)
@@ -904,42 +945,24 @@ extension AppDelegate: UIApplicationDelegate {
 
             guard completionState.claimCompletion() else { return }
             await ProtobufDataManager.shared.recordAutoUpdateTaskCompletion(kind, result: result)
-            task.setTaskCompleted(success: success)
-            await MainActor.run {
-                if success {
-                    onSuccess(self)
-                } else {
-                    onExpiration(self)
-                }
+            // Finish rescheduling and its AutoUpdateStateStore FileLock writes BEFORE
+            // telling iOS the BGTask is done so suspension cannot hit 0xdead10cc.
+            if success {
+                await onSuccess(self)
+            } else {
+                await onExpiration(self)
             }
+            task.setTaskCompleted(success: success)
         }
 
         task.expirationHandler = {
-            os_log("%{public}@ expired - clearing running flag", type: .default, taskLabel)
+            os_log("%{public}@ expired", type: .default, taskLabel)
             updateTask.cancel()
-            // iOS may end the process as soon as the handler returns, so the task is completed
-            // before any cleanup. The cleanup below does disk writes that may not finish in time.
+            // Do not open App Group FileLocks after setTaskCompleted(success: false):
+            // iOS suspends the process immediately and kills any holder with 0xdead10cc.
+            // Any stale isRunning flag self-heals on the next foreground/background run.
             guard completionState.claimCompletion() else { return }
             task.setTaskCompleted(success: false)
-
-            Task { [weak self] in
-                guard let self else { return }
-                await self.clearAutoUpdateRunningFlag(context: taskLabel)
-                await ProtobufDataManager.shared.recordAutoUpdateTaskExpiration(kind)
-                await ProtobufDataManager.shared.recordAutoUpdateTaskCompletion(kind, result: .timedOut)
-                await MainActor.run {
-                    onExpiration(self)
-                }
-            }
-        }
-    }
-
-    private func clearAutoUpdateRunningFlag(context: String) async {
-        await ProtobufDataManager.shared.waitUntilLoaded()
-        await ProtobufDataManager.shared.setAutoUpdateIsRunning(false)
-        let didSave = await ProtobufDataManager.shared.saveDataImmediately()
-        if !didSave {
-            os_log("Failed to clear auto-update running flag during %{public}@", type: .error, context)
         }
     }
 
@@ -956,8 +979,8 @@ extension AppDelegate: UIApplicationDelegate {
             return
         }
 
-        scheduleBackgroundFilterUpdate()
-        scheduleBackgroundProcessingUpdate()
+        await scheduleBackgroundFilterUpdate()
+        await scheduleBackgroundProcessingUpdate()
         os_log("Rescheduled background tasks (%{public}@)", type: .info, reason)
     }
 }
