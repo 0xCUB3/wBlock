@@ -759,4 +759,40 @@ const runInjector = async (opts = {}, setup = null) => {
       && switchedWarm.requests() === 2 && switchedWarm.injected.length === 1 && switchedWarm.cachedRevs().join() === "1");
 }
 
+// Binary GM_xmlhttpRequest request bodies serialize as bodyBase64 (#1244)
+{
+  const binaryScript = {
+    id: "binary-xhr-script",
+    name: "Binary XHR",
+    content: `
+      GM_xmlhttpRequest({ method: 'POST', url: 'https://api.test/u8', data: new Uint8Array([1, 2, 3]) });
+      GM_xmlhttpRequest({ method: 'POST', url: 'https://api.test/sub', data: new Uint8Array([9, 4, 5, 6, 9]).subarray(1, 4) });
+      GM_xmlhttpRequest({ method: 'POST', url: 'https://api.test/ab', data: new Uint8Array([7, 8]).buffer });
+      GM_xmlhttpRequest({ method: 'POST', url: 'https://api.test/blob', data: new Blob([new Uint8Array([10, 11])], { type: 'application/octet-stream' }) });
+    `,
+    sourceURL: "https://scripts.test/binary-xhr.user.js",
+    isLocal: true,
+    matches: ["https://example.com/*"],
+    grant: ["GM_xmlhttpRequest"],
+    injectInto: "content",
+    runAt: "document-start",
+    isEnabled: true,
+    payloadRevision: 1,
+    cacheCategory: "local",
+    cacheRevision,
+  };
+  const { sb } = await runInjector(
+    { userScripts: [binaryScript] },
+    (s) => { s.Blob = Blob; s.btoa = btoa; }
+  );
+  await settle(25);
+  const byUrl = Object.fromEntries(sb.__sentMessages.filter((m) => m?.action === "gmXmlhttpRequest").map((m) => [m.url, m]));
+  check("GM_xmlhttpRequest encodes Uint8Array, subarray, ArrayBuffer, and Blob as bodyBase64 (#1244)",
+    byUrl["https://api.test/u8"]?.body === null && byUrl["https://api.test/u8"]?.bodyBase64 === "AQID"
+      && byUrl["https://api.test/sub"]?.bodyBase64 === "BAUG"
+      && byUrl["https://api.test/ab"]?.bodyBase64 === "Bwg="
+      && byUrl["https://api.test/blob"]?.bodyBase64 === "Cgs="
+      && byUrl["https://api.test/blob"]?.headers?.["Content-Type"] === "application/octet-stream");
+}
+
 suite.finish();

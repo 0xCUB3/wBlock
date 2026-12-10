@@ -1149,6 +1149,12 @@
     }
     return btoa(binary);
   };
+  const base64ToUint8Array = base64 => {
+    const binary = atob(base64);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+    return bytes;
+  };
   const extractCharsetFromContentType = contentType => {
     const match = String(contentType || "").match(/charset\s*=\s*[\"']?([^;\"'\s]+)/i);
     return match ? match[1].trim() : "";
@@ -2253,10 +2259,23 @@
         const entries = policy.connect;
         if (!gmConnectAllows(entries, message.url, pageURL)) return { error: "GM_xmlhttpRequest blocked by @connect" };
         const MAX_GM_XHR_RESPONSE_BYTES = 25 * 1024 * 1024;
-        const MAX_GM_XHR_REQUEST_BODY_BYTES = 2 * 1024 * 1024;
+        const MAX_GM_XHR_REQUEST_BODY_BYTES = 25 * 1024 * 1024;
         const requestHeaders = message.headers || {};
         if (Object.keys(requestHeaders).length > 128) return { error: "Too many request headers" };
-        if (typeof message.body === "string" && new TextEncoder().encode(message.body).byteLength > MAX_GM_XHR_REQUEST_BODY_BYTES) return { error: "Request body is too large" };
+        let decodedBinaryBody = null;
+        if (typeof message.bodyBase64 === "string") {
+          if (Math.floor(message.bodyBase64.length * 3 / 4) > MAX_GM_XHR_REQUEST_BODY_BYTES + 3) {
+            return { error: "Request body is too large" };
+          }
+          try {
+            decodedBinaryBody = base64ToUint8Array(message.bodyBase64);
+          } catch {
+            return { error: "Invalid base64 request body" };
+          }
+          if (decodedBinaryBody.byteLength > MAX_GM_XHR_REQUEST_BODY_BYTES) return { error: "Request body is too large" };
+        } else if (typeof message.body === "string" && new TextEncoder().encode(message.body).byteLength > MAX_GM_XHR_REQUEST_BODY_BYTES) {
+          return { error: "Request body is too large" };
+        }
         const streamPortName = typeof message.portName === "string" ? message.portName : "";
         const wantsStreamResponse = !!streamPortName || normalizeGMResponseType(message.responseType) === "stream" || normalizeGMResponseType(message.responseType) === "realstream";
         if (shouldUseNativeGMXmlhttpRequest(requestHeaders)) {
@@ -2272,7 +2291,8 @@
             url: message.url,
             method: message.method || 'GET',
             headers: requestHeaders,
-            body: message.body || null,
+            body: typeof message.bodyBase64 === "string" ? null : (message.body || null),
+            bodyBase64: typeof message.bodyBase64 === "string" ? message.bodyBase64 : null,
             anonymous: message.anonymous === true,
             responseType: message.responseType || 'text',
             redirect: message.redirect || 'follow',
@@ -2299,8 +2319,12 @@
           fetchOptions.signal = abortController.signal;
         }
         const httpMethod = (message.method || 'GET').toUpperCase();
-        if (message.body && httpMethod !== 'GET' && httpMethod !== 'HEAD') {
-          fetchOptions.body = message.body;
+        if (httpMethod !== 'GET' && httpMethod !== 'HEAD') {
+          if (decodedBinaryBody) {
+            fetchOptions.body = decodedBinaryBody;
+          } else if (message.body) {
+            fetchOptions.body = message.body;
+          }
         }
         let fetchResponse;
         try {

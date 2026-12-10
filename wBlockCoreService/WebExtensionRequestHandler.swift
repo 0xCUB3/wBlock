@@ -130,7 +130,7 @@ public enum WebExtensionRequestHandler {
         return UserScriptManager.shared
     }
     private static let maximumGMXHRResponseBytes = 25 * 1024 * 1024
-    private static let maximumGMXHRRequestBodyBytes = 2 * 1024 * 1024
+    private static let maximumGMXHRRequestBodyBytes = 25 * 1024 * 1024
     private static let maximumGMXHRHeaders = 128
 
     // Reuse one stateless session. Native fallback must not inherit the app
@@ -2057,10 +2057,29 @@ public enum WebExtensionRequestHandler {
         let headers = rawHeaders.reduce(into: [String: String]()) { partial, entry in
             partial[entry.key] = String(describing: entry.value)
         }
-        let body = message["body"] as? String
-        guard body?.utf8.count ?? 0 <= maximumGMXHRRequestBodyBytes else {
-            reply(context, ["error": "Request body is too large"])
-            return
+        let bodyData: Data?
+        if let bodyBase64 = message["bodyBase64"] as? String {
+            guard (bodyBase64.utf8.count * 3) / 4 <= maximumGMXHRRequestBodyBytes + 3 else {
+                reply(context, ["error": "Request body is too large"])
+                return
+            }
+            guard let decoded = Data(base64Encoded: bodyBase64) else {
+                reply(context, ["error": "Invalid base64 request body"])
+                return
+            }
+            guard decoded.count <= maximumGMXHRRequestBodyBytes else {
+                reply(context, ["error": "Request body is too large"])
+                return
+            }
+            bodyData = decoded
+        } else if let body = message["body"] as? String {
+            guard body.utf8.count <= maximumGMXHRRequestBodyBytes else {
+                reply(context, ["error": "Request body is too large"])
+                return
+            }
+            bodyData = Data(body.utf8)
+        } else {
+            bodyData = nil
         }
         let anonymous = message["anonymous"] as? Bool ?? false
         let responseType = ((message["responseType"] as? String) ?? "text")
@@ -2083,7 +2102,7 @@ public enum WebExtensionRequestHandler {
                 url: url,
                 method: method.isEmpty ? "GET" : method,
                 headers: headers,
-                body: body,
+                bodyData: bodyData,
                 anonymous: anonymous,
                 responseType: responseType,
                 overrideMimeType: overrideMimeType,
@@ -2099,7 +2118,7 @@ public enum WebExtensionRequestHandler {
         url: URL,
         method: String,
         headers: [String: String],
-        body: String?,
+        bodyData: Data?,
         anonymous: Bool,
         responseType: String,
         overrideMimeType: String?,
@@ -2114,8 +2133,8 @@ public enum WebExtensionRequestHandler {
             }
         }
         request.httpShouldHandleCookies = false
-        if let body, !body.isEmpty, method != "GET", method != "HEAD" {
-            request.httpBody = Data(body.utf8)
+        if let bodyData, !bodyData.isEmpty, method != "GET", method != "HEAD" {
+            request.httpBody = bodyData
         }
 
         do {

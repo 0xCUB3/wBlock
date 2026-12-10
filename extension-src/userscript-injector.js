@@ -499,6 +499,32 @@ function createGMRuntime(cfg, hooks) {
                 else if (callbackName !== 'onerror' && typeof details.onerror === 'function') details.onerror(response);
                 if (typeof details.onloadend === 'function') details.onloadend(response);
             };
+            const bytesToBase64 = (bytes) => {
+                let binary = '';
+                for (let i = 0; i < bytes.length; i += 8192) {
+                    binary += String.fromCharCode.apply(null, bytes.subarray(i, i + 8192));
+                }
+                return btoa(binary);
+            };
+            const serializeRequestBody = async (data) => {
+                if (data == null) return { body: null, bodyBase64: null };
+                if (typeof data === 'string') return { body: data, bodyBase64: null };
+                const tag = Object.prototype.toString.call(data);
+                if (tag === '[object URLSearchParams]') {
+                    return { body: data.toString(), bodyBase64: null, contentType: 'application/x-www-form-urlencoded;charset=UTF-8' };
+                }
+                if (tag === '[object ArrayBuffer]') {
+                    return { body: null, bodyBase64: bytesToBase64(new Uint8Array(data)) };
+                }
+                if (ArrayBuffer.isView(data)) {
+                    return { body: null, bodyBase64: bytesToBase64(new Uint8Array(data.buffer, data.byteOffset, data.byteLength)) };
+                }
+                if ((tag === '[object Blob]' || tag === '[object File]') && typeof data.arrayBuffer === 'function') {
+                    const buf = await data.arrayBuffer();
+                    return { body: null, bodyBase64: bytesToBase64(new Uint8Array(buf)), contentType: data.type || '' };
+                }
+                return { body: String(data), bodyBase64: null };
+            };
             const requestPayload = {
                 scriptId: cfg.id,
                 url: resolveUserscriptRequestURL(details.url),
@@ -523,7 +549,19 @@ function createGMRuntime(cfg, hooks) {
                 (async () => {
                     try {
                         if (!hooks.sendMessage) { onFail('No messaging API available'); return; }
-                        const result = await hooks.sendMessage({ action: 'gmXmlhttpRequest', ...requestPayload });
+                        const serialized = await serializeRequestBody(details.data);
+                        if (completed) return;
+                        const headers = Object.assign({}, requestPayload.headers);
+                        if (serialized.contentType && !Object.keys(headers).some(k => k.toLowerCase() === 'content-type')) {
+                            headers['Content-Type'] = serialized.contentType;
+                        }
+                        const result = await hooks.sendMessage({
+                            action: 'gmXmlhttpRequest',
+                            ...requestPayload,
+                            headers,
+                            body: serialized.body,
+                            bodyBase64: serialized.bodyBase64
+                        });
                         if (result && result.error) onFail(result.error);
                         else onResult(result);
                     } catch (error) {
