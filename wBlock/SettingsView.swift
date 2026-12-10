@@ -1068,6 +1068,15 @@ struct SettingsView: View {
                 )
             }
             aboutLinkRow("FAQ", destination: Self.faqURL)
+            #if os(macOS)
+            Button {
+                presentMacHelpAndSupportMenu()
+            } label: {
+                SettingsRowLabel("Help & Support", accessory: .popover)
+            }
+            .buttonStyle(.plain)
+            .background(MacHelpMenuAnchorView())
+            #else
             Menu {
                 Button {
                     openURL(Self.reportIssueURL)
@@ -1087,9 +1096,6 @@ struct SettingsView: View {
             } label: {
                 SettingsRowLabel("Help & Support", accessory: .popover)
             }
-            #if os(macOS)
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
             #endif
             if appMode == .advanced {
                 aboutLinkRow("Source Code", destination: Self.sourceCodeURL)
@@ -1115,6 +1121,29 @@ struct SettingsView: View {
         }
         #endif
     }
+
+    #if os(macOS)
+    private func presentMacHelpAndSupportMenu() {
+        let menu = NSMenu()
+        for (title, symbol, url) in [
+            (String(localized: "Report an Issue"), "exclamationmark.triangle", Self.reportIssueURL),
+            (String(localized: "Request a Feature"), "lightbulb", Self.featureRequestURL),
+            (String(localized: "Discord"), "bubble.left", Self.contactURL),
+        ] {
+            let item = NSMenuItem(title: title, action: #selector(MacURLMenuTarget.open(_:)), keyEquivalent: "")
+            item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+            item.representedObject = url
+            item.target = MacURLMenuTarget.shared
+            menu.addItem(item)
+        }
+        if let anchor = MacHelpMenuAnchor.shared.view, anchor.window != nil {
+            let origin = NSPoint(x: max(0, anchor.bounds.maxX - 180), y: anchor.isFlipped ? anchor.bounds.maxY : 0)
+            menu.popUp(positioning: nil, at: origin, in: anchor)
+        } else {
+            menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
+        }
+    }
+    #endif
 
     @ViewBuilder
     private var dangerZoneSection: some View {
@@ -1987,6 +2016,35 @@ private struct SettingsTopTrackingModifier: ViewModifier {
         } else {
             content
         }
+    }
+}
+#endif
+
+#if os(macOS)
+@MainActor
+private final class MacHelpMenuAnchor {
+    static let shared = MacHelpMenuAnchor()
+    weak var view: NSView?
+}
+
+private struct MacHelpMenuAnchorView: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        MacHelpMenuAnchor.shared.view = view
+        return view
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        MacHelpMenuAnchor.shared.view = nsView
+    }
+}
+
+private final class MacURLMenuTarget: NSObject {
+    static let shared = MacURLMenuTarget()
+
+    @objc func open(_ sender: NSMenuItem) {
+        guard let url = sender.representedObject as? URL else { return }
+        NSWorkspace.shared.open(url)
     }
 }
 #endif

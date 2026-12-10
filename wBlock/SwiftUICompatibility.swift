@@ -629,6 +629,7 @@ private struct ApplyText: View {
 
     var body: some View {
         Text("Apply").fontWeight(.semibold)
+            .fixedSize()
             .foregroundStyle(isDimmed ? .secondary : .primary)
             .background(TintDimmingReader(isDimmed: $isDimmed))
     }
@@ -682,11 +683,16 @@ struct ApplyChangesButton<Label: View>: View {
         Button {
             isDisabled ? onBusyTap() : onTap()
         } label: {
-            // A background apply shows no sheet, so the button itself says it
-            // is working instead of reading Apply until the run ends (#921).
-            label
-                .opacity(isDisabled ? (showsSpinner ? 0 : 0.4) : 1)
-                .overlay { if isDisabled && showsSpinner { ProgressView().controlSize(.small) } }
+            // Swap immediately without inheriting the toolbar glass-morph spring
+            // so "Apply" never clips into "App" over the spinner as the capsule shrinks.
+            Group {
+                if isDisabled && showsSpinner {
+                    ProgressView().controlSize(.small)
+                } else {
+                    label.opacity(isDisabled ? 0.4 : 1)
+                }
+            }
+            .transaction { $0.animation = nil }
         }
         .accessibilityLabel(isDisabled ? Text("Updating…") : hasPendingChanges ? Text("Apply Changes") : Text("Check for Updates"))
         .help(isDisabled ? Text("Updating…") : hasPendingChanges ? Text("Apply your pending changes") : Text("Check for Updates"))
