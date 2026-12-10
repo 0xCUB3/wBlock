@@ -259,18 +259,13 @@
       #${UI_ROOT_ID} .wblock-step svg { display: block; width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
       #${UI_ROOT_ID} .wblock-overflow { display: flex; flex-direction: column; gap: 4px; position: absolute; right: calc(100% + 8px); bottom: 0; min-width: 170px; padding: 4px; border-radius: 14px; background: var(--wb-menu); border: 1px solid var(--wb-line); box-shadow: 0 8px 24px var(--wb-shadow); opacity: 0; transform: scale(0.97); transform-origin: bottom right; transition: opacity var(--dur-fade) var(--ease), transform var(--dur-move) var(--ease); pointer-events: none; }
       #${UI_ROOT_ID} .wblock-overflow.wblock-open { opacity: 1; transform: scale(1); pointer-events: auto; }
-      #${UI_ROOT_ID} .wblock-overflow button { width: 100%; justify-content: flex-start; text-align: left; min-height: 36px; padding: 8px 10px; border-radius: 9px; background: var(--wb-fill); border: 0; font-weight: 500; }
-      #${UI_ROOT_ID} .wblock-overflow button:focus-visible { outline-offset: -2px; }
-      #${UI_ROOT_ID} .wblock-history { display: flex; gap: 4px; }
-      #${UI_ROOT_ID} .wblock-history button { flex: 1 1 0; justify-content: center; text-align: center; }
-      #${UI_ROOT_ID} .wblock-rule-form { display: none; flex-direction: column; gap: 6px; padding: 0; }
-      #${UI_ROOT_ID} .wblock-overflow.wblock-editing > :not(.wblock-rule-form) { display: none; }
-      #${UI_ROOT_ID} .wblock-overflow.wblock-editing .wblock-rule-form { display: flex; }
+      #${UI_ROOT_ID} .wblock-history { display: flex; align-items: center; justify-content: space-evenly; }
+      #${UI_ROOT_ID} .wblock-rule-form { display: flex; flex-direction: column; gap: 6px; padding: 0; }
       /* iOS zooms the page into a focused field under 16px, so the field is
          16px drawn at 13px to match the panel. */
       #${UI_ROOT_ID} .wblock-rule-form input { all: initial; box-sizing: border-box; width: calc(100% / 0.8125); height: calc(34px / 0.8125); margin: 0 calc(-100% * 0.1875 / 0.8125) calc(34px - 34px / 0.8125) 0; padding: 0 11px; border-radius: 11px; background: var(--wb-fill); color: var(--wb-text); font: 16px -apple-system, system-ui, sans-serif; transform: scale(0.8125); transform-origin: 0 0; cursor: text; -webkit-user-select: text; user-select: text; }
       #${UI_ROOT_ID} .wblock-rule-form input:focus-visible { outline: 2px solid AccentColor; outline-offset: -2px; }
-      #${UI_ROOT_ID} .wblock-rule-form button { justify-content: center; text-align: center; background: var(--wb-fill); font-weight: 600; }
+      #${UI_ROOT_ID} .wblock-rule-form button { width: 100%; justify-content: center; text-align: center; min-height: 36px; padding: 8px 10px; border-radius: 9px; background: var(--wb-fill); border: 0; font-weight: 600; }
       #${HIGHLIGHT_ID} { position: fixed; pointer-events: none; z-index: 2147483646; border: 2px solid var(--wb-danger); border-radius: 8px; background: var(--wb-highlight-fill); transform: translate3d(0,0,0); }
       #${TOAST_ID} { position: absolute; right: 0; bottom: calc(100% + 8px); display: none; pointer-events: none; }
       #${TOAST_ID} .wblock-toast-inner { width: max-content; max-width: 200px; padding: 8px 10px; border-radius: 12px; background: var(--wb-menu); color: var(--wb-text); font-size: 12px; line-height: 1.3; text-align: center; box-shadow: 0 8px 24px var(--wb-shadow); }
@@ -299,23 +294,12 @@
 
     const cancelButton = uiButton(t('zapper_button_cancel', undefined, 'Cancel'), '', () => cancelSession());
 
-    // --- Overflow menu (···) holds Undo and the custom rule prompt; it opens to the left ---
+    // --- Custom CSS selector popover opens beside the picker ---
     const overflowMenu = document.createElement('div');
     overflowMenu.className = 'wblock-overflow';
     overflowMenu.inert = true;
 
-    const undoButton = uiButton(t('zapper_button_undo', undefined, 'Undo'), '', () => {
-      closeOverflow();
-      undoLastZap().catch(() => {});
-    });
-    undoButton.disabled = true;
-    const redoButton = uiButton(t('zapper_button_redo', undefined, 'Redo'), '', () => {
-      closeOverflow();
-      redoLastZap().catch(() => {});
-    });
-    redoButton.disabled = true;
-
-    // The custom rule field lives in the menu. window.prompt could be
+    // The custom rule field lives in the popover. window.prompt could be
     // suppressed by Safari, which left the item with no response (#1066).
     const ruleForm = document.createElement('form');
     ruleForm.className = 'wblock-rule-form';
@@ -344,24 +328,13 @@
       event.stopPropagation();
       closeOverflow();
     });
-
-    const manualButton = uiButton(t('zapper_button_add_custom_rule', undefined, 'Add Custom CSS Rule…'), '', () => {
-      overflowMenu.classList.add('wblock-editing');
-      ruleInput.focus();
-    });
-    // Undo and Redo share a row; the menu has the width for both.
-    const historyRow = document.createElement('div');
-    historyRow.className = 'wblock-history';
-    historyRow.append(undoButton, redoButton);
-    overflowMenu.append(historyRow, manualButton, ruleForm);
+    overflowMenu.append(ruleForm);
 
     function setOverflowOpen(open) {
       overflowMenu.classList.toggle('wblock-open', open);
       overflowMenu.inert = !open;
-      if (!open) {
-        overflowMenu.classList.remove('wblock-editing');
-        ruleInput.blur();
-      }
+      if (open) ruleInput.focus();
+      else ruleInput.blur();
     }
 
     function closeOverflow() {
@@ -370,16 +343,28 @@
 
     const footer = document.createElement('div');
     footer.className = 'wblock-footer';
-    const moreButton = iconButton('M3 8h.01 M8 8h.01 M13 8h.01', t('zapper_button_more', undefined, 'More options'), () => {
+    const customRuleButton = iconButton('M5.5 4.5 L2.5 8 L5.5 11.5 M10.5 4.5 L13.5 8 L10.5 11.5', t('zapper_button_add_custom_rule', undefined, 'Add Custom CSS Rule…'), () => {
       setOverflowOpen(!overflowMenu.classList.contains('wblock-open'));
     });
-    // Parent and child flank ··· so touch screens can step the selection
-    // without growing the panel; the arrow keys do the same on a Mac.
     const parentButton = iconButton('M3 10 L8 5 L13 10', t('zapper_button_select_parent', undefined, 'Select parent element'), () => navigateParent());
     const childButton = iconButton('M3 6 L8 11 L13 6', t('zapper_button_select_child', undefined, 'Select child element'), () => navigateChild());
     parentButton.disabled = true;
     childButton.disabled = true;
-    footer.append(parentButton, moreButton, childButton, overflowMenu);
+    footer.append(parentButton, customRuleButton, childButton, overflowMenu);
+
+    const historyRow = document.createElement('div');
+    historyRow.className = 'wblock-history';
+    const undoButton = iconButton('M5.5 4.5 L2.5 7.5 L5.5 10.5 M3 7.5 H10 A3 3 0 0 1 10 13.5 H8', t('zapper_button_undo', undefined, 'Undo'), () => {
+      closeOverflow();
+      undoLastZap().catch(() => {});
+    });
+    undoButton.disabled = true;
+    const redoButton = iconButton('M10.5 4.5 L13.5 7.5 L10.5 10.5 M13 7.5 H6 A3 3 0 0 0 6 13.5 H8', t('zapper_button_redo', undefined, 'Redo'), () => {
+      closeOverflow();
+      redoLastZap().catch(() => {});
+    });
+    redoButton.disabled = true;
+    historyRow.append(undoButton, redoButton);
 
     const onOverflowOutside = (event) => {
       if (!overflowMenu.classList.contains('wblock-open')) return;
@@ -405,7 +390,7 @@
     toastInner.className = 'wblock-toast-inner';
     toast.appendChild(toastInner);
 
-    root.append(grip, addRuleButton, hideOnceButton, doneButton, cancelButton, footer, toast);
+    root.append(grip, addRuleButton, hideOnceButton, doneButton, cancelButton, footer, historyRow, toast);
 
     picker.ui.root = root;
     picker.ui.host = host;
