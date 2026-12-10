@@ -1386,10 +1386,36 @@ impl Plan {
                 extra.trusted,
                 &mut extra_stats,
             ) {
-                // The blocker that holds a block compiles it from its own copy.
-                let placed = self.wide.as_ref().filter(|_| extra.every_blocker && matches!(rule, Rule::Network(_)) && !is_shared(&rule));
-                if placed.is_some_and(|w| w.holder(Route::of(&rule), identity(raw(&rule))) != target) {
-                    continue;
+                // Route every_blocker rules to a single owning slot when wide packing
+                // is active: network blocks to their wide holder, cosmetic hides to
+                // cosmetic_target (so network slots stay barrier-eligible and empty
+                // slots stay empty), and scriptlets once to the wide target.
+                if extra.every_blocker {
+                    if let Some(w) = self.wide.as_ref() {
+                        match &rule {
+                            Rule::Network(_) if !is_shared(&rule) => {
+                                if w.holder(Route::of(&rule), identity(raw(&rule))) != target {
+                                    continue;
+                                }
+                            }
+                            Rule::Cosmetic(c) if !c.exception => {
+                                let cosmetic_owner = w.cosmetic_target.unwrap_or_else(|| {
+                                    (0..self.targets.len())
+                                        .find(|&t| t != w.target && !w.rest.contains(&t))
+                                        .unwrap_or(w.target)
+                                });
+                                if cosmetic_owner != target {
+                                    continue;
+                                }
+                            }
+                            Rule::Scriptlet(_) => {
+                                if w.target != target {
+                                    continue;
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
                 }
                 match self.cosmetic_scoped(rule) {
                     Some(Rule::Network(r)) => {
@@ -1404,10 +1430,12 @@ impl Plan {
             stats.merge(&extra_stats);
         }
         // Empty slot fast path: skip unit dispatch, arena setup, and thread work
-        // when this target carries no held rules, cosmetics, scriptlets, or extras.
+        // when this target carries no blocks, hides, or scriptlets (exceptions alone
+        // cannot cancel rules in another blocker, and active blockers already emit
+        // runtime page exceptions).
         if !has_rules
-            && !has_extra_rules(&tail, &others)
-            && others.cosmetic.is_empty()
+            && !tail.iter().any(|r| !r.exception)
+            && !others.cosmetic.iter().any(|c| !c.exception)
             && others.scriptlets.is_empty()
         {
             return TargetOutput {
@@ -2053,10 +2081,6 @@ impl Route {
     }
 }
 
-fn has_extra_rules(tail: &[NetworkRule], others: &Others) -> bool {
-    !tail.is_empty() || !others.cosmetic.is_empty() || !others.scriptlets.is_empty()
-}
-
 fn is_plain_block(rule: &Rule) -> bool {
     // Explicit `$document` blocks are excluded so they stay in Phase 3
     // post-barrier tiers when the `top-document` barrier is active.
@@ -2551,6 +2575,58 @@ mod tests {
             && r["trigger"]["load-context"] == json!(["child-frame"])));
         assert!(!single.iter().any(|r| r["action"]["type"] == "block"
             && r["trigger"]["load-context"] == json!(["top-frame"])));
+    }
+
+    #[test]
+    fn every_blocker_cosmetics_route_to_cosmetic_target_and_keep_empty_slots_empty() {
+        let mut lines: Vec<String> = (0..20).map(|i| format!("||ad{i}.example^")).collect();
+        lines.push("news.example##.banner".into());
+        let plan = plan(
+            json!([{"id":"main", "text": lines.join("\n")}]),
+            json!([
+                {"slot":1,"lists":[{"list":0}]},
+                {"slot":2,"lists":[]},
+                {"slot":3,"lists":[]},
+                {"slot":4,"lists":[]},
+                {"slot":5,"lists":[]}
+            ]),
+            json!({}),
+        );
+        let compat = Extra {
+            text: "##.compat-hide\n@@||safe.example^$document\nexample.com##+js(set, ok, 1)\n||compat-ad.example^\n".into(),
+            trusted: true,
+            every_blocker: true,
+        };
+        let outputs: Vec<_> = (0..5).map(|t| plan.compile_target(t, std::slice::from_ref(&compat))).collect();
+        let rule_lists: Vec<Vec<Value>> = outputs
+            .iter()
+            .map(|o| {
+                let s = o.output.webkit.as_str();
+                if s.is_empty() { Vec::new() } else { serde_json::from_str(s).unwrap() }
+            })
+            .collect();
+        // Exactly one slot carries cosmetics (including compat-hide).
+        let hide_slots: Vec<usize> = rule_lists
+            .iter()
+            .enumerate()
+            .filter(|(_, rs)| rs.iter().any(|r| r["action"]["type"] == "css-display-none"))
+            .map(|(i, _)| i)
+            .collect();
+        assert_eq!(hide_slots.len(), 1, "cosmetics must stay isolated on one slot: {hide_slots:?}");
+        assert!(rule_lists[hide_slots[0]].iter().any(|r| r["action"]["selector"] == ".compat-hide"));
+        // Network slot stays cosmetic-free and uses TopDocBarrier (untyped host blocks omit resource-type).
+        let net_slot = rule_lists
+            .iter()
+            .position(|rs| rs.iter().any(|r| r["action"]["type"] == "block"))
+            .expect("network slot");
+        assert!(rule_lists[net_slot].iter().all(|r| r["action"]["type"] != "css-display-none"));
+        assert!(rule_lists[net_slot].iter().any(|r| r["action"]["type"] == "block" && r["trigger"]["resource-type"].is_null()));
+        // Unused slots stay completely empty (0 Safari rules, 0 runtime scriptlets).
+        let empty_slots = rule_lists.iter().filter(|rs| rs.is_empty()).count();
+        assert_eq!(empty_slots, 3, "unused slots must remain empty: {:?}", rule_lists.iter().map(Vec::len).collect::<Vec<_>>());
+        // Compat scriptlet emitted once across the plan.
+        let scriptlet_slots = outputs.iter().filter(|o| o.output.runtime.iter().any(|r| r.contains("+js(set, ok, 1)"))).count();
+        assert_eq!(scriptlet_slots, 1);
     }
 
     fn plan_single(text: String) -> Vec<Value> {
