@@ -199,6 +199,14 @@ The recommended defaults cover most ads and trackers. Additional general-purpose
 </details>
 
 <details>
+<summary>Where did the option to add custom userscripts or filter lists go?</summary>
+<br>
+
+Open **Settings** and turn on **Show All Lists**. If you chose the simplified default setup, wBlock hides individual filter lists and custom userscript/filter-list controls to keep the interface cleaner. Turning **Show All Lists** on brings them back.
+
+</details>
+
+<details>
 <summary>How do filter list subscribe links work?</summary>
 <br>
 
