@@ -243,7 +243,6 @@ public enum RegexRedirectPreference {
         SearchEngineTemplate(id: "brave", title: "Brave Search", urlTemplate: "https://search.brave.com/search?q=%s"),
         SearchEngineTemplate(id: "startpage", title: "Startpage", urlTemplate: "https://www.startpage.com/sp/search?query=%s"),
         SearchEngineTemplate(id: "qwant", title: "Qwant", urlTemplate: "https://www.qwant.com/?q=%s"),
-        SearchEngineTemplate(id: "duckduckgo", title: "DuckDuckGo", urlTemplate: "https://duckduckgo.com/?q=%s"),
     ]
 
     /// Rewrites a custom search engine URL template containing `%s`, `{searchTerms}`,
