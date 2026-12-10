@@ -2049,18 +2049,21 @@ www.youtube.com#%#//scriptlet('trusted-youtube-backoff-recovery')
             }
         }
         if Task.isCancelled || isCancelled?() == true { throw CancellationError() }
-        let baseJSON = compiled.stats.nativeRules == 0 ? Data(inertContentBlockerRulesJSON.utf8) : compiled.safariRulesJSON
-        let baseCount = compiled.stats.nativeRules == 0 ? inertContentBlockerRuleCount : compiled.stats.nativeRules
+        let isInert = compiled.stats.nativeRules == 0
+        let baseJSON = isInert ? Data(inertContentBlockerRulesJSON.utf8) : compiled.safariRulesJSON
+        let baseCount = isInert ? inertContentBlockerRuleCount : compiled.stats.nativeRules
         let advanced = compiled.runtimeRules.isEmpty ? nil : compiled.runtimeRules
         let admitted = Dictionary(uniqueKeysWithValues: (compiled.stats.admitted ?? [:]).compactMap { key, value in
             UUID(uuidString: key).map { ($0, value) }
         })
         let baseFilename = ContentBlockerIncrementalCache.baseRulesFilename(for: rulesFilename)
-        let finalized = finalizeContentBlockerJSONWithPrefix(
-            baseJSON: baseJSON,
-            disabledSites: disabledSites,
-            knownBaseCount: baseCount
-        )
+        let finalized: (json: Data, ruleCount: Int, truncatedRuleCount: Int, sharedPrefixLength: Int?) = isInert
+            ? (json: baseJSON, ruleCount: 0, truncatedRuleCount: 0, sharedPrefixLength: baseJSON.count)
+            : finalizeContentBlockerJSONWithPrefix(
+                baseJSON: baseJSON,
+                disabledSites: disabledSites,
+                knownBaseCount: baseCount
+            )
         let outputChanged: Bool
         if finalized.truncatedRuleCount == 0 {
             #if os(iOS)
@@ -2087,7 +2090,7 @@ www.youtube.com#%#//scriptlet('trusted-youtube-backoff-recovery')
                 groupIdentifier: groupIdentifier,
                 targetRulesFilename: rulesFilename,
                 containerURL: containerURL,
-                knownRuleCount: finalized.ruleCount,
+                knownRuleCount: isInert ? inertContentBlockerRuleCount : finalized.ruleCount,
                 sharingBlocksWith: baseFilename,
                 knownSharedPrefix: finalized.sharedPrefixLength,
                 expectedSiblingStamp: savedBase.outputIdentity,
@@ -2276,6 +2279,48 @@ www.youtube.com#%#//scriptlet('trusted-youtube-backoff-recovery')
             else {
                 throw CocoaError(.fileReadCorruptFile)
             }
+        }
+
+        let inertBytes = Data(inertContentBlockerRulesJSON.utf8)
+        if baseCount == inertContentBlockerRuleCount && baseJSON.count == inertBytes.count && baseJSON == inertBytes {
+            let saved = try saveContentBlockerIfChangedWithIdentity(
+                jsonRules: inertBytes,
+                groupIdentifier: groupIdentifier,
+                targetRulesFilename: targetRulesFilename,
+                containerURL: containerURL,
+                knownRuleCount: inertContentBlockerRuleCount,
+                sharingBlocksWith: ContentBlockerIncrementalCache.baseRulesFilename(for: targetRulesFilename),
+                knownSharedPrefix: inertBytes.count,
+                expectedSiblingStamp: mappedBaseIdentity,
+                computeDigest: true
+            )
+            let advancedRulesText = try loadCachedAdvancedRulesText(
+                targetRulesFilename: targetRulesFilename,
+                containerURL: containerURL
+            )
+            if let outputDigest = saved.outputDigest {
+                savePublishedOutputState(
+                    targetRulesFilename: targetRulesFilename,
+                    containerURL: containerURL,
+                    baseURL: baseURL,
+                    outputURL: outputURL,
+                    expectedBaseIdentity: mappedBaseIdentity,
+                    expectedOutputIdentity: saved.outputIdentity,
+                    disabledSitesDigest: sitesDigest,
+                    baseRuleCount: baseCount,
+                    finalRuleCount: 0,
+                    outputDigest: outputDigest,
+                    elementHidingCount: 0,
+                    jsonBytes: inertBytes.count,
+                    runtimeRuleCount: RuleText.nonEmptyLineCount(in: advancedRulesText ?? "")
+                )
+            }
+            return (
+                safariRulesCount: 0,
+                truncatedRuleCount: 0,
+                advancedRulesText: advancedRulesText,
+                outputChanged: saved.result.outputChanged
+            )
         }
 
         let finalized = try finalizeAndSaveContentBlockerResult(

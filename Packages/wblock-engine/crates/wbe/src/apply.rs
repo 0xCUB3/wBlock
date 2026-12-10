@@ -985,7 +985,7 @@ impl Plan {
         let cosmetic_target = has_cosmetics.then(|| {
             (0..self.targets.len())
                 .filter(|&t| t != target)
-                .max_by_key(|&t| load(&self.targets[t]) >> 14)
+                .min_by_key(|&t| load(&self.targets[t]) >> 14)
                 .unwrap_or(0)
         });
         let mut wide = Wide {

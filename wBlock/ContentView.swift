@@ -2916,10 +2916,11 @@ struct RuleCapacityPopoverView: View {
                         let slotHiding = filtersPaused ? 0 : (filterManager.appliedRuleCounts?.elementHidingByTarget[target.bundleIdentifier] ?? 0)
                         let slotBytes = (filtersPaused || count == 0) ? 0 : (filterManager.appliedRuleCounts?.jsonBytesByTarget[target.bundleIdentifier] ?? 0)
                         let sizeFraction = sizeLimit > 0 ? min(Double(slotBytes) / Double(sizeLimit), 1.0) : 0
+                        let overallByteTight = !filtersPaused && filterManager.safariByteCapacityFraction >= 0.95
                         let ruleColor: Color = (!filtersPaused && count >= ContentBlockerService.safariContentBlockerRuleLimit) ? .red : .secondary
-                        let sizeColor: AnyShapeStyle = (!filtersPaused && sizeFraction >= 0.99)
+                        let sizeColor: AnyShapeStyle = (!filtersPaused && (slotBytes >= sizeLimit || (overallByteTight && sizeFraction >= 0.99)))
                             ? AnyShapeStyle(.red)
-                            : ((!filtersPaused && sizeFraction >= 0.95) ? AnyShapeStyle(.orange) : AnyShapeStyle(.tertiary))
+                            : ((overallByteTight && sizeFraction >= 0.95) ? AnyShapeStyle(.orange) : AnyShapeStyle(.tertiary))
 
                         VStack(alignment: .leading, spacing: 3) {
                             HStack(spacing: 4) {
