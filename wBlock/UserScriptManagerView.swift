@@ -1414,7 +1414,7 @@ private struct UserScriptSourceSheet: View {
 
     @Environment(\.dismiss) private var dismiss
     @StateObject private var editorController: CodeMirrorEditorController
-    @State private var wrapsLines = true
+    @State private var wrapsLines = false
 
     init(script: UserScript, content: String, canEdit: Bool, onSave: @escaping (String) async -> String?) {
         self.script = script
@@ -1676,8 +1676,6 @@ struct AddUserScriptView: View {
     @State private var editorImportError: String?
     @State private var textInput = ""
     @State private var isShowingEditor = false
-    @State private var showingPasteReplacementConfirmation = false
-    @State private var pendingPasteText: String?
     @State private var showingFileImporter = false
     @State private var stagedFile: StagedScriptFile?
     @State private var isStagingFile = false
@@ -1821,22 +1819,11 @@ struct AddUserScriptView: View {
             editorMetadataRefreshTask?.cancel()
             urlReview.cancelMetadata()
         }
-        .alert("Replace Existing Content?", isPresented: $showingPasteReplacementConfirmation) {
-            Button("Cancel", role: .cancel) { pendingPasteText = nil }
-            Button("Replace", role: .destructive) {
-                if let pendingPasteText {
-                    replaceEditorText(with: pendingPasteText)
-                }
-                pendingPasteText = nil
-            }
-        } message: {
-            Text("Pasting will replace the existing content.")
-        }
         .sheet(isPresented: $isShowingEditor) {
             SourceEditorSheet(title: kind == .style ? "Style Content" : "Script Content", editorController: editorController, onDone: { text in
                 applyEditorText(text)
                 return nil
-            }, onPaste: pasteScriptFromClipboard)
+            })
         }
         .fileImporter(isPresented: $showingFileImporter, allowedContentTypes: importsURLList ? [.plainText, .text] : allowedImportTypes) { result in
             switch result {
@@ -1907,7 +1894,7 @@ struct AddUserScriptView: View {
                         ? "Paste or write a userstyle with a /* ==UserStyle== */ metadata block."
                         : "Paste or write a userscript with a // ==UserScript== metadata block.",
                     isEmpty: textInput.isEmpty, isDisabled: isAdding,
-                    onPaste: pasteScriptFromClipboard, onOpenEditor: openEditorSheet) {
+                    onOpenEditor: openEditorSheet) {
                         TextEditor(text: $textInput)
                             .hideEditorBackgroundCompat()
                             .autocorrectionDisabled()
@@ -1963,8 +1950,6 @@ struct AddUserScriptView: View {
             placeholder: Text(verbatim: "https://example.com/script.user.js"),
             label: urlEntryMode == .single ? "URL" : "URLs",
             isDisabled: isAdding,
-            onPaste: pasteFromClipboard,
-            pasteTitle: urlEntryMode == .single ? "Paste URL" : "Paste URLs",
             onImportFile: { importsURLList = true; showingFileImporter = true },
             isImportingFile: urlReview.isImportingFile
         )
@@ -2287,50 +2272,6 @@ struct AddUserScriptView: View {
             return
         }
         validationState = .valid(newURLs)
-    }
-
-    private func pasteFromClipboard() {
-        #if os(iOS)
-        let string = UIPasteboard.general.string
-        #elseif os(macOS)
-        let string = NSPasteboard.general.string(forType: .string)
-        #endif
-        guard let string else { return }
-        urlInput = urlEntryMode == .single
-            ? FilterListURLSupport.normalizeSingleURLInput(string)
-            : UserScriptURLSupport.appendingPastedURLs(string, to: urlInput)
-    }
-
-    private func pasteScriptFromClipboard() {
-        #if os(iOS)
-        guard let string = UIPasteboard.general.string else { return }
-        #elseif os(macOS)
-        guard let string = NSPasteboard.general.string(forType: .string) else { return }
-        #endif
-
-        Task { @MainActor in
-            let currentText = isShowingEditor ? await editorController.currentText() : textInput
-            if currentText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                replaceEditorText(with: string)
-            } else {
-                pendingPasteText = string
-                showingPasteReplacementConfirmation = true
-            }
-        }
-    }
-
-    private func replaceEditorText(with string: String) {
-        editorImportError = nil
-        textInput = string
-        editorController.replaceText(string, markClean: true)
-        scheduleEditorMetadataRefresh()
-        DispatchQueue.main.async {
-            if isShowingEditor {
-                editorController.focus()
-            } else {
-                textInputFocused = true
-            }
-        }
     }
 
     private func openEditorSheet() {

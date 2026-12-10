@@ -2054,7 +2054,7 @@ struct AddFilterListView: View {
                 Section { userListMetaFields } footer: { duplicateNameNote(for: userListTitle) }
             } else {
                 AddContentSourceSection(title: "Rules", placeholder: "Paste or type filter rules.",
-                    isEmpty: pastedRules.isEmpty, isDisabled: isSaving, onPaste: pasteRulesFromClipboard,
+                    isEmpty: pastedRules.isEmpty, isDisabled: isSaving,
                     onOpenEditor: {
                         rulesEditorController.replaceText(pastedRules, markClean: true)
                         isShowingRulesEditor = true
@@ -2128,8 +2128,6 @@ struct AddFilterListView: View {
                 : Text("Paste one or more filter URLs, one per line."),
             label: urlEntryMode == .single ? "URL" : "URLs",
             isDisabled: isSaving,
-            onPaste: pasteURLsFromClipboard,
-            pasteTitle: urlEntryMode == .single ? "Paste URL" : "Paste URLs",
             onImportFile: { importsURLList = true; showingFileImporter = true },
             isImportingFile: urlReview.isImportingFile
         )
@@ -2358,28 +2356,6 @@ struct AddFilterListView: View {
     }
 
     // MARK: - Helpers
-
-    private func pasteRulesFromClipboard() {
-        #if os(iOS)
-        if let string = UIPasteboard.general.string { pastedRules = string }
-        #elseif os(macOS)
-        if let string = NSPasteboard.general.string(forType: .string) { pastedRules = string }
-        #endif
-    }
-
-    private func pasteURLsFromClipboard() {
-        #if os(iOS)
-        let pasted = UIPasteboard.general.string
-        #else
-        let pasted = NSPasteboard.general.string(forType: .string)
-        #endif
-        guard let pasted else { return }
-        if urlEntryMode == .single {
-            urlInput = FilterListURLSupport.normalizeSingleURLInput(pasted)
-        } else {
-            urlInput = UserScriptURLSupport.appendingPastedURLs(pasted, to: urlInput)
-        }
-    }
 
     private func automaticName(for url: URL) -> String {
         let title = trimmed(urlReview.metadata[FilterListURLSupport.identityKey(for: url)]?.title)

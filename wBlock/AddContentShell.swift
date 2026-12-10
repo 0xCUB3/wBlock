@@ -298,13 +298,12 @@ struct AddContentURLMetadataSection<Footer: View>: View {
     }
 }
 
-/// Text mode: the pasted source, then Paste and Use Editor.
+/// Text mode: the source editor, then Use Editor.
 struct AddContentSourceSection<Content: View, Footer: View>: View {
     let title: LocalizedStringKey
     let placeholder: LocalizedStringKey
     let isEmpty: Bool
     let isDisabled: Bool
-    let onPaste: () -> Void
     let onOpenEditor: () -> Void
     /// The editor's font and where it draws its first glyph, so the placeholder
     /// sits exactly where typed text will (#950). Defaults match TextEditor.
@@ -328,11 +327,8 @@ struct AddContentSourceSection<Content: View, Footer: View>: View {
                 }
                 .addContentEditorBox()
                 .frame(minHeight: 200)
-            AddContentActionRow {
-                Button(action: onPaste) { Label("Paste", systemImage: "doc.on.clipboard") }
-                Button(action: onOpenEditor) { Label("Use Editor", systemImage: "curlybraces") }
-            }
-            .disabled(isDisabled)
+            Button(action: onOpenEditor) { Label("Use Editor", systemImage: "curlybraces") }
+                .disabled(isDisabled)
         } header: {
             Text(title)
         } footer: {
@@ -377,8 +373,7 @@ struct ContentCategoryPicker: View {
     }
 }
 
-/// URL rows: one field or a multi-line editor, then Paste and, for bulk
-/// entry, Import File.
+/// URL rows: one field or a multi-line editor, and for bulk entry, Import File.
 struct AddContentURLInput: View {
     @Binding var text: String
     @FocusState.Binding var isFocused: Bool
@@ -386,8 +381,6 @@ struct AddContentURLInput: View {
     let placeholder: Text
     let label: LocalizedStringKey
     let isDisabled: Bool
-    let onPaste: () -> Void
-    let pasteTitle: LocalizedStringKey
     var onImportFile: () -> Void = {}
     var isImportingFile = false
 
@@ -436,32 +429,15 @@ struct AddContentURLInput: View {
                 .keyboardType(.URL)
                 #endif
         }
-        AddContentActionRow {
-            Button(action: onPaste) { Label(pasteTitle, systemImage: "doc.on.clipboard") }
-                .disabled(isDisabled)
-            if isBulk {
-                Button(action: onImportFile) {
-                    HStack {
-                        Label("Import File", systemImage: "doc")
-                        if isImportingFile { ProgressView().controlSize(.small) }
-                    }
+        if isBulk {
+            Button(action: onImportFile) {
+                HStack {
+                    Label("Import File", systemImage: "doc")
+                    if isImportingFile { ProgressView().controlSize(.small) }
                 }
-                .disabled(isDisabled || isImportingFile)
             }
+            .disabled(isDisabled || isImportingFile)
         }
-    }
-}
-
-/// Secondary actions: one row per button on iOS, side by side on macOS.
-struct AddContentActionRow<Content: View>: View {
-    @ViewBuilder var content: () -> Content
-
-    var body: some View {
-        #if os(macOS)
-        HStack { content() }
-        #else
-        content()
-        #endif
     }
 }
 

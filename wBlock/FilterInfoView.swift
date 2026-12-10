@@ -295,7 +295,7 @@ struct FilterRulesView: View {
     @ObservedObject var filterManager: AppFilterManager
     @State private var rules = ""
     @StateObject private var editorController = CodeMirrorEditorController(text: "", language: .filterRules)
-    @State private var wrapsLines = true
+    @State private var wrapsLines = false
     @State private var analysis: FilterRuleAnalysis?
     @State private var isLoading = true
     @State private var shownKinds: Set<FilterRuleKind> = Set(FilterRuleKind.allCases)

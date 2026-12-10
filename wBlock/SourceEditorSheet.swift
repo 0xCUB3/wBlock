@@ -9,11 +9,9 @@ struct SourceEditorSheet: View {
     @ObservedObject var editorController: CodeMirrorEditorController
     /// Receives the edited text; return an error message to keep the sheet open.
     let onDone: (String) async -> String?
-    /// Defaults to replacing the document with the clipboard.
-    var onPaste: (() -> Void)? = nil
 
     @Environment(\.dismiss) private var dismiss
-    @State private var wrapsLines = true
+    @State private var wrapsLines = false
     @State private var originalText: String?
     @State private var isSaving = false
     @State private var errorMessage: String?
@@ -41,7 +39,6 @@ struct SourceEditorSheet: View {
                         .disabled(!editorController.canUndo)
                     SourceControlButton("Redo", systemImage: "arrow.uturn.forward", action: editorController.redo)
                         .disabled(!editorController.canRedo)
-                    SourceControlButton("Paste", systemImage: "doc.on.clipboard", action: onPaste ?? pasteClipboard)
                 }
                 Spacer(minLength: 0)
                 SourceViewerControls(wrapsLines: $wrapsLines, onSearch: editorController.openSearch)
@@ -73,15 +70,6 @@ struct SourceEditorSheet: View {
     private func cancel() {
         if let originalText { editorController.replaceText(originalText, markClean: true) }
         dismiss()
-    }
-
-    private func pasteClipboard() {
-        #if os(iOS)
-        let text = UIPasteboard.general.string
-        #else
-        let text = NSPasteboard.general.string(forType: .string)
-        #endif
-        if let text { editorController.replaceText(text) }
     }
 
     private func finish() {
