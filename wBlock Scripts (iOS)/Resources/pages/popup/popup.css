@@ -164,18 +164,20 @@ body {
 .top {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 4px;
 }
 
 .app-icon {
   width: 28px;
   height: 28px;
+  margin-inline-end: 6px;
   flex: 0 0 auto;
 }
 
 .top-text {
   flex: 1;
   min-width: 0;
+  margin-inline-end: 4px;
 }
 
 .icon-button {
@@ -208,13 +210,11 @@ body {
   background: var(--fill);
 }
 
-/* The status stays beside the host; a long host wraps in its own column, so
-   a wider status ("Disabling…") doesn't drop under it. */
 .title-row {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
+  justify-content: flex-start;
+  gap: 7px;
 }
 
 .title-row > .status-dot {
@@ -224,9 +224,7 @@ body {
 .title-group {
   display: flex;
   align-items: center;
-  flex: 1 1 0;
-  flex-wrap: wrap;
-  gap: 6px 8px;
+  flex: 0 1 auto;
   min-width: 0;
 }
 
@@ -235,7 +233,6 @@ body {
   font-size: 15px;
   letter-spacing: -0.23px;
   line-height: 20px;
-  flex: 1 1 120px;
   min-width: 0;
   max-width: 100%;
   overflow-wrap: anywhere;
@@ -244,8 +241,8 @@ body {
 
 .status-dot {
   box-sizing: border-box;
-  width: 10px;
-  height: 10px;
+  width: 8px;
+  height: 8px;
   border-radius: 999px;
   background: var(--subtext);
   font-size: 0;
