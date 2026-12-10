@@ -1171,6 +1171,7 @@ struct ContentView: View {
             isRecommended: FilterCategorySupport.isDefaultRecommended(filter),
             onDownload: { confirmingExperimental(filter) { downloadFilter(filter) } },
             onInfo: { selectedFilterInfo = SelectedFilterInfo(filter: filter, tab: .info) },
+            onWebsites: { selectedFilterInfo = SelectedFilterInfo(filter: filter, tab: .sites) },
             onFallbacks: { selectedFilterInfo = SelectedFilterInfo(filter: filter, tab: .fallbacks) },
             onViewRules: { selectedFilterRules = filter },
             onEdit: { selectedFilterRules = filter },
@@ -1319,6 +1320,7 @@ struct FilterRowView: View, Equatable {
     let isRecommended: Bool
     var onDownload: () -> Void
     var onInfo: () -> Void
+    var onWebsites: () -> Void
     var onFallbacks: () -> Void
     var onViewRules: () -> Void
     var onEdit: () -> Void
@@ -1334,6 +1336,13 @@ struct FilterRowView: View, Equatable {
                 onInfo()
             } label: {
                 Label("Info", systemImage: "info.circle")
+            }
+        }
+        if actions.contains(.settings) {
+            Button {
+                onWebsites()
+            } label: {
+                Label("Websites", systemImage: "globe")
             }
         }
         if actions.contains(.fallbacks) {

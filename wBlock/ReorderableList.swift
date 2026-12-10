@@ -105,6 +105,9 @@ struct ListCategoryHeader: View {
                     .foregroundStyle(.secondary)
                     .textCase(.none)
                     .fixedSize(horizontal: false, vertical: true)
+                    #if os(macOS)
+                    .padding(.leading, isExpanded != nil ? 14 : 0)
+                    #endif
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())

@@ -56,12 +56,14 @@ for (const e of flags(["remote", "inline", "custom", "downloaded", "builtIn", "l
   decision("menus", [e], (o) => ({
     filter: [
       "info",
+      "settings",
       ...(o.filterFallbacks ? ["fallbacks"] : []),
       ...(o.filterEdit ? ["editRules"] : o.filterView ? ["viewRules"] : []),
       ...(o.filterMetadata ? ["editInfo", "deleteList"] : []),
     ],
     script: [
       "info",
+      "settings",
       ...(o.scriptPatterns ? ["matchPatterns"] : []),
       ...(o.scriptFallbacks ? ["fallbacks"] : []),
       ...(o.scriptEdit ? ["editContent"] : o.scriptView ? ["viewContent"] : []),

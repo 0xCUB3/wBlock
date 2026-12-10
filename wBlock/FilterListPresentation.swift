@@ -30,6 +30,7 @@ struct FilterListPresentation: Sendable {
             metadata = filter.isRemoteURL && !isDownloaded ? "" : ContentRowMetadata.summary([
                 Self.ruleCountSummary(filter),
                 ContentRowMetadata.updatedLabel(updated),
+                filter.onlySelectedSites ? NSLocalizedString("Only selected sites", comment: "Filter scope") : nil,
             ])
         }
 

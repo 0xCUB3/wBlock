@@ -83,7 +83,8 @@ private struct UserScriptListItem: Identifiable, Hashable {
         isDarkReader: Bool = false,
         isTubeCleaner: Bool = false,
         isDeArrow: Bool = false,
-        isPlayerCleaner: Bool = false
+        isPlayerCleaner: Bool = false,
+        onlySelectedSites: Bool = false
     ) {
         id = script.id
         name = script.name
@@ -95,6 +96,7 @@ private struct UserScriptListItem: Identifiable, Hashable {
             ContentRowMetadata.updatedLabel(
                 isDownloaded || script.isLocal ? (UserScriptModifiedStore.date(for: script) ?? script.lastUpdated) : nil
             ),
+            onlySelectedSites ? NSLocalizedString("Only selected sites", comment: "Script scope") : nil,
         ])
         url = script.url
         updateURL = script.updateURL
@@ -496,7 +498,8 @@ struct UserScriptManagerView: View {
                 isDarkReader: userScriptManager.isDarkReader(script),
                 isTubeCleaner: userScriptManager.isTubeCleaner(script),
                 isDeArrow: userScriptManager.isDeArrow(script),
-                isPlayerCleaner: userScriptManager.isPlayerCleaner(script)
+                isPlayerCleaner: userScriptManager.isPlayerCleaner(script),
+                onlySelectedSites: ProtobufDataManager.shared.userScriptSiteAccess(forScriptID: script.id.uuidString).onlySelectedSites
             )
         }
     }
@@ -558,6 +561,7 @@ struct UserScriptManagerView: View {
 
     private func scriptInfoContent(_ selection: SelectedUserScript) -> some View {
         let initialTab: UserScriptInfoView.Tab = switch selection.action {
+        case .settings: .sites
         case .matchPatterns: .patterns
         case .fallbacks: .fallbacks
         default: .info
@@ -850,6 +854,11 @@ struct UserScriptManagerView: View {
         if actions.contains(.info) {
             Button { selectedScriptInfo = SelectedUserScript(id: script.id, action: .info) } label: {
                 Label("Info", systemImage: "info.circle")
+            }
+        }
+        if actions.contains(.settings) {
+            Button { selectedScriptInfo = SelectedUserScript(id: script.id, action: .settings) } label: {
+                Label("Websites", systemImage: "globe")
             }
         }
         if actions.contains(.matchPatterns) {

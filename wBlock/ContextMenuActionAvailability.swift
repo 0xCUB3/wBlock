@@ -26,7 +26,7 @@ enum UserScriptContextMenuAction: String {
 
 enum ContextMenuActionAvailability {
     static func filterActions(for filter: FilterList, isDownloaded: Bool) -> [FilterContextMenuAction] {
-        var actions: [FilterContextMenuAction] = [.info]
+        var actions: [FilterContextMenuAction] = [.info, .settings]
         if filter.isRemoteURL {
             actions.append(.fallbacks)
         }
@@ -47,7 +47,7 @@ enum ContextMenuActionAvailability {
         hasMatchPatterns: Bool = false,
         hasFallbacks: Bool = false
     ) -> [UserScriptContextMenuAction] {
-        var actions: [UserScriptContextMenuAction] = [.info]
+        var actions: [UserScriptContextMenuAction] = [.info, .settings]
         if hasMatchPatterns {
             actions.append(.matchPatterns)
         }

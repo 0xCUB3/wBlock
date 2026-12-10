@@ -51,7 +51,8 @@ enum FilterCategorySupport {
     /// Cookie Notices (`AnnoyanceChoice.recommended`).
     static func isDefaultRecommended(
         _ filter: FilterList,
-        recommendedNames: Set<String> = FilterListLoader.recommendedFilterNames
+        recommendedNames: Set<String> = FilterListLoader.recommendedFilterNames,
+        selectedLanguages: Set<String>? = nil
     ) -> Bool {
         guard !filter.isCustom else { return false }
         if recommendedNames.contains(filter.name) {
@@ -59,6 +60,17 @@ enum FilterCategorySupport {
         }
         if filter.category == .annoyances {
             return AnnoyanceChoice.recommended.contains { $0.filterNames.contains(filter.name) }
+        }
+        if filter.category == .foreign {
+            let codes = selectedLanguages ?? Set(
+                (UserDefaults(suiteName: GroupIdentifier.shared.value)?
+                    .stringArray(forKey: "onboardingSelectedLanguages") ?? [])
+                    .map(RegionalLanguageOption.canonicalCode)
+            )
+            guard !codes.isEmpty else { return false }
+            let expanded = RegionalLanguageOption.expanding(codes)
+            let filterCodes = Set(filter.languages.map(RegionalLanguageOption.canonicalCode))
+            return !filterCodes.isDisjoint(with: expanded) && ForeignFilterOrganizer.isRecommended(filter)
         }
         return false
     }
