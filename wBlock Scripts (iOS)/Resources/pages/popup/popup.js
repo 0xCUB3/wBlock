@@ -418,9 +418,12 @@ function setStatus(text, kind = 'neutral') {
     const statusEl = document.getElementById('blocking-status');
     if (!statusEl) return;
     statusEl.textContent = text;
-    statusEl.classList.remove('is-active', 'is-disabled', 'is-neutral', 'is-error');
+    statusEl.title = text;
+    statusEl.setAttribute('aria-label', text);
+    statusEl.classList.remove('is-active', 'is-disabled', 'is-paused', 'is-neutral', 'is-error');
     if (kind === 'active') statusEl.classList.add('is-active');
     else if (kind === 'disabled') statusEl.classList.add('is-disabled');
+    else if (kind === 'paused') statusEl.classList.add('is-paused');
     else if (kind === 'error') statusEl.classList.add('is-error');
     else statusEl.classList.add('is-neutral');
 }
@@ -899,8 +902,7 @@ async function notifyZapperRulesChanged(tabId) {
 let zapperRulesExpanded = false;
 let userscriptsExpanded = false;
 let filterListsExpanded = false;
-let filterListsViewMode = 'categories';
-let currentSiteFilterLists = { categories: [], lists: [] };
+let currentSiteFilterLists = { lists: [] };
 let lastCosmeticState = { enabled: null, globalEnabled: true, overrideState: 'none' };
 let lastNoAutoplayState = { enabled: false, siteAllowed: false, globalEnabled: false, overrideState: 'none' };
 let currentZapperRules = [];
@@ -1029,7 +1031,7 @@ function setFilterListsExpanded(expanded) {
     const toggle = document.getElementById('filter-lists-toggle');
     const list = document.getElementById('filter-lists-list');
     const empty = document.getElementById('filter-lists-empty');
-    const hasItems = currentSiteFilterLists.categories.length > 0;
+    const hasItems = currentSiteFilterLists.lists.length > 0;
     if (toggle) toggle.setAttribute('aria-expanded', expanded ? 'true' : 'false');
     if (list) list.hidden = !hasItems;
     if (empty) empty.hidden = hasItems;
@@ -1037,35 +1039,22 @@ function setFilterListsExpanded(expanded) {
 }
 
 function renderSiteFilterLists(data, locked) {
-    const safe = data && typeof data === 'object' ? data : { categories: [], lists: [] };
+    const safe = data && typeof data === 'object' ? data : { lists: [] };
     currentSiteFilterLists = {
-        categories: Array.isArray(safe.categories) ? safe.categories : [],
         lists: Array.isArray(safe.lists) ? safe.lists : [],
     };
     const countEl = document.getElementById('filter-lists-count');
-    const modeLabel = document.getElementById('filter-lists-mode-label');
-    const modeBtn = document.getElementById('filter-lists-mode');
     const listEl = document.getElementById('filter-lists-list');
     const emptyEl = document.getElementById('filter-lists-empty');
 
-    const totalCats = currentSiteFilterLists.categories.length;
-    const enabledCats = currentSiteFilterLists.categories.filter((c) => c.enabled).length;
+    const totalLists = currentSiteFilterLists.lists.length;
+    const enabledLists = currentSiteFilterLists.lists.filter((item) => item.enabled).length;
     if (countEl) {
-        countEl.textContent = totalCats > 0 ? `${enabledCats}/${totalCats}` : '';
-    }
-    if (modeLabel) {
-        modeLabel.textContent = filterListsViewMode === 'lists'
-            ? t('popup_filter_lists_heading', undefined, 'Filter Lists')
-            : t('popup_filter_categories_heading', undefined, 'Categories');
-    }
-    if (modeBtn) {
-        modeBtn.textContent = filterListsViewMode === 'lists'
-            ? t('popup_show_categories', undefined, 'Show Categories')
-            : t('popup_show_lists', undefined, 'Show Lists');
+        countEl.textContent = totalLists > 0 ? `${enabledLists}/${totalLists}` : '';
     }
     if (!listEl) return;
 
-    if (totalCats === 0) {
+    if (totalLists === 0) {
         listEl.dataset.viewMode = '';
         replaceChildrenPreservingScroll(listEl, []);
         listEl.hidden = true;
@@ -1074,53 +1063,35 @@ function renderSiteFilterLists(data, locked) {
     }
 
     const expectedEntries = [];
-    if (filterListsViewMode === 'categories') {
-        for (const cat of currentSiteFilterLists.categories) {
-            const sub = cat.overridden
-                ? `${cat.enabledCount}/${cat.totalCount} active`
-                : `${cat.totalCount} ${cat.totalCount === 1 ? 'list' : 'lists'}`;
+    let lastCat = '';
+    for (const item of currentSiteFilterLists.lists) {
+        if (item.categoryName !== lastCat) {
+            lastCat = item.categoryName;
             expectedEntries.push({
-                kind: 'row',
-                key: `cat:${cat.id}`,
-                title: cat.name,
-                subtitle: sub,
-                checked: Boolean(cat.enabled),
-                dataAttr: 'data-category-id',
-                dataVal: cat.id,
-                disabled: Boolean(locked),
+                kind: 'heading',
+                key: `head:${item.categoryName}`,
+                title: item.categoryName,
             });
         }
-    } else {
-        let lastCat = '';
-        for (const item of currentSiteFilterLists.lists) {
-            if (item.categoryName !== lastCat) {
-                lastCat = item.categoryName;
-                expectedEntries.push({
-                    kind: 'heading',
-                    key: `head:${item.categoryName}`,
-                    title: item.categoryName,
-                });
-            }
-            const sub = item.overridden
-                ? (item.enabled ? t('popup_override_on_site', undefined, 'On for this site only') : t('popup_override_off_site', undefined, 'Off on this site'))
-                : '';
-            expectedEntries.push({
-                kind: 'row',
-                key: `list:${item.id}`,
-                title: item.name,
-                subtitle: sub,
-                checked: Boolean(item.enabled),
-                dataAttr: 'data-filter-id',
-                dataVal: item.id,
-                disabled: Boolean(locked),
-            });
-        }
+        const sub = item.overridden
+            ? (item.enabled ? t('popup_override_on_site', undefined, 'On for this site only') : t('popup_override_off_site', undefined, 'Off on this site'))
+            : '';
+        expectedEntries.push({
+            kind: 'row',
+            key: `list:${item.id}`,
+            title: item.name,
+            subtitle: sub,
+            checked: Boolean(item.enabled),
+            dataAttr: 'data-filter-id',
+            dataVal: item.id,
+            disabled: Boolean(locked),
+        });
     }
 
     // Patch existing rows in place when structure is unchanged so switch
     // animations, keyboard focus, and scroll position stay intact.
     const existingChildren = Array.from(listEl.children || []);
-    const canPatchInPlace = listEl.dataset.viewMode === filterListsViewMode
+    const canPatchInPlace = listEl.dataset.viewMode === 'lists'
         && existingChildren.length === expectedEntries.length
         && expectedEntries.every((entry, idx) => existingChildren[idx].dataset.scopeKey === entry.key);
 
@@ -1210,7 +1181,7 @@ function renderSiteFilterLists(data, locked) {
         }
     }
 
-    listEl.dataset.viewMode = filterListsViewMode;
+    listEl.dataset.viewMode = 'lists';
     replaceChildrenPreservingScroll(listEl, nextNodes);
     listEl.hidden = false;
     if (emptyEl) emptyEl.hidden = true;
@@ -1420,15 +1391,14 @@ async function setSiteZapperDisabled(host, disabled) {
 }
 
 function normalizeSiteFilterLists(response) {
-    if (!response || response.ok !== true) return { categories: [], lists: [] };
+    if (!response || response.ok !== true) return { lists: [] };
     return {
-        categories: Array.isArray(response.categories) ? response.categories : [],
         lists: Array.isArray(response.lists) ? response.lists : [],
     };
 }
 
 async function getSiteFilterLists(targetHost) {
-    if (!targetHost) return { categories: [], lists: [] };
+    if (!targetHost) return { lists: [] };
     try {
         const response = await sendNativeMessage({
             action: 'getSiteFilterLists',
@@ -1437,21 +1407,8 @@ async function getSiteFilterLists(targetHost) {
         return normalizeSiteFilterLists(response);
     } catch (error) {
         console.warn('[wBlock] Failed to get site filter lists:', error);
-        return { categories: [], lists: [] };
+        return { lists: [] };
     }
-}
-
-async function setSiteFilterCategoryState(targetHost, category, enabled) {
-    const response = await sendNativeMessage({
-        action: 'setSiteFilterCategoryState',
-        host: targetHost,
-        category,
-        enabled: Boolean(enabled),
-    }, 10000);
-    if (!response || response.ok !== true) {
-        throw new Error((response && response.error) || 'Failed to update filter category');
-    }
-    return response;
 }
 
 async function setSiteFilterListState(targetHost, filterId, enabled) {
@@ -2134,29 +2091,17 @@ function setupListeners() {
         });
     }
 
-    const filterListsModeBtn = document.getElementById('filter-lists-mode');
-    if (filterListsModeBtn) {
-        filterListsModeBtn.addEventListener('click', () => {
-            filterListsViewMode = filterListsViewMode === 'categories' ? 'lists' : 'categories';
-            const locked = Boolean(disableToggle && (disableToggle.disabled || !disableToggle.checked));
-            renderSiteFilterLists(currentSiteFilterLists, locked);
-        });
-    }
-
     const filterListsContainer = document.getElementById('filter-lists-list');
     if (filterListsContainer) {
         filterListsContainer.addEventListener('change', async (event) => {
             const input = getClosestTarget(event, 'input.filter-scope-toggle');
             if (!input || !host) return;
-            const categoryId = input.getAttribute('data-category-id');
             const filterId = input.getAttribute('data-filter-id');
             const nextEnabled = input.checked;
             try {
                 setError('');
                 input.disabled = true;
-                const response = categoryId
-                    ? await setSiteFilterCategoryState(host, categoryId, nextEnabled)
-                    : await setSiteFilterListState(host, filterId, nextEnabled);
+                const response = await setSiteFilterListState(host, filterId, nextEnabled);
                 renderSiteFilterLists(response, false);
                 if (response && response.requiresFullApply) {
                     setError(t(
@@ -2821,22 +2766,29 @@ async function refreshUi(options = {}) {
         siteToggle.disabled = blockingPaused || siteWhitelisted || allSiteComponentsDisabled === null;
     }
     if (pausedPrompt) pausedPrompt.hidden = !blockingPaused || resuming;
-    if (resumeButton) resumeButton.hidden = !(blockingPaused && resumeAvailable) || resuming;
-    if (pausedPromptTitle) {
-        pausedPromptTitle.textContent = partiallyPaused
-            ? t('popup_paused_partial_prompt_title', undefined, 'Some blocking components are paused')
-            : t('popup_paused_prompt_title', undefined, 'Blocking is paused');
-    }
-    if (pausedPromptMessage) {
-        pausedPromptMessage.textContent = t(
-            'popup_paused_prompt_message',
-            undefined,
-            'Resume restores all components.'
-        );
-    }
     if (resumeButton) {
+        const resumeLabel = t('popup_button_resume_blocking', undefined, 'Resume Blocking');
+        resumeButton.title = resumeLabel;
+        resumeButton.setAttribute('aria-label', resumeLabel);
+        resumeButton.hidden = !(blockingPaused && resumeAvailable) || resuming;
         resumeButton.disabled = !(blockingPaused && resumeAvailable);
         resumeButton.removeAttribute('aria-busy');
+    }
+    if (pausedPromptTitle) {
+        pausedPromptTitle.textContent = t('popup_paused_prompt_title', undefined, 'Protection Paused');
+    }
+    if (pausedPromptMessage) {
+        if (partiallyPaused) {
+            const pausedNames = [];
+            if (filtersPaused) pausedNames.push(t('popup_content_filtering', undefined, 'Content Filtering'));
+            if (zapperPaused) pausedNames.push(t('popup_element_zapper', undefined, 'Element Zapper'));
+            if (userScriptsPaused) pausedNames.push(t('popup_userscripts', undefined, 'Userscripts & Userstyles'));
+            pausedPromptMessage.textContent = pausedNames.join(', ');
+            pausedPromptMessage.hidden = pausedNames.length === 0;
+        } else {
+            pausedPromptMessage.textContent = '';
+            pausedPromptMessage.hidden = true;
+        }
     }
     // Only the master whitelist turns the rest of the panel off. Content
     // Filtering alone leaves the zapper, autoplay, and userscripts usable.
@@ -2875,7 +2827,7 @@ async function refreshUi(options = {}) {
                         : allSiteComponentsDisabled
                             ? t('popup_status_disabled', undefined, 'Disabled')
                             : t('popup_status_active', undefined, 'Active'),
-                blockingPaused || allSiteComponentsDisabled ? 'disabled' : 'active'
+                blockingPaused ? 'paused' : (allSiteComponentsDisabled ? 'disabled' : 'active')
             );
         }
     }

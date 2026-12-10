@@ -273,9 +273,6 @@ public enum WebExtensionRequestHandler {
             case "getSiteFilterLists":
                 handleGetSiteFilterLists(message: message!, context: context)
                 return
-            case "setSiteFilterCategoryState":
-                handleSetSiteFilterCategoryState(message: message!, context: context)
-                return
             case "setSiteFilterListState":
                 handleSetSiteFilterListState(message: message!, context: context)
                 return
@@ -976,22 +973,17 @@ public enum WebExtensionRequestHandler {
     private static func siteFilterListsPayload(for normalizedHost: String, from allLists: [FilterList]) -> [String: Any] {
         let selected = allLists.filter(\.isSelected)
         let categoryOrder: [FilterListCategory] = [.ads, .privacy, .security, .multipurpose, .annoyances, .foreign, .experimental, .custom]
-        var categoriesPayload: [[String: Any]] = []
         var listsPayload: [[String: Any]] = []
 
         for category in categoryOrder {
             let group = selected.filter { $0.category == category }
             guard !group.isEmpty else { continue }
             let categoryDisplayName = category == .foreign ? "Regional" : category.rawValue
-            var enabledCount = 0
-            var anyOverridden = false
             for list in group {
                 let inExcluded = CosmeticFilteringPreference.matchesHost(normalizedHost, entries: list.excludedSites)
                 let inSelected = CosmeticFilteringPreference.matchesHost(normalizedHost, entries: list.selectedSites)
                 let enabled = list.onlySelectedSites ? inSelected : !inExcluded
                 let overridden = list.onlySelectedSites ? inSelected : inExcluded
-                if enabled { enabledCount += 1 }
-                if overridden { anyOverridden = true }
                 listsPayload.append([
                     "id": list.id.uuidString,
                     "name": list.name,
@@ -1002,19 +994,10 @@ public enum WebExtensionRequestHandler {
                     "onlySelectedSites": list.onlySelectedSites,
                 ])
             }
-            categoriesPayload.append([
-                "id": category.rawValue,
-                "name": categoryDisplayName,
-                "enabledCount": enabledCount,
-                "totalCount": group.count,
-                "enabled": enabledCount > 0,
-                "overridden": anyOverridden,
-            ])
         }
 
         return [
             "ok": true,
-            "categories": categoriesPayload,
             "lists": listsPayload,
         ]
     }
@@ -1078,41 +1061,6 @@ public enum WebExtensionRequestHandler {
             let changed = updated.excludedSites != lists[index].excludedSites || updated.selectedSites != lists[index].selectedSites
             if changed {
                 lists[index] = updated
-                let saved = await ProtobufDataManager.shared.updateFilterLists(lists)
-                guard saved else {
-                    reply(context, ["ok": false, "error": "Failed to save filter list settings"])
-                    return
-                }
-                UpgradeStateStore.markUnappliedFilterChanges()
-            }
-            var payload = siteFilterListsPayload(for: normalizedHost, from: lists)
-            payload["changed"] = changed
-            payload["requiresFullApply"] = changed
-            reply(context, payload)
-        }
-    }
-
-    private static func handleSetSiteFilterCategoryState(message: [String: Any?], context: NSExtensionContext) {
-        let host = (message["host"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let categoryRaw = (message["category"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let enabled = message["enabled"] as? Bool ?? true
-        guard let normalizedHost = DisabledSitesNormalizer.normalizedDomain(host),
-              let category = FilterListCategory(rawValue: categoryRaw) else {
-            reply(context, ["ok": false, "error": "Invalid category request"])
-            return
-        }
-        Task { @MainActor in
-            _ = await freshDataManager()
-            var lists = ProtobufDataManager.shared.getFilterLists()
-            var changed = false
-            for index in lists.indices where lists[index].isSelected && lists[index].category == category {
-                let updated = updatingFilterList(lists[index], enabled: enabled, onHost: normalizedHost)
-                if updated.excludedSites != lists[index].excludedSites || updated.selectedSites != lists[index].selectedSites {
-                    lists[index] = updated
-                    changed = true
-                }
-            }
-            if changed {
                 let saved = await ProtobufDataManager.shared.updateFilterLists(lists)
                 guard saved else {
                     reply(context, ["ok": false, "error": "Failed to save filter list settings"])

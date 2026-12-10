@@ -209,7 +209,7 @@ function check(name, cond, detail = '') {
   const zapperContentShipped = read('wBlock Scripts (iOS)/Resources/zapper-content.js');
   check(
     'zapper-picker.js concentric radii (22 - 1 - 8 = 13px panel buttons; 14 - 1 - 4 = 9px overflow)',
-    zapperPickerSrc.includes('border-radius: 13px;') && zapperPickerSrc.includes('.wblock-rule-form { display: none; flex-direction: column; gap: 6px; padding: 0; }'),
+    zapperPickerSrc.includes('border-radius: 13px;') && zapperPickerSrc.includes('.wblock-rule-form { display: flex; flex-direction: column; gap: 6px; padding: 0; }'),
     'Panel buttons must use 13px radius and rule-form padding 0 for exact concentricity',
   );
   check(

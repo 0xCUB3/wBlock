@@ -16,7 +16,7 @@
                         <div class="title-group">
                             <div id="site-host" class="title">—</div>
                         </div>
-                        <div id="blocking-status" class="pill" data-i18n="popup_status_loading">Loading…</div>
+                        <div id="blocking-status" class="status-dot" role="status" data-i18n="popup_status_loading">Loading…</div>
                     </div>
                 </div>
                 <button id="update-filters" class="icon-button" type="button" hidden>
@@ -31,6 +31,15 @@
         </div>
 
         <div class="popup-body">
+        <div id="paused-prompt" class="paused-prompt" hidden>
+            <div class="paused-prompt-text">
+                <div id="paused-prompt-title" class="paused-prompt-title" data-i18n="popup_paused_prompt_title">Protection Paused</div>
+                <div id="paused-prompt-message" class="hint" hidden></div>
+            </div>
+            <button id="resume-blocking" class="resume-icon-button" type="button" aria-label="Resume Blocking" title="Resume Blocking" aria-live="polite" hidden>
+                <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M5 3.4c0-.65.72-1.05 1.28-.71l6.85 4.1c.54.33.54 1.11 0 1.44l-6.85 4.1c-.56.34-1.28-.06-1.28-.71V3.4Z"/></svg>
+            </button>
+        </div>
         <div class="section">
             <div class="toggle-row">
                 <div id="site-enabled-title" class="label" data-i18n="popup_site_enabled">wBlock on this site</div>
@@ -75,10 +84,6 @@
                                 <input id="cosmetic-site-toggle" type="checkbox" aria-labelledby="cosmetic-site-title" disabled />
                                 <span class="slider" aria-hidden="true"></span>
                             </label>
-                        </div>
-                        <div class="filter-mode-bar">
-                            <span id="filter-lists-mode-label" class="filter-mode-heading">Categories</span>
-                            <button id="filter-lists-mode" class="inline-link" type="button">Show Lists</button>
                         </div>
                         <div id="filter-lists-list" class="userscript-list" hidden></div>
                         <div id="filter-lists-empty" class="hint" hidden>No filter lists are enabled.</div>
@@ -159,13 +164,6 @@
         <div id="userscript-commands" class="section" hidden></div>
 
         <div class="popup-actions">
-            <div id="paused-prompt" class="paused-prompt" hidden>
-                <div id="paused-prompt-title" class="paused-prompt-title" data-i18n="popup_paused_prompt_title">Blocking is paused</div>
-                <div id="paused-prompt-message" class="hint" data-i18n="popup_paused_prompt_message">Resume restores all components.</div>
-            </div>
-            <div class="popup-action-row">
-                <button id="resume-blocking" class="btn btn-primary" type="button" data-i18n="popup_button_resume_blocking" aria-live="polite" hidden>Resume Blocking</button>
-            </div>
             <div id="filter-update-status" class="filter-update-status" role="status" aria-live="polite" hidden></div>
         </div>
 
