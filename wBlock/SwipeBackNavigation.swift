@@ -386,30 +386,10 @@ private struct SwipeBackRootSnapshotMonitor: NSViewRepresentable {
 /// destination so interactive swipe-back can reveal the exact scrolled root page.
 @MainActor
 final class SwipeBackRootSnapshotView: NSView {
-    private var monitor: Any?
-
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        removeMonitor()
         guard let window else { return }
         SwipeBackSnapshotCache.shared.clear(for: window)
-        monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .keyDown]) { [weak self] event in
-            self?.captureIfNeeded(for: event)
-            return event
-        }
-    }
-
-    deinit {
-        if let monitor {
-            NSEvent.removeMonitor(monitor)
-        }
-    }
-
-    private func removeMonitor() {
-        if let monitor {
-            NSEvent.removeMonitor(monitor)
-            self.monitor = nil
-        }
     }
 
     func captureCurrentContent() {
@@ -418,26 +398,6 @@ final class SwipeBackRootSnapshotView: NSView {
             return
         }
         SwipeBackSnapshotCache.shared.store(snapshot, for: window)
-    }
-
-    private func captureIfNeeded(for event: NSEvent) {
-        guard let window, event.window === window,
-              window.attachedSheet == nil, NSApp.modalWindow == nil,
-              !isHiddenOrHasHiddenAncestor else {
-            return
-        }
-        switch event.type {
-        case .leftMouseDown:
-            let localPoint = convert(event.locationInWindow, from: nil)
-            guard bounds.contains(localPoint) else { return }
-            captureCurrentContent()
-        case .keyDown:
-            // Return (36), Enter (76), or Space (49) can activate a focused NavigationLink.
-            guard event.keyCode == 36 || event.keyCode == 76 || event.keyCode == 49 else { return }
-            captureCurrentContent()
-        default:
-            return
-        }
     }
 }
 

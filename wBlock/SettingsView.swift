@@ -638,14 +638,14 @@ struct SettingsView: View {
                     .macToolbarTitle("Logs")
                     .swipeBackNavigationCompat()
             } label: {
-                SettingsRowLabel("View Logs", systemImage: "doc.text.magnifyingglass", accessory: .push)
+                SettingsRowLabel("View Logs", accessory: .push)
             }
 
             NavigationLink {
                 autoUpdateDiagnosticsDetail
                     .swipeBackNavigationCompat()
             } label: {
-                SettingsRowLabel("Background Diagnostics", systemImage: "stethoscope", accessory: .push)
+                SettingsRowLabel("Background Diagnostics", accessory: .push)
             }
         } header: {
             sectionHeader(.advanced)
@@ -1067,15 +1067,7 @@ struct SettingsView: View {
                         as? String ?? "Unknown"
                 )
             }
-            aboutLinkRow("FAQ", systemImage: "questionmark.circle", destination: Self.faqURL)
-            #if os(macOS)
-            Button {
-                presentMacHelpAndSupportMenu()
-            } label: {
-                SettingsRowLabel("Help & Support", systemImage: "bubble.left", accessory: .popover)
-            }
-            .buttonStyle(.plain)
-            #else
+            aboutLinkRow("FAQ", destination: Self.faqURL)
             Menu {
                 Button {
                     openURL(Self.reportIssueURL)
@@ -1093,67 +1085,36 @@ struct SettingsView: View {
                     Label("Discord", systemImage: "bubble.left")
                 }
             } label: {
-                SettingsRowLabel("Help & Support", systemImage: "bubble.left", accessory: .popover)
+                SettingsRowLabel("Help & Support", accessory: .popover)
             }
+            #if os(macOS)
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
             #endif
             if appMode == .advanced {
-                aboutLinkRow("Source Code", systemImage: "chevron.left.forwardslash.chevron.right", destination: Self.sourceCodeURL)
+                aboutLinkRow("Source Code", destination: Self.sourceCodeURL)
             }
-            aboutLinkRow("Privacy Policy", systemImage: "hand.raised", destination: Self.privacyPolicyURL)
+            aboutLinkRow("Privacy Policy", destination: Self.privacyPolicyURL)
         } header: {
             sectionHeader(.about)
         }
     }
 
     @ViewBuilder
-    private func aboutLinkRow(_ title: LocalizedStringKey, systemImage: String, destination: URL) -> some View {
+    private func aboutLinkRow(_ title: LocalizedStringKey, destination: URL) -> some View {
         #if os(macOS)
         Button {
             openURL(destination)
         } label: {
-            SettingsRowLabel(title, systemImage: systemImage, accessory: .external)
+            SettingsRowLabel(title, accessory: .external)
         }
         .buttonStyle(.plain)
         #else
         Link(destination: destination) {
-            SettingsRowLabel(title, systemImage: systemImage, accessory: .external)
+            SettingsRowLabel(title, accessory: .external)
         }
         #endif
     }
-
-    #if os(macOS)
-    private func presentMacHelpAndSupportMenu() {
-        let menu = NSMenu()
-        menu.addItem(makeMacURLMenuItem(
-            title: String(localized: "Report an Issue"),
-            symbolName: "exclamationmark.triangle",
-            url: Self.reportIssueURL
-        ))
-        menu.addItem(makeMacURLMenuItem(
-            title: String(localized: "Request a Feature"),
-            symbolName: "lightbulb",
-            url: Self.featureRequestURL
-        ))
-        menu.addItem(makeMacURLMenuItem(
-            title: String(localized: "Discord"),
-            symbolName: "bubble.left",
-            url: Self.contactURL
-        ))
-        menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
-    }
-
-    private func makeMacURLMenuItem(title: String, symbolName: String, url: URL) -> NSMenuItem {
-        let item = NSMenuItem(
-            title: title,
-            action: #selector(MacURLMenuTarget.open(_:)),
-            keyEquivalent: ""
-        )
-        item.image = NSImage(systemSymbolName: symbolName, accessibilityDescription: nil)
-        item.representedObject = url
-        item.target = MacURLMenuTarget.shared
-        return item
-    }
-    #endif
 
     @ViewBuilder
     private var dangerZoneSection: some View {
@@ -2030,13 +1991,4 @@ private struct SettingsTopTrackingModifier: ViewModifier {
 }
 #endif
 
-#if os(macOS)
-private final class MacURLMenuTarget: NSObject {
-    static let shared = MacURLMenuTarget()
 
-    @objc func open(_ sender: NSMenuItem) {
-        guard let url = sender.representedObject as? URL else { return }
-        NSWorkspace.shared.open(url)
-    }
-}
-#endif

@@ -1532,15 +1532,9 @@ struct DarkReaderAppearancePicker: View {
 
     var body: some View {
         Menu {
-            Button {
-                followsSystemAppearance = true
-            } label: {
-                appearanceMenuItem(title: "Follow System", selected: followsSystemAppearance)
-            }
-            Button {
-                followsSystemAppearance = false
-            } label: {
-                appearanceMenuItem(title: "Always Dark", selected: !followsSystemAppearance)
+            Picker("Appearance", selection: $followsSystemAppearance) {
+                Text("Follow System").tag(true)
+                Text("Always Dark").tag(false)
             }
             Divider()
             Toggle("Pure Black (OLED)", isOn: $pureBlack)
@@ -1561,15 +1555,6 @@ struct DarkReaderAppearancePicker: View {
         .accessibilityLabel("Appearance")
         .accessibilityValue(followsSystemAppearance ? "Follow System" : "Always Dark")
         .padding(.top, 2)
-    }
-
-    @ViewBuilder
-    private func appearanceMenuItem(title: LocalizedStringKey, selected: Bool) -> some View {
-        if selected {
-            Label(title, systemImage: "checkmark")
-        } else {
-            Text(title)
-        }
     }
 }
 

@@ -34,22 +34,14 @@ struct SiteScopeEditor: View {
             Text("All matching sites").tag(false)
             Text("Only selected sites").tag(true)
         }
-        .pickerStyle(.menu)
+        .pickerStyle(.segmented)
+        .labelsHidden()
     }
 
     @ViewBuilder
     private var groups: some View {
         SettingsGroup {
-            if isInSettingsForm {
-                modePicker.disabled(isSaving)
-            } else {
-                HStack {
-                    Text(title)
-                    Spacer(minLength: 12)
-                    modePicker.labelsHidden().fixedSize()
-                }
-                .disabled(isSaving)
-            }
+            modePicker.disabled(isSaving)
         }
         if onlySelectedSites {
             SettingsGroup(
