@@ -3374,12 +3374,14 @@
         (!regex || typeof dnr.isRegexSupported !== "function" ||
           (await dnr.isRegexSupported(regexOptions)).isSupported);
       if (!supported) {
-        const reason = !regexSubstitutionSupported ? "Safari regexSubstitution unavailable"
-          : !methodSupported ? "Safari requestMethods unavailable"
-          : !initiatorSupported ? "Safari initiatorDomains unavailable"
-          : "Safari regex compiler";
-        logSupportDiagnostic({ event: "dnr_rule_unsupported", id: rule.id, reason });
-        if (rule.action?.type === "allow") return { prepared: [], reportedLimit: 0 };
+        if (rule.action?.type === "allow") {
+          const reason = !regexSubstitutionSupported ? "Safari regexSubstitution unavailable"
+            : !methodSupported ? "Safari requestMethods unavailable"
+            : !initiatorSupported ? "Safari initiatorDomains unavailable"
+            : "Safari regex compiler";
+          logSupportDiagnostic({ event: "dnr_rule_unsupported", id: rule.id, reason });
+          return { prepared: [], reportedLimit: 0 };
+        }
       } else { checked.push(rule); }
     }
     return { prepared: checked, reportedLimit: modernConditionSupport ? Math.floor(reported) : REMOVE_PARAM_DNR_OLD_SAFARI_FALLBACK_LIMIT };
@@ -3618,9 +3620,6 @@
     if (actual.length !== expectedIDs.size || actual.some(rule => !expectedIDs.has(rule.id))) {
       throw new Error(`Safari installed ${actual.length} removeparam rules; expected ${expectedIDs.size}`);
     }
-    logSupportDiagnostic({ event: "dnr_install_verified", generated: rules.length, installed: actual.length,
-      omitted: rules.length - actual.length, regexRules: actual.filter(rule => rule.condition?.regexFilter).length,
-      runtimeLimit: reportedLimit, version });
     const persistedCountVersion = countVersion !== null ? countVersion : storedState && storedState.countVersion;
     const installedRedirects = countExtensionPathRedirects(installRules);
     await browser.storage.local.set({
