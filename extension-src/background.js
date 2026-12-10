@@ -2999,10 +2999,95 @@
       checkingShutOutTabs.delete(tab.id);
     }
   };
+  // Safari's DNR main_frame redirect breaks Safari's address bar after the first
+  // search ("A problem repeatedly occurred"), so default search-engine address-bar
+  // redirects run via tabs.update instead of DNR.
+  const SEARCH_REDIRECTS_STORAGE_KEY = "wblockSearchRedirectsV1";
+  let compiledSearchRedirects = null;
+  let searchRedirectsHydration = null;
+  const recentSearchRedirects = new Map();
+  const compileSearchRedirects = raw => {
+    if (!Array.isArray(raw)) return [];
+    const out = [];
+    for (const entry of raw) {
+      if (!entry || !Array.isArray(entry.patterns) || typeof entry.replacement !== "string" || !entry.replacement) continue;
+      const flags = entry.isCaseSensitive ? "" : "i";
+      const patterns = [];
+      for (const p of entry.patterns) {
+        try { patterns.push(new RegExp(p, flags)); } catch {}
+      }
+      const excludes = [];
+      for (const e of (Array.isArray(entry.excludePatterns) ? entry.excludePatterns : [])) {
+        try { excludes.push(new RegExp(e, flags)); } catch {}
+      }
+      if (patterns.length) out.push({ patterns, excludes, replacement: entry.replacement });
+    }
+    return out;
+  };
+  const updateSearchRedirects = raw => {
+    compiledSearchRedirects = compileSearchRedirects(raw);
+    if (browser.storage?.local?.set) {
+      browser.storage.local.set({ [SEARCH_REDIRECTS_STORAGE_KEY]: Array.isArray(raw) ? raw : [] }).catch(() => {});
+    }
+  };
+  const ensureSearchRedirects = () => {
+    if (compiledSearchRedirects !== null) return Promise.resolve(compiledSearchRedirects);
+    if (!searchRedirectsHydration) {
+      searchRedirectsHydration = (browser.storage?.local?.get
+        ? browser.storage.local.get([SEARCH_REDIRECTS_STORAGE_KEY]).catch(() => ({}))
+        : Promise.resolve({})
+      ).then(stored => {
+        if (compiledSearchRedirects === null) {
+          compiledSearchRedirects = compileSearchRedirects(stored?.[SEARCH_REDIRECTS_STORAGE_KEY]);
+        }
+        return compiledSearchRedirects;
+      });
+    }
+    return searchRedirectsHydration;
+  };
+  const matchSearchRedirect = (url, rules) => {
+    if (!url || !rules || !rules.length) return null;
+    for (const rule of rules) {
+      if (rule.excludes.some(re => re.test(url))) continue;
+      for (const re of rule.patterns) {
+        if (!re.test(url)) continue;
+        const target = url.replace(re, rule.replacement);
+        if (target && target !== url && /^https?:\/\//i.test(target)) return target;
+      }
+    }
+    return null;
+  };
+  const maybeRedirectSearchTab = async (tabId, url) => {
+    if (typeof tabId !== "number" || tabId < 0 || typeof url !== "string" || !/^https?:\/\//i.test(url)) return false;
+    const rules = compiledSearchRedirects !== null ? compiledSearchRedirects : await ensureSearchRedirects();
+    const target = matchSearchRedirect(url, rules);
+    if (!target) return false;
+    const now = Date.now();
+    const prev = recentSearchRedirects.get(tabId);
+    if (prev && prev.target === target && now - prev.at < 2000) return true;
+    recentSearchRedirects.set(tabId, { target, at: now });
+    if (recentSearchRedirects.size > 64) {
+      for (const [id, entry] of recentSearchRedirects) {
+        if (now - entry.at > 5000) recentSearchRedirects.delete(id);
+      }
+    }
+    if (browser.tabs && typeof browser.tabs.update === "function") {
+      try {
+        await browser.tabs.update(tabId, { url: target });
+        return true;
+      } catch (error) {
+        console.warn("[wBlock] Failed to redirect Safari search tab:", error);
+      }
+    }
+    return false;
+  };
   if (canObserveTabs) {
     if (browser.tabs.onUpdated) {
       browser.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
         if (changeInfo && changeInfo.url) {
+          if (/^https?:\/\//i.test(changeInfo.url)) {
+            void maybeRedirectSearchTab(tabId, changeInfo.url);
+          }
           void checkPopup(tabId, changeInfo.url);
           if (/^https?:\/\//i.test(changeInfo.url)) {
             realPageNativeRequestStarted = true;
@@ -3191,6 +3276,9 @@
   const parseRemoveParamDNRHeader = firstChunk => {
     if (!firstChunk || firstChunk.ok !== true) {
       throw new Error(firstChunk && firstChunk.error ? firstChunk.error : "Failed to load removeparam DNR rules");
+    }
+    if (Array.isArray(firstChunk.searchRedirects)) {
+      updateSearchRedirects(firstChunk.searchRedirects);
     }
     return {
       version: String(firstChunk.version || ""),
@@ -3757,6 +3845,7 @@
       const storage = browser.storage?.local?.get
         ? await browser.storage.local.get([
           REMOVE_PARAM_DNR_STORAGE_KEY,
+          SEARCH_REDIRECTS_STORAGE_KEY,
           ZAPPER_HAS_RULES_CACHE_KEY,
           USERSCRIPTS_ACTIVE_CACHE_KEY,
           WARM_FILTER_STATE_CACHE_KEY,
@@ -3764,6 +3853,9 @@
           NO_AUTOPLAY_NATIVE_MIGRATED_KEY
         ]).catch(() => ({}))
         : {};
+      if (Array.isArray(storage?.[SEARCH_REDIRECTS_STORAGE_KEY]) && compiledSearchRedirects === null) {
+        compiledSearchRedirects = compileSearchRedirects(storage[SEARCH_REDIRECTS_STORAGE_KEY]);
+      }
       const storedDNRState = storage?.[REMOVE_PARAM_DNR_STORAGE_KEY];
       const knownRPVersion = storedDNRState && typeof storedDNRState === "object"
         && typeof storedDNRState.version === "string"
@@ -3787,6 +3879,9 @@
         && raw.noAutoplay && typeof raw.noAutoplay === "object"
         && raw.globalPrivacyControl && typeof raw.globalPrivacyControl === "object"
         && raw.removeParamDNR && typeof raw.removeParamDNR === "object";
+      if (valid && Array.isArray(raw.searchRedirects)) {
+        updateSearchRedirects(raw.searchRedirects);
+      }
       return {
         storage,
         storedDNRState,
@@ -3826,6 +3921,9 @@
   browser.runtime.onMessage.addListener((request, sender, sendResponse) => {
     if (request && request.type === MessageType.InitContentScript) {
       realPageNativeRequestStarted = true;
+      if (sender && sender.frameId === 0 && sender.tab && typeof sender.tab.id === "number" && sender.url) {
+        void maybeRedirectSearchTab(sender.tab.id, sender.url);
+      }
     }
     scheduleInstallRemoveParamDNRRules(false);
     syncNoAutoplayScripts();

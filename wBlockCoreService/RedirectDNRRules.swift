@@ -1149,6 +1149,7 @@ extension RemoveParamDNRRuleGenerator {
     /// invalid so the redirect is never widened.
     static func regexRedirectDeclarativeRules(for rule: RegexRedirectPreference.Rule) -> [DeclarativeRule] {
         guard rule.isEnabled,
+              !rule.isSafariAddressBarSearchRedirect,
               let parsed = RegexRedirectPreference.parsedRegexFilters(from: rule.pattern),
               let substitution = RegexRedirectPreference.normalizedSubstitution(from: rule.replacement)
         else { return [] }

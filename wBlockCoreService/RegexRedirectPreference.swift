@@ -44,6 +44,15 @@ public enum RegexRedirectPreference {
                 && normalizedExcludePattern == other.normalizedExcludePattern
                 && isDocumentOnly == other.isDocumentOnly
         }
+
+        /// True for rules targeting Safari's default address-bar search URLs.
+        /// Safari's DNR `main_frame` redirect breaks the address bar after the
+        /// first search ("A problem repeatedly occurred"), so these run via
+        /// `tabs.onUpdated` -> `tabs.update` in `background.js` instead.
+        public var isSafariAddressBarSearchRedirect: Bool {
+            let trimmed = pattern.trimmingCharacters(in: .whitespacesAndNewlines)
+            return isDocumentOnly && SafariSearchEngine.allCases.contains { $0.addressBarPattern == trimmed }
+        }
     }
 
     public struct Preset: Equatable, Identifiable, Sendable {
@@ -306,6 +315,39 @@ public enum RegexRedirectPreference {
             isEnabled: true,
             isDocumentOnly: true
         )
+    }
+
+    /// Serialized Safari address-bar search redirect rules for `background.js`
+    /// (`tabs.onUpdated` -> `tabs.update`), avoiding Safari's DNR bug where
+    /// redirecting Safari's default search engine via DNR breaks the address bar
+    /// after the first search ("A problem repeatedly occurred").
+    public static func safariAddressBarRedirectEntries(
+        groupIdentifier: String = GroupIdentifier.shared.value
+    ) -> [[String: Any]] {
+        safariAddressBarRedirectEntries(from: rules(groupIdentifier: groupIdentifier))
+    }
+
+    public static func safariAddressBarRedirectEntries(from rules: [Rule]) -> [[String: Any]] {
+        rules.compactMap { rule in
+            guard rule.isEnabled,
+                  rule.isSafariAddressBarSearchRedirect,
+                  let parsed = parsedRegexFilters(from: rule.pattern),
+                  !parsed.filters.isEmpty
+            else { return nil }
+            let replacement = rule.replacement.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !replacement.isEmpty else { return nil }
+            var excludePatterns: [String] = []
+            if let rawExclude = rule.normalizedExcludePattern,
+               let parsedExclude = parsedRegexFilters(from: rawExclude) {
+                excludePatterns = parsedExclude.filters
+            }
+            return [
+                "patterns": parsed.filters,
+                "isCaseSensitive": parsed.isCaseSensitive,
+                "replacement": replacement,
+                "excludePatterns": excludePatterns,
+            ]
+        }
     }
 
     /// Parses a raw regex or slash-delimited `/pattern/flags` literal into one or more

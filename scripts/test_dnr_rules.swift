@@ -595,17 +595,21 @@ struct DNRRulesSuite {
         for (engine, shouldMatch, shouldSkip) in engineCases {
             let rule = RegexRedirectPreference.makeSearchEngineRule(engine: engine, destinationTemplate: "https://searx.example/search?q=%s")!
             let eg = G.generateRules(from: "", regexRedirects: [rule])
-            expect(rule.isDocumentOnly && rule.replacement == "https://searx.example/search?q=$1" && eg.rules.count >= 2
-                   && eg.rules.allSatisfy { $0.action.redirect?.regexSubstitution == #"https://searx.example/search?q=\1"# && $0.condition.resourceTypes == ["main_frame"] }, "\(engine.rawValue) shape")
+            // Safari address-bar search redirects bypass DNR (Safari breaks the address bar after the first search with DNR redirects)
+            // and run via background tabs.update using safariAddressBarRedirectEntries instead.
+            expect(rule.isDocumentOnly && rule.isSafariAddressBarSearchRedirect && rule.replacement == "https://searx.example/search?q=$1" && eg.rules.isEmpty, "\(engine.rawValue) bypasses DNR")
+            let entries = RegexRedirectPreference.safariAddressBarRedirectEntries(from: [rule])
+            expect(entries.count == 1, "\(engine.rawValue) entry count")
+            let patterns = entries[0]["patterns"] as? [String] ?? []
+            expect(patterns.count >= 2, "\(engine.rawValue) patterns")
             for u in shouldMatch {
-                let m = eg.rules.first { rxMatch(try! NSRegularExpression(pattern: $0.condition.regexFilter!, options: [.caseInsensitive]), u) }!
-                let rx = try NSRegularExpression(pattern: m.condition.regexFilter!, options: [.caseInsensitive])
+                let m = patterns.first { rxMatch(try! NSRegularExpression(pattern: $0, options: [.caseInsensitive]), u) }!
+                let rx = try NSRegularExpression(pattern: m, options: [.caseInsensitive])
                 expectEqual(rx.stringByReplacingMatches(in: u, range: NSRange(u.startIndex..., in: u), withTemplate: rule.replacement), "https://searx.example/search?q=hello+world", "\(engine.rawValue) match")
             }
             for u in shouldSkip {
-                expect(!eg.rules.contains { rxMatch(try! NSRegularExpression(pattern: $0.condition.regexFilter!, options: [.caseInsensitive]), u) }, "\(engine.rawValue) skip \(u)")
+                expect(!patterns.contains { rxMatch(try! NSRegularExpression(pattern: $0, options: [.caseInsensitive]), u) }, "\(engine.rawValue) skip \(u)")
             }
-            webkitRules.append(contentsOf: eg.rules)
         }
         verifyWebKitCompilesRegexFilters(webkitRules)
 

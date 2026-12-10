@@ -547,7 +547,7 @@ private struct AddRegexRedirectSheet: View {
             Text("Safari Address Bar")
         } footer: {
             AddContentNote(
-                text: "Redirects Safari address-bar searches before they reach the default engine while still letting you visit the site directly. Use %s for the query, and turn off Search Engine Suggestions in Safari settings to stop typed queries from reaching the default engine.",
+                text: "Redirects Safari address-bar searches to your chosen engine while still letting you visit the default engine directly. Use %s for the query, and turn off Search Engine Suggestions in Safari settings to stop typed queries from reaching the default engine.",
                 error: searchEngineValidationError
             )
         }

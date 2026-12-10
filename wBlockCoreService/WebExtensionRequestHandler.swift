@@ -1103,8 +1103,9 @@ public enum WebExtensionRequestHandler {
         let knownVersion = message["knownVersion"] as? String
         let groupIdentifier = GroupIdentifier.shared.value
         Task.detached(priority: .userInitiated) {
-            let payload: [String: Any]
-            if BlockingPauseStore.isPaused(.filters) {
+            var payload: [String: Any]
+            let paused = BlockingPauseStore.isPaused(.filters)
+            if paused {
                 payload = RemoveParamDNRRuleGenerator.emptyRulesPayload(
                     offset: offset,
                     limit: limit,
@@ -1117,6 +1118,11 @@ public enum WebExtensionRequestHandler {
                     limit: limit,
                     knownVersion: knownVersion
                 )
+            }
+            if offset == 0 {
+                payload["searchRedirects"] = paused
+                    ? []
+                    : RegexRedirectPreference.safariAddressBarRedirectEntries(groupIdentifier: groupIdentifier)
             }
             reply(context, payload.mapValues { Optional($0) })
         }
@@ -2447,6 +2453,9 @@ public enum WebExtensionRequestHandler {
                 "noAutoplay": noAutoplay,
                 "globalPrivacyControl": globalPrivacyControl,
                 "removeParamDNR": dnrPayloads.removeParam,
+                "searchRedirects": filtersPaused
+                    ? []
+                    : RegexRedirectPreference.safariAddressBarRedirectEntries(groupIdentifier: groupIdentifier),
             ]
             if let bcPayload = dnrPayloads.blockedCount {
                 result["blockedCountDNR"] = bcPayload
