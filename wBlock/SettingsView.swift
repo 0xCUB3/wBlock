@@ -600,11 +600,13 @@ struct SettingsView: View {
                 }
             }
 
-            NavigationLink {
-                RegexRedirectsView(filterManager: filterManager)
-                    .swipeBackNavigationCompat()
-            } label: {
-                SettingsRowLabel("Regex Redirects", accessory: .push)
+            if ProtobufDataManager.safariSupportsRegexRedirects {
+                NavigationLink {
+                    RegexRedirectsView(filterManager: filterManager)
+                        .swipeBackNavigationCompat()
+                } label: {
+                    SettingsRowLabel("Regex Redirects", accessory: .push)
+                }
             }
         } header: {
             sectionHeader(.websites)
@@ -985,24 +987,26 @@ struct SettingsView: View {
                 }
                 .disabled(syncManager.isSyncing)
 
-                Toggle(isOn: Binding(
-                    get: { syncManager.syncRegexRedirects },
-                    set: { syncManager.setSyncRegexRedirects($0) }
-                )) {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("Sync Regex Redirects")
-                        Text("When on, regex redirect rules sync through iCloud. Turn this off to keep redirects on this device.")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                        if syncManager.isSyncing {
-                            Text("Available when the current sync finishes.")
+                if ProtobufDataManager.safariSupportsRegexRedirects {
+                    Toggle(isOn: Binding(
+                        get: { syncManager.syncRegexRedirects },
+                        set: { syncManager.setSyncRegexRedirects($0) }
+                    )) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("Sync Regex Redirects")
+                            Text("When on, regex redirect rules sync through iCloud. Turn this off to keep redirects on this device.")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                            if syncManager.isSyncing {
+                                Text("Available when the current sync finishes.")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
                         }
                     }
+                    .disabled(syncManager.isSyncing)
                 }
-                .disabled(syncManager.isSyncing)
 
                 #if os(macOS)
                 CompatibleLabeledContent {

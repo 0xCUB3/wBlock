@@ -1327,8 +1327,7 @@ Az újbóli engedélyezésükhöz tilts le más nagy szűrőket, majd alkalmazd 
 "Applies only when navigating to a page, not to images or subresources." = "Csak oldalra való navigáláskor érvényes, képekre és alerőforrásokra nem.";
 "Example" = "Példa";
 "Redirect matching URLs automatically using regular expressions or built-in presets." = "Az egyező URL-ek automatikus átirányítása reguláris kifejezésekkel vagy beépített sablonokkal.";
-"Redirects apply automatically in Safari using regular expressions and capture groups ($1, $2, …). Requires Safari 17 or later." = "Az átirányítások automatikusan érvényesülnek a Safariban reguláris kifejezésekkel és befogó csoportokkal ($1, $2, …). Safari 17 vagy újabb szükséges.";
-"Requires Safari 17 or later." = "Safari 17 vagy újabb szükséges.";
+"Redirects apply automatically in Safari using regular expressions and capture groups ($1, $2, …)." = "Az átirányítások automatikusan érvényesülnek a Safariban reguláris kifejezésekkel és befogó csoportokkal ($1, $2, …).";
 "Pick an engine to fill the URL, or enter your own instance such as SearXNG." = "Válassz egy keresőmotort az URL kitöltéséhez, vagy add meg a saját példányodat, például SearXNG.";
 "Select one or more presets to add. You can edit or disable them afterward." = "Válassz ki egy vagy több sablont a hozzáadáshoz. Később szerkesztheted vagy kikapcsolhatod őket.";
 "This search engine redirect is already added." = "Ez a keresőmotor-átirányítás már hozzá van adva.";

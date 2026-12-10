@@ -1327,8 +1327,7 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Applies only when navigating to a page, not to images or subresources." = "Применяется только при переходе на страницу, но не к изображениям или подресурсам.";
 "Example" = "Пример";
 "Redirect matching URLs automatically using regular expressions or built-in presets." = "Автоматически перенаправляйте подходящие URL с помощью регулярных выражений или встроенных пресетов.";
-"Redirects apply automatically in Safari using regular expressions and capture groups ($1, $2, …). Requires Safari 17 or later." = "Перенаправления применяются автоматически в Safari с использованием регулярных выражений и групп захвата ($1, $2, …). Требуется Safari 17 или новее.";
-"Requires Safari 17 or later." = "Требуется Safari 17 или новее.";
+"Redirects apply automatically in Safari using regular expressions and capture groups ($1, $2, …)." = "Перенаправления применяются автоматически в Safari с использованием регулярных выражений и групп захвата ($1, $2, …).";
 "Pick an engine to fill the URL, or enter your own instance such as SearXNG." = "Выберите поисковик для заполнения URL или укажите собственный экземпляр, например SearXNG.";
 "Select one or more presets to add. You can edit or disable them afterward." = "Выберите один или несколько пресетов для добавления. Позже их можно отредактировать или отключить.";
 "This search engine redirect is already added." = "Это перенаправление поисковой системы уже добавлено.";

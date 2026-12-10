@@ -1327,8 +1327,7 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Applies only when navigating to a page, not to images or subresources." = "ينطبق فقط عند الانتقال إلى صفحة، وليس على الصور أو الموارد الفرعية.";
 "Example" = "مثال";
 "Redirect matching URLs automatically using regular expressions or built-in presets." = "إعادة توجيه الروابط المطابقة تلقائياً باستخدام التعبيرات النمطية أو الإعدادات المسبقة المدمجة.";
-"Redirects apply automatically in Safari using regular expressions and capture groups ($1, $2, …). Requires Safari 17 or later." = "تُطبَّق عمليات إعادة التوجيه تلقائياً في Safari باستخدام التعبيرات النمطية ومجموعات الالتقاط ($1، $2، …). يتطلب Safari 17 أو أحدث.";
-"Requires Safari 17 or later." = "يتطلب Safari 17 أو أحدث.";
+"Redirects apply automatically in Safari using regular expressions and capture groups ($1, $2, …)." = "تُطبَّق عمليات إعادة التوجيه تلقائياً في Safari باستخدام التعبيرات النمطية ومجموعات الالتقاط ($1، $2، …).";
 "Pick an engine to fill the URL, or enter your own instance such as SearXNG." = "اختر محرك بحث لتعبئة الرابط، أو أدخل مثيلك الخاص مثل SearXNG.";
 "Select one or more presets to add. You can edit or disable them afterward." = "اختر إعداداً مسبقاً واحداً أو أكثر لإضافته. يمكنك تعديله أو تعطيله لاحقاً.";
 "This search engine redirect is already added." = "إعادة توجيه محرك البحث هذه مضافة بالفعل.";

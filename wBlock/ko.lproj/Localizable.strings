@@ -1327,8 +1327,7 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Applies only when navigating to a page, not to images or subresources." = "이미지나 하위 리소스가 아닌 페이지 이동 시에만 적용됩니다.";
 "Example" = "예시";
 "Redirect matching URLs automatically using regular expressions or built-in presets." = "정규식 또는 내장 프리셋을 사용하여 일치하는 URL을 자동으로 리디렉션합니다.";
-"Redirects apply automatically in Safari using regular expressions and capture groups ($1, $2, …). Requires Safari 17 or later." = "정규식과 캡처 그룹($1, $2, …)을 사용하여 Safari에서 자동으로 리디렉션을 적용합니다. Safari 17 이상이 필요합니다.";
-"Requires Safari 17 or later." = "Safari 17 이상이 필요합니다.";
+"Redirects apply automatically in Safari using regular expressions and capture groups ($1, $2, …)." = "정규식과 캡처 그룹($1, $2, …)을 사용하여 Safari에서 자동으로 리디렉션을 적용합니다.";
 "Pick an engine to fill the URL, or enter your own instance such as SearXNG." = "검색 엔진을 선택해 URL을 채우거나 SearXNG 같은 직접 호스팅 인스턴스를 입력하세요.";
 "Select one or more presets to add. You can edit or disable them afterward." = "추가할 프리셋을 하나 이상 선택하세요. 나중에 편집하거나 비활성화할 수 있습니다.";
 "This search engine redirect is already added." = "이 검색 엔진 리디렉션은 이미 추가되었습니다.";

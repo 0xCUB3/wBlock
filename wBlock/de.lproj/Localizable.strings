@@ -1327,8 +1327,7 @@ Um diese Filter wieder zu aktivieren, deaktiviere andere große Filter und wende
 "Applies only when navigating to a page, not to images or subresources." = "Gilt nur beim Aufrufen einer Seite, nicht für Bilder oder Unterressourcen.";
 "Example" = "Beispiel";
 "Redirect matching URLs automatically using regular expressions or built-in presets." = "Leite passende URLs automatisch mithilfe regulärer Ausdrücke oder integrierter Vorlagen weiter.";
-"Redirects apply automatically in Safari using regular expressions and capture groups ($1, $2, …). Requires Safari 17 or later." = "Weiterleitungen werden in Safari automatisch mit regulären Ausdrücken und Erfassungsgruppen ($1, $2, …) angewendet. Erfordert Safari 17 oder neuer.";
-"Requires Safari 17 or later." = "Erfordert Safari 17 oder neuer.";
+"Redirects apply automatically in Safari using regular expressions and capture groups ($1, $2, …)." = "Weiterleitungen werden in Safari automatisch mit regulären Ausdrücken und Erfassungsgruppen ($1, $2, …) angewendet.";
 "Pick an engine to fill the URL, or enter your own instance such as SearXNG." = "Wähle eine Suchmaschine aus, um die URL auszufüllen, oder gib eine eigene Instanz wie SearXNG ein.";
 "Select one or more presets to add. You can edit or disable them afterward." = "Wähle eine oder mehrere Vorlagen zum Hinzufügen aus. Du kannst sie danach bearbeiten oder deaktivieren.";
 "This search engine redirect is already added." = "Diese Suchmaschinen-Weiterleitung wurde bereits hinzugefügt.";

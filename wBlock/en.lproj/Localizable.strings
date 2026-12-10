@@ -1336,8 +1336,7 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Applies only when navigating to a page, not to images or subresources." = "Applies only when navigating to a page, not to images or subresources.";
 "Example" = "Example";
 "Redirect matching URLs automatically using regular expressions or built-in presets." = "Redirect matching URLs automatically using regular expressions or built-in presets.";
-"Redirects apply automatically in Safari using regular expressions and capture groups ($1, $2, …). Requires Safari 17 or later." = "Redirects apply automatically in Safari using regular expressions and capture groups ($1, $2, …). Requires Safari 17 or later.";
-"Requires Safari 17 or later." = "Requires Safari 17 or later.";
+"Redirects apply automatically in Safari using regular expressions and capture groups ($1, $2, …)." = "Redirects apply automatically in Safari using regular expressions and capture groups ($1, $2, …).";
 "Pick an engine to fill the URL, or enter your own instance such as SearXNG." = "Pick an engine to fill the URL, or enter your own instance such as SearXNG.";
 "Select one or more presets to add. You can edit or disable them afterward." = "Select one or more presets to add. You can edit or disable them afterward.";
 "This search engine redirect is already added." = "This search engine redirect is already added.";

@@ -1327,8 +1327,7 @@ Pentru a le reactiva, dezactivează alte filtre mari și aplică din nou modific
 "Applies only when navigating to a page, not to images or subresources." = "Se aplică doar la navigarea către o pagină, nu și imaginilor sau subresurselor.";
 "Example" = "Exemplu";
 "Redirect matching URLs automatically using regular expressions or built-in presets." = "Redirecționează automat URL-urile potrivite folosind expresii regulate sau presetări integrate.";
-"Redirects apply automatically in Safari using regular expressions and capture groups ($1, $2, …). Requires Safari 17 or later." = "Redirecționările se aplică automat în Safari cu expresii regulate și grupuri de captură ($1, $2, …). Necesită Safari 17 sau ulterior.";
-"Requires Safari 17 or later." = "Necesită Safari 17 sau ulterior.";
+"Redirects apply automatically in Safari using regular expressions and capture groups ($1, $2, …)." = "Redirecționările se aplică automat în Safari cu expresii regulate și grupuri de captură ($1, $2, …).";
 "Pick an engine to fill the URL, or enter your own instance such as SearXNG." = "Alege un motor pentru a completa URL-ul sau introdu propria instanță, precum SearXNG.";
 "Select one or more presets to add. You can edit or disable them afterward." = "Selectează una sau mai multe presetări de adăugat. Le poți edita sau dezactiva ulterior.";
 "This search engine redirect is already added." = "Această redirecționare de motor de căutare este deja adăugată.";

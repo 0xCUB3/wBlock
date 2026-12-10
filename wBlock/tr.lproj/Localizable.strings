@@ -1336,8 +1336,7 @@ Bu filtreleri yeniden etkinleştirmek için diğer büyük filtreleri devre dı�
 "Applies only when navigating to a page, not to images or subresources." = "Yalnızca bir sayfaya giderken uygulanır, görsellere veya alt kaynaklara değil.";
 "Example" = "Örnek";
 "Redirect matching URLs automatically using regular expressions or built-in presets." = "Düzenli ifadeler veya yerleşik ön ayarlarla eşleşen URL’leri otomatik olarak yönlendirin.";
-"Redirects apply automatically in Safari using regular expressions and capture groups ($1, $2, …). Requires Safari 17 or later." = "Yönlendirmeler, düzenli ifadeler ve yakalama grupları ($1, $2, …) kullanılarak Safari’de otomatik olarak uygulanır. Safari 17 veya üzeri gerekir.";
-"Requires Safari 17 or later." = "Safari 17 veya üzeri gerekir.";
+"Redirects apply automatically in Safari using regular expressions and capture groups ($1, $2, …)." = "Yönlendirmeler, düzenli ifadeler ve yakalama grupları ($1, $2, …) kullanılarak Safari’de otomatik olarak uygulanır.";
 "Pick an engine to fill the URL, or enter your own instance such as SearXNG." = "URL’yi doldurmak için bir arama motoru seçin veya SearXNG gibi kendi örneğinizi girin.";
 "Select one or more presets to add. You can edit or disable them afterward." = "Eklemek için bir veya daha fazla ön ayar seçin. Daha sonra düzenleyebilir veya kapatabilirsiniz.";
 "This search engine redirect is already added." = "Bu arama motoru yönlendirmesi zaten ekli.";

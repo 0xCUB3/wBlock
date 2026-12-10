@@ -1327,8 +1327,7 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Applies only when navigating to a page, not to images or subresources." = "Ισχύει μόνο κατά την πλοήγηση σε σελίδα, όχι σε εικόνες ή υποπόρους.";
 "Example" = "Παράδειγμα";
 "Redirect matching URLs automatically using regular expressions or built-in presets." = "Αυτόματη ανακατεύθυνση αντίστοιχων URL με κανονικές εκφράσεις ή ενσωματωμένες προεπιλογές.";
-"Redirects apply automatically in Safari using regular expressions and capture groups ($1, $2, …). Requires Safari 17 or later." = "Οι ανακατευθύνσεις εφαρμόζονται αυτόματα στο Safari με κανονικές εκφράσεις και ομάδες σύλληψης ($1, $2, …). Απαιτεί Safari 17 ή νεότερο.";
-"Requires Safari 17 or later." = "Απαιτεί Safari 17 ή νεότερο.";
+"Redirects apply automatically in Safari using regular expressions and capture groups ($1, $2, …)." = "Οι ανακατευθύνσεις εφαρμόζονται αυτόματα στο Safari με κανονικές εκφράσεις και ομάδες σύλληψης ($1, $2, …).";
 "Pick an engine to fill the URL, or enter your own instance such as SearXNG." = "Επιλέξτε μηχανή για συμπλήρωση του URL ή εισαγάγετε το δικό σας παράδειγμα, όπως SearXNG.";
 "Select one or more presets to add. You can edit or disable them afterward." = "Επιλέξτε μία ή περισσότερες προεπιλογές για προσθήκη. Μπορείτε να τις επεξεργαστείτε ή να τις απενεργοποιήσετε αργότερα.";
 "This search engine redirect is already added." = "Αυτή η ανακατεύθυνση μηχανής αναζήτησης έχει ήδη προστεθεί.";

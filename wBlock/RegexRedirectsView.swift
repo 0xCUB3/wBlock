@@ -43,7 +43,7 @@ struct RegexRedirectsView: View {
                 } header: {
                     Text("Redirects")
                 } footer: {
-                    Text("Redirects apply automatically in Safari using regular expressions and capture groups ($1, $2, …). Requires Safari 17 or later.")
+                    Text("Redirects apply automatically in Safari using regular expressions and capture groups ($1, $2, …).")
                 }
             } else if rules.isEmpty {
                 Section {
@@ -515,8 +515,6 @@ private struct AddRegexRedirectSheet: View {
                         .foregroundStyle(.secondary)
                 }
             }
-        } footer: {
-            Text("Requires Safari 17 or later.")
         }
     }
 

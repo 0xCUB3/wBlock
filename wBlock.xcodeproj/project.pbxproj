@@ -942,6 +942,7 @@
 				C1A41C292DE0897C0056F63D /* Sources */,
 				C1A41C2A2DE0897C0056F63D /* Frameworks */,
 				C1A41C2B2DE0897C0056F63D /* Resources */,
+				C1D5F0042F7A000000000004 /* Patch Legacy App Icon */,
 				C1A41C522DE089C50056F63D /* Embed Frameworks */,
 				C1A41C7B2DE08AD30056F63D /* Embed Foundation Extensions */,
 				C1A2874D2E73617D00F5B43D /* Embed XPC Services */,
@@ -1553,6 +1554,25 @@
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
 			shellScript = "set -eu\nplutil -replace version -string \"${MARKETING_VERSION}\" -o \"${SCRIPT_OUTPUT_FILE_0}\" \"${SCRIPT_INPUT_FILE_0}\"\n";
+		};
+		C1D5F0042F7A000000000004 /* Patch Legacy App Icon */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+			);
+			name = "Patch Legacy App Icon";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "set -eu\n/usr/bin/python3 \"${SRCROOT}/scripts/patch-legacy-app-icon.py\"\n";
 		};
 /* End PBXShellScriptBuildPhase section */
 
@@ -2166,6 +2186,7 @@
 				ENABLE_HARDENED_RUNTIME = YES;
 				ENABLE_OUTGOING_NETWORK_CONNECTIONS = YES;
 				ENABLE_PREVIEWS = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				ENABLE_USER_SELECTED_FILES = readwrite;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = wBlock/Info.plist;
@@ -2215,6 +2236,7 @@
 				ENABLE_HARDENED_RUNTIME = YES;
 				ENABLE_OUTGOING_NETWORK_CONNECTIONS = YES;
 				ENABLE_PREVIEWS = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				ENABLE_USER_SELECTED_FILES = readwrite;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = wBlock/Info.plist;

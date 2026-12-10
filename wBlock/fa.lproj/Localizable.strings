@@ -1336,8 +1336,7 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Applies only when navigating to a page, not to images or subresources." = "فقط هنگام باز کردن صفحه اعمال می‌شود، نه روی تصاویر یا زیرمنابع.";
 "Example" = "مثال";
 "Redirect matching URLs automatically using regular expressions or built-in presets." = "نشانی‌های منطبق را به‌طور خودکار با عبارات باقاعده یا پیش‌تنظیم‌های داخلی تغییر مسیر دهید.";
-"Redirects apply automatically in Safari using regular expressions and capture groups ($1, $2, …). Requires Safari 17 or later." = "تغییر مسیرها به‌طور خودکار با عبارات باقاعده و گروه‌های ضبط ($1، $2، …) در Safari اعمال می‌شوند. نیازمند Safari 17 یا جدیدتر است.";
-"Requires Safari 17 or later." = "نیازمند Safari 17 یا جدیدتر است.";
+"Redirects apply automatically in Safari using regular expressions and capture groups ($1, $2, …)." = "تغییر مسیرها به‌طور خودکار با عبارات باقاعده و گروه‌های ضبط ($1، $2، …) در Safari اعمال می‌شوند.";
 "Pick an engine to fill the URL, or enter your own instance such as SearXNG." = "یک موتور جستجو برای پر کردن نشانی انتخاب کنید یا نمونه شخصی خود مانند SearXNG را وارد کنید.";
 "Select one or more presets to add. You can edit or disable them afterward." = "یک یا چند پیش‌تنظیم برای افزودن انتخاب کنید. بعداً می‌توانید آن‌ها را ویرایش یا غیرفعال کنید.";
 "This search engine redirect is already added." = "این تغییر مسیر موتور جستجو قبلاً اضافه شده است.";

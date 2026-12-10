@@ -1327,8 +1327,7 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Applies only when navigating to a page, not to images or subresources." = "仅在导航至页面时生效，不作用于图片或子资源。";
 "Example" = "示例";
 "Redirect matching URLs automatically using regular expressions or built-in presets." = "使用正则表达式或内置预设自动重定向匹配的网址。";
-"Redirects apply automatically in Safari using regular expressions and capture groups ($1, $2, …). Requires Safari 17 or later." = "使用正则表达式和捕获组（$1、$2 等）在 Safari 中自动应用重定向。需要 Safari 17 或更高版本。";
-"Requires Safari 17 or later." = "需要 Safari 17 或更高版本。";
+"Redirects apply automatically in Safari using regular expressions and capture groups ($1, $2, …)." = "使用正则表达式和捕获组（$1、$2 等）在 Safari 中自动应用重定向。";
 "Pick an engine to fill the URL, or enter your own instance such as SearXNG." = "选择搜索引擎以填充网址，或输入您自己的实例（如 SearXNG）。";
 "Select one or more presets to add. You can edit or disable them afterward." = "选择一个或多个预设进行添加。之后您可以对其进行编辑或禁用。";
 "This search engine redirect is already added." = "此搜索引擎重定向已添加。";
