@@ -171,7 +171,8 @@ private struct StoredTargetSourceRuleProvenance: Codable, Equatable {
     // 20: block Fox News / Fox Business Admiral rotating scripts and fallback modal (#1197).
     // 21: block Admiral rotating CDN domains (maptensor.com, landsizes.com) globally and extend Admiral scriptlet/modal fallbacks to wwmt.com and ABC affiliate sites (#1238).
     // 22: block CBS Admiral ad-reinsertion bootstrap/CDN (clearyoureyes.com) and disable CBS FreeWheel video ads.
-    public static let embeddedCompatibilityRulesVersion = "22"
+    // 23: hide mobile top ad container on xnxx/xvideos.
+    public static let embeddedCompatibilityRulesVersion = "23"
     /// The engine and Safari level outputs are compiled for; see SafariVersionDetection.
     public static var compilerIdentity: String { SafariVersionDetection.compilerIdentity }
     public static var upgradeSignature: String {
@@ -263,6 +264,10 @@ cbs.com##+js(json-prune, freeWheelAds)
 pornhub.*###mobileContainer > .noBottom:has(> .adsbytrafficjunky):remove()
 ! The boxes around its ad slots, which keep a "Remove Ads" strip and their size.
 pornhub.*##div:has(> ins.adsbytrafficjunky)
+
+! XVideos / XNXX mobile top ad container (not covered by upstream default lists)
+xnxx.*,xvideos.*###content-ad-top-zone-contener
+xnxx.*,xvideos.*###content-ad-top-zone
 
 ! NameMC Ad-Shield/Network N compatibility
 ||html-load.com^$script,domain=namemc.com
