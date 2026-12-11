@@ -94,33 +94,49 @@ struct AppTabView<Filters: View, Userscripts: View, Settings: View, Accessory: V
             TabView(selection: $selection.value) {
                 Tab("Filters", systemImage: "shield.lefthalf.filled", value: 0) {
                     NavigationStack {
-                        filters.background(tabBarLayoutReconciler)
+                        filters
+                            .background(tabBarLayoutReconciler)
+                            .modifier(legacyTabBottomAccessory)
                     }
                 }
                 Tab(secondTabTitle, systemImage: "puzzlepiece.extension", value: 1) {
                     NavigationStack {
-                        userscripts.background(tabBarLayoutReconciler)
+                        userscripts
+                            .background(tabBarLayoutReconciler)
+                            .modifier(legacyTabBottomAccessory)
                     }
                 }
                 Tab("Settings", systemImage: "gear", value: 2) {
                     NavigationStack {
-                        settings.background(tabBarLayoutReconciler)
+                        settings
+                            .background(tabBarLayoutReconciler)
+                            .modifier(legacyTabBottomAccessory)
                     }
                 }
             }
         } else {
             TabView(selection: $selection.value) {
                 filters
+                    .modifier(legacyTabBottomAccessory)
                     .tag(0)
                     .tabItem { Label("Filters", systemImage: "shield.lefthalf.filled") }
                 userscripts
+                    .modifier(legacyTabBottomAccessory)
                     .tag(1)
                     .tabItem { Label(secondTabTitle, systemImage: "puzzlepiece.extension") }
                 settings
+                    .modifier(legacyTabBottomAccessory)
                     .tag(2)
                     .tabItem { Label("Settings", systemImage: "gear") }
             }
         }
+    }
+
+    private var legacyTabBottomAccessory: LegacyTabBottomAccessory<Accessory> {
+        LegacyTabBottomAccessory(
+            isEnabled: isBottomAccessoryEnabled,
+            accessory: bottomAccessory
+        )
     }
 
     @available(iOS 18.0, *)
@@ -257,10 +273,28 @@ private struct TabBottomAccessoryCompat<Accessory: View>: ViewModifier {
                 accessory()
             }
         } else {
+            content
+        }
+    }
+}
+
+/// Renders the bottom status accessory inside each tab on pre-26.1 iOS/iPadOS
+/// so `.safeAreaInset(edge: .bottom)` sits above the `UITabBar` instead of
+/// covering it.
+private struct LegacyTabBottomAccessory<Accessory: View>: ViewModifier {
+    let isEnabled: Bool
+    let accessory: () -> Accessory
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if #available(iOS 26.1, *) {
+            content
+        } else {
             content.safeAreaInset(edge: .bottom, spacing: 0) {
                 if isEnabled {
                     accessory()
                         .background(.bar, in: Capsule())
+                        .overlay(Capsule().strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.5))
                         .shadow(color: .black.opacity(0.12), radius: 8, y: 2)
                         .padding(.horizontal, 14)
                         .padding(.bottom, 8)

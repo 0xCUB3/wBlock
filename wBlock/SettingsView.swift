@@ -1170,14 +1170,15 @@ struct SettingsView: View {
             Button(role: .destructive) {
                 showingRestartConfirmation = true
             } label: {
-                Label {
+                HStack(alignment: .center, spacing: 12) {
+                    Image(systemName: isRestarting ? "hourglass" : "arrow.counterclockwise")
+                        .font(.body)
+                        .foregroundStyle(.red)
+                        .frame(width: 24, alignment: .center)
                     rowLabel(
                         isRestarting ? "Restarting…" : "Restart Onboarding",
                         detail: Text("This will remove all filters, userscripts, and preferences, then relaunch the onboarding flow.")
                     )
-                } icon: {
-                    Image(systemName: isRestarting ? "hourglass" : "arrow.counterclockwise")
-                        .foregroundStyle(.red)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
