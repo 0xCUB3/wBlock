@@ -1,6 +1,6 @@
 # Safari ad blocker comparison
 
-_Last checked December 5, 2026, against [wBlock 4.0](https://skula.me/project/wblock/), uBlock Origin Lite, Wipr 2, AdGuard Mini, and AdGuard for iOS (also published on [skula.me](https://skula.me/blog/safari-ad-blocker-comparison/)). I build wBlock, so weigh what follows accordingly._
+_Last checked December 11, 2026, against [wBlock 4.0.1](https://skula.me/project/wblock/), uBlock Origin Lite, Wipr 2, AdGuard Mini, and AdGuard for iOS (also published on [skula.me](https://skula.me/blog/safari-ad-blocker-comparison/)). I build wBlock, so weigh what follows accordingly._
 
 ## The short version
 
@@ -36,11 +36,11 @@ _Last checked December 5, 2026, against [wBlock 4.0](https://skula.me/project/wb
 
 wBlock 4.0 runs on macOS 12.3+, iOS and iPadOS 15.4+, and visionOS 2+ (as the iPad app on Vision Pro). It now relies on a new filter engine written in Rust (`wblock-engine`) rather than AdGuard's SafariConverterLib, built around uBlock Origin's filter syntax and default lists while still translating AdGuard and ABP rules. Compiled rules pack dynamically across five content blockers named `wBlock 1` through `wBlock 5`. Each can hold 150,000 rules, for a total of 750,000 compiled rules, and oversized lists spread across the available slots automatically. Site-scoped cosmetic hides compile straight into native Safari rules when exceptions allow, and the Applied Rules sheet breaks everything down by engine so you can see content-blocker usage, DNR usage, and every line Safari dropped.
 
-What static content blockers cannot express runs in `wBlock Scripts` across two layers. On the network side, Safari's Declarative Net Request engine (up to 30,000 dynamic rules) handles `$removeparam` tracking cleanup, `$uritransform` rewrites, `$redirect` stand-ins from 42 bundled files, opt-in Global Privacy Control (`Sec-GPC`, stepping aside automatically on Safari 27.3+), an optional toolbar blocked-request counter, and user Regex Redirects with exclusions and presets for Google Web Search (`udm=14`), YouTube Shorts, Old Reddit, and desktop Wikipedia. On the page side, a memory-mapped runtime runs procedural cosmetics and 103 uBO scriptlets synchronously at `document_start` per origin (with AdGuard scriptlets lazy-loaded only when a list asks for them), along with userscripts, UserCSS, and the Element Zapper.
+What static content blockers cannot express runs in `wBlock Scripts` across two layers. On the network side, Safari's Declarative Net Request engine (up to 30,000 dynamic rules) handles `$removeparam` tracking cleanup, `$uritransform` rewrites, `$redirect` stand-ins from 42 bundled files, opt-in Global Privacy Control (`Sec-GPC`, stepping aside automatically on Safari 27.3+), an optional toolbar blocked-request counter, and user Regex Redirects with exclusions, a Search Engine builder, and presets for Google (Web Search `udm=14`, Forums, Verbatim, and AI Mode), YouTube Shorts, Old Reddit, and desktop Wikipedia. On the page side, a memory-mapped runtime runs procedural cosmetics and 103 uBO scriptlets synchronously at `document_start` per origin (with AdGuard scriptlets lazy-loaded only when a list asks for them), along with userscripts, UserCSS, and the Element Zapper.
 
 wBlock is still the only Safari blocker that runs userscripts. The engine supports both `GM_*` and `GM.*` for common APIs, restricts `GM_xmlhttpRequest` to hosts declared in `@connect`, and uses the Public Suffix List for `.tld` magic TLD matching. The built-in catalog ships with `tinyShield` (on by default), AdGuard Popup Blocker, AdGuard Extra, Disable AMP, Cross-Site Redirect Protection (Safari 26.2+), Bypass Paywalls Clean, Tube Cleaner and Player Cleaner (native Safari video controls on YouTube and other web players, with SponsorBlock plus YouTube toggles for autoplay, stable volume, and ambient mode), TwitchAdSolutions (`vaft`), Return YouTube Dislike, Dark Reader, and DeArrow. Scripts built around unusual Tampermonkey quirks may still need edits.
 
-New installs start in Standard mode with Express Setup, a single protection overview, core category toggles, and an annoyances picker for cookie notices, pop-ups, mobile app banners, social and chat widgets, and anti-AI lists. One switch in Settings opens Show All Lists for full list management, drag-and-drop ordering, custom lists, and manual apply. From the Safari toolbar popover you get master protection, content filtering, per-site cosmetic filtering, list and category toggles, userscripts, the Element Zapper (plus right-click zap on macOS and Share Sheet zapping in in-app browsers on iOS and iPadOS), and autoplay toggles. Every per-site exception lives in one searchable Site Overrides ledger with undo and redo. Lists update from hourly to weekly using uBO diff patches when published, and on macOS updates keep running after you close the app.
+New installs start in Standard mode with Express Setup, a single protection overview, core category toggles, and an annoyances picker for cookie notices, pop-ups, mobile app banners, social and chat widgets, and AI lists. One switch in Settings opens Show All Lists for full list management, drag-and-drop ordering, custom lists (including one-click `abp:`, `ubo:`, and AdGuard subscribe links), and manual apply. From the Safari toolbar popover you get master protection, content filtering, per-site cosmetic filtering, per-list toggles, userscripts, the Element Zapper (with custom selector input and undo/redo in the picker, plus right-click zap on macOS and Share Sheet zapping in in-app browsers on iOS and iPadOS), and Block Autoplay toggles. Every per-site exception lives in one searchable Site Overrides ledger with undo and redo. Lists and userscripts have separate automatic update controls from hourly to weekly (with per-item opt-in and uBO diff patches when published), and on macOS updates keep running after you close the app.
 
 Even with Standard mode cutting down initial setup, wBlock still has more moving parts than Wipr, and optional userscripts or aggressive lists can break a site in ways a static blocklist will not.
 
@@ -117,7 +117,7 @@ Sources: [AdGuard Mini](https://adguard.com/en/adguard-mini-mac/overview.html), 
 | Capability | wBlock 4.0 | uBlock Origin Lite | Wipr 2 | AdGuard Mini / iOS |
 |---|---|---|---|---|
 | Modes | Standard + Show All Lists | Basic / Optimal / Complete | Single mode | Single mode |
-| Custom lists | URL, paste, or file | Yes, within MV3 limits | No | Yes |
+| Custom lists | URL, paste, file, or subscribe link | Yes, within MV3 limits | No | Yes |
 | User rules | Yes | Custom filters | No | Yes |
 | Userscripts | Yes (`.tld` + `GM_*`/`GM.*`) | No | No | No |
 | Userstyles | Yes (CSS, USO, Less, Stylus) | No | No | No |
@@ -134,11 +134,11 @@ Sources: [AdGuard Mini](https://adguard.com/en/adguard-mini-mac/overview.html), 
 | Detail | wBlock 4.0 | uBlock Origin Lite | Wipr 2 | AdGuard Mini / iOS |
 |---|---|---|---|---|
 | Written in | Swift, Rust, JavaScript | JavaScript | Swift | Swift, WKWebView UI (Mini) / Swift (iOS) |
-| GitHub stars | 3,308 | 4,118 | n/a | 1,195 / 1,733 |
+| GitHub stars | 3,376 | 4,149 | n/a | 1,195 / 1,735 |
 | Privacy label | Data Not Collected | Data Not Collected | Data Not Collected | Data Not Collected |
 | Idle RAM | ~40 MB | ~120 MB | ~50 MB | ~100 MB (Mini v2; v3 moved to WKWebView) |
 
-Star counts are from December 5, 2026. Idle RAM is a rough measurement from a 2023 M2 Pro MacBook Pro with a few tabs open and one blocker active (AdGuard Mini moved from Electron to WKWebView in v3.0 and has not been re-benchmarked yet). Lists, tabs, and sites move memory use around a lot, so treat those numbers as a ballpark.
+Star counts are from December 11, 2026. Idle RAM is a rough measurement from a 2023 M2 Pro MacBook Pro with a few tabs open and one blocker active (AdGuard Mini moved from Electron to WKWebView in v3.0 and has not been re-benchmarked yet). Lists, tabs, and sites move memory use around a lot, so treat those numbers as a ballpark.
 
 ## How wBlock works around static rules
 

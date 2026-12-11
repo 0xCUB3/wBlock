@@ -48,10 +48,10 @@ Up to 750,000 Safari content-blocking rules across five content blockers plus 30
 <summary>More about blocking</summary>
 <br>
 
-- Start in Standard mode with a 2-step Express Setup, a clean protection overview, category toggles, and an annoyances picker for cookie notices, pop-ups, mobile banners, social widgets, and anti-AI lists. Turn on Show All Lists in Settings anytime for full list management, drag-and-drop ordering, and custom lists by URL, pasted text, or file import.
+- Start in Standard mode with a 2-step Express Setup, a clean protection overview, category toggles, and an annoyances picker for cookie notices, pop-ups, mobile banners, social widgets, and AI lists. Turn on Show All Lists in Settings anytime for full list management, drag-and-drop ordering, custom lists by URL, pasted text, file import, or one-click `abp:`/`ubo:`/AdGuard subscribe links.
 - Rules pack dynamically across five content blockers (`wBlock 1` through `wBlock 5`, up to 150,000 rules each), automatically splitting oversized lists across slots. Safari applies compiled rules outside the app process.
-- Scheduled updates from hourly to weekly using uBO diff patches when available. On macOS, a launch agent checks for updates while the app is closed.
-- Safari Declarative Net Request handles `$removeparam` tracking cleanup, `$uritransform` rewrites, `$redirect` stand-ins, opt-in Global Privacy Control (`Sec-GPC`), and user Regex Redirects with exclusion patterns and built-in presets (Google Web Search `udm=14`, YouTube Shorts, Old Reddit, and desktop Wikipedia).
+- Scheduled updates from hourly to weekly using uBO diff patches when available, with separate filter and userscript auto-update toggles plus per-item opt-in. On macOS, a launch agent checks for updates while the app is closed.
+- Safari Declarative Net Request handles `$removeparam` tracking cleanup, `$uritransform` rewrites, `$redirect` stand-ins, opt-in Global Privacy Control (`Sec-GPC`), and user Regex Redirects with exclusion patterns, a Search Engine builder, and built-in presets (Google Web Search `udm=14`, Forums `udm=18`, Verbatim `tbs=li:1`, AI Mode `udm=50`, YouTube Shorts, Old Reddit, and desktop Wikipedia).
 - The Applied Rules sheet breaks down usage by engine (content blockers and DNR) and shows compiled rules, unsupported entries, duplicates, and changes from the latest update.
 
 </details>
@@ -97,7 +97,7 @@ The Safari popup turns filtering, userscripts, and autoplay on or off for each s
 <summary>More about per-site controls and sync</summary>
 <br>
 
-The Safari toolbar popup has switches for master site protection, content filtering, per-site cosmetic filtering, list and category toggles, userscripts, autoplay, and the Element Zapper. Every per-site exception and Zapper rule lives in one searchable Site Overrides ledger in Settings with undo and redo. On iPhone and iPad, Element Zapper is also in the share sheet, so pages from other apps' built-in browsers can be zapped too. Those rules reach other apps after the next Apply in wBlock.
+The Safari toolbar popup has a hostname status dot and switches for master site protection, content filtering, per-site cosmetic filtering, per-list toggles, userscripts, Block Autoplay, and the Element Zapper (with custom selector input and undo/redo right in the picker). Every per-site exception and Zapper rule lives in one searchable Site Overrides ledger in Settings with undo and redo. On iPhone and iPad, Element Zapper is also in the share sheet, so pages from other apps' built-in browsers can be zapped too. Those rules reach other apps after the next Apply in wBlock.
 
 wBlock runs on macOS, iOS, iPadOS, and visionOS. iCloud sync covers filter lists, custom filters, userscripts, site overrides, Regex Redirects, and settings. Local backup export is also available.
 
