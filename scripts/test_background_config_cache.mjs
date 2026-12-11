@@ -410,13 +410,28 @@ const loadBg = (opts = {}) => makeBackgroundHarness({ source: bundleSource, tabs
     nativeHandler: () => ({ payload: makeConfig(["#http-probe"], 18, ['{"selector":[{"type":"css","arg":"div"}]}'], blankScriptlets) }),
   });
   const httpResp = await httpState.onMessage({ type: "InitContentScript" }, topFrameSender(pageUrl));
-  check("HTTP frame injects CSS, MAIN scriptlets once per file, and ISOLATED procedural",
+  const mainFileExecs = httpState.executed.filter((i) => i.world === "MAIN" && i.files);
+  check("HTTP frame injects CSS, batches MAIN scriptlets into one call, and runs ISOLATED procedural",
     !httpResp?.payload
       && httpState.cssInserted.some((i) => i.css.split("\n").includes("#http-probe { display: none !important; }"))
       && httpState.executed.some((i) => i.world === "MAIN" && typeof i.func === "function" && i.args[0] === blankScriptlets)
-      && JSON.stringify(httpState.executed.filter((i) => i.world === "MAIN" && i.files).flatMap((i) => i.files)) === JSON.stringify(["scriptlets/set-constant.js", "scriptlets/abort-on-property-read.js"])
+      && mainFileExecs.length === 1
+      && JSON.stringify(mainFileExecs[0].files) === JSON.stringify(["scriptlets/set-constant.js", "scriptlets/abort-on-property-read.js"])
       && httpState.executed.some((i) => i.files?.[0] === "procedural.js" && (i.world === undefined || i.world === "ISOLATED"))
       && httpState.executed.some((i) => typeof i.func === "function" && i.args?.[0]?.[0] === '{"selector":[{"type":"css","arg":"div"}]}'));
+
+  let topPathLookups = 0;
+  const topHostState = loadBg({
+    nativeHandler: (m) => {
+      if (m.type === "InitContentScript") topPathLookups += 1;
+      return { payload: makeConfig([], 20, [], [["set-constant", "embedProbe", "1"]]) };
+    },
+  });
+  await settle();
+  topPathLookups = 0;
+  await topHostState.onMessage({ type: "InitContentScript", includeUserScripts: false }, frameSender("https://www.youtube.com/embed/abc?autoplay=1", "https://www.reddit.com/r/videos/comments/post1/"));
+  await topHostState.onMessage({ type: "InitContentScript", includeUserScripts: false }, frameSender("https://www.youtube.com/embed/abc?autoplay=1", "https://www.reddit.com/r/videos/comments/post2/"));
+  check("subframe cache key shares top-frame host across different top-page paths", topPathLookups === 1);
 
   const propRule = '{"selector":[{"type":"css-selector","arg":"img"},{"type":"matches-property","arg":"ad=true"}]}';
   const propState = loadBg({ nativeHandler: () => ({ payload: makeConfig([], 19, [propRule]) }) });

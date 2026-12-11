@@ -170,7 +170,8 @@ private struct StoredTargetSourceRuleProvenance: Codable, Equatable {
     // 19: disable $redirect stand-in shims on adblock.turtlecute.org so native blocks score 100% (130/130) instead of 96% (125/130).
     // 20: block Fox News / Fox Business Admiral rotating scripts and fallback modal (#1197).
     // 21: block Admiral rotating CDN domains (maptensor.com, landsizes.com) globally and extend Admiral scriptlet/modal fallbacks to wwmt.com and ABC affiliate sites (#1238).
-    public static let embeddedCompatibilityRulesVersion = "21"
+    // 22: block CBS Admiral ad-reinsertion bootstrap/CDN (clearyoureyes.com) and disable CBS FreeWheel video ads.
+    public static let embeddedCompatibilityRulesVersion = "22"
     /// The engine and Safari level outputs are compiled for; see SafariVersionDetection.
     public static var compilerIdentity: String { SafariVersionDetection.compilerIdentity }
     public static var upgradeSignature: String {
@@ -244,12 +245,18 @@ topspeed.com,polygon.com,howtogeek.com,pocket-lint.com,cbr.com,thegamer.com,coll
 ! patterns break when Admiral rotates minified variable names.
 ||landsizes.com^$script,3p
 ||maptensor.com^$script,3p
+||clearyoureyes.com^$3p
+||cbs.com/xhr/admiral/
 ||succeedscene.com^$script,important,domain=foxnews.com|foxbusiness.com|wwmt.com|wzzm13.com|abcnews4.com|abc6onyourside.com|abc7amarillo.com|abc3340.com|abc45.com|abc10.com
 foxnews.com,foxbusiness.com,wwmt.com,wzzm13.com,abcnews4.com,abc6onyourside.com,abc7amarillo.com,abc3340.com,abc45.com,abc10.com##+js(acis, setTimeout, adblockerDisabled)
 foxnews.com,foxbusiness.com,wwmt.com,wzzm13.com,abcnews4.com,abc6onyourside.com,abc7amarillo.com,abc3340.com,abc45.com,abc10.com##+js(aeld, /load|error/, /\\,[a-zA-Z]=null\\)\\,clearTimeout\\([a-zA-Z]\\)\\,!/)
 foxnews.com,foxbusiness.com,wwmt.com,wzzm13.com,abcnews4.com,abc6onyourside.com,abc7amarillo.com,abc3340.com,abc45.com,abc10.com##+js(nostif, /\\,[a-zA-Z]=null\\)\\,clearTimeout\\([a-zA-Z]\\)\\,!/)
 foxnews.com,foxbusiness.com,wwmt.com,wzzm13.com,abcnews4.com,abc6onyourside.com,abc7amarillo.com,abc3340.com,abc45.com,abc10.com##body > div:not(#wrapper):not(#__next):not(#root):not([class*="pageLayout"]):has(a[href*="getadmiral.com"]):remove()
 foxnews.com,foxbusiness.com##body > div:not(#wrapper):has(button:has-text(/Allow Ads on Fox/i)):remove()
+
+! CBS video ad compatibility (from AdGuard Base; disables FreeWheel CSAI before player init)
+||v.fwmrm.net/ad/$domain=cbs.com
+cbs.com##+js(json-prune, freeWheelAds)
 
 ! Pornhub mobile: the page pads #mobileContainer while the top ad slot exists,
 ! so hiding the slot leaves an empty block. Removing it drops the padding.

@@ -107,6 +107,18 @@ const backgroundSource = readRepo("wBlock Scripts (iOS)", "Resources", "backgrou
   const cf = makeContentHarness({ source: contentSource, href: "https://challenges.cloudflare.com/turnstile", readyState: "loading", topLevel: false });
   await settle();
   check("Cloudflare frame skips InitContentScript", !cf.messages.some((m) => m?.type === "InitContentScript"));
+
+  const subInit = makeContentHarness({
+    source: contentSource,
+    href: "https://www.youtube.com/embed/abc?autoplay=1",
+    readyState: "loading",
+    topLevel: false,
+    sendMessage: (m) => (m?.type === "InitContentScript" ? { type: "InitContentScript", disabled: false, paused: false } : {}),
+  });
+  await settle();
+  const subInitMsg = subInit.messages.find((m) => m?.type === "InitContentScript");
+  check("HTTP subframe InitContentScript keeps scriptlets decoupled from userscript hydration",
+    subInitMsg?.includeUserScripts === false && !subInit.sandbox.__wblockFrameInitialization);
 }
 
 // 4. Tracking URL cleanup (history.replaceState only, never location.replace/reload, fail-closed guards)

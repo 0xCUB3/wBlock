@@ -111,10 +111,19 @@ function youtubePlayerRequest() {
         }
         return data;
     };
+    const isEmbed = () => /^\/(?:embed|live_embed)(?:\/|$)/.test(location.pathname);
     // The eAFgAQ player parameter marks the request as an ad-free preview, so
     // YouTube answers with playerConfig.audioConfig.muteOnStart: true. Drop it
     // from player and get_watch responses for requests rewritten by this scriptlet.
-    const dropMuteFromResponse = response => {
+    // On embeds, also strip ad payloads from parsed player responses so an
+    // autoplay /youtubei/v1/player fetch that left before scriptlets installed
+    // still loses its ads before the player consumes it.
+    const cleanDesktopResponse = (response, pruneAds) => {
+        if (pruneAds && (response.videoDetails || response.playabilityStatus || response.streamingData)) {
+            if (Object.hasOwn(response, 'adPlacements')) delete response.adPlacements;
+            if (Object.hasOwn(response, 'adSlots')) delete response.adSlots;
+            if (Object.hasOwn(response, 'playerAds')) delete response.playerAds;
+        }
         const audioConfig = response?.playerConfig?.audioConfig;
         if (!audioConfig || !Object.hasOwn(audioConfig, 'muteOnStart')) return;
         const responseId = response?.videoDetails?.videoId;
@@ -122,25 +131,27 @@ function youtubePlayerRequest() {
             delete audioConfig.muteOnStart;
         }
     };
-    const dropMuteOnStart = data => {
-        if (excluded() || (!rewroteAnonymous && unmuteVideoIds.size === 0) || !data || typeof data !== 'object') return data;
+    const processDesktopResponse = data => {
+        if (excluded() || !data || typeof data !== 'object') return data;
+        const pruneAds = isEmbed() && !isPremium();
+        if (!pruneAds && !rewroteAnonymous && unmuteVideoIds.size === 0) return data;
         if (Array.isArray(data)) {
             for (const item of data) {
                 if (!item || typeof item !== 'object') continue;
-                dropMuteFromResponse(item);
+                cleanDesktopResponse(item, pruneAds);
                 if (item.playerResponse && typeof item.playerResponse === 'object') {
-                    dropMuteFromResponse(item.playerResponse);
+                    cleanDesktopResponse(item.playerResponse, pruneAds);
                 }
             }
         } else {
-            dropMuteFromResponse(data);
+            cleanDesktopResponse(data, pruneAds);
             if (data.playerResponse && typeof data.playerResponse === 'object') {
-                dropMuteFromResponse(data.playerResponse);
+                cleanDesktopResponse(data.playerResponse, pruneAds);
             }
         }
         return data;
     };
-    const onResponse = mobile ? dropIdlePrompt : dropMuteOnStart;
+    const onResponse = mobile ? dropIdlePrompt : processDesktopResponse;
     install(JSON, 'parse', {
         apply(target, self, args) {
             const data = Reflect.apply(target, self, args);

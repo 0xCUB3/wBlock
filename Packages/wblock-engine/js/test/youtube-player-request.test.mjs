@@ -215,3 +215,28 @@ for(const host of ['www.youtube-nocookie.com','youtube-nocookie.com']) {
         } finally {dom2.window.close()}
     },{host,path:'/embed/embed123'});
 }
+run('desktop embed prunes in-flight player response ad payloads without prior request rewrite',async({w})=>{
+    const text=JSON.stringify({
+        playabilityStatus:{status:'OK'},
+        videoDetails:{videoId:'embed123'},
+        adPlacements:[{adPlacementRenderer:{}}],
+        adSlots:[{adSlotRenderer:{}}],
+        playerAds:[{playerLegacyDesktopWatchAdsRenderer:{}}],
+        keep:true
+    });
+    const parsed=w.JSON.parse(text);
+    assert.equal('adPlacements' in parsed,false);
+    assert.equal('adSlots' in parsed,false);
+    assert.equal('playerAds' in parsed,false);
+    assert.equal(parsed.keep,true);
+    const fetched=await new w.Response(JSON.stringify({playerResponse:JSON.parse(text)})).json();
+    assert.equal('adPlacements' in fetched.playerResponse,false);
+    assert.equal('playerAds' in fetched.playerResponse,false);
+    const unrelated=w.JSON.parse(JSON.stringify({adPlacements:[1],playerAds:[2]}));
+    assert.deepEqual(JSON.parse(JSON.stringify(unrelated.adPlacements)),[1]);
+},{host:'www.youtube.com',path:'/embed/embed123?autoplay=1'});
+run('non-embed watch page leaves unrewritten parsed player ads untouched',({w})=>{
+    const parsed=w.JSON.parse(JSON.stringify({videoDetails:{videoId:'watch123'},adPlacements:[1],playerAds:[2]}));
+    assert.deepEqual(JSON.parse(JSON.stringify(parsed.adPlacements)),[1]);
+    assert.deepEqual(JSON.parse(JSON.stringify(parsed.playerAds)),[2]);
+},{host:'www.youtube.com',path:'/watch?v=watch123'});

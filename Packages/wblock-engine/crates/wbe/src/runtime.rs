@@ -1740,6 +1740,21 @@ example.com##+js(set-constant, adsEnabled, false)
     }
 
     #[test]
+    fn embedded_cbs_compatibility_rules_cover_admiral_and_freewheel() {
+        let output = crate::compile(
+            &[crate::ListInput { text: embedded_compatibility_rules(), trusted: true }],
+            &crate::CompileOptions { safari: crate::webkit::SafariVersion::new(18, 0) },
+        );
+        let engine = Engine::deserialize(&Engine::build(&output.runtime).serialize()).unwrap();
+        let page = engine.lookup("https://www.cbs.com/shows/video/ALVE01M2GCFGB0EX39HKV1CTAK5K3Q/");
+        assert!(page.scriptlets.contains(&call(&["json-prune", "freeWheelAds"])));
+        let json = output.webkit.as_str();
+        assert!(json.contains("clearyoureyes"));
+        assert!(json.contains("cbs\\\\.com/xhr/admiral/"));
+        assert!(json.contains("v\\\\.fwmrm\\\\.net/ad/"));
+    }
+
+    #[test]
     fn adguard_scripts_round_trip_with_exceptions() {
         let rules = [
             "example.com#%#//scriptlet('prevent-canvas')",

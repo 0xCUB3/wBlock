@@ -297,9 +297,23 @@
         if (warmRegistration && names.some(name => name.endsWith('-reload'))) {
           await warmRegistration;
         }
-        for (const name of names) {
-          const result = await executeInFrame({ target, world: 'MAIN', injectImmediately: true, files: [`scriptlets/${name}.js`] });
-          pending.push(result ? [] : ubo.filter(call => call[0] === name));
+        if (names.length > 0) {
+          const batched = await executeInFrame({
+            target,
+            world: 'MAIN',
+            injectImmediately: true,
+            files: names.map(name => `scriptlets/${name}.js`)
+          });
+          if (!batched) {
+            if (names.length === 1) {
+              pending.push(ubo.filter(call => call[0] === names[0]));
+            } else {
+              for (const name of names) {
+                const result = await executeInFrame({ target, world: 'MAIN', injectImmediately: true, files: [`scriptlets/${name}.js`] });
+                pending.push(result ? [] : ubo.filter(call => call[0] === name));
+              }
+            }
+          }
         }
       }
     }
@@ -757,7 +771,15 @@
    * @param topUrl - Top-level page URL (to distinguish between frames)
    * @returns The cache key.
    */
-  const cacheKey = (url, topUrl) => `${url}#${topUrl ?? ''}`;
+  const normalizeTopHost = topUrl => {
+    if (typeof topUrl !== "string" || !topUrl) return "";
+    try {
+      return new URL(topUrl).hostname.toLowerCase();
+    } catch (_) {
+      return topUrl;
+    }
+  };
+  const cacheKey = (url, topUrl) => `${url}#${normalizeTopHost(topUrl)}`;
   // Native lookup also refreshes the bounded configuration cache.
   const requestConfiguration = async (request, url, topUrl) => {
     if (typeof url === "string" && url !== NATIVE_WARMUP_URL && /^https?:\/\//i.test(url)) {
