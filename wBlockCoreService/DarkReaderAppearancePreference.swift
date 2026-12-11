@@ -9,14 +9,14 @@ public enum DarkReaderAppearancePreference {
     public static let storageKey = "darkReaderFollowsSystemAppearance"
     public static let pureBlackStorageKey = "darkReaderPureBlack"
     public static let pureBlackFlagName = "__wblockDarkReaderPureBlack"
-    public static let storageSuiteName = "group.skula.wBlock"
+    public static var storageSuiteName: String { GroupIdentifier.shared.value }
     public static let scriptURL =
         "https://raw.githubusercontent.com/0xCUB3/wBlock-userscripts/main/packages/dark-reader/dist/dark-reader.user.js"
 
     public static func followsSystemAppearance(
         groupIdentifier: String = storageSuiteName
     ) -> Bool {
-        guard let defaults = UserDefaults(suiteName: groupIdentifier),
+        guard let defaults = GroupIdentifier.shared.userDefaults(for: groupIdentifier),
               defaults.object(forKey: storageKey) != nil
         else { return true }
         return defaults.bool(forKey: storageKey)
@@ -26,18 +26,18 @@ public enum DarkReaderAppearancePreference {
         _ followsSystemAppearance: Bool,
         groupIdentifier: String = storageSuiteName
     ) {
-        UserDefaults(suiteName: groupIdentifier)?.set(
+        GroupIdentifier.shared.userDefaults(for: groupIdentifier)?.set(
             followsSystemAppearance,
             forKey: storageKey
         )
     }
 
     public static func pureBlack(groupIdentifier: String = storageSuiteName) -> Bool {
-        UserDefaults(suiteName: groupIdentifier)?.bool(forKey: pureBlackStorageKey) ?? false
+        GroupIdentifier.shared.userDefaults(for: groupIdentifier)?.bool(forKey: pureBlackStorageKey) ?? false
     }
 
     public static func setPureBlack(_ pureBlack: Bool, groupIdentifier: String = storageSuiteName) {
-        UserDefaults(suiteName: groupIdentifier)?.set(pureBlack, forKey: pureBlackStorageKey)
+        GroupIdentifier.shared.userDefaults(for: groupIdentifier)?.set(pureBlack, forKey: pureBlackStorageKey)
     }
 
     public static func matches(scriptURL: URL?) -> Bool {

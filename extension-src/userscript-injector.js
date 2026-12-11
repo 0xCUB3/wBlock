@@ -1026,6 +1026,7 @@ if (window.wBlockUserscriptInjectorHasRun) {
             this.extensionContextUnavailableLogged = false;
             this.hadWarmStartCache = false;
             this.pageMenuBridgeElements = new Map(); // bridgeId -> script element
+            this.pageFeatureBridges = new Map(); // execution key -> script element
             this.contentMenuCommandCallbacks = new Map(); // bridgeId -> Map(commandId, callback)
             this.registeredMenuCommands = new Map(); // bridgeId -> Map(commandId, descriptor)
             this.pendingMenuInvocations = new Map(); // requestId -> { resolve, timeoutId }
@@ -2081,6 +2082,7 @@ if (window.wBlockUserscriptInjectorHasRun) {
 
             const executionKey = this.scriptExecutionKey(script);
             if (this.injectedScripts.has(executionKey)) {
+                this.notifyPageFeatures(executionKey, script.runtimeFeatures);
                 wBlockLog(`[wBlock] Userscript ${script.name} already injected. Skipping.`);
                 return;
             }
@@ -2344,6 +2346,15 @@ if (window.wBlockUserscriptInjectorHasRun) {
             };
         }
 
+        notifyPageFeatures(executionKey, features) {
+            if (!features || typeof features !== 'object') return;
+            const scriptElement = this.pageFeatureBridges.get(executionKey);
+            if (!scriptElement || typeof scriptElement.dispatchEvent !== 'function') return;
+            scriptElement.dispatchEvent(new CustomEvent('wblock-features-update', {
+                detail: JSON.stringify(features)
+            }));
+        }
+
         // Page context injection (default behavior - via <script> tag)
         injectInPageContext(script) {
             const scriptElement = document.createElement('script');
@@ -2356,6 +2367,9 @@ if (window.wBlockUserscriptInjectorHasRun) {
             }
             if (script.menuBridgeId) {
                 this.attachPageMenuCommandBridge(scriptElement, script);
+            }
+            if (script.runtimeFeatures && typeof script.runtimeFeatures === 'object') {
+                this.pageFeatureBridges.set(this.scriptExecutionKey(script), scriptElement);
             }
             (document.head || document.documentElement).appendChild(scriptElement);
             scriptElement.remove();

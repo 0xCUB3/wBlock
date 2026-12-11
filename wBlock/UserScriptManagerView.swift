@@ -1585,7 +1585,7 @@ struct TubeCleanerFeaturesPicker: View {
         Menu {
             Toggle("Chapters", isOn: $features.chapters)
             Toggle("Captions in Native Player", isOn: $features.captions)
-            Toggle("Picture in Picture", isOn: $features.pictureInPicture)
+            Toggle("Automatic Picture in Picture", isOn: $features.pictureInPicture)
             Toggle("Background Playback", isOn: $features.backgroundPlayback)
             Toggle("SponsorBlock", isOn: $features.sponsorBlock)
             Toggle("Resume Where You Left Off", isOn: $features.resumePosition)

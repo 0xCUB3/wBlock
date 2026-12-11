@@ -531,6 +531,24 @@ const runInjector = async (opts = {}, setup = null) => {
       && tWrites[1].scriptId === tube.id && tWrites[1].key === "wblock.tubeCleaner.quality" && JSON.parse(tWrites[1].rawValue) === "hd720"
       && !tubeRun.sb.__sentMessages.some((m) => m.action === "deleteUserScriptStorageValue"));
 
+  // Live feature updates reach already-injected page scripts without re-injecting.
+  let liveFeatures = { pictureInPicture: true };
+  const liveTube = await runInjector({
+    href: "https://www.youtube.com/watch?v=live",
+    nativeHandler: (msg) => {
+      if (msg.action === "getUserScripts") return { userScripts: [{ ...tube, runtimeFeatures: liveFeatures }] };
+      return { ok: true };
+    },
+  });
+  const liveEl = liveTube.sb.document.head.children.find((el) => el.getAttribute("data-userscript") === tube.name);
+  const receivedFeatures = [];
+  liveEl?.addEventListener("wblock-features-update", (ev) => receivedFeatures.push(JSON.parse(ev.detail)));
+  liveFeatures = { pictureInPicture: false };
+  await liveTube.sb.__onMessage({ type: "wblock:clearDocumentStartSessionCache" });
+  await settle(20);
+  check("live runtimeFeatures update dispatches to already-injected script without double injection",
+    liveTube.wrappers().length === 1 && receivedFeatures.length === 1 && receivedFeatures[0].pictureInPicture === false);
+
   // AdGuard Popup Blocker bounded list storage + window.open bypass + options fallback
   const popupBlocker = {
     ...fakeScript, id: "official-popup-blocker",

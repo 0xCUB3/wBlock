@@ -78,6 +78,10 @@ struct SiteAndFeaturePreferencesTests {
         withDefaultsSuite("tube-cleaner") { suite, defaults in
             check(TubeCleanerDeArrowPreference.matches(scriptURL: URL(string: TubeCleanerDeArrowPreference.scriptURL)), "Tube Cleaner URL matches")
             check(!TubeCleanerDeArrowPreference.matches(scriptURL: URL(string: DarkReaderAppearancePreference.scriptURL)), "Dark Reader URL must not match")
+            check(TubeCleanerDeArrowPreference.storageSuiteName == GroupIdentifier.shared.value
+                  && PlayerCleanerPreference.storageSuiteName == GroupIdentifier.shared.value
+                  && DarkReaderAppearancePreference.storageSuiteName == GroupIdentifier.shared.value,
+                  "cleaner/Dark Reader preferences default to GroupIdentifier.shared.value")
 
             let def = TubeCleanerDeArrowPreference.settings(groupIdentifier: suite)
             check(!def.enabled && def.replaceTitles && def.replaceThumbnails && def.showOriginalOnHover && !def.randomThumbnails, "DeArrow defaults")

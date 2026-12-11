@@ -1629,6 +1629,9 @@ public enum WebExtensionRequestHandler {
                 contentDigest: runtimePrefix != nil ? prepared?.contentDigest(from: script.content) : nil
             )
             descriptor["disabledHosts"] = userScriptManager.disabledHosts(forScriptID: script.id)
+            if let runtimeFeatures = runtimeFeaturesPayload(for: script) {
+                descriptor["runtimeFeatures"] = runtimeFeatures
+            }
             let siteAccess = userScriptManager.siteAccess(forScriptID: script.id)
             if siteAccess.onlySelectedSites { descriptor["allowedHosts"] = siteAccess.hosts }
             if script.usesGMStorage {
@@ -1726,6 +1729,33 @@ public enum WebExtensionRequestHandler {
                 settings: legacySettings,
                 features: TubeCleanerDeArrowPreference.features()
             )
+        }
+        return nil
+    }
+
+    private static func runtimeFeaturesPayload(for script: UserScript) -> [String: Bool]? {
+        if PlayerCleanerPreference.matches(scriptURL: script.url) {
+            let f = PlayerCleanerPreference.features()
+            return [
+                "autoPictureInPicture": f.autoPictureInPicture,
+                "backgroundPlayback": f.backgroundPlayback
+            ]
+        }
+        if TubeCleanerDeArrowPreference.matches(scriptURL: script.url) {
+            let f = TubeCleanerDeArrowPreference.features()
+            return [
+                "chapters": f.chapters,
+                "captions": f.captions,
+                "pictureInPicture": f.pictureInPicture,
+                "backgroundPlayback": f.backgroundPlayback,
+                "sponsorBlock": f.sponsorBlock,
+                "resumePosition": f.resumePosition,
+                "toolbar": f.toolbar,
+                "hideShorts": f.hideShorts,
+                "disableAutoplay": f.disableAutoplay,
+                "disableStableVolume": f.disableStableVolume,
+                "disableAmbientMode": f.disableAmbientMode
+            ]
         }
         return nil
     }

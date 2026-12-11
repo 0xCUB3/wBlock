@@ -454,6 +454,7 @@ export function makeUserscriptSandbox({
     setTimeout: timers ? timers.setTimeout : setTimeout, clearTimeout: timers ? timers.clearTimeout : clearTimeout,
     Date: timers ? timers.Date : Date,
     atob: (b64) => Buffer.from(b64, "base64").toString("binary"),
+    CustomEvent: class CustomEvent { constructor(type, init) { this.type = type; this.detail = init?.detail; } },
     Blob: class Blob { constructor(p, o) { this.parts = p; this.type = o?.type || ""; } },
     console: { log() {}, warn() {}, error() {}, info() {}, debug() {}, trace() {} },
     location: { href, hostname: pageURL.hostname, protocol: pageURL.protocol, pathname: pageURL.pathname },

@@ -22,13 +22,13 @@ public enum PlayerCleanerPreference {
     }
 
     public static let featuresStorageKey = "playerCleanerFeatures"
-    public static let storageSuiteName = "group.skula.wBlock"
+    public static var storageSuiteName: String { GroupIdentifier.shared.value }
     public static let scriptURL =
         "https://raw.githubusercontent.com/0xCUB3/wBlock-userscripts/main/packages/player-cleaner/dist/player-cleaner.user.js"
     public static let featuresConstantName = "__wblockPlayerCleanerFeatures"
 
     public static func features(groupIdentifier: String = storageSuiteName) -> Features {
-        guard let data = UserDefaults(suiteName: groupIdentifier)?.data(forKey: featuresStorageKey),
+        guard let data = GroupIdentifier.shared.userDefaults(for: groupIdentifier)?.data(forKey: featuresStorageKey),
               let features = try? JSONDecoder().decode(Features.self, from: data)
         else { return Features() }
         return features
@@ -36,7 +36,7 @@ public enum PlayerCleanerPreference {
 
     public static func setFeatures(_ features: Features, groupIdentifier: String = storageSuiteName) {
         guard let data = try? JSONEncoder().encode(features) else { return }
-        UserDefaults(suiteName: groupIdentifier)?.set(data, forKey: featuresStorageKey)
+        GroupIdentifier.shared.userDefaults(for: groupIdentifier)?.set(data, forKey: featuresStorageKey)
     }
 
     public static func matches(scriptURL: URL?) -> Bool {
