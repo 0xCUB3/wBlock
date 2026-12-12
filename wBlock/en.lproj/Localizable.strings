@@ -1295,16 +1295,13 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Edit Redirect" = "Edit Redirect";
 "No Regex Redirects" = "No Regex Redirects";
 "No Matching Redirects" = "No Matching Redirects";
-"Applied to Safari" = "Applied to Safari";
+"Saved" = "Saved";
 "Applying to Safari…" = "Applying to Safari…";
-"Apply Now" = "Apply Now";
 "Unapplied Changes" = "Unapplied Changes";
 "Apply pending filter and redirect changes to Safari." = "Apply pending filter and redirect changes to Safari.";
-"Changes apply automatically, or apply now to force a rebuild." = "Changes apply automatically, or apply now to force a rebuild.";
 "Filtering is paused" = "Filtering is paused";
 "Resume filtering to apply redirect rules in Safari." = "Resume filtering to apply redirect rules in Safari.";
 "Could not save redirect rules" = "Could not save redirect rules";
-"Safari Redirects" = "Safari Redirects";
 "Safari Address Bar" = "Safari Address Bar";
 "Safari default" = "Safari default";
 "Search Engine" = "Search Engine";

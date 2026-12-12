@@ -1286,16 +1286,13 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Edit Redirect" = "Επεξεργασία ανακατεύθυνσης";
 "No Regex Redirects" = "Καμία ανακατεύθυνση Regex";
 "No Matching Redirects" = "Καμία αντίστοιχη ανακατεύθυνση";
-"Applied to Safari" = "Εφαρμόστηκε στο Safari";
+"Saved" = "Αποθηκεύτηκε";
 "Applying to Safari…" = "Εφαρμογή στο Safari…";
-"Apply Now" = "Εφαρμογή τώρα";
 "Unapplied Changes" = "Μη εφαρμοσμένες αλλαγές";
 "Apply pending filter and redirect changes to Safari." = "Εφαρμόστε τις εκκρεμείς αλλαγές φίλτρων και ανακατευθύνσεων στο Safari.";
-"Changes apply automatically, or apply now to force a rebuild." = "Οι αλλαγές εφαρμόζονται αυτόματα ή πατήστε Εφαρμογή τώρα για άμεση αναδόμηση.";
 "Filtering is paused" = "Το φιλτράρισμα είναι σε παύση";
 "Resume filtering to apply redirect rules in Safari." = "Συνεχίστε το φιλτράρισμα για να εφαρμοστούν οι κανόνες ανακατεύθυνσης στο Safari.";
 "Could not save redirect rules" = "Αδυναμία αποθήκευσης κανόνων ανακατεύθυνσης";
-"Safari Redirects" = "Ανακατευθύνσεις Safari";
 "Safari Address Bar" = "Γραμμή διευθύνσεων Safari";
 "Safari default" = "Προεπιλογή Safari";
 "Search Engine" = "Μηχανή αναζήτησης";

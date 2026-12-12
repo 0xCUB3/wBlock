@@ -1295,16 +1295,13 @@ Bu filtreleri yeniden etkinleştirmek için diğer büyük filtreleri devre dı�
 "Edit Redirect" = "Yönlendirmeyi Düzenle";
 "No Regex Redirects" = "Regex Yönlendirmesi Yok";
 "No Matching Redirects" = "Eşleşen Yönlendirme Yok";
-"Applied to Safari" = "Safari’ye Uygulandı";
+"Saved" = "Kaydedildi";
 "Applying to Safari…" = "Safari’ye Uygulanıyor…";
-"Apply Now" = "Şimdi Uygula";
 "Unapplied Changes" = "Uygulanmamış Değişiklikler";
 "Apply pending filter and redirect changes to Safari." = "Bekleyen filtre ve yönlendirme değişikliklerini Safari’ye uygulayın.";
-"Changes apply automatically, or apply now to force a rebuild." = "Değişiklikler otomatik olarak uygulanır veya yeniden oluşturmayı zorlamak için Şimdi Uygula’ya dokunun.";
 "Filtering is paused" = "Filtreleme duraklatıldı";
 "Resume filtering to apply redirect rules in Safari." = "Yönlendirme kurallarını Safari’ye uygulamak için filtrelemeyi sürdürün.";
 "Could not save redirect rules" = "Yönlendirme kuralları kaydedilemedi";
-"Safari Redirects" = "Safari Yönlendirmeleri";
 "Safari Address Bar" = "Safari Adres Çubuğu";
 "Safari default" = "Safari varsayılanı";
 "Search Engine" = "Arama Motoru";

@@ -6,8 +6,7 @@ struct RegexRedirectsView: View {
     private enum SyncStatus: Equatable {
         case idle
         case syncing
-        case synced
-        case paused
+        case saved
         case failed
     }
 
@@ -32,21 +31,14 @@ struct RegexRedirectsView: View {
 
     var body: some View {
         SettingsPage {
-            if filterManager.hasUnappliedChanges || !rules.isEmpty || syncStatus != .idle {
-                applySection
-            }
-            if !filteredRules.isEmpty {
-                Section {
-                    ForEach(filteredRules) { rule in
+            applySection
+            let visibleRules = filteredRules
+            Section {
+                if !visibleRules.isEmpty {
+                    ForEach(visibleRules) { rule in
                         ruleRow(rule)
                     }
-                } header: {
-                    Text("Redirects")
-                } footer: {
-                    Text("Redirects apply automatically in Safari using regular expressions and capture groups ($1, $2, …).")
-                }
-            } else if rules.isEmpty {
-                Section {
+                } else if rules.isEmpty {
                     VStack(spacing: 12) {
                         Image(systemName: "arrow.triangle.turn.up.right.circle")
                             .scaledSystemFont(size: 44, relativeTo: .largeTitle)
@@ -71,9 +63,7 @@ struct RegexRedirectsView: View {
                     }
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 36)
-                }
-            } else {
-                Section {
+                } else {
                     VStack(spacing: 12) {
                         Image(systemName: "magnifyingglass")
                             .scaledSystemFont(size: 36, relativeTo: .largeTitle)
@@ -88,9 +78,36 @@ struct RegexRedirectsView: View {
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 32)
                 }
+            } header: {
+                HStack {
+                    Text("Redirects")
+                    Spacer()
+                    if !filterManager.hasUnappliedChanges && !filterManager.pausedComponents.contains(.filters) {
+                        if syncStatus == .syncing {
+                            ProgressView()
+                                .controlSize(.small)
+                                .accessibilityLabel("Applying to Safari…")
+                        } else if syncStatus == .saved {
+                            Label("Saved", systemImage: "checkmark")
+                                .foregroundStyle(.green)
+                                .textCase(nil)
+                                .transition(.opacity)
+                        }
+                    }
+                }
+            } footer: {
+                if !visibleRules.isEmpty {
+                    Text("Redirects apply automatically in Safari using regular expressions and capture groups ($1, $2, …).")
+                }
             }
         }
         .pageTitle("Regex Redirects")
+        .task(id: syncStatus) {
+            guard syncStatus == .saved else { return }
+            try? await TaskSleep.sleep(for: .milliseconds(1500))
+            guard !Task.isCancelled, syncStatus == .saved else { return }
+            withMotion(.fade) { syncStatus = .idle }
+        }
         .modifier(SitePageToolbar(
             canUndo: !undoStack.isEmpty,
             canRedo: !redoStack.isEmpty,
@@ -138,6 +155,7 @@ struct RegexRedirectsView: View {
         let latest = RegexRedirectPreference.rules()
         guard latest != rules else { return }
         rules = latest
+        syncStatus = .idle
         undoStack = []
         redoStack = []
     }
@@ -241,49 +259,32 @@ struct RegexRedirectsView: View {
         apply(next)
     }
 
+    @ViewBuilder
     private var applySection: some View {
-        Section {
-            HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 2) {
-                    if filterManager.hasUnappliedChanges {
+        if filterManager.pausedComponents.contains(.filters) {
+            if !rules.isEmpty || filterManager.hasUnappliedChanges {
+                Section {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Filtering is paused")
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(.orange)
+                        Text("Resume filtering to apply redirect rules in Safari.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+        } else if filterManager.hasUnappliedChanges {
+            Section {
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2) {
                         Text("Unapplied Changes")
                             .font(.subheadline.weight(.medium))
                         Text("Apply pending filter and redirect changes to Safari.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
-                    } else {
-                        switch syncStatus {
-                        case .syncing:
-                            Text("Applying to Safari…")
-                                .font(.subheadline.weight(.medium))
-                        case .synced:
-                            Label("Applied to Safari", systemImage: "checkmark.circle.fill")
-                                .font(.subheadline.weight(.medium))
-                                .foregroundStyle(.green)
-                        case .paused:
-                            Text("Filtering is paused")
-                                .font(.subheadline.weight(.medium))
-                                .foregroundStyle(.orange)
-                            Text("Resume filtering to apply redirect rules in Safari.")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        case .failed:
-                            Text("Could not save redirect rules")
-                                .font(.subheadline.weight(.medium))
-                                .foregroundStyle(.red)
-                        case .idle:
-                            Text("Safari Redirects")
-                                .font(.subheadline.weight(.medium))
-                            Text("Changes apply automatically, or apply now to force a rebuild.")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
                     }
-                }
-
-                Spacer(minLength: 8)
-
-                if filterManager.hasUnappliedChanges {
+                    Spacer(minLength: 8)
                     Button("Apply Changes") {
                         Haptics.play(.toggle)
                         filterManager.checkAndEnableFilters(forceReload: true)
@@ -291,21 +292,22 @@ struct RegexRedirectsView: View {
                     .buttonStyle(.borderedProminent)
                     .controlSize(.small)
                     .disabled(filterManager.isLoading || filterManager.showingApplyProgressSheet)
-                } else {
-                    Button {
+                }
+            }
+        } else if syncStatus == .failed {
+            Section {
+                HStack {
+                    Text("Could not save redirect rules")
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(.red)
+                    Spacer()
+                    Button("Retry") {
                         Haptics.play(.toggle)
                         Task { await refreshRedirectsNow() }
-                    } label: {
-                        if syncStatus == .syncing {
-                            ProgressView()
-                                .controlSize(.small)
-                        } else {
-                            Text("Apply Now")
-                        }
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
-                    .disabled(syncStatus == .syncing || filterManager.isLoading)
+                    .disabled(filterManager.isLoading)
                 }
             }
         }
@@ -318,17 +320,10 @@ struct RegexRedirectsView: View {
     }
 
     private func refreshRedirectsNow() async {
-        if BlockingPauseStore.isPaused(.filters) {
-            syncStatus = .paused
-            return
-        }
+        guard !BlockingPauseStore.isPaused(.filters) else { return }
         syncStatus = .syncing
         let saved = await filterManager.refreshDNRRules()
-        if BlockingPauseStore.isPaused(.filters) {
-            syncStatus = .paused
-        } else {
-            syncStatus = saved ? .synced : .failed
-        }
+        syncStatus = BlockingPauseStore.isPaused(.filters) ? .idle : (saved ? .saved : .failed)
     }
 }
 

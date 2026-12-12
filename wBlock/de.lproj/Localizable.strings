@@ -1286,16 +1286,13 @@ Um diese Filter wieder zu aktivieren, deaktiviere andere große Filter und wende
 "Edit Redirect" = "Weiterleitung bearbeiten";
 "No Regex Redirects" = "Keine Regex-Weiterleitungen";
 "No Matching Redirects" = "Keine passenden Weiterleitungen";
-"Applied to Safari" = "In Safari angewendet";
+"Saved" = "Gespeichert";
 "Applying to Safari…" = "Wird in Safari angewendet…";
-"Apply Now" = "Jetzt anwenden";
 "Unapplied Changes" = "Nicht angewendete Änderungen";
 "Apply pending filter and redirect changes to Safari." = "Ausstehende Filter- und Weiterleitungsänderungen in Safari anwenden.";
-"Changes apply automatically, or apply now to force a rebuild." = "Änderungen werden automatisch angewendet, oder wende sie jetzt an, um eine Neuerstellung zu erzwingen.";
 "Filtering is paused" = "Filterung ist pausiert";
 "Resume filtering to apply redirect rules in Safari." = "Setze die Filterung fort, um Weiterleitungsregeln in Safari anzuwenden.";
 "Could not save redirect rules" = "Weiterleitungsregeln konnten nicht gespeichert werden";
-"Safari Redirects" = "Safari-Weiterleitungen";
 "Safari Address Bar" = "Safari-Adressleiste";
 "Safari default" = "Safari-Standard";
 "Search Engine" = "Suchmaschine";

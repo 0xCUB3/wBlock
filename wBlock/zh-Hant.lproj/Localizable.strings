@@ -1286,16 +1286,13 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Edit Redirect" = "編輯重新導向";
 "No Regex Redirects" = "沒有正規表示式重新導向";
 "No Matching Redirects" = "沒有符合的重新導向";
-"Applied to Safari" = "已套用至 Safari";
+"Saved" = "已儲存";
 "Applying to Safari…" = "正在套用至 Safari…";
-"Apply Now" = "立即套用";
 "Unapplied Changes" = "未套用的變更";
 "Apply pending filter and redirect changes to Safari." = "將待套用的過濾器與重新導向變更套用至 Safari。";
-"Changes apply automatically, or apply now to force a rebuild." = "變更會自動套用，或點按「立即套用」強制重新建置。";
 "Filtering is paused" = "過濾已暫停";
 "Resume filtering to apply redirect rules in Safari." = "恢復過濾以在 Safari 套用重新導向規則。";
 "Could not save redirect rules" = "無法儲存重新導向規則";
-"Safari Redirects" = "Safari 重新導向";
 "Safari Address Bar" = "Safari 網址列";
 "Safari default" = "Safari 預設";
 "Search Engine" = "搜尋引擎";

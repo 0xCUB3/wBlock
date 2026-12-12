@@ -1286,16 +1286,13 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Edit Redirect" = "编辑重定向";
 "No Regex Redirects" = "无正则重定向";
 "No Matching Redirects" = "无匹配的重定向";
-"Applied to Safari" = "已应用到 Safari";
+"Saved" = "已保存";
 "Applying to Safari…" = "正在应用到 Safari…";
-"Apply Now" = "立即应用";
 "Unapplied Changes" = "未应用的更改";
 "Apply pending filter and redirect changes to Safari." = "将待处理的过滤器和重定向更改应用到 Safari。";
-"Changes apply automatically, or apply now to force a rebuild." = "更改会自动应用，也可点击“立即应用”强制重新构建。";
 "Filtering is paused" = "过滤已暂停";
 "Resume filtering to apply redirect rules in Safari." = "恢复过滤以在 Safari 中应用重定向规则。";
 "Could not save redirect rules" = "无法保存重定向规则";
-"Safari Redirects" = "Safari 重定向";
 "Safari Address Bar" = "Safari 地址栏";
 "Safari default" = "Safari 默认";
 "Search Engine" = "搜索引擎";

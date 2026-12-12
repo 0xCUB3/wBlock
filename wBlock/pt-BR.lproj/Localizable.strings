@@ -1286,16 +1286,13 @@ Para reativá-los, desative outros filtros grandes e aplique as alterações nov
 "Edit Redirect" = "Editar Redirecionamento";
 "No Regex Redirects" = "Nenhum Redirecionamento Regex";
 "No Matching Redirects" = "Nenhum Redirecionamento Correspondente";
-"Applied to Safari" = "Aplicado ao Safari";
+"Saved" = "Salvo";
 "Applying to Safari…" = "Aplicando ao Safari…";
-"Apply Now" = "Aplicar Agora";
 "Unapplied Changes" = "Alterações Não Aplicadas";
 "Apply pending filter and redirect changes to Safari." = "Aplique alterações pendentes de filtros e redirecionamentos ao Safari.";
-"Changes apply automatically, or apply now to force a rebuild." = "As alterações são aplicadas automaticamente, ou toque em Aplicar Agora para forçar uma recompilação.";
 "Filtering is paused" = "A filtragem está pausada";
 "Resume filtering to apply redirect rules in Safari." = "Retome a filtragem para aplicar regras de redirecionamento no Safari.";
 "Could not save redirect rules" = "Não foi possível salvar as regras de redirecionamento";
-"Safari Redirects" = "Redirecionamentos do Safari";
 "Safari Address Bar" = "Barra de Endereços do Safari";
 "Safari default" = "Padrão do Safari";
 "Search Engine" = "Buscador";

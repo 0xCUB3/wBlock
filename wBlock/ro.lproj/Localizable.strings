@@ -1286,16 +1286,13 @@ Pentru a le reactiva, dezactivează alte filtre mari și aplică din nou modific
 "Edit Redirect" = "Editează redirecționarea";
 "No Regex Redirects" = "Nicio redirecționare Regex";
 "No Matching Redirects" = "Nicio redirecționare potrivită";
-"Applied to Safari" = "Aplicat în Safari";
+"Saved" = "Salvat";
 "Applying to Safari…" = "Se aplică în Safari…";
-"Apply Now" = "Aplică acum";
 "Unapplied Changes" = "Modificări neaplicate";
 "Apply pending filter and redirect changes to Safari." = "Aplică în Safari modificările în așteptare pentru filtre și redirecționări.";
-"Changes apply automatically, or apply now to force a rebuild." = "Modificările se aplică automat, sau apasă Aplică acum pentru a forța reconstrucția.";
 "Filtering is paused" = "Filtrarea este în pauză";
 "Resume filtering to apply redirect rules in Safari." = "Reia filtrarea pentru a aplica regulile de redirecționare în Safari.";
 "Could not save redirect rules" = "Nu s-au putut salva regulile de redirecționare";
-"Safari Redirects" = "Redirecționări Safari";
 "Safari Address Bar" = "Bara de adrese Safari";
 "Safari default" = "Implicit Safari";
 "Search Engine" = "Motor de căutare";
