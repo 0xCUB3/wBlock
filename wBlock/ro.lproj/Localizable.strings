@@ -1331,3 +1331,5 @@ Pentru a le reactiva, dezactivează alte filtre mari și aplică din nou modific
 "Total" = "Total";
 "URL Patterns" = "Modele URL";
 "Applies To" = "Se aplică la";
+"Same Match Pattern" = "Același model de potrivire";
+"These redirects use the same match pattern. Only one can redirect a matching URL." = "Aceste redirecționări folosesc același model. Numai una poate redirecționa o adresă URL care se potrivește.";

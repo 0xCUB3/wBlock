@@ -552,6 +552,25 @@ struct DNRRulesSuite {
         expectEqual(RegexRedirectPreference.presets.first { $0.id == "google-ai-mode-udm50" }?.rule.replacement, "$1&udm=50", "AI mode preset")
         let forums = RegexRedirectPreference.presets.first { $0.id == "google-forums-udm18" }!
         expect(forums.rule.replacement == "$1&udm=18" && forums.rule.excludePattern == udm14.rule.excludePattern, "forums preset")
+        let conflicts = RegexRedirectPreference.hasMatchConflict
+        expect(conflicts([forums.rule], [udm14.rule]), "different Google presets share a Match pattern")
+        expect(conflicts([forums.rule, udm14.rule], []), "batch preset selection warns once")
+        var disabled = forums.rule
+        disabled.isEnabled = false
+        expect(!conflicts([disabled], [udm14.rule]) && !conflicts([udm14.rule], [disabled]), "disabled rules do not conflict")
+        expect(conflicts([forums.rule], [disabled, udm14.rule]), "enabling a second match warns")
+        var edit = rawRule
+        edit.pattern = " " + forums.rule.pattern + " "
+        expect(conflicts([edit], [rawRule, forums.rule]), "editing the pattern checks other active rules")
+        expect(!conflicts([edit], [rawRule]), "a rule never conflicts with itself")
+        expect(!conflicts([rawRule], [forums.rule, udm14.rule]), "existing conflicts do not block unrelated changes")
+        let engines = try ["https://kagi.com/search?q=%s", "https://search.brave.com/search?q=%s"].map { url in
+            guard let rule = RegexRedirectPreference.makeSearchEngineRule(engine: .google, destinationTemplate: url) else {
+                throw NSError(domain: "Search engine fixture", code: 1)
+            }
+            return rule
+        }
+        expect(conflicts([engines[1]], [engines[0]]), "two destinations for Safari Google searches")
         let verbatim = RegexRedirectPreference.presets.first { $0.id == "google-verbatim-tbs" }!
         let verbGen = G.generateRules(from: "", regexRedirects: [verbatim.rule])
         let verbAllows = try verbGen.rules.filter { $0.action.type == "allow" }.map { try NSRegularExpression(pattern: $0.condition.regexFilter!, options: [.caseInsensitive]) }

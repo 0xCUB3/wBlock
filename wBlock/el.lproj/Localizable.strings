@@ -1331,3 +1331,5 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Total" = "Σύνολο";
 "URL Patterns" = "Μοτίβα URL";
 "Applies To" = "Ισχύει για";
+"Same Match Pattern" = "Ίδιο μοτίβο αντιστοίχισης";
+"These redirects use the same match pattern. Only one can redirect a matching URL." = "Αυτές οι ανακατευθύνσεις χρησιμοποιούν το ίδιο μοτίβο. Μόνο μία μπορεί να ανακατευθύνει μια διεύθυνση URL που ταιριάζει.";

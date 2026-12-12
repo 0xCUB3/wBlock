@@ -1331,3 +1331,5 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Total" = "الإجمالي";
 "URL Patterns" = "أنماط الروابط";
 "Applies To" = "ينطبق على";
+"Same Match Pattern" = "نمط المطابقة نفسه";
+"These redirects use the same match pattern. Only one can redirect a matching URL." = "تستخدم عمليات إعادة التوجيه هذه نمط المطابقة نفسه. يمكن لواحدة فقط إعادة توجيه عنوان URL مطابق.";

@@ -1340,3 +1340,5 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Total" = "مجموع";
 "URL Patterns" = "الگوهای نشانی";
 "Applies To" = "اعمال روی";
+"Same Match Pattern" = "الگوی تطبیق یکسان";
+"These redirects use the same match pattern. Only one can redirect a matching URL." = "این تغییرمسیرها از یک الگوی تطبیق استفاده می‌کنند. فقط یکی از آن‌ها می‌تواند نشانی منطبق را تغییر مسیر دهد.";

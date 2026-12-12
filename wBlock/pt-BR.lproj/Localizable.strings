@@ -1331,3 +1331,5 @@ Para reativá-los, desative outros filtros grandes e aplique as alterações nov
 "Total" = "Total";
 "URL Patterns" = "Padrões de URL";
 "Applies To" = "Aplica-se a";
+"Same Match Pattern" = "Mesmo padrão de correspondência";
+"These redirects use the same match pattern. Only one can redirect a matching URL." = "Estes redirecionamentos usam o mesmo padrão. Apenas um pode redirecionar um URL correspondente.";

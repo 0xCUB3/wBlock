@@ -1331,3 +1331,5 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Total" = "합계";
 "URL Patterns" = "URL 패턴";
 "Applies To" = "적용 대상";
+"Same Match Pattern" = "동일한 일치 패턴";
+"These redirects use the same match pattern. Only one can redirect a matching URL." = "이 리디렉션은 같은 패턴을 사용합니다. 일치하는 URL에는 하나만 적용할 수 있습니다.";

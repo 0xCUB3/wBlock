@@ -1331,3 +1331,5 @@ Az újbóli engedélyezésükhöz tilts le más nagy szűrőket, majd alkalmazd 
 "Total" = "Összesen";
 "URL Patterns" = "URL-minták";
 "Applies To" = "Hatály";
+"Same Match Pattern" = "Azonos illesztési minta";
+"These redirects use the same match pattern. Only one can redirect a matching URL." = "Ezek az átirányítások ugyanazt a mintát használják. Egy illeszkedő URL-t csak az egyik irányíthat át.";

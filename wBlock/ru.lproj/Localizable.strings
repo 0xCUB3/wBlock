@@ -1331,3 +1331,5 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Total" = "Всего";
 "URL Patterns" = "Шаблоны URL";
 "Applies To" = "Применяется к";
+"Same Match Pattern" = "Одинаковый шаблон";
+"These redirects use the same match pattern. Only one can redirect a matching URL." = "Эти перенаправления используют один и тот же шаблон. Для подходящего URL может сработать только одно из них.";

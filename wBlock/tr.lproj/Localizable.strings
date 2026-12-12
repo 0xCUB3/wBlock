@@ -1340,3 +1340,5 @@ Bu filtreleri yeniden etkinleştirmek için diğer büyük filtreleri devre dı�
 "Total" = "Toplam";
 "URL Patterns" = "URL Desenleri";
 "Applies To" = "Uygulandığı Yer";
+"Same Match Pattern" = "Aynı eşleşme deseni";
+"These redirects use the same match pattern. Only one can redirect a matching URL." = "Bu yönlendirmeler aynı deseni kullanıyor. Eşleşen bir URL’yi yalnızca biri yönlendirebilir.";

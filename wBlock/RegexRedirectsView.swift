@@ -1,6 +1,20 @@
 import SwiftUI
 import wBlockCoreService
 
+private extension View {
+    func redirectWarning<Value>(_ pending: Binding<Value?>, confirm: @escaping (Value) -> Void) -> some View {
+        alert("Same Match Pattern", isPresented: Binding(
+            get: { pending.wrappedValue != nil },
+            set: { if !$0 { pending.wrappedValue = nil } }
+        ), presenting: pending.wrappedValue) { value in
+            Button("Cancel", role: .cancel) {}
+            Button("Continue") { confirm(value) }
+        } message: { _ in
+            Text("These redirects use the same match pattern. Only one can redirect a matching URL.")
+        }
+    }
+}
+
 /// Manages user-defined regex URL redirects backed by Safari DNR `regexSubstitution` (#1176, #1191).
 struct RegexRedirectsView: View {
     private enum SyncStatus: Equatable {
@@ -14,6 +28,7 @@ struct RegexRedirectsView: View {
     @State private var rules: [RegexRedirectPreference.Rule] = RegexRedirectPreference.rules()
     @State private var searchText = ""
     @State private var showingAddSheet = false
+    @State private var pendingEnable: UUID?
     @State private var editingRule: RegexRedirectPreference.Rule?
     @State private var undoStack: [[RegexRedirectPreference.Rule]] = []
     @State private var redoStack: [[RegexRedirectPreference.Rule]] = []
@@ -123,6 +138,7 @@ struct RegexRedirectsView: View {
             .labelStyle(.iconOnly)
             .help("Add Redirect")
         })
+        .redirectWarning($pendingEnable) { setEnabled(true, id: $0) }
         .sheet(isPresented: $showingAddSheet) {
             AddRegexRedirectSheet(existingRules: rules) { added in
                 guard !added.isEmpty else { return }
@@ -131,7 +147,7 @@ struct RegexRedirectsView: View {
             }
         }
         .sheet(item: $editingRule) { rule in
-            RegexRedirectRuleEditorSheet(rule: rule) { updated in
+            RegexRedirectRuleEditorSheet(rule: rule, existingRules: rules) { updated in
                 var next = rules
                 if let idx = next.firstIndex(where: { $0.id == updated.id }) {
                     next[idx] = updated
@@ -225,10 +241,12 @@ struct RegexRedirectsView: View {
             Toggle("", isOn: Binding(
                 get: { rule.isEnabled },
                 set: { enabled in
-                    var next = rules
-                    if let idx = next.firstIndex(where: { $0.id == rule.id }) {
-                        next[idx].isEnabled = enabled
-                        commit(next)
+                    var candidate = rule
+                    candidate.isEnabled = enabled
+                    if RegexRedirectPreference.hasMatchConflict([candidate], existing: rules) {
+                        pendingEnable = rule.id
+                    } else {
+                        setEnabled(enabled, id: rule.id)
                     }
                 }
             ))
@@ -236,6 +254,13 @@ struct RegexRedirectsView: View {
             .toggleStyle(.switch)
             .fixedSize()
         }
+    }
+
+    private func setEnabled(_ enabled: Bool, id: UUID) {
+        guard let index = rules.firstIndex(where: { $0.id == id }) else { return }
+        var next = rules
+        next[index].isEnabled = enabled
+        commit(next)
     }
 
     private func commit(_ next: [RegexRedirectPreference.Rule]) {
@@ -363,6 +388,7 @@ private struct AddRegexRedirectSheet: View {
     @State private var isDocumentOnly = true
     @State private var selectedSearchEngine: RegexRedirectPreference.SafariSearchEngine = .google
     @State private var searchURLInput = ""
+    @State private var pendingAdd: [RegexRedirectPreference.Rule]?
     @State private var selectedPresetIDs: Set<String> = []
 
     private var customValidationError: String? {
@@ -443,6 +469,7 @@ private struct AddRegexRedirectSheet: View {
                 presetsForm
             }
         }
+        .redirectWarning($pendingAdd, confirm: add)
     }
 
     @ViewBuilder
@@ -616,7 +643,13 @@ private struct AddRegexRedirectSheet: View {
         .opacity(isAlreadyAdded ? 0.65 : 1)
     }
 
+    private func add(_ added: [RegexRedirectPreference.Rule]) {
+        onAdd(added)
+        dismiss()
+    }
+
     private func submit() {
+        let added: [RegexRedirectPreference.Rule]
         switch mode {
         case .custom:
             guard canSubmitCustom else { return }
@@ -627,14 +660,12 @@ private struct AddRegexRedirectSheet: View {
                 isEnabled: true,
                 isDocumentOnly: isDocumentOnly
             )
-            onAdd([newRule])
-            dismiss()
+            added = [newRule]
         case .searchEngine:
             guard canSubmitSearchEngine, let newRule = searchEngineCandidateRule else { return }
-            onAdd([newRule])
-            dismiss()
+            added = [newRule]
         case .presets:
-            let added = RegexRedirectPreference.presets.compactMap { preset -> RegexRedirectPreference.Rule? in
+            added = RegexRedirectPreference.presets.compactMap { preset -> RegexRedirectPreference.Rule? in
                 guard selectedPresetIDs.contains(preset.id),
                       !existingRules.contains(where: { $0.matchesDefinition(of: preset.rule) })
                 else { return nil }
@@ -643,8 +674,11 @@ private struct AddRegexRedirectSheet: View {
                 return rule
             }
             guard !added.isEmpty else { return }
-            onAdd(added)
-            dismiss()
+        }
+        if RegexRedirectPreference.hasMatchConflict(added, existing: existingRules) {
+            pendingAdd = added
+        } else {
+            add(added)
         }
     }
 }
@@ -655,10 +689,13 @@ private struct RegexRedirectRuleEditorSheet: View {
     @State private var replacement: String
     @State private var excludePattern: String
     @State private var isDocumentOnly: Bool
+    @State private var pendingEdit: RegexRedirectPreference.Rule?
+    private let existingRules: [RegexRedirectPreference.Rule]
     private let original: RegexRedirectPreference.Rule
     private let onSave: (RegexRedirectPreference.Rule) -> Void
 
-    init(rule: RegexRedirectPreference.Rule, onSave: @escaping (RegexRedirectPreference.Rule) -> Void) {
+    init(rule: RegexRedirectPreference.Rule, existingRules: [RegexRedirectPreference.Rule], onSave: @escaping (RegexRedirectPreference.Rule) -> Void) {
+        self.existingRules = existingRules
         self.original = rule
         self.onSave = onSave
         _pattern = State(initialValue: rule.pattern)
@@ -688,8 +725,11 @@ private struct RegexRedirectRuleEditorSheet: View {
                 let trimmedExclude = excludePattern.trimmingCharacters(in: .whitespacesAndNewlines)
                 updated.excludePattern = trimmedExclude.isEmpty ? nil : trimmedExclude
                 updated.isDocumentOnly = isDocumentOnly
-                onSave(updated)
-                dismiss()
+                if RegexRedirectPreference.hasMatchConflict([updated], existing: existingRules) {
+                    pendingEdit = updated
+                } else {
+                    save(updated)
+                }
             }
         ) {
             SettingsPage {
@@ -731,5 +771,11 @@ private struct RegexRedirectRuleEditorSheet: View {
         #if os(macOS)
         .frame(minWidth: 440, minHeight: 320)
         #endif
+        .redirectWarning($pendingEdit, confirm: save)
+    }
+
+    private func save(_ updated: RegexRedirectPreference.Rule) {
+        onSave(updated)
+        dismiss()
     }
 }

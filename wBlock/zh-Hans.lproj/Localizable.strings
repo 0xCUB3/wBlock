@@ -1331,3 +1331,5 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Total" = "总计";
 "URL Patterns" = "网址模式";
 "Applies To" = "应用于";
+"Same Match Pattern" = "匹配模式相同";
+"These redirects use the same match pattern. Only one can redirect a matching URL." = "这些重定向规则使用相同的匹配模式。只有一条规则可以重定向匹配的网址。";

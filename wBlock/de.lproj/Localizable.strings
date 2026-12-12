@@ -1331,3 +1331,5 @@ Um diese Filter wieder zu aktivieren, deaktiviere andere große Filter und wende
 "Total" = "Gesamt";
 "URL Patterns" = "URL-Muster";
 "Applies To" = "Gilt für";
+"Same Match Pattern" = "Gleiches Suchmuster";
+"These redirects use the same match pattern. Only one can redirect a matching URL." = "Diese Weiterleitungen verwenden dasselbe Suchmuster. Nur eine kann eine passende URL weiterleiten.";

@@ -1331,3 +1331,5 @@ Aby włączyć je ponownie, wyłącz inne duże filtry i ponownie zastosuj zmian
 "Total" = "Razem";
 "URL Patterns" = "Wzorce URL";
 "Applies To" = "Dotyczy";
+"Same Match Pattern" = "Ten sam wzorzec dopasowania";
+"These redirects use the same match pattern. Only one can redirect a matching URL." = "Te przekierowania używają tego samego wzorca. Tylko jedno może przekierować pasujący adres URL.";

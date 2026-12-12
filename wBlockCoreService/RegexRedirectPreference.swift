@@ -55,6 +55,20 @@ public enum RegexRedirectPreference {
         }
     }
 
+    /// Check only newly active matches, including presets submitted together.
+    public static func hasMatchConflict(_ incoming: [Rule], existing: [Rule]) -> Bool {
+        var previous: [UUID: String] = [:]
+        for rule in existing where rule.isEnabled {
+            previous[rule.id] = rule.pattern.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        var active = Set(previous.values)
+        for rule in incoming where rule.isEnabled {
+            let pattern = rule.pattern.trimmingCharacters(in: .whitespacesAndNewlines)
+            if previous[rule.id] != pattern && !active.insert(pattern).inserted { return true }
+        }
+        return false
+    }
+
     public struct Preset: Equatable, Identifiable, Sendable {
         public let id: String
         public let title: String

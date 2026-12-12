@@ -1331,3 +1331,5 @@ Pour les réactiver, désactivez d’autres gros filtres puis appliquez à nouve
 "Total" = "Total";
 "URL Patterns" = "Motifs d’URL";
 "Applies To" = "S’applique à";
+"Same Match Pattern" = "Même motif de correspondance";
+"These redirects use the same match pattern. Only one can redirect a matching URL." = "Ces redirections utilisent le même motif. Une seule peut rediriger une URL correspondante.";
