@@ -584,6 +584,7 @@ machine(
   },
 );
 
+decision("privacySync", flags(["local", "hasBase", "base", "hasRemote", "remote"]));
 const redirectVers = ["absent", "v1", "v2", "v3"];
 const redirectMergeCases = [];
 for (const local of redirectVers) {
