@@ -67,6 +67,16 @@ enum SafariExtensionSetupSupport {
         return results
     }
 
+    // Some simulator runtimes include SafariServices but cannot launch its
+    // ContentBlockerLoader. A confirmed off switch is not a loader failure.
+    static func simulatorLoaderUnavailable(_ states: [ContentBlockerSlotState]) -> Bool {
+        #if targetEnvironment(simulator)
+        !states.isEmpty && states.allSatisfy { $0.rawIsEnabled == nil }
+        #else
+        false
+        #endif
+    }
+
     static func allContentBlockersEnabled(forPlatform platform: Platform = currentPlatform) async -> Bool {
         let states = await contentBlockerSlotStates(forPlatform: platform)
         guard !states.isEmpty else { return false }

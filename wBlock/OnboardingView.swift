@@ -500,7 +500,7 @@ struct OnboardingView: View {
 
                 Spacer()
 
-                Button(step == .setup ? "Apply & Finish" : "Next") {
+                Button(footerActionTitle) {
                     if step == .setup {
                         Task {
                             await applySettings()
@@ -516,12 +516,21 @@ struct OnboardingView: View {
         }
     }
 
+    private var simulatorLoaderUnavailable: Bool {
+        SafariExtensionSetupSupport.simulatorLoaderUnavailable(detectedContentBlockerStates)
+    }
+
+    private var footerActionTitle: LocalizedStringKey {
+        guard step == .setup else { return "Next" }
+        return simulatorLoaderUnavailable ? "Continue without Safari" : "Apply & Finish"
+    }
+
     private var footerButtonDisabled: Bool {
         switch step {
         case .regional:
             return !hasLanguagePickerSelection
         case .setup:
-            return isApplyingSettings || !hasEnabledContentBlockers || !hasEnabledAdvanced
+            return isApplyingSettings || (!simulatorLoaderUnavailable && (!hasEnabledContentBlockers || !hasEnabledAdvanced))
         default:
             return false
         }
@@ -1091,7 +1100,9 @@ struct OnboardingView: View {
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 4)
             #else
-            Text("Already done this? Toggle the switches above.")
+            Text(simulatorLoaderUnavailable
+                ? "This simulator can’t check Safari content blockers. You can save your choices without applying them to Safari."
+                : "Already done this? Toggle the switches above.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 4)
@@ -1327,6 +1338,7 @@ struct OnboardingView: View {
     
     func applySettings() async {
         guard !isApplyingSettings else { return }
+        let applyToSafari = !simulatorLoaderUnavailable
         isApplyingSettings = true
         defer { isApplyingSettings = false }
         await filterManager.waitUntilReady()
@@ -1355,7 +1367,9 @@ struct OnboardingView: View {
         dismiss()
         NotificationCenter.default.post(name: .wBlockSelectTabRequest, object: 0)
         NotificationCenter.default.post(name: .wBlockScrollFiltersToTopRequest, object: nil)
-        filterManager.checkAndEnableFilters(forceReload: true, announcesOutcome: true)
+        if applyToSafari {
+            filterManager.checkAndEnableFilters(forceReload: true, announcesOutcome: true)
+        }
     }
 
     private func applyOnboardingChoices() async {

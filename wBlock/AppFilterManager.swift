@@ -474,6 +474,11 @@ class AppFilterManager: ObservableObject {
                   !self.isApplyInFlight,
                   !self.pausedComponents.contains(.filters)
             else { return }
+            #if targetEnvironment(simulator)
+            // Leave edits pending rather than presenting an unavoidable failure on every launch.
+            let slots = await SafariExtensionSetupSupport.contentBlockerSlotStates()
+            guard !Task.isCancelled, !SafariExtensionSetupSupport.simulatorLoaderUnavailable(slots) else { return }
+            #endif
             // Applying pending edits must not double as an update check; only explicit
             // updates, URL migrations, and the auto-update scheduler refresh lists on disk.
             await self.performFilterUpdate(

@@ -581,7 +581,10 @@ struct CatalogAndAppPresentationSuite {
                         let states = await SafariExtensionSetupSupport.contentBlockerSlotStates(forPlatform: .macOS)
                         let enabled = await SafariExtensionSetupSupport.allContentBlockersEnabled(forPlatform: .macOS)
                         let scripts = await SafariExtensionSetupSupport.scriptsExtensionEnabledState()
-                        return states.map(\.bundleIdentifier) == targets.map(\.bundleIdentifier) && states.allSatisfy { !$0.isEnabled } && !enabled && scripts == nil
+                        return states.map(\.bundleIdentifier) == targets.map(\.bundleIdentifier)
+                            && states.allSatisfy { $0.rawIsEnabled == nil && !$0.isEnabled }
+                            && !SafariExtensionSetupSupport.simulatorLoaderUnavailable(states)
+                            && !enabled && scripts == nil
                     }
                 }
                 var ok = true; for await r in group { ok = ok && r }; return ok
