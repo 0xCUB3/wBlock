@@ -100,6 +100,11 @@ struct DNRRulesSuite {
                && dnr.rules[2].condition.domainType == "thirdParty" && dnr.rules[2].condition.resourceTypes == ["xmlhttprequest"]
                && dnr.rules[3].condition.resourceTypes?.contains("main_frame") == false, "DNR types/scopes")
         expect(G.generateRules(from: "$removeparam=x\n$removeparam=x,badfilter").rules.isEmpty, "badfilter")
+        let regexPair = "@@$removeparam=/^utm_/\r\n$removeparam=/^utm_/"
+        let paired = G.generateRules(from: regexPair)
+        expect(paired.rules.first?.action.type == "allow" && paired.rules.count > 1, "exception before regex transform")
+        let disabled = G.generateRules(from: regexPair + "\n$badfilter,removeparam=/^utm_/")
+        expect(disabled.rules.isEmpty && disabled.summary.skippedRules == 0, "disabled regex leaves no orphan allow")
         let rx = G.generateRules(from: "$doc,removeparam=/^utm_.*$/i")
         expect(rx.rules.count == 19 && rx.rules.allSatisfy { $0.condition.urlFilter?.hasPrefix("^utm_") == true }, "utm regex expansion")
         expect(G.generateRules(from: "$removeparam=/^amp=true$/").rules.isEmpty && G.generateRules(from: "$removeparam=x,domain=~transfernow.*").rules.isEmpty, "page-only rules omitted from DNR")

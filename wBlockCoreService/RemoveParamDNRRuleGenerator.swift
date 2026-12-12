@@ -168,13 +168,6 @@ public enum RemoveParamDNRRuleGenerator {
         var options: [String]
     }
 
-    private struct BuildResult {
-        var rules: [DeclarativeRule]
-        var wasRemoveParamRule: Bool
-        var wasExceptionRule: Bool
-        var skipped: Bool
-    }
-
     /// The literal `$removeparam` names a regex can expand into: every literal
     /// name in the rules text plus `commonTrackingParameterNames`. A regex is
     /// matched against each name's decoded form, honoring `/i`, so each
@@ -183,19 +176,27 @@ public enum RemoveParamDNRRuleGenerator {
         private var matchesByRegex: [String: [String]] = [:]
 
         init(rulesText: String) {
+            var values: [String] = []
+            RuleText.forEachLine(rulesText) { rawLine in
+                if RuleText.containsIgnoringASCIICase(rawLine, "removeparam"),
+                   let value = parseRule(String(rawLine))?.removeParamValue {
+                    values.append(value)
+                }
+            }
+            self.init(values: values)
+        }
+
+        init(values: some Sequence<String>) {
             var literals = Set(commonTrackingParameterNames)
             var regexValues = Set<String>()
-            RuleText.forEachLine(rulesText) { rawLine in
-                guard RuleText.containsIgnoringASCIICase(rawLine, "removeparam"),
-                      let value = parseRule(String(rawLine))?.removeParamValue,
-                      !value.isEmpty
-                else { return }
+            for value in values where !value.isEmpty {
                 if isRegexRemoveValue(value) {
                     regexValues.insert(value)
                 } else if isExpressibleLiteralRemoveValue(value) {
                     literals.insert(value)
                 }
             }
+            guard !regexValues.isEmpty else { return }
             let names = literals.sorted()
             for value in regexValues {
                 guard isNamePrefixRegex(value), let regex = compiledRemoveParamRegex(value) else { continue }
@@ -221,6 +222,7 @@ public enum RemoveParamDNRRuleGenerator {
     ) -> (rules: [DeclarativeRule], summary: Summary) {
         let resolvedRedirects = resourceRedirectRules(fromSources: redirectSources, scopedSources: scopedRedirectSources)
         let customRegexRedirectRules: [DeclarativeRule] = {
+            guard !regexRedirects.isEmpty else { return [] }
             var rules: [DeclarativeRule] = []
             var seen = Set<Data>()
             let encoder = JSONEncoder()
@@ -259,51 +261,42 @@ public enum RemoveParamDNRRuleGenerator {
         // Resource replacements and URL transforms stand in ahead of query
         // stripping when the budget is tight; their allow exceptions stay in
         // `protectiveRules` so truncation never widens redirects.
-        for rule in customRegexRedirectRules + resolvedRedirects.rules {
+        func admit(_ rule: DeclarativeRule) {
             generatedSourceRuleCount += 1
-            if sourceRulesInOrder.count < maxGeneratedRules {
-                sourceRulesInOrder.append(rule)
-            }
+            if sourceRulesInOrder.count < maxGeneratedRules { sourceRulesInOrder.append(rule) }
             if rule.action.type == "allow" {
-                if protectiveRules.count < maxGeneratedRules {
-                    protectiveRules.append(rule)
-                }
+                if protectiveRules.count < maxGeneratedRules { protectiveRules.append(rule) }
             } else {
                 redirectRules.append(rule)
             }
         }
+        customRegexRedirectRules.forEach(admit)
+        resolvedRedirects.rules.forEach(admit)
 
-        let activeText = activeRulesText(rulesText)
-        let vocabulary = NameVocabulary(rulesText: activeText)
-        let networkValues = Set(activeText.components(separatedBy: .newlines).compactMap { line -> String? in
-            guard let parsed = parseRule(line), !parsed.isException,
-                  !buildRules(from: line, vocabulary: vocabulary).rules.isEmpty else { return nil }
-            return parsed.removeParamValue ?? ""
+        let active = activeRules(rulesText)
+        let vocabulary = NameVocabulary(values: active.lazy.compactMap(\.removeParamValue))
+        // Exceptions may precede their transform. Only regex selectors with
+        // an exception need a lookahead to check network support.
+        let exceptions = Set(active.compactMap { rule -> String? in
+            guard rule.isException, let value = rule.removeParamValue, isRegexRemoveValue(value) else { return nil }
+            return value
         })
-        for rawLine in activeText.split(whereSeparator: \.isNewline) {
-            var result = buildRules(from: String(rawLine), vocabulary: vocabulary)
-            if let parsed = parseRule(String(rawLine)), parsed.isException,
-               let value = parsed.removeParamValue, isRegexRemoveValue(value), !networkValues.contains(value) {
-                // A value-specific exception only cancels that same selector in uBO.
-                // With no corresponding network transform it needs no DNR allow.
-                result.rules = []; result.skipped = false
+        var supported = Set<String>()
+        for rule in active where !rule.isException && !exceptions.isEmpty {
+            if let value = rule.removeParamValue, exceptions.contains(value), !supported.contains(value),
+               buildRules(from: rule, vocabulary: vocabulary)?.isEmpty == false { supported.insert(value) }
+        }
+        for rule in active {
+            removeParamRules += 1
+            if rule.isException {
+                exceptionRules += 1
+                if let value = rule.removeParamValue, exceptions.contains(value), !supported.contains(value) { continue }
             }
-            if result.wasRemoveParamRule { removeParamRules += 1 }
-            if result.wasExceptionRule { exceptionRules += 1 }
-            if result.skipped { skippedRules += 1 }
-            for rule in result.rules {
-                generatedSourceRuleCount += 1
-                if sourceRulesInOrder.count < maxGeneratedRules {
-                    sourceRulesInOrder.append(rule)
-                }
-                if rule.action.type == "allow" {
-                    if protectiveRules.count < maxGeneratedRules {
-                        protectiveRules.append(rule)
-                    }
-                } else {
-                    redirectRules.append(rule)
-                }
+            guard let rules = buildRules(from: rule, vocabulary: vocabulary) else {
+                skippedRules += 1
+                continue
             }
+            rules.forEach(admit)
         }
 
         let availableSourceCapacity = max(0, maxGeneratedRules - disabledRules.count)
@@ -648,8 +641,8 @@ public enum RemoveParamDNRRuleGenerator {
             }
         }
 
-        var combined = ""
-        var allLines = ""
+        var candidates: [(String, ParsedRule)] = []
+        var disabled = Set<String>()
         var pageRules: [PageRule] = []
         var scopedExceptions = Set<String>()
         var blockedCount = ""
@@ -661,16 +654,21 @@ public enum RemoveParamDNRRuleGenerator {
             guard let entry = source.cached ?? scanned[index] else { continue }
             if source.cached == nil { cacheChanged = true }
             updated[source.key] = entry
-            allLines.append(entry.lines)
             let scoped = !source.filter.appliedExcludedSites.isEmpty || source.filter.appliedSelectedSites != nil
             // DNR cannot intersect arbitrary list scopes with a rule's own scope.
-            if !scoped { combined.append(entry.lines) }
-            pageRules += entry.lines.components(separatedBy: .newlines).compactMap { line in
-                guard var page = pageRule(line) else { return nil }
-                if scoped && page.rule.isException { scopedExceptions.insert(page.rule.removeParamValue ?? "") }
+            RuleText.forEachLine(entry.lines) { raw in
+                let line = String(raw)
+                guard let rule = parseRule(line) else { return }
+                if rule.options.contains("badfilter") {
+                    disabled.insert(ruleKey(rule))
+                    return
+                }
+                if !scoped { candidates.append((line, rule)) }
+                guard var page = pageRule(rule) else { return }
+                if scoped && rule.isException { scopedExceptions.insert(rule.removeParamValue ?? "") }
                 page.excludedSites = source.filter.appliedExcludedSites
                 page.includedSites = source.filter.appliedSelectedSites
-                return page
+                pageRules.append(page)
             }
             if includeBlockedCount { blockedCount.append(entry.blockedCountLines ?? "") }
             if !entry.redirectLines.isEmpty {
@@ -682,12 +680,11 @@ public enum RemoveParamDNRRuleGenerator {
         let cacheData: Data? = (cacheChanged || updated.count != cache.count)
             ? (try? JSONEncoder().encode(updated))
             : nil
-        let active = Set(activeRulesText(allLines).components(separatedBy: .newlines).compactMap(parseRule).map { ruleKey($0) })
-        pageRules.removeAll { !active.contains(ruleKey($0.rule)) }
-        combined = combined.components(separatedBy: .newlines).filter { line in
-            guard let rule = parseRule(line), active.contains(ruleKey(rule)) else { return false }
+        if !disabled.isEmpty { pageRules.removeAll { disabled.contains(ruleKey($0.rule)) } }
+        let combined = candidates.compactMap { line, rule -> String? in
+            if !disabled.isEmpty && disabled.contains(ruleKey(rule)) { return nil }
             return rule.isException || rule.options.contains("important") ||
-                (!scopedExceptions.contains("") && !scopedExceptions.contains(rule.removeParamValue ?? ""))
+                (!scopedExceptions.contains("") && !scopedExceptions.contains(rule.removeParamValue ?? "")) ? line : nil
         }.joined(separator: "\n")
         return (combined, redirectSources, scopedRedirectSources, blockedCount, pageRules, cacheData)
     }
@@ -1024,27 +1021,17 @@ public enum RemoveParamDNRRuleGenerator {
 
     /// The rules viewer counts both network transforms and page-only selectors.
     static func supportsRule(_ line: String, vocabulary: NameVocabulary) -> Bool? {
-        let dnr = supportsDNRRule(line, vocabulary: vocabulary)
-        guard dnr == false, let page = pageRule(line) else { return dnr }
+        guard let parsed = parseRule(line) else { return supportsURITransformRule(line) }
+        if buildRules(from: parsed, vocabulary: vocabulary)?.isEmpty == false { return true }
+        guard let page = pageRule(parsed) else { return false }
         let types = resourceTypes(from: page.rule.options.map(optionNameAndValue))
         return (types?.contains("main_frame") ?? true) && !page.rule.options.contains("third-party")
     }
 
-    static func supportsDNRRule(_ line: String, vocabulary: NameVocabulary) -> Bool? {
-        let result = buildRules(from: line, vocabulary: vocabulary)
-        if result.wasRemoveParamRule { return !result.rules.isEmpty }
-        return supportsURITransformRule(line)
-    }
-
-    private static func buildRules(from rawLine: String, vocabulary: NameVocabulary) -> BuildResult {
-        guard let parsed = parseRule(rawLine) else {
-            return BuildResult(rules: [], wasRemoveParamRule: false, wasExceptionRule: false, skipped: false)
-        }
-        let skipped = BuildResult(rules: [], wasRemoveParamRule: true, wasExceptionRule: parsed.isException, skipped: true)
-
+    private static func buildRules(from parsed: ParsedRule, vocabulary: NameVocabulary) -> [DeclarativeRule]? {
         let options = parsed.options.map { optionNameAndValue($0).name }
         if options.contains("badfilter") || parsed.options.contains(where: { $0.hasPrefix("~removeparam") }) {
-            return skipped
+            return nil
         }
 
         let value = parsed.removeParamValue == "|" ? "" : (parsed.removeParamValue ?? "")
@@ -1053,7 +1040,7 @@ public enum RemoveParamDNRRuleGenerator {
         if parsed.isException {
             values = [""]
         } else if isRegex {
-            guard let matched = vocabulary.literalNames(matching: value), !matched.isEmpty else { return skipped }
+            guard let matched = vocabulary.literalNames(matching: value), !matched.isEmpty else { return nil }
             values = matched
         } else {
             values = [value]
@@ -1068,7 +1055,7 @@ public enum RemoveParamDNRRuleGenerator {
         var rules: [DeclarativeRule] = []
         for group in groups {
             guard let made = makeCondition(parsed: parsed, removeValue: group.value),
-                  made.resourceTypes != [] else { return skipped }
+                  made.resourceTypes != [] else { return nil }
             let priority = parsed.isException ? 10_000 : (options.contains("important") ? 15_000 : 4)
             let action: RuleAction
             if parsed.isException {
@@ -1077,7 +1064,7 @@ public enum RemoveParamDNRRuleGenerator {
                 action = RuleAction(type: "redirect", redirect: Redirect(transform: URLTransform(query: "")))
             } else {
                 let decoded = group.names.compactMap(decodeRemoveParamValue)
-                guard decoded.count == group.names.count, decoded.allSatisfy(isSupportedLiteralParameterName) else { return skipped }
+                guard decoded.count == group.names.count, decoded.allSatisfy(isSupportedLiteralParameterName) else { return nil }
                 action = RuleAction(type: "redirect", redirect: Redirect(transform: URLTransform(
                     queryTransform: QueryTransform(removeParams: decoded))))
             }
@@ -1100,25 +1087,24 @@ public enum RemoveParamDNRRuleGenerator {
             }
         }
 
-        return BuildResult(
-            rules: rules,
-            wasRemoveParamRule: true,
-            wasExceptionRule: parsed.isException,
-            skipped: false
-        )
+        return rules
     }
 
     /// The options start at the first `$` whose tail has a `removeparam` option.
     /// Regex values can contain `$`, so the last `$` is not always the separator.
-    private static func optionsSeparator(in line: String) -> String.Index? {
+    private static func optionsAndPattern(in line: String) -> (String, [String], String)? {
         var search = line.startIndex
         while let dollar = line[search...].firstIndex(of: "$") {
             let tail = String(line[line.index(after: dollar)...])
             if line.hasPrefix("/"), line.contains("/$"), line[..<dollar].last != "/" {
                 search = line.index(after: dollar); continue
             }
-            if splitOptions(tail).contains(where: { optionNameAndValue($0).name == "removeparam" }) {
-                return dollar
+            let options = splitOptions(tail)
+            for option in options {
+                let pair = optionNameAndValue(option)
+                if pair.name == "removeparam" {
+                    return (String(line[..<dollar]).trimmingCharacters(in: .whitespaces), options, pair.value ?? "")
+                }
             }
             search = line.index(after: dollar)
         }
@@ -1133,17 +1119,7 @@ public enum RemoveParamDNRRuleGenerator {
         let isException = line.hasPrefix("@@")
         if isException { line.removeFirst(2) }
 
-        guard let dollarIndex = optionsSeparator(in: line) else { return nil }
-        let pattern = String(line[..<dollarIndex]).trimmingCharacters(in: .whitespaces)
-        let optionsText = String(line[line.index(after: dollarIndex)...])
-        let options = splitOptions(optionsText)
-
-        let removeParamValue = options.compactMap { option -> String? in
-            let pair = optionNameAndValue(option)
-            guard pair.name == "removeparam" else { return nil }
-            return pair.value ?? ""
-        }.first ?? ""
-
+        guard let (pattern, options, removeParamValue) = optionsAndPattern(in: line) else { return nil }
         return ParsedRule(
             isException: isException,
             pattern: pattern,
@@ -1180,12 +1156,16 @@ public enum RemoveParamDNRRuleGenerator {
             .filter { $0 != "badfilter" }.sorted().joined(separator: ",")
     }
 
-    static func activeRulesText(_ text: String) -> String {
-        let parsed = text.components(separatedBy: .newlines).compactMap { line -> (String, ParsedRule)? in
-            parseRule(line).map { (line, $0) }
+    static func activeRules(_ text: String) -> [ParsedRule] {
+        var rules: [ParsedRule] = []
+        var disabled = Set<String>()
+        RuleText.forEachLine(text) { line in
+            guard let rule = parseRule(String(line)) else { return }
+            if rule.options.contains("badfilter") { disabled.insert(ruleKey(rule)) }
+            else { rules.append(rule) }
         }
-        let disabled = Set(parsed.filter { $0.1.options.contains("badfilter") }.map { ruleKey($0.1) })
-        return parsed.filter { !disabled.contains(ruleKey($0.1)) }.map(\.0).joined(separator: "\n")
+        if !disabled.isEmpty { rules.removeAll { disabled.contains(ruleKey($0)) } }
+        return rules
     }
 
     static func optionNameAndValue(_ option: String) -> (name: String, value: String?) {

@@ -12,6 +12,12 @@ import Foundation
 
 /// Resolve nested filter conditions before fetching any included lists.
 public enum ConditionalEvaluator {
+    static func evaluate(_ content: String) -> [String] {
+        var lines: [String] = []
+        RuleText.forEachLine(content, emptyLines: .keptPerScalar) { lines.append(String($0)) }
+        return evaluate(lines: lines)
+    }
+
     /// Pair directives once. A missing end leaves the opener and its else
     /// as orphans, so their contents still pass through. Only evaluate
     /// conditions in the selected branch, even for deeply nested lists.
@@ -19,7 +25,7 @@ public enum ConditionalEvaluator {
         var open: [(start: Int, alternative: Int?)] = []
         var jumps: [Int: Int] = [:]
         for (i, line) in lines.enumerated() {
-            let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+            let trimmed = RuleText.trimmed(line, newlines: true)
             if trimmed == "!#if" || trimmed.hasPrefix("!#if ") {
                 open.append((i, nil))
             } else if trimmed.hasPrefix("!#else") {

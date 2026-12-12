@@ -18,7 +18,7 @@ public actor FilterPreprocessor {
             return chunks.isEmpty ? nil : ConditionalEvaluator.evaluate(lines: chunks).joined(separator: "\n")
         }
 
-        let evaluated = ConditionalEvaluator.evaluate(lines: content.components(separatedBy: .newlines))
+        let evaluated = ConditionalEvaluator.evaluate(content)
         let expanded = await resolver.expandIncludes(
             in: evaluated,
             baseURL: listURL.deletingLastPathComponent(),
@@ -45,7 +45,11 @@ public actor FilterPreprocessor {
                 let byte = bytes[index]
                 if atLineStart {
                     if byte == 0x20 || byte == 0x09 { continue }
-                    if byte >= 0x80 { return nil }
+                    if byte >= 0x80 {
+                        // Only leading Unicode whitespace can hide a directive.
+                        let start = content.utf8.index(content.startIndex, offsetBy: index)
+                        if CharacterSet.whitespacesAndNewlines.contains(content.unicodeScalars[start]) { return nil }
+                    }
                     if byte == 0x25, bytes[index...].starts(with: "%include ".utf8) { return nil }
                     if byte == 0x21, bytes[index...].starts(with: "!#".utf8) {
                         let tail = bytes[index...]

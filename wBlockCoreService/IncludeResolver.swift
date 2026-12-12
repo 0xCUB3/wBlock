@@ -133,10 +133,11 @@ public actor IncludeResolver {
                 await onFetchError?(sourceURL, nil)
                 return ExpansionResult(lines: [], bytes: 0)
             }
-            let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
-            if Self.includePath(from: trimmed) != nil {
+            let trimmed = RuleText.trimmed(line, newlines: true)
+            if trimmed.hasPrefix("!#include") || trimmed.hasPrefix("%include "),
+               let path = Self.includePath(from: String(trimmed)) {
                 let expanded = await resolve(
-                    includeLine: trimmed,
+                    rawPath: path,
                     baseURL: baseURL,
                     visited: visited,
                     depth: depth,
@@ -159,15 +160,14 @@ public actor IncludeResolver {
     }
 
     private func resolve(
-        includeLine: String,
+        rawPath: String,
         baseURL: URL,
         visited: Set<String>,
         depth: Int,
         maximumLines: Int,
         maximumBytes: Int
     ) async -> ExpansionResult {
-        guard let rawPath = Self.includePath(from: includeLine),
-              let subURL = Self.resolveSublistURL(path: rawPath, relativeTo: baseURL),
+        guard let subURL = Self.resolveSublistURL(path: rawPath, relativeTo: baseURL),
               Self.isSameOrigin(subURL, as: baseURL) else {
             return ExpansionResult(lines: [], bytes: 0)
         }
@@ -199,9 +199,7 @@ public actor IncludeResolver {
                 return ExpansionResult(lines: [], bytes: 0)
             }
 
-            let evaluated = ConditionalEvaluator.evaluate(
-                lines: content.components(separatedBy: .newlines)
-            )
+            let evaluated = ConditionalEvaluator.evaluate(content)
             return await expandIncludes(
                 in: evaluated,
                 baseURL: subURL.deletingLastPathComponent(),
