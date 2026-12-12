@@ -51,6 +51,8 @@ public enum FilterDownloadProcessor {
         let strippedDirectives: [String]
         /// The raw body for uBO-style delta updates. Nil for lists without `! Diff-Path:`.
         let baselineData: Data?
+        /// Only needed when the published bytes differ from the normalized input.
+        let unexpandedDigest: String?
     }
 
     public static func processAndPublish(
@@ -91,6 +93,7 @@ public enum FilterDownloadProcessor {
 
         let updatedFilter = expanded.filter
         let baselineData = expanded.baselineData
+        let normalizedDigest = expanded.unexpandedDigest ?? sourceSHA256
         let strippedDirectives = expanded.strippedDirectives
         let revisionStoreURL = containerURL.appendingPathComponent(
             PendingFilterUpdateRevisions.filename,
@@ -123,6 +126,7 @@ public enum FilterDownloadProcessor {
                         throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
                     }
                     if !filter.isCustom { FilterArtifactStorage.excludeFromBackup(fileURL) }
+                    FilterListNormalizedDigest.record(digest: normalizedDigest, for: filter, containerURL: containerURL)
                     if let baselineData {
                         do {
                             try FilterArtifactStorage.write(baselineData, to: baselineURL, sharingBlocksWith: fileURL)
@@ -159,9 +163,9 @@ public enum FilterDownloadProcessor {
             throw FilterListTooLargeError(ruleCount: normalized.rawCount)
         }
 
-        let finalContent: String
+        let expansion: String?
         if filter.isOptimizedBuiltin {
-            finalContent = normalized.content
+            expansion = nil
         } else {
             let includeFailureTracker = IncludeFailureTracker()
             let preprocessor = FilterPreprocessor(
@@ -171,7 +175,7 @@ public enum FilterDownloadProcessor {
                     await onIncludeFetchError?(url, statusCode)
                 }
             )
-            finalContent = await preprocessor.preprocess(
+            expansion = await preprocessor.preprocessIfNeeded(
                 content: normalized.content,
                 listURL: sourceURL
             )
@@ -182,6 +186,7 @@ public enum FilterDownloadProcessor {
         }
 
         try Task.checkCancellation()
+        let finalContent = expansion ?? normalized.content
         guard FilterListContentValidator.appearsToBeFilterList(finalContent),
               let finalData = finalContent.data(using: .utf8) else {
             throw ProcessingError.invalidContent
@@ -194,7 +199,7 @@ public enum FilterDownloadProcessor {
             from: finalContent,
             sanitize: true
         )
-        let expandedRuleCount = FilterList.countRules(in: finalContent)
+        let expandedRuleCount = expansion.map(FilterList.countRules(in:)) ?? normalized.rawCount
         guard expandedRuleCount <= FilterListTooLargeError.maxRules else {
             throw FilterListTooLargeError(ruleCount: expandedRuleCount)
         }
@@ -213,7 +218,8 @@ public enum FilterDownloadProcessor {
             filter: updatedFilter,
             strippedDirectives: normalized.strippedDirectives,
             // Stored as the raw body, so the delta baseline keeps the exact input bytes.
-            baselineData: normalized.hasDiffMetadata ? data : nil
+            baselineData: normalized.hasDiffMetadata ? data : nil,
+            unexpandedDigest: expansion == nil ? nil : DigestSupport.sha256Hex(normalized.content)
         )
     }
 
@@ -224,12 +230,12 @@ public enum FilterDownloadProcessor {
             throw ProcessingError.decodingFailed
         }
         var strippedDirectives: [String] = []
-        let content = FilterListContentProcessing.normalizedContent(from: rawContent) {
+        let (content, rawCount) = FilterListContentProcessing.normalize(from: rawContent) {
             if !strippedDirectives.contains($0) { strippedDirectives.append($0) }
         }
         return (
             content: content,
-            rawCount: FilterList.countRules(in: content),
+            rawCount: rawCount,
             strippedDirectives: strippedDirectives,
             hasDiffMetadata: FilterDiffUpdater.parseMetadata(from: rawContent) != nil
         )

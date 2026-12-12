@@ -43,7 +43,6 @@ public enum PurgedFilterLists {
 }
 
 public struct FilterListSubscriptionLink: Equatable, Hashable, Sendable {
-    public static let supportedSchemes: Set<String> = ["abp", "ubo", "adguard", "wblockapp"]
     public static let webRedirectHost = "subscribe.adblockplus.org"
     private static let maximumTitleLength = 200
 
@@ -459,23 +458,30 @@ public enum FilterListContentValidator {
     /// line was a valid rule (#943).
     public static func firstInvalidRuleLine(in content: String) -> Int? {
         var lineNumber = 0
-        var invalid: Int?
-        content.enumerateLines { line, stop in
-            lineNumber += 1
-            let trimmed = line.trimmingCharacters(in: .whitespaces)
-            guard FilterRuleAnalysis.isRuleLine(trimmed),
-                  FilterListContentProcessing.hostsEntryHosts(trimmed) == nil,
-                  !trimmed.hasPrefix("/") else { return }
-            let pattern: Substring
-            if let marker = trimmed.firstIndex(of: "#"),
-               cosmeticMarkers.contains(where: { trimmed[marker...].hasPrefix($0) }) {
-                pattern = trimmed[..<marker]
-            } else {
-                pattern = trimmed.split(separator: "$", maxSplits: 1, omittingEmptySubsequences: false)[0]
+        enum Invalid: Error { case pattern }
+        do {
+            try RuleText.forEachLine(content, emptyLines: .enumerated) { line in
+                lineNumber += 1
+                // Only lines containing whitespace can fail. Keep Unicode on
+                // the Character path for the exact whitespace semantics.
+                guard line.utf8.contains(where: { $0 == 0x20 || (9...13).contains($0) || $0 >= 0x80 }) else { return }
+                let trimmed = RuleText.trimmed(line)
+                guard FilterRuleAnalysis.isRuleLine(trimmed),
+                      FilterListContentProcessing.hostsEntryHosts(trimmed) == nil,
+                      !trimmed.hasPrefix("/") else { return }
+                let pattern: Substring
+                if let marker = trimmed.firstIndex(of: "#"),
+                   cosmeticMarkers.contains(where: { trimmed[marker...].hasPrefix($0) }) {
+                    pattern = trimmed[..<marker]
+                } else {
+                    pattern = trimmed.prefix { $0 != "$" }
+                }
+                if pattern.contains(where: \.isWhitespace) { throw Invalid.pattern }
             }
-            if pattern.contains(where: \.isWhitespace) { invalid = lineNumber; stop = true }
+        } catch {
+            return lineNumber
         }
-        return invalid
+        return nil
     }
 
     private static let cosmeticMarkers = ["##", "#@#", "#?#", "#@?#", "#$#", "#@$#", "#$?#", "#@$?#", "#%#", "#@%#"]

@@ -235,7 +235,15 @@ public enum FilterListContentProcessing {
         from content: String,
         onStrip: ((String) -> Void)? = nil
     ) -> String {
-        let needsNewlineNormalization = hasNonLFNewline(in: content)
+        normalize(from: content, onStrip: onStrip).content
+    }
+
+    /// The rewrite check already visits every rule. Count it there, or
+    /// while emitting the replacement when hosts or directives change it.
+    static func normalize(
+        from content: String, onStrip: ((String) -> Void)?
+    ) -> (content: String, ruleCount: Int) {
+        var ruleCount = 0
 
         // Converted as-is, a bare hostname is a substring match anywhere in the URL.
         // Only anchor it when every rule is a domain, since ABP lists use
@@ -244,12 +252,16 @@ public enum FilterListContentProcessing {
         // converted list are anchored too (#1107).
         var sawBareHostname = false
         var allDomainCompatible = true
-        var needsRewrite = needsNewlineNormalization
+        var needsRewrite = false
 
         RuleText.forEachLine(content, emptyLines: .kept) { line in
+            if !needsRewrite, line.endIndex < line.base.endIndex {
+                needsRewrite = line.base.utf8[line.endIndex] != 0x0A
+            }
             if !allDomainCompatible && needsRewrite { return }
             let trimmed = RuleText.trimmed(line, newlines: true)
             let utf8 = trimmed.utf8
+            if FilterRuleAnalysis.isRuleLine(trimmed) { ruleCount += 1 }
 
             if allDomainCompatible, let firstByte = utf8.first {
                 let isCommentOrHeader = firstByte == UInt8(ascii: "!")
@@ -275,9 +287,10 @@ public enum FilterListContentProcessing {
 
         let isDomainList = sawBareHostname && allDomainCompatible
         if !isDomainList && !needsRewrite {
-            return content
+            return (content, ruleCount)
         }
 
+        ruleCount = 0
         var output = ""
         output.reserveCapacity(content.utf8.count)
         var wroteAny = false
@@ -290,36 +303,21 @@ public enum FilterListContentProcessing {
         RuleText.forEachLine(content, emptyLines: .kept) { line in
             let trimmed = RuleText.trimmed(line, newlines: true)
             if isDomainList, isHostsHostname(trimmed.utf8) {
+                ruleCount += 1
                 appendLine("||\(RuleText.lowercased(trimmed))^")
             } else if let hosts = hostsEntryHosts(trimmed) {
+                ruleCount += hosts.count
                 for host in hosts {
                     appendLine("||\(host)^")
                 }
             } else if FilterDirectivePolicy.shouldStripUnsupportedDirective(trimmed) {
                 onStrip?(String(trimmed.prefix(60)))
             } else {
+                if FilterRuleAnalysis.isRuleLine(trimmed) { ruleCount += 1 }
                 appendLine(line)
             }
         }
-        return output
-    }
-
-    private static func hasNonLFNewline(in text: String) -> Bool {
-        var text = text
-        return text.withUTF8 { bytes in
-            var i = 0
-            while i < bytes.count {
-                let b = bytes[i]
-                if b >= 0x0B && b <= 0x0D { return true }
-                if b == 0xC2, i + 1 < bytes.count, bytes[i + 1] == 0x85 { return true }
-                if b == 0xE2, i + 2 < bytes.count, bytes[i + 1] == 0x80,
-                   bytes[i + 2] == 0xA8 || bytes[i + 2] == 0xA9 {
-                    return true
-                }
-                i += 1
-            }
-            return false
-        }
+        return (output, ruleCount)
     }
 
     /// The text a pasted or edited user list saves as. Saving the same text

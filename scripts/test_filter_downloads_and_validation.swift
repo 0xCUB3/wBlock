@@ -336,6 +336,9 @@ struct FilterDownloadsAndValidationSuite {
 
         let revStore = container.appendingPathComponent(PendingFilterUpdateRevisions.filename)
         let savedSource = try Data(contentsOf: publishedURL)
+        let digest = FilterListNormalizedDigest.load(for: filter, containerURL: container)
+        expectEqual(digest, DigestSupport.sha256Hex(FilterListContentProcessing.normalizedContent(from: raw)), "digest before expansion")
+        expect(!FilterUpdateResponseClassifier.contentDiffers(remoteData: Data(raw.utf8), localData: savedSource, localNormalizedDigest: digest), "unchanged include body")
         let savedRevs = PendingFilterUpdateRevisions.load(storeURL: revStore)
         func expectFailedInclude(_ label: String) async {
             do {
@@ -383,6 +386,7 @@ struct FilterDownloadsAndValidationSuite {
             data: Data(noDiffRaw.utf8), sourceURL: sourceURL, filter: processed.filter,
             containerURL: container, etag: nil, lastModified: nil, urlSession: session)
         let rev2 = PendingFilterUpdateRevisions.load(storeURL: revStore)[filter.id.uuidString]
+        expectEqual(FilterListNormalizedDigest.load(for: filter, containerURL: container), DigestSupport.sha256Hex(noDiffRaw), "replacement digest")
         expect(second.filter.description == "My Description" && !FileManager.default.fileExists(atPath: baselineURL.path)
                && rev2 != nil && rev2?.etag == nil && rev2?.lastModified == nil, "non-delta clears baseline & nil validators")
 
@@ -649,6 +653,7 @@ struct FilterDownloadsAndValidationSuite {
             "console.log('js');", "! comment\nwindow.alert('js');", "const rule = '||example.com^';", "(() => { document.example = true; })();",
         ] { expect(!FilterListContentValidator.appearsToBeFilterList(bad), "invalid filter content") }
 
+        expectEqual(FilterListContentValidator.firstInvalidRuleLine(in: "a\r\n\r\n||valid^\u{2028}bad\u{a0}rule"), 4, "Unicode whitespace and CRLF line numbers")
         expectEqual(FilterListContentValidator.firstInvalidRuleLine(in: "||ads.example^\nnot a rule\nexample.com##.ad"), 2, "prose line fails")
         expectEqual(FilterListContentValidator.firstInvalidRuleLine(in: "! c\n# h\n[Adblock Plus 2.0]\n0.0.0.0 ads.example\n127.0.0.1\ttracker.example\nexample.com##div[title=\"a b\"]\nexample.com#$#body { color: red !important; }\nexample.com##+js(set, a b)\n/ad banner/$script\n||a.com^$domain=x.com|y.com\n"), nil, "valid rule forms")
 
@@ -893,8 +898,20 @@ struct FilterDownloadsAndValidationSuite {
         let fetched = FetchedIncludes()
         let prep = FilterPreprocessor(urlSession: session, onFetchError: { url, _ in await fetched.record(url) })
         let listURL = URL(string: "https://example.com/filters/Foo.txt")!
+        for text in ["", "# hosts\r\n0.0.0.0 one.example two.example\r\n127.0.0.1 localhost",
+                     "one.example\u{2028}two.example", "!#unsupported x\n##.ad\n# comment\n[header]\n||host^",
+                     "||one^\r||two^\u{85}||three^\u{2029}", "||one^\n||two^\n"] {
+            let (body, count) = FilterListContentProcessing.normalize(from: text, onStrip: nil)
+            expectEqual(count, FilterList.countRules(in: body), "normalized count \(text.debugDescription)")
+        }
+        let nested = Array(repeating: "!#if true", count: 4096) + ["keep"] + Array(repeating: "!#endif", count: 4096)
+        expectEqual(ConditionalEvaluator.evaluate(lines: nested), ["keep"], "deep conditionals")
         let plain = "! Title: Test\n!#safari_cb_affinity(general)\n||a.example^\n!#if_not_directive\n"
         for (src, exp) in [
+            ("a\n\n!#if true\nb\n!#if false\nx\n!#else\nc\n!#endif\n!#endif\n\nd\n", "a\n\nb\nc\n\nd\n"),
+            ("!#if false\n!#include skipped.txt\n!#endif\nkept", "kept"),
+            ("!#if true\n\n!#endif", ""),
+            ("a\n!#if false\nb\n!#else\nc", "a\nb\nc"),
             (plain, plain), ("||a.example^\r\n||b.example^", "||a.example^\n\n||b.example^"),
             ("||a.example^\n!#if\u{00a0}", "||a.example^"), ("\u{00a0}!#if false\n||drop.example^\n!#endif\n||keep.example^", "||keep.example^"),
         ] {

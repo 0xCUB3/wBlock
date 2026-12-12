@@ -557,8 +557,6 @@ final class FilterListUpdater: @unchecked Sendable {
             )
         }
 
-        FilterListNormalizedDigest.record(body: download.data, for: filter, containerURL: containerURL)
-
         await ProtobufDataManager.shared.setFilterValidators(
             uuid,
             etag: responseEtag,

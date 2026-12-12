@@ -560,11 +560,10 @@ public enum FilterListNormalizedDigest {
         return "\(size)|\(modified.timeIntervalSince1970)"
     }
 
-    /// Call after the saved file holds `body`, so the identity names the bytes just written.
-    public static func record(body: Data, for filter: FilterList, containerURL: URL) {
+    /// Associate the normalized, unexpanded digest with the file just published.
+    static func record(digest: String, for filter: FilterList, containerURL: URL) {
         let fileURL = savedFileURL(for: filter, containerURL: containerURL)
         guard let saved = identity(of: fileURL) else { return }
-        let digest = DigestSupport.sha256Hex(FilterListContentProcessing.normalizedContent(from: String(decoding: body, as: UTF8.self)))
         try? "\(digest)|\(saved)".write(to: sidecarURL(for: filter, containerURL: containerURL), atomically: true, encoding: .utf8)
     }
 
