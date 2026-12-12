@@ -359,13 +359,6 @@ public enum RegexRedirectPreference {
         return result
     }
 
-    /// Single-pattern convenience wrapper returning the first lowered filter when a pattern
-    /// lowers cleanly to exactly one Safari DNR filter.
-    public static func parsedRegexFilter(from rawPattern: String) -> (filter: String, isCaseSensitive: Bool)? {
-        guard let parsed = parsedRegexFilters(from: rawPattern), parsed.filters.count == 1 else { return nil }
-        return (parsed.filters[0], parsed.isCaseSensitive)
-    }
-
     /// Rewrites `$1`..`$N` capture references into DNR `regexSubstitution` `\1`..`\N` syntax.
     public static func normalizedSubstitution(from rawReplacement: String) -> String? {
         let trimmed = rawReplacement.trimmingCharacters(in: .whitespacesAndNewlines)

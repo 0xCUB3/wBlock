@@ -121,7 +121,6 @@ struct SelectableRow: View {
     /// A short line under the title, such as the languages a list covers.
     var caption: String = ""
     var subtitle: String = ""
-    var badge: String? = nil
     var isRecommended: Bool = false
     let isSelected: Bool
     let action: () -> Void
@@ -134,9 +133,6 @@ struct SelectableRow: View {
                         .fontWeight(.medium)
                         .foregroundStyle(.primary)
                         .multilineTextAlignment(.leading)
-                    if let badge {
-                        Badge(text: badge, color: .orange)
-                    }
                     if isRecommended {
                         Image(systemName: "checkmark.circle")
                             .font(.footnote.weight(.medium))

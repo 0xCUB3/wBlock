@@ -114,7 +114,6 @@ struct OnboardingView: View {
         let description: String
         let isBaselineEnabledByDefault: Bool
         let languageCodes: [String]
-        let isBeta: Bool
         let symbolName: String
         let tint: Color
     }
@@ -132,27 +131,32 @@ struct OnboardingView: View {
             )
     ]
 
-    private var defaultUserScripts: [OnboardingUserScriptItem] {
-        userScriptManager.userScripts
-            .filter(userScriptManager.isDefaultUserScript)
-            .filter { !userScriptManager.isBeta(for: $0) }
-            .filter { script in
-                let languages = userScriptManager.builtInLanguages(for: script)
-                return languages.isEmpty || !Set(languages).isDisjoint(with: selectedLanguages)
-            }
-            .map { script in
-                let badge = BasicExtrasView.badgeStyle(for: script, userScriptManager: userScriptManager)
-                return OnboardingUserScriptItem(
-                    id: script.id.uuidString,
-                    name: script.localizedDisplayName,
-                    description: resolvedUserscriptDescription(for: script),
-                    isBaselineEnabledByDefault: isBaselineUserscriptEnabledByDefault(script),
-                    languageCodes: userScriptManager.builtInLanguages(for: script),
-                    isBeta: userScriptManager.isBeta(for: script),
-                    symbolName: badge.symbol,
-                    tint: badge.tint
-                )
-            }
+    private func visibleScript(_ script: UserScript, featured: Bool) -> Bool {
+        let eligible = featured ? userScriptManager.builtInTier(for: script) == .featured
+            : userScriptManager.isDefaultUserScript(script)
+        guard eligible, !userScriptManager.isBeta(for: script) else { return false }
+        let languages = userScriptManager.builtInLanguages(for: script)
+        return languages.isEmpty || !selectedLanguages.isDisjoint(with: languages)
+    }
+
+    private func scriptItems(featured: Bool) -> [OnboardingUserScriptItem] {
+        userScriptManager.userScripts.compactMap { script in
+            guard visibleScript(script, featured: featured) else { return nil }
+            let badge = BasicExtrasView.badgeStyle(for: script, userScriptManager: userScriptManager)
+            return OnboardingUserScriptItem(
+                id: script.id.uuidString,
+                name: script.localizedDisplayName,
+                description: resolvedUserscriptDescription(for: script),
+                isBaselineEnabledByDefault: userScriptManager.isEnabledByDefault(script),
+                languageCodes: userScriptManager.builtInLanguages(for: script),
+                symbolName: badge.symbol,
+                tint: badge.tint
+            )
+        }
+    }
+
+    private var featuredIDs: Set<String> {
+        Set(userScriptManager.userScripts.compactMap { visibleScript($0, featured: true) ? $0.id.uuidString : nil })
     }
 
     // Helper to get the Bypass Paywalls userscript and filter list names
@@ -318,21 +322,21 @@ struct OnboardingView: View {
     private var activeOnboardingSteps: [OnboardingStep] {
         OnboardingFlowState.activeSteps(
             mode: chosenMode,
-            extrasAvailable: !basicOnboardingFeaturedExtras.isEmpty,
+            extrasAvailable: userScriptManager.userScripts.contains { visibleScript($0, featured: true) },
             cloudKitAvailable: CloudSyncManager.shared.isCloudKitAvailable
         )
     }
 
     private var flowState: OnboardingFlowState {
         let primaryChoices = Set(AnnoyanceChoice.basicPrimaryChoices())
-        let featuredIDs = Set(basicOnboardingFeaturedExtras.map(\.id))
+        let featuredIDs = self.featuredIDs
         let hasAdvancedOnly = !selectedAnnoyances.isSubset(of: primaryChoices)
             || !selectedUserscripts.isSubset(of: featuredIDs)
         return OnboardingFlowState(
             mode: chosenMode,
             step: step,
             hasAdvancedOnlySelections: hasAdvancedOnly,
-            extrasAvailable: !basicOnboardingFeaturedExtras.isEmpty,
+            extrasAvailable: !featuredIDs.isEmpty,
             cloudKitAvailable: CloudSyncManager.shared.isCloudKitAvailable
         )
     }
@@ -567,7 +571,7 @@ struct OnboardingView: View {
 
     private func pruneAdvancedOnlySelections() {
         selectedAnnoyances.formIntersection(Set(AnnoyanceChoice.basicPrimaryChoices()))
-        let featuredIDs = Set(basicOnboardingFeaturedExtras.map(\.id))
+        let featuredIDs = self.featuredIDs
         selectedUserscripts.formIntersection(featuredIDs)
         manuallySelectedUserscripts.formIntersection(featuredIDs)
     }
@@ -691,7 +695,7 @@ struct OnboardingView: View {
 
     /// Standard onboarding step 2: featured non-beta extras with icons (#1172).
     private var extrasStep: some View {
-        let featuredExtras = basicOnboardingFeaturedExtras
+        let featuredExtras = scriptItems(featured: true)
         return VStack(alignment: .leading, spacing: 12) {
             Text("Extras")
                 .font(.title2.bold())
@@ -729,13 +733,8 @@ struct OnboardingView: View {
                 isOn: isOn
             )
             VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 6) {
-                    Text(script.name)
-                        .font(.subheadline.weight(.medium))
-                    if script.isBeta {
-                        Badge(text: "Beta", color: .orange)
-                    }
-                }
+                Text(script.name)
+                    .font(.subheadline.weight(.medium))
                 if !languageCaption.isEmpty {
                     Text(languageCaption)
                         .font(.caption.weight(.medium))
@@ -762,48 +761,14 @@ struct OnboardingView: View {
         .padding(.vertical, 9)
     }
 
-    private var basicOnboardingFeaturedExtras: [OnboardingUserScriptItem] {
-        userScriptManager.userScripts
-            .filter { script in
-                userScriptManager.builtInTier(for: script) == .featured
-                    && !userScriptManager.isBeta(for: script)
-            }
-            .filter { script in
-                let languages = userScriptManager.builtInLanguages(for: script)
-                return languages.isEmpty || !Set(languages).isDisjoint(with: selectedLanguages)
-            }
-            .map { script in
-                let badge = BasicExtrasView.badgeStyle(for: script, userScriptManager: userScriptManager)
-                return OnboardingUserScriptItem(
-                    id: script.id.uuidString,
-                    name: script.localizedDisplayName,
-                    description: resolvedUserscriptDescription(for: script),
-                    isBaselineEnabledByDefault: isBaselineUserscriptEnabledByDefault(script),
-                    languageCodes: userScriptManager.builtInLanguages(for: script),
-                    isBeta: userScriptManager.isBeta(for: script),
-                    symbolName: badge.symbol,
-                    tint: badge.tint
-                )
-            }
-    }
-
-    private var availableFilterLanguages: [RegionalLanguageOption] {
-        RegionalLanguageOption.fromForeignFilters(filterManager.filterLists)
-    }
-
-    private var pinnedLanguagePickerOptions: [RegionalLanguageOption] {
+    private var languagePickerOptions: [RegionalLanguageOption] {
+        let available = RegionalLanguageOption.fromForeignFilters(filterManager.filterLists)
         var options: [RegionalLanguageOption] = []
-        if !availableFilterLanguages.contains(where: { $0.code == Self.englishLanguageCode }) {
+        if !available.contains(where: { $0.code == Self.englishLanguageCode }) {
             options.append(RegionalLanguageOption(code: Self.englishLanguageCode))
         }
-        options.append(
-            RegionalLanguageOption(code: Self.otherLanguagesCode, name: String(localized: "Other"))
-        )
-        return options
-    }
-
-    private var languagePickerOptions: [RegionalLanguageOption] {
-        pinnedLanguagePickerOptions + availableFilterLanguages
+        options.append(RegionalLanguageOption(code: Self.otherLanguagesCode, name: String(localized: "Other")))
+        return options + available
     }
 
     private var hasLanguagePickerSelection: Bool {
@@ -861,6 +826,7 @@ struct OnboardingView: View {
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
 
+            let defaultUserScripts = scriptItems(featured: false)
             let general = defaultUserScripts.filter { $0.languageCodes.isEmpty }
             let localized = defaultUserScripts.filter { !$0.languageCodes.isEmpty }
             if !general.isEmpty {
@@ -1266,7 +1232,6 @@ struct OnboardingView: View {
             title: Text(script.name),
             caption: languageCaption,
             subtitle: script.description,
-            badge: script.isBeta ? "Beta" : nil,
             isSelected: isSelected
         ) {
             setUserscript(script, enabled: !isSelected)
@@ -1320,22 +1285,18 @@ struct OnboardingView: View {
         }
         guard !defaultScripts.isEmpty else { return }
 
-        let visibleDefaultIDs = Set(defaultUserScripts.map(\.id))
-        let visibleBaselineIDs = Set(defaultScripts.compactMap { script -> String? in
-            guard isBaselineUserscriptEnabledByDefault(script) else { return nil }
-            guard visibleDefaultIDs.contains(script.id.uuidString) else { return nil }
-            return script.id.uuidString
-        })
+        var visibleDefaultIDs = Set<String>()
+        var visibleBaselineIDs = Set<String>()
+        for script in defaultScripts where visibleScript(script, featured: false) {
+            visibleDefaultIDs.insert(script.id.uuidString)
+            if userScriptManager.isEnabledByDefault(script) { visibleBaselineIDs.insert(script.id.uuidString) }
+        }
 
         selectedUserscripts = selectedUserscripts.intersection(visibleDefaultIDs)
         selectedUserscripts.formUnion(visibleBaselineIDs.subtracting(manuallyDeselectedBaselineUserscripts))
         selectedUserscripts.formUnion(manuallySelectedUserscripts.intersection(visibleDefaultIDs))
     }
 
-    private func isBaselineUserscriptEnabledByDefault(_ script: UserScript) -> Bool {
-        userScriptManager.isEnabledByDefault(script)
-    }
-    
     func applySettings() async {
         guard !isApplyingSettings else { return }
         let applyToSafari = !simulatorLoaderUnavailable

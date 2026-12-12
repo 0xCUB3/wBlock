@@ -3286,23 +3286,6 @@ public class UserScriptManager: ObservableObject {
         await persistUserScriptsNow(invalidateExecutionCache: false)
     }
 
-    /// Puts built-in userscripts back in their default categories and moves custom ones to Other.
-    public func resetCategories() async {
-        var changed = false
-        var scripts = userScripts
-        for index in scripts.indices {
-            let category: FilterListCategory = isDefaultUserScript(scripts[index]) ? .scripts : .scriptOther
-            guard scripts[index].category != category else { continue }
-            scripts[index].category = category
-            recordScriptMutation(scripts[index].id)
-            changed = true
-        }
-        if changed {
-            userScripts = scripts
-            await persistUserScriptsNow(invalidateExecutionCache: false)
-        }
-    }
-
     /// Sets whether bulk and scheduled updates should include this userscript.
     public func setUserScript(
         _ userScript: UserScript,

@@ -362,16 +362,6 @@ struct InfoMetadataRow: View {
 /// Sizes to its content up to a cap in the first layout pass. A measured
 /// height fed back through state reached the popover a frame late, so AppKit
 /// opened it at a placeholder size and slid it diagonally to refit (#916).
-struct InfoContentScrollView<Content: View>: View {
-    @ViewBuilder var content: () -> Content
-
-    var body: some View {
-        ScrollView { content() }
-            .scrollBounceAlwaysCompat()
-            .infoPopoverHeightCap()
-    }
-}
-
 extension View {
     func infoPopoverHeightCap() -> some View {
         frame(maxHeight: 640).fixedSize(horizontal: false, vertical: true)
