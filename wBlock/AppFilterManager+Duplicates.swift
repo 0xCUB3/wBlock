@@ -21,11 +21,11 @@ extension AppFilterManager {
         guard duplicateListPair == nil, let containerURL = loader.getSharedContainerURL() else { return }
         let lists = filterLists, answered = answeredDuplicatePairs
         let pair = await Task.detached(priority: .utility) {
-            FilterListDuplicates.pairs(in: lists, dismissed: answered) { list in
+            FilterListDuplicates.firstPair(in: lists, dismissed: answered) { list in
                 guard let url = ContentBlockerIncrementalCache.existingLocalFileURL(for: list, containerURL: containerURL),
                       let text = try? String(contentsOf: url, encoding: .utf8) else { return nil }
-                return FilterListDuplicates.rules(in: text)
-            }.first
+                return FilterRuleAnalysis.literalRules(in: text)
+            }
         }.value
         guard let pair, duplicateListPair == nil,
               filterLists.contains(where: { $0.id == pair.copy.id }) else { return }

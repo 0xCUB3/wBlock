@@ -33,6 +33,15 @@ function decision(name, inputs, outputs, laws, broken) {
 }
 const booleans = (...names) => Object.fromEntries(names.map(k => [k, bool]));
 
+decision('duplicateOverlap', {shared: nat, union: nat, misses: nat},
+  ({shared, union}) => ({matches: shared.atLeast(union.minus(union.divBy(10)))}), m => [
+    m.law('a rejected pair cannot reach 90% after further misses',
+      ({shared, union, misses}) => shared.minus(misses).times(10).atLeast(union.plus(misses).times(9)),
+      o => o.matches),
+    m.law('an accepted pair shares at least 90% of the union',
+      ({shared, union}) => shared.times(10).lt(union.times(9)), o => o.matches.not()),
+  ], () => ({matches: no}));
+
 decision('menus', booleans('remote', 'inline', 'custom', 'downloaded', 'builtIn', 'local', 'hasPatterns', 'hasFallbacks'),
   ({remote, inline, custom, downloaded, builtIn, local, hasPatterns, hasFallbacks}) => ({
     filterFallbacks: remote,

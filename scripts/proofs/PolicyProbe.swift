@@ -50,6 +50,10 @@ final class ResumeCount: @unchecked Sendable { var count = 0 }
             return ["requiresUpdate": true, "blockingVersion": version]
           }
         }
+      case "duplicateOverlap":
+        return values.map { e -> Values in
+          ["matches": FilterListDuplicates.overlaps(shared: e.n("shared"), union: e.n("union"))]
+        }
       case "menus":
         return values.map { e -> Values in
           let source =

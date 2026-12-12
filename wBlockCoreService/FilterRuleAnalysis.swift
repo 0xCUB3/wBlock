@@ -185,10 +185,6 @@ enum RuleText {
         return String(decoding: text.utf8.map { $0 >= 0x41 && $0 <= 0x5A ? $0 | 0x20 : $0 }, as: UTF8.self)
     }
 
-    static func needsLowercasing(_ text: Substring) -> Bool {
-        text.utf8.contains { $0 >= 0x80 || ($0 >= 0x41 && $0 <= 0x5A) }
-    }
-
     /// Non-overlapping byte-for-byte occurrences of `needle` in `data`.
     static func count(of needle: String, in data: Data) -> Int {
         var needle = needle
@@ -442,6 +438,17 @@ public struct FilterRuleAnalysis: Sendable {
     static func ruleIdentity(_ raw: Substring) -> String {
         let rule = RuleText.trimmed(raw, newlines: true)
         return withRuleIdentityUTF8(rule) { String(decoding: $0, as: UTF8.self) }
+    }
+
+    /// Literal rules for comparing full and minified copies of a list.
+    /// Ignore the same comments and headers as the source rule count.
+    public static func literalRules(in text: String) -> Set<String> {
+        var rules = Set<String>()
+        RuleText.forEachLine(text, emptyLines: .enumerated) { line in
+            let rule = RuleText.trimmed(line)
+            if isRuleLine(rule) { rules.insert(String(rule)) }
+        }
+        return rules
     }
 
     public static func isRuleLine<S: StringProtocol>(_ trimmed: S) -> Bool {

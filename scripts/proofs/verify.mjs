@@ -50,6 +50,10 @@ function machine(suite, r, inputs, project) {
     add(suite, values, output);
   }
 }
+decision("duplicateOverlap", Array.from({ length: 500 }, (_, i) => {
+  const union = i < 100 ? i + 1 : rand(500000) + 1;
+  return { shared: Math.ceil(union * 0.9) - (i % 2), union, misses: 0 };
+}));
 for (const e of flags(["remote", "inline", "custom", "downloaded", "builtIn", "local", "hasPatterns", "hasFallbacks"]).filter(
   (e) => !(e.remote && e.inline),
 )) {
@@ -640,6 +644,7 @@ try {
   }
   const binary = join(temp, "policy-probe");
   const sources = [
+    "wBlock/FilterListDuplicates.swift",
     "wBlock/ContextMenuActionAvailability.swift",
     "wBlock/CloudSyncCustomFilterSync.swift",
     "wBlock/CloudSyncRemoteUserScriptSync.swift",
