@@ -837,6 +837,19 @@ final class ResumeCount: @unchecked Sendable { var count = 0 }
             statusName(state.status),
           ]
         }
+      case "privacySync":
+        let rule = RegexRedirectPreference.presets[0].rule
+        return values.map { e -> [String: Bool] in
+          let local = e.b("local")
+          let base = e.b("hasBase") ? e.b("base") : nil
+          let remote = e.b("hasRemote") ? e.b("remote") : nil
+          let keep = CloudSyncPrivacyPolicy.mergeGPC(local: local, baseline: base, remote: remote)
+          let rules = CloudSyncRegexRedirectReconciler.merge(
+            local: local ? [rule] : [], baseline: base.map { $0 ? [rule] : [] },
+            remote: remote.map { $0 ? [rule] : [] })
+          precondition(rules == (keep ? [rule] : []))
+          return ["keep": keep]
+        }
       case "regexRedirectMerge":
         let targetID = UUID(uuidString: "11111111-1111-1111-1111-111111111111")!
         let peerID = UUID(uuidString: "22222222-2222-2222-2222-222222222222")!

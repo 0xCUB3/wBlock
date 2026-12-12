@@ -221,6 +221,17 @@ struct CloudSyncSuite {
         let rA = makeRedirectRule(pattern: "^https://a\\.example/(.*)$", replacement: "https://a2.example/$1")
         let rB = makeRedirectRule(pattern: "^https://b\\.example/(.*)$", replacement: "https://b2.example/$1")
         let rC = makeRedirectRule(pattern: "^https://c\\.example/(.*)$", replacement: "https://c2.example/$1")
+        // Either device may be the first to publish after an upgrade.
+        for (phone, tablet) in [([rA], []), ([], [rA])] {
+            let merged = CloudSyncRegexRedirectReconciler.merge(local: phone, baseline: nil, remote: tablet)
+            expect(merged == [rA], "an empty first sync cannot erase the other device’s rules")
+        }
+        expect(CloudSyncRegexRedirectReconciler.merge(local: [rA], baseline: nil, remote: [rB]) == [rB, rA], "first sync keeps both sets")
+        expect(CloudSyncRegexRedirectReconciler.merge(local: [rA], baseline: [rA], remote: nil) == [rA], "omitted rules are not a deletion")
+        expect(CloudSyncRegexRedirectReconciler.merge(local: [], baseline: [rA], remote: [rA]).isEmpty, "intentional local deletion")
+        expect(CloudSyncPrivacyPolicy.mergeGPC(local: true, baseline: nil, remote: false), "first download keeps GPC")
+        expect(CloudSyncPrivacyPolicy.mergeGPC(local: false, baseline: nil, remote: true), "first upload adopts GPC")
+        expect(!CloudSyncPrivacyPolicy.mergeGPC(local: true, baseline: true, remote: false), "explicit GPC disable propagates")
         expect(CloudSyncRegexRedirectReconciler.merge(local: [rA, rB], baseline: [rA, rB], remote: [rA]) == [rA], "remote delete")
         expect(CloudSyncRegexRedirectReconciler.merge(local: [rA], baseline: [rA], remote: []).isEmpty, "delete last")
         var rAEdit = rA; rAEdit.isEnabled = false

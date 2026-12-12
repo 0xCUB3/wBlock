@@ -1220,6 +1220,17 @@ const cloudSyncStatusSteps = [
     e => e.op.is('refresh').and(e.availIn, e.enabledIn, e.syncing)),
 ];
 
+// A single unchanged redirect and the GPC toggle share the same presence policy.
+decision('privacySync', booleans('local','hasBase','base','hasRemote','remote'),
+  e => ({keep: when(e.hasRemote.and(iff(e.local, e.hasBase.and(e.base))), e.remote, e.local)}),
+  m => [
+    m.law('a first sync preserves either enabled copy', e => e.hasBase.not().and(e.hasRemote),
+      (o,e) => iff(o.keep, e.local.or(e.remote))),
+    m.law('a missing field leaves local state alone', e => e.hasRemote.not(), (o,e) => iff(o.keep, e.local)),
+    m.law('a deletion after agreement propagates in either direction',
+      e => e.hasBase.and(e.base,e.hasRemote,e.local.and(e.remote).not()), o => o.keep.not()),
+  ], e => ({keep: e.remote}));
+
 // CloudSyncRegexRedirectReconciler (wBlock/CloudSyncRegexRedirectSync.swift): three-way
 // per-ID merge for RegexRedirectPreference.Rule plus preset definition deduplication.
 const redirectVer = oneOf('absent', 'v1', 'v2', 'v3');

@@ -362,7 +362,6 @@ final class CloudSyncManager: ObservableObject {
             return
         }
         setNeedsRegexRedirectMerge(true)
-        defaults.removeObject(forKey: Keys.lastUploadedHash)
         Task { await syncNow(trigger: "RegexRedirects") }
     }
 
@@ -456,7 +455,7 @@ final class CloudSyncManager: ObservableObject {
             let localMutationBaseline = stableLocal.baseline
             guard let record = try await fetchRecord() else { return false }
             try ensureRemoteSchemaCompatible(record)
-            guard let payload = try await decodePayload(from: record) else { return false }
+            let payload = try await decodePayload(from: record)
             try ensureRemotePayloadSchemaCompatible(payload)
 
             guard beginSyncCycle(phase: .downloading) else { return false }
@@ -812,18 +811,17 @@ final class CloudSyncManager: ObservableObject {
         await userScriptManager.waitUntilReady()
 
         do {
-            // If local state hasn't changed since the last successful upload, there is nothing
-            // to push. Checking before the fetch avoids a CloudKit round trip for the routine
-            // save notifications fired by non-sync-visible state (e.g. filter version/count
-            // refreshes). Remote-newer changes are still converged by two-way sync.
+            // Skip routine saves only when local matches the shared base. The last
+            // upload can still match local after another device changed iCloud.
+            let base = await loadSyncBaseAsync()
             let preCheckPayload: SyncPayload
             if let prefetchedLocalPayload {
                 preCheckPayload = prefetchedLocalPayload
             } else {
                 preCheckPayload = try await stableLocalPayloadAndMutationBaseline().payload
             }
-            if !replacingRemote, !needsRegexRedirectMerge, pendingRemoteScriptAdditions().isEmpty,
-               preCheckPayload.contentHash == defaults.string(forKey: Keys.lastUploadedHash) {
+            if !remoteConfirmedUnchanged, !replacingRemote, !needsRegexRedirectMerge, pendingRemoteScriptAdditions().isEmpty,
+               preCheckPayload.contentHash == base?.contentHash {
                 markUpToDate(from: preCheckPayload)
                 return
             }
@@ -837,28 +835,24 @@ final class CloudSyncManager: ObservableObject {
                 // still matches our sync base.
                 let metadata = try await fetchRecord(desiredKeys: ["contentHash", "updatedAt", "schemaVersion", "minReaderSchema"])
                 if let metadata { try ensureRemoteSchemaCompatible(metadata) }
-                let base = await loadSyncBaseAsync()
                 let remoteHash = metadata?["contentHash"] as? String
                 if !replacingRemote, let metadata, base == nil || remoteHash != base?.contentHash || needsRegexRedirectMerge {
                     let fullRecord = try await fetchRecord() ?? metadata
                     try ensureRemoteSchemaCompatible(fullRecord)
                     record = fullRecord
-                    if let remotePayload = try? await decodePayload(from: fullRecord) {
-                        try ensureRemotePayloadSchemaCompatible(remotePayload)
-                        if let base, remotePayload.contentHash != base.contentHash || needsRegexRedirectMerge {
-                            setSyncPhase(.downloading)
-                            try await applyRemotePayload(
-                                remotePayload,
-                                trigger: "\(trigger)-RemoteChanged",
-                                localPayloadBaseline: base,
-                                localMutationBaseline: localMutationRevisionSnapshot()
-                            )
-                            return
-                        }
-                        refreshSharedUserScriptEnabledStates(from: remotePayload)
-                        refreshSharedRegexRedirectRules(from: remotePayload)
-                        await reconcileMissingDefinitionsIfNeeded(from: remotePayload)
+                    let remotePayload = try await decodePayload(from: fullRecord)
+                    try ensureRemotePayloadSchemaCompatible(remotePayload)
+                    if let base, remotePayload.contentHash != base.contentHash || needsRegexRedirectMerge {
+                        setSyncPhase(.downloading)
+                        try await applyRemotePayload(
+                            remotePayload,
+                            trigger: "\(trigger)-RemoteChanged",
+                            localPayloadBaseline: base,
+                            localMutationBaseline: localMutationRevisionSnapshot()
+                        )
+                        return
                     }
+                    await reconcileMissingDefinitionsIfNeeded(from: remotePayload)
                 } else {
                     record = metadata ?? CKRecord(recordType: recordType, recordID: recordID)
                 }
@@ -883,7 +877,6 @@ final class CloudSyncManager: ObservableObject {
             saveSyncBase(savedPayload, preencodedData: saved.encodedData)
             setNeedsRegexRedirectMerge(false)
             lastSyncedTriggerFingerprint = localSyncTriggerFingerprint()
-            defaults.set(savedPayload.contentHash, forKey: Keys.lastUploadedHash)
             defaults.set(Date().timeIntervalSince1970, forKey: Keys.lastUploadedAt)
             defaults.set(Date().timeIntervalSince1970, forKey: Keys.lastSyncAt)
             // The uploaded payload's local script identities/names are now known-synced.
@@ -961,29 +954,10 @@ final class CloudSyncManager: ObservableObject {
                 return
             }
 
-            guard let remoteRecord = try await fetchRecord() else {
-                setSyncPhase(.uploading)
-                await uploadLatestPayload(
-                    trigger: "\(trigger)-BadRemote",
-                    withinSyncSession: true,
-                    prefetchedLocalPayload: localPayload,
-                    prefetchedRemoteRecord: remoteMetadata,
-                    remoteConfirmedUnchanged: true
-                )
-                return
-            }
+            // A missing or unreadable asset is not evidence that the other device cleared its data.
+            guard let remoteRecord = try await fetchRecord() else { throw CKError(.unknownItem) }
             try ensureRemoteSchemaCompatible(remoteRecord)
-            guard let remotePayload = try await decodePayload(from: remoteRecord) else {
-                setSyncPhase(.uploading)
-                await uploadLatestPayload(
-                    trigger: "\(trigger)-BadRemote",
-                    withinSyncSession: true,
-                    prefetchedLocalPayload: localPayload,
-                    prefetchedRemoteRecord: remoteMetadata,
-                    remoteConfirmedUnchanged: true
-                )
-                return
-            }
+            let remotePayload = try await decodePayload(from: remoteRecord)
             try ensureRemotePayloadSchemaCompatible(remotePayload)
             if remotePayload.contentHash == localPayload.contentHash {
                 markUpToDate(from: localPayload, acknowledging: additionsAtStart)
@@ -1027,7 +1001,6 @@ final class CloudSyncManager: ObservableObject {
     ) async throws {
         let isLegacyRemotePayload = (payload.writerGeneration ?? 0) < 4
         var didMutateBlockingState = false
-        var didMutateRegexRedirects = false
         let currentContent = try await buildPayloadContent()
         logger.info("⬇️ Applying remote payload (\(trigger, privacy: .public))")
         let additionsAtStart = pendingRemoteScriptAdditions()
@@ -1041,7 +1014,7 @@ final class CloudSyncManager: ObservableObject {
         let filterDisabledBaseline = localPayloadBaseline.filterDisabledDomains
         let noAutoplayEnabledBaseline = localPayloadBaseline.noAutoplayEnabled
         let noAutoplayAllowedBaseline = localPayloadBaseline.noAutoplayAllowedSites
-        let gpcEnabledBaseline = localPayloadBaseline.globalPrivacyControlEnabled
+        let sharedBase = await loadSyncBaseAsync()
         let zapperBaseline = localPayloadBaseline.zapperRules
         let zapperDisabledBaseline = localPayloadBaseline.zapperDisabledDomains
         isApplyingRemoteChanges = true
@@ -1103,10 +1076,6 @@ final class CloudSyncManager: ObservableObject {
            let remote = payload.noAutoplayEnabled, (currentContent.noAutoplayEnabled ?? false) != remote {
             await dataManager.setNoAutoplayEnabled(remote); didMutateBlockingState = true
         }
-        if (currentContent.globalPrivacyControlEnabled ?? false) == (gpcEnabledBaseline ?? false),
-           let remote = payload.globalPrivacyControlEnabled, (currentContent.globalPrivacyControlEnabled ?? false) != remote {
-            await dataManager.setGlobalPrivacyControlEnabled(remote); didMutateBlockingState = true
-        }
         if let remote = payload.noAutoplayAllowedSites {
             await mergeList(currentContent.noAutoplayAllowedSites ?? [], noAutoplayAllowedBaseline ?? [], remote) { await dataManager.setNoAutoplayAllowedSites($0) }
         }
@@ -1119,24 +1088,8 @@ final class CloudSyncManager: ObservableObject {
         let cosmeticBefore = CosmeticFilteringPreference.sites()
         applyRemoteCosmeticSites(payload, current: currentContent, baseline: localPayloadBaseline)
         if CosmeticFilteringPreference.sites() != cosmeticBefore { didMutateBlockingState = true }
-        if syncRegexRedirects, let remoteRedirects = payload.regexRedirectRules {
-            let redirectBaseline = needsRegexRedirectMerge ? [] : (localPayloadBaseline.regexRedirectRules ?? [])
-            let currentRedirects = RegexRedirectPreference.rules()
-            let mergedRedirects = CloudSyncRegexRedirectReconciler.merge(
-                local: currentRedirects,
-                baseline: redirectBaseline,
-                remote: remoteRedirects
-            )
-            if mergedRedirects != currentRedirects {
-                RegexRedirectPreference.setRules(mergedRedirects)
-                didMutateRegexRedirects = true
-            }
-            if needsRegexRedirectMerge {
-                setNeedsRegexRedirectMerge(false)
-            }
-        } else if syncRegexRedirects && needsRegexRedirectMerge {
-            setNeedsRegexRedirectMerge(false)
-        }
+        let privacy = await mergePrivacySettings(payload, base: sharedBase)
+        if privacy.gpc { didMutateBlockingState = true }
         if currentSettings.isBlockedRequestCountEnabled == settingsBaseline.isBlockedRequestCountEnabled,
            let remote = payload.settings.isBlockedRequestCountEnabled,
            currentSettings.isBlockedRequestCountEnabled != remote {
@@ -1212,7 +1165,7 @@ final class CloudSyncManager: ObservableObject {
         // full rebuilds on every sync cycle.
         if let filterManager, (didMutateBlockingState || filterManager.hasUnappliedChanges) {
             await filterManager.applyChanges(allowUserInteraction: true)
-        } else if let filterManager, didMutateRegexRedirects {
+        } else if let filterManager, privacy.redirects {
             await filterManager.refreshDNRRules()
         }
 
@@ -1238,7 +1191,8 @@ final class CloudSyncManager: ObservableObject {
         base.userScriptsDisabledSites = base.userScriptsDisabledSites ?? localPayloadBaseline.userScriptsDisabledSites
         base.cosmeticFilteringSites = base.cosmeticFilteringSites ?? localPayloadBaseline.cosmeticFilteringSites
         base.genericCosmeticFilteringEnabled = base.genericCosmeticFilteringEnabled ?? localPayloadBaseline.genericCosmeticFilteringEnabled
-        base.regexRedirectRules = base.regexRedirectRules ?? localPayloadBaseline.regexRedirectRules
+        base.regexRedirectRules = base.regexRedirectRules ?? sharedBase?.regexRedirectRules
+        base.globalPrivacyControlEnabled = base.globalPrivacyControlEnabled ?? sharedBase?.globalPrivacyControlEnabled
         base.settings.isBlockedRequestCountEnabled = base.settings.isBlockedRequestCountEnabled ?? settingsBaseline.isBlockedRequestCountEnabled
         if isLegacyRemotePayload {
             base.settings.tubeCleanerFeatures = base.settings.tubeCleanerFeatures?.carryingForwardMissingNewKeys(
@@ -1259,21 +1213,12 @@ final class CloudSyncManager: ObservableObject {
             markDisplayOrdersSynced(payload)
             setLastSyncedLocalUserScriptNames(localUserScriptNames(in: payload))
             setLastSyncedLocalUserScriptIdentities(localUserScriptIdentities(in: payload))
-        }
-
-        // A local edit or a guarded section means the remote hash is not current locally.
-        if !localMutationDuringApply && !localPayloadDiffersFromRemote {
             defaults.set(payload.contentHash, forKey: Keys.lastLocalHash)
             defaults.set(payload.updatedAt, forKey: Keys.lastLocalUpdatedAt)
             defaults.set(payload.contentHash, forKey: Keys.lastDownloadedHash)
             defaults.set(Date().timeIntervalSince1970, forKey: Keys.lastDownloadedAt)
-            defaults.set(payload.contentHash, forKey: Keys.lastUploadedHash)
             defaults.set(Date().timeIntervalSince1970, forKey: Keys.lastSyncAt)
             markSyncCompleted()
-        } else if localPayloadDiffersFromRemote && isLegacyRemotePayload {
-            // A 3.x peer overwrote iCloud after our earlier upload. Clear lastUploadedHash
-            // so the scheduled upload re-asserts 4.0 state instead of skipping on a stale hash match.
-            defaults.removeObject(forKey: Keys.lastUploadedHash)
         }
 
         // A local userscript that was never synced, or a local toggle made during apply, needs
@@ -2056,7 +2001,29 @@ final class CloudSyncManager: ObservableObject {
         await ZapperRuleManager.shared.refreshNow()
     }
 
+    // A pre-download snapshot protects edits made during a fetch. Only a previously
+    // shared value can establish that a missing rule or disabled toggle is a deletion.
+    private func mergePrivacySettings(_ remote: SyncPayload, base: SyncPayload?) async -> (redirects: Bool, gpc: Bool) {
+        let local = RegexRedirectPreference.rules()
+        let merged = CloudSyncRegexRedirectReconciler.merge(
+            local: local, baseline: needsRegexRedirectMerge ? nil : base?.regexRedirectRules,
+            remote: syncRegexRedirects ? remote.regexRedirectRules : nil)
+        if merged != local { RegexRedirectPreference.setRules(merged) }
+        if syncRegexRedirects && needsRegexRedirectMerge { setNeedsRegexRedirectMerge(false) }
+
+        let enabled = dataManager.isGlobalPrivacyControlEnabled
+        let gpc = CloudSyncPrivacyPolicy.mergeGPC(
+            local: enabled, baseline: base?.globalPrivacyControlEnabled, remote: remote.globalPrivacyControlEnabled)
+        if gpc != enabled { await dataManager.setGlobalPrivacyControlEnabled(gpc) }
+        return (merged != local, gpc != enabled)
+    }
+
     private func reconcileMissingDefinitionsIfNeeded(from remotePayload: SyncPayload) async {
+        refreshSharedUserScriptEnabledStates(from: remotePayload)
+        refreshSharedRegexRedirectRules(from: remotePayload)
+        let privacy = await mergePrivacySettings(remotePayload, base: await loadSyncBaseAsync())
+        if privacy.redirects { await filterManager?.refreshDNRRules() }
+
         // Import missing custom filter lists and userscripts before uploading so we don't
         // accidentally drop them from the single shared CloudKit payload.
         let filterSelectionRevisionAtStart = filterManager?.selectionMutationRevision ?? 0
@@ -2683,12 +2650,9 @@ final class CloudSyncManager: ObservableObject {
                 try ensureRemoteSchemaCompatible(serverRecord)
                 conflictRetries += 1
                 logger.info("Server record changed; reconciling definitions and retrying save (attempt \(conflictRetries, privacy: .public) of \(maxConflictRetries, privacy: .public))")
-                if let serverPayload = try? await decodePayload(from: serverRecord) {
-                    try ensureRemotePayloadSchemaCompatible(serverPayload)
-                    refreshSharedUserScriptEnabledStates(from: serverPayload)
-                    refreshSharedRegexRedirectRules(from: serverPayload)
-                    await reconcileMissingDefinitionsIfNeeded(from: serverPayload)
-                }
+                let serverPayload = try await decodePayload(from: serverRecord)
+                try ensureRemotePayloadSchemaCompatible(serverPayload)
+                await reconcileMissingDefinitionsIfNeeded(from: serverPayload)
                 currentPayload = try await buildPayloadRefreshingSnapshot()
                 var mutableRecord = serverRecord
                 let encoded = try await applyPayloadFields(currentPayload, to: &mutableRecord)
@@ -2721,8 +2685,8 @@ final class CloudSyncManager: ObservableObject {
         return (tempURL, data)
     }
 
-    private func decodePayload(from record: CKRecord) async throws -> SyncPayload? {
-        guard let asset = record["payload"] as? CKAsset, let url = asset.fileURL else { return nil }
+    private func decodePayload(from record: CKRecord) async throws -> SyncPayload {
+        guard let asset = record["payload"] as? CKAsset, let url = asset.fileURL else { throw CKError(.assetFileNotFound) }
         return try await Task.detached(priority: .utility) {
             let data = try Data(contentsOf: url)
             return try JSONDecoder().decode(SyncPayload.self, from: data)
@@ -2842,7 +2806,6 @@ final class CloudSyncManager: ObservableObject {
         static let needsRegexRedirectMerge = "cloudSyncNeedsRegexRedirectMerge"
         static let lastLocalHash = "cloudSyncLastLocalHash"
         static let lastLocalUpdatedAt = "cloudSyncLastLocalUpdatedAt"
-        static let lastUploadedHash = "cloudSyncLastUploadedHash"
         static let lastUploadedAt = "cloudSyncLastUploadedAt"
         static let lastDownloadedHash = "cloudSyncLastDownloadedHash"
         static let lastDownloadedAt = "cloudSyncLastDownloadedAt"
@@ -3248,7 +3211,7 @@ private struct SyncPayload: Codable, Sendable {
     let filterDisabledDomains: [String]?
     let noAutoplayEnabled: Bool?
     let noAutoplayAllowedSites: [String]?
-    let globalPrivacyControlEnabled: Bool?
+    var globalPrivacyControlEnabled: Bool?
     let zapperRules: [String: [String]]?
     let zapperDisabledDomains: [String]?
     var noAutoplayBlockedSites: [String]? = nil

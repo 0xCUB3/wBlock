@@ -25,6 +25,12 @@ enum CloudSyncRegexRedirectPolicy {
     }
 }
 
+enum CloudSyncPrivacyPolicy {
+    static func mergeGPC(local: Bool, baseline: Bool?, remote: Bool?) -> Bool {
+        local == (baseline ?? false) ? (remote ?? local) : local
+    }
+}
+
 /// Three-way reconciler for `RegexRedirectPreference.Rule` lists across devices.
 enum CloudSyncRegexRedirectReconciler {
     /// Merges `local` and `remote` redirect rules against a common `baseline`:
@@ -34,9 +40,11 @@ enum CloudSyncRegexRedirectReconciler {
     ///   same built-in preset added independently on two devices) are deduplicated.
     static func merge(
         local: [RegexRedirectPreference.Rule],
-        baseline: [RegexRedirectPreference.Rule],
-        remote: [RegexRedirectPreference.Rule]
+        baseline: [RegexRedirectPreference.Rule]?,
+        remote: [RegexRedirectPreference.Rule]?
     ) -> [RegexRedirectPreference.Rule] {
+        guard let remote else { return local }
+        let baseline = baseline ?? []
         let localByID = Dictionary(local.map { ($0.id, $0) }, uniquingKeysWith: { _, latest in latest })
         let baseByID = Dictionary(baseline.map { ($0.id, $0) }, uniquingKeysWith: { _, latest in latest })
         let remoteByID = Dictionary(remote.map { ($0.id, $0) }, uniquingKeysWith: { _, latest in latest })
