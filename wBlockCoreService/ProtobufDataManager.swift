@@ -1079,7 +1079,20 @@ public class ProtobufDataManager: ObservableObject {
     }
     @MainActor public func setAutoUpdateIntervalHours(_ value: Double) async { await updateData { $0.autoUpdate.intervalHours = value } }
     @MainActor public func setBackgroundAgentDisabled(_ value: Bool) async { await updateData { $0.autoUpdate.backgroundAgentDisabled = value } }
-    @MainActor public func setAutoUpdateLastCheckTime(_ value: Int64) async { await updateAutoUpdateState { $0.lastCheckTime = value } }
+    /// Save the attempt and its recovery deadline together. A killed first
+    /// check must not look like a completed legacy interval on the next launch.
+    @MainActor
+    func recordAutoUpdateAttempt(at timestamp: Int64, staging: Bool, consumeForce: Bool = false) async {
+        await updateAutoUpdateState { state in
+            if state.nextEligibleTime <= 0 { state.nextEligibleTime = timestamp }
+            state.lastCheckTime = timestamp
+            if !staging {
+                state.isRunning = true
+                state.runningSinceTimestamp = timestamp
+                if consumeForce { state.forceNext = false }
+            }
+        }
+    }
     @MainActor public func setAutoUpdateLastSuccessfulTime(_ value: Int64) async { await updateAutoUpdateState { $0.lastSuccessfulTime = value } }
     @MainActor public func setAutoUpdateNextEligibleTime(_ value: Int64) async { await updateAutoUpdateState { $0.nextEligibleTime = value } }
     @MainActor public func setAutoUpdateForceNext(_ value: Bool) async { await updateAutoUpdateState { $0.forceNext = value } }

@@ -123,6 +123,17 @@ struct AutoUpdateAndLocksSuite {
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
 
+        expectEqual([Double.nan, .infinity, -1, 0, 0.5, 3, 200].map(BackgroundUpdateSchedule.intervalHours),
+                    [6, 6, 6, 6, 1, 3, 168], "shared scheduler interval")
+        let now = Date(timeIntervalSince1970: 100_000)
+        for (next, last, delay): (Int64, Int64, TimeInterval) in [
+            (0, 0, 60), (0, 99_900, 3500), (100_900, 99_900, 900), (103_600, 100_000, 3600),
+            (0, 999_999, 60), (999_999, 999_999, 60), (99_950, 99_900, 60)
+        ] {
+            let date = BackgroundUpdateSchedule.earliestBeginDate(
+                now: now, intervalHours: 1, nextEligibleTime: next, lastCheckTime: last)
+            expectEqual(date.timeIntervalSince(now), delay, "schedule after clock change or retry")
+        }
         await testWorkLifetime()
         testPopupStatus(root: root.appendingPathComponent("popup-status"))
         await testAutoUpdateStateStore(root: root.appendingPathComponent("state-store"))
@@ -214,7 +225,15 @@ struct AutoUpdateAndLocksSuite {
 
         var saves = 0; let cA = mA.didSaveData.sink { saves += 1 }; defer { cA.cancel() }
         let verBefore = try! String(contentsOf: verURL, encoding: .utf8), pbBefore = try! Data(contentsOf: pbURL)
-        await mA.setAutoUpdateIsRunning(true)
+        await mA.recordAutoUpdateAttempt(at: 600, staging: false)
+        let interrupted = AutoUpdateStateStore.read(in: mgrDir)?.state
+        expect(interrupted?.lastCheckTime == 600 && interrupted?.nextEligibleTime == 600 &&
+               interrupted?.runningSinceTimestamp == 600 && interrupted?.isRunning == true,
+               "interrupted first attempt stays due")
+        await mA.setAutoUpdateNextEligibleTime(800)
+        await mA.recordAutoUpdateAttempt(at: 650, staging: true)
+        expect(mA.autoUpdateNextEligibleTime == 800 && mA.autoUpdateRunningSinceTimestamp == 600,
+               "extension preserves existing deadline and app ownership")
         await mA.recordFilterCheckProgress(validators: ["f-new": ("\"new-etag\"", "Mon, 01 Jan 2026 00:00:00 GMT")], checkedTimes: ["f-new": 777])
         await mA.recordAutoUpdateTaskStart(.appRefresh)
         expect(AutoUpdateStateStore.exists(in: mgrDir) && saves == 0

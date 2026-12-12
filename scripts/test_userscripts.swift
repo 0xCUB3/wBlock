@@ -893,6 +893,10 @@ struct UserScriptsSuite {
                 return f
             }
             let file = try writeStub(script), disabledFile = try writeStub(disabled)
+            let due = UserScriptManager.scriptsRequiringNetworkCheck([script, disabled],
+                lastChecked: { Date(timeIntervalSince1970: $0 == script.id ? 101 : 99) },
+                interval: 3600, now: Date(timeIntervalSince1970: 100))
+            expectEqual(due.map(\.id), [script.id], "only future script timestamp expires on rollback")
             await app.setUserScript(script, isEnabled: true)
             let now = Int64(Date().timeIntervalSince1970)
             await extData.setScriptLastChecked(Dictionary(uniqueKeysWithValues: ext.userScripts.map { ($0.id.uuidString, now) }))

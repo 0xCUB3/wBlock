@@ -100,7 +100,7 @@ for (const e of flags(["present", "same", "blank"])) decision("importReview", [e
 {
   const values = [];
   for (const e of flags(["force", "pending", "hasExpiry"]))
-    for (const lastChecked of [0, 50, 90, 100])
+    for (const lastChecked of [0, 50, 90, 100, 110])
       for (const expiry of [5, 20, 60])
         for (const interval of [0, 10, 40])
           values.push({ ...e, lastChecked, expiry, interval, now: 100 });

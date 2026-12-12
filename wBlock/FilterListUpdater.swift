@@ -64,7 +64,7 @@ final class FilterListUpdater: @unchecked Sendable {
 
         func take(_ id: UUID, maxAge: TimeInterval = 15 * 60) -> CachedFilterDownload? {
             guard let entry = entries.removeValue(forKey: id) else { return nil }
-            guard Date().timeIntervalSince(entry.storedAt) <= maxAge else { return nil }
+            guard FilterRefreshPlanner.isFresh(entry.storedAt, interval: maxAge) else { return nil }
             return entry.download
         }
     }
@@ -174,19 +174,14 @@ final class FilterListUpdater: @unchecked Sendable {
         await pendingDownloads.removeAll()
         await ProtobufDataManager.shared.waitUntilLoaded()
         _ = await ProtobufDataManager.shared.refreshFromDiskIfModified()
-        // Pre-fetch all validators on MainActor BEFORE entering the task group
-        // to avoid deadlock (MainActor suspends waiting for group, child tasks
-        // need MainActor to read validators).
-        let eligibleFilters = filterLists
-        var validatorsMap: [UUID: (etag: String?, lastModified: String?)] = [:]
-        for filter in eligibleFilters {
-            validatorsMap[filter.id] = loader.filterFileExists(filter)
-                ? await storedValidators(for: filter)
-                : (etag: nil, lastModified: nil)
+        // Take one snapshot before entering the task group.
+        let validatorsByID = await MainActor.run {
+            let manager = ProtobufDataManager.shared
+            return filterLists.reduce(into: [UUID: (etag: String?, lastModified: String?)]()) { result, filter in
+                let key = filter.id.uuidString
+                result[filter.id] = (manager.getFilterEtag(key), manager.getFilterLastModified(key))
+            }
         }
-
-        // Freeze the preflight map before capturing it in concurrent child tasks.
-        let validatorsByID = validatorsMap
 
         // Collect validator updates to apply after the group completes
         // (writing to ProtobufDataManager requires MainActor).
@@ -197,11 +192,11 @@ final class FilterListUpdater: @unchecked Sendable {
         var verifiedTimes: [String: Int64] = [:]
         var failedChecks: [(name: String, error: String)] = []
         var checkedCount = 0
-        let totalCount = eligibleFilters.count
+        let totalCount = filterLists.count
         let now = Int64(Date().timeIntervalSince1970)
         let patches = FilterPatchCache()
         await progressCallback?(FilterRefreshProgress(completed: 0, total: totalCount))
-        await boundedConcurrentForEach(eligibleFilters, operation: { filter in
+        await boundedConcurrentForEach(filterLists, operation: { filter in
             let validators = validatorsByID[filter.id] ?? (nil, nil)
             let outcome = await self.checkFilterUpdateNoMainActor(
                 for: filter,
@@ -246,11 +241,11 @@ final class FilterListUpdater: @unchecked Sendable {
         }
 
         let pendingAppliedIDs = PendingFilterUpdateRevisions.pendingFilterIDs(
-            selectedFilterIDs: Set(eligibleFilters.map { $0.id.uuidString })
+            selectedFilterIDs: Set(filterLists.map { $0.id.uuidString })
         )
         if !pendingAppliedIDs.isEmpty {
             let existingUpdateIDs = Set(filtersWithUpdates.map(\.id))
-            for filter in eligibleFilters where pendingAppliedIDs.contains(filter.id.uuidString)
+            for filter in filterLists where pendingAppliedIDs.contains(filter.id.uuidString)
                 && !existingUpdateIDs.contains(filter.id) {
                 filtersWithUpdates.append(filter)
             }
@@ -352,14 +347,9 @@ final class FilterListUpdater: @unchecked Sendable {
         patches: FilterPatchCache,
         timeout: TimeInterval
     ) async throws -> FilterListFetchResult {
-        try await FilterListFetchChain.fetch(
-            session: urlSession, primaryURL: filter.url,
-            fallbackURLs: FilterListURLMirror.fallbackURLs(for: filter.url),
-            etag: validators.etag, lastModified: validators.lastModified, timeout: timeout,
-            diffBaselineURL: loader.getSharedContainerURL().map {
-                FilterListFetchChain.diffBaselineURL(for: filter, containerURL: $0)
-            },
-            patches: patches)
+        try await FilterListFetchChain.fetchList(
+            session: urlSession, filter: filter, containerURL: loader.getSharedContainerURL(),
+            etag: validators.etag, lastModified: validators.lastModified, timeout: timeout, patches: patches)
     }
 
     private func localDataForComparison(filter: FilterList) -> Data? {
@@ -401,9 +391,7 @@ final class FilterListUpdater: @unchecked Sendable {
 
     private func fetchFromServer(_ filter: FilterList, patches: FilterPatchCache) async -> FilterFetchResult {
         do {
-            let validators = loader.filterFileExists(filter)
-                ? await storedValidators(for: filter)
-                : (etag: nil, lastModified: nil)
+            let validators = await storedValidators(for: filter)
             let result = try await fetch(filter, validators: validators, patches: patches, timeout: 15)
             let httpResponse = result.response
 
@@ -640,17 +628,29 @@ final class FilterListUpdater: @unchecked Sendable {
 
     /// Returns the subset of `filters` that currently need a network refresh check.
     func filtersNeedingRefresh(_ filters: [FilterList]) async -> [FilterList] {
-        guard !filters.isEmpty else { return [] }
-        let (autoUpdateEnabled, lastSuccessfulCheck, interval) = await refreshFreshnessWindow()
-        let lastCheckedByID = await perFilterLastChecked(for: filters)
-        return FilterRefreshPlanner.filtersRequiringNetworkRefresh(
-            filters,
-            fileExists: { loader.filterFileExists($0) },
-            autoUpdateEnabled: autoUpdateEnabled,
-            lastSuccessfulCheck: lastSuccessfulCheck,
-            lastChecked: { lastCheckedByID[$0.id] },
-            interval: interval
-        )
+        await refreshPlan(filters).lists
+    }
+
+    private func refreshPlan(_ filters: [FilterList]) async -> (lists: [FilterList], checksAll: Bool) {
+        guard !filters.isEmpty else { return ([], false) }
+        await ProtobufDataManager.shared.waitUntilLoaded()
+        let (enabled, last, interval, checks) = await MainActor.run {
+            let manager = ProtobufDataManager.shared
+            let interval = BackgroundUpdateSchedule.intervalHours(manager.autoUpdateIntervalHours) * 3600
+            let last = manager.autoUpdateLastSuccessfulTime
+            var checks: [UUID: Date] = [:]
+            for filter in filters {
+                if let time = manager.getFilterLastChecked(filter.id.uuidString) {
+                    checks[filter.id] = Date(timeIntervalSince1970: TimeInterval(time))
+                }
+            }
+            return (manager.autoUpdateFiltersEnabled, last > 0 ? Date(timeIntervalSince1970: TimeInterval(last)) : nil, interval, checks)
+        }
+        let now = Date()
+        let lists = FilterRefreshPlanner.filtersRequiringNetworkRefresh(
+            filters, fileExists: { loader.filterFileExists($0) }, autoUpdateEnabled: enabled,
+            lastSuccessfulCheck: last, lastChecked: { checks[$0.id] }, interval: interval, now: now)
+        return (lists, enabled && !FilterRefreshPlanner.isFresh(last, interval: interval, now: now))
     }
 
     /// Refreshes filters that need updates and continues even if some downloads fail.
@@ -663,16 +663,7 @@ final class FilterListUpdater: @unchecked Sendable {
     ) async -> RefreshFiltersResult {
         await ProtobufDataManager.shared.waitUntilLoaded()
         _ = await ProtobufDataManager.shared.refreshFromDiskIfModified()
-        let (autoUpdateEnabled, lastSuccessfulCheck, interval) = await refreshFreshnessWindow()
-        let lastCheckedByID = await perFilterLastChecked(for: filters)
-        let filtersToRefresh = FilterRefreshPlanner.filtersRequiringNetworkRefresh(
-            filters,
-            fileExists: { loader.filterFileExists($0) },
-            autoUpdateEnabled: autoUpdateEnabled,
-            lastSuccessfulCheck: lastSuccessfulCheck,
-            lastChecked: { lastCheckedByID[$0.id] },
-            interval: interval
-        )
+        let (filtersToRefresh, checkedAllExisting) = await refreshPlan(filters)
         guard !filtersToRefresh.isEmpty else {
             await progressCallback(FilterRefreshProgress(completed: 0, total: 0))
             return RefreshFiltersResult(updated: [], failedCount: 0)
@@ -698,41 +689,10 @@ final class FilterListUpdater: @unchecked Sendable {
             }
         }
         await ProtobufDataManager.shared.setFilterLastChecked(verifiedTimes)
-        let checkedAllExisting = autoUpdateEnabled && (lastSuccessfulCheck.map { Date().timeIntervalSince($0) >= interval } ?? true)
         if checkedAllExisting && allSucceeded {
-            await markRefreshCheckSuccessful()
+            await ProtobufDataManager.shared.setAutoUpdateLastSuccessfulTime(Int64(Date().timeIntervalSince1970))
         }
         return RefreshFiltersResult(updated: updated, failedCount: failedCount)
-    }
-
-    private func perFilterLastChecked(for filters: [FilterList]) async -> [UUID: Date] {
-        await ProtobufDataManager.shared.waitUntilLoaded()
-        return await MainActor.run {
-            var result: [UUID: Date] = [:]
-            for filter in filters {
-                if let time = ProtobufDataManager.shared.getFilterLastChecked(filter.id.uuidString) {
-                    result[filter.id] = Date(timeIntervalSince1970: TimeInterval(time))
-                }
-            }
-            return result
-        }
-    }
-
-    private func refreshFreshnessWindow() async -> (Bool, Date?, TimeInterval) {
-        await ProtobufDataManager.shared.waitUntilLoaded()
-        return await MainActor.run {
-            let enabled = ProtobufDataManager.shared.autoUpdateFiltersEnabled
-            let last = ProtobufDataManager.shared.autoUpdateLastSuccessfulTime
-            let hours = ProtobufDataManager.shared.autoUpdateIntervalHours
-            let intervalHours = hours.isFinite && hours > 0 ? min(max(hours, 1), 24 * 7) : 6
-            let lastDate = last > 0 ? Date(timeIntervalSince1970: TimeInterval(last)) : nil
-            return (enabled, lastDate, intervalHours * 3600)
-        }
-    }
-
-    private func markRefreshCheckSuccessful() async {
-        await ProtobufDataManager.shared.waitUntilLoaded()
-        await ProtobufDataManager.shared.setAutoUpdateLastSuccessfulTime(Int64(Date().timeIntervalSince1970))
     }
 
     /// Updates selected filters and returns the list of successfully updated filters

@@ -366,6 +366,11 @@ public struct FilterList: Identifiable, Codable, Hashable, Sendable {
 }
 
 public enum FilterRefreshPlanner {
+    public static func isFresh(_ date: Date?, interval: TimeInterval, now: Date = Date()) -> Bool {
+        guard let date, date <= now else { return false }
+        return now.timeIntervalSince(date) < interval
+    }
+
     /// Apply should not re-download lists that already exist when global automatic
     /// updates are off, a successful check happened inside the auto-update
     /// interval, or the list has opted out. Missing files still fetch regardless
@@ -381,9 +386,7 @@ public enum FilterRefreshPlanner {
         interval: TimeInterval,
         now: Date = Date()
     ) -> [FilterList] {
-        let skipExisting = lastSuccessfulCheck.map { last in
-            interval > 0 && now.timeIntervalSince(last) < interval
-        } ?? false
+        let skipExisting = isFresh(lastSuccessfulCheck, interval: interval, now: now)
 
         // Lists that have never been downloaded block the user entirely, so
         // they go first; refreshes of lists that already work follow (#622).
@@ -400,17 +403,8 @@ public enum FilterRefreshPlanner {
         return missing + refreshes
 
         func needsRefresh(_ filter: FilterList) -> Bool {
-            if let lastUpdated = filter.lastUpdated,
-               interval > 0,
-               now.timeIntervalSince(lastUpdated) < interval {
-                return false
-            }
-            if let checked = lastChecked(filter) {
-                if interval > 0, now.timeIntervalSince(checked) < interval {
-                    return false
-                }
-                return true
-            }
+            if isFresh(filter.lastUpdated, interval: interval, now: now) { return false }
+            if let checked = lastChecked(filter) { return !isFresh(checked, interval: interval, now: now) }
             // A URL-migrated or never-downloaded list has neither timestamp and must
             // refresh even when the global auto-update window is still fresh.
             if filter.lastUpdated == nil {

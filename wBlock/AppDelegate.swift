@@ -144,7 +144,6 @@ class AppDelegate: NSObject {
 }
 
 private extension AppDelegate {
-    @discardableResult
     /// A catch-up that comes out over Safari's limit applies nothing. The app is
     /// open, so run the normal apply, whose failure sheet says what to turn off.
     @MainActor
@@ -153,16 +152,9 @@ private extension AppDelegate {
         filterManager?.forceApplyChanges()
     }
 
-    func runForcedAutoUpdate(
-        trigger: String,
-        policy: SharedAutoUpdateManager.AutoUpdateExecutionPolicy? = nil
-    ) async -> SharedAutoUpdateManager.AutoUpdateRunOutcome {
-        let resolvedPolicy = policy ?? SharedAutoUpdateManager.AutoUpdateExecutionPolicy.foreground(trigger: trigger)
-        return await SharedAutoUpdateManager.shared.maybeRunAutoUpdate(
-            trigger: trigger,
-            force: true,
-            policy: resolvedPolicy
-        )
+    @discardableResult
+    func runForcedAutoUpdate(trigger: String) async -> SharedAutoUpdateManager.AutoUpdateRunOutcome {
+        await SharedAutoUpdateManager.shared.maybeRunAutoUpdate(trigger: trigger, force: true)
     }
 
     private func waitForFilterManagerReady() async {
@@ -231,9 +223,8 @@ private extension AppDelegate {
     }
 
     @MainActor
-    func configuredAutoUpdateIntervalHours(defaultValue: Double = 6.0, minimum: Double = 1.0) -> Double {
-        let storedInterval = ProtobufDataManager.shared.autoUpdateIntervalHours
-        return max(storedInterval > 0 ? storedInterval : defaultValue, minimum)
+    func configuredAutoUpdateIntervalHours() -> Double {
+        BackgroundUpdateSchedule.intervalHours(ProtobufDataManager.shared.autoUpdateIntervalHours)
     }
 }
 
@@ -754,7 +745,7 @@ extension AppDelegate: UIApplicationDelegate {
     @MainActor
     private func scheduleBackgroundUpdate(request: BGTaskRequest, kind: AutoUpdateDiagnosticTaskKind) async {
         let data = ProtobufDataManager.shared
-        guard !data.isLoading else { return }
+        await data.waitUntilLoaded()
         guard data.isAutoUpdateScheduleActive else {
             BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: request.identifier)
             Task { await ConcurrentLogManager.shared.operation("background-cancel", fields: ["task": request.identifier, "reason": "auto-update-disabled"]) }
@@ -777,9 +768,17 @@ extension AppDelegate: UIApplicationDelegate {
                               "delaySeconds": String(max(0, delaySeconds)), "intervalHours": String(configuredAutoUpdateIntervalHours())]
         Task { await ConcurrentLogManager.shared.operation("background-schedule", fields: scheduleFields) }
         do {
-            // Cancel and resubmit atomically
-            BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: request.identifier)
+            // Submitting the same identifier replaces the pending request.
+            // Cancelling first would lose it if submission failed.
+            #if compiler(>=6.4)
+            if #available(iOS 27.0, *) {
+                try await BGTaskScheduler.shared.submitTaskRequest(request)
+            } else {
+                try BGTaskScheduler.shared.submit(request)
+            }
+            #else
             try BGTaskScheduler.shared.submit(request)
+            #endif
             Task { await ConcurrentLogManager.shared.operation("background-submit", fields: ["task": request.identifier, "result": "submitted"]) }
             if kind == .processing {
                 os_log("Background processing task scheduled successfully (delay: %.1f hrs)", type: .info, delaySeconds / 3600)
@@ -793,25 +792,7 @@ extension AppDelegate: UIApplicationDelegate {
         } catch let error as NSError {
             let details = taskScheduleFailureDetails(for: error)
             Task { await ConcurrentLogManager.shared.operation("background-submit", fields: ["task": request.identifier, "result": "failed", "domain": error.domain, "code": String(error.code)], level: .error) }
-            if kind == .processing, error.domain == "BGTaskSchedulerErrorDomain" {
-                switch error.code {
-                case 1: os_log("BGTaskScheduler: Processing identifier not in Info.plist", type: .error)
-                case 2: os_log("BGTaskScheduler: Too many pending processing tasks", type: .error)
-                case 3: os_log("BGTaskScheduler: Background processing unavailable", type: .error)
-                default: os_log("BGTaskScheduler processing error: %{public}@", type: .error, error.localizedDescription)
-                }
-            } else if kind == .processing {
-                os_log("Failed to schedule background processing task: %{public}@", type: .error, error.localizedDescription)
-            } else if error.domain == "BGTaskSchedulerErrorDomain" {
-                switch error.code {
-                case 1: os_log("BGTaskScheduler: Identifier not in Info.plist", type: .error)
-                case 2: os_log("BGTaskScheduler: Too many pending tasks", type: .error)
-                case 3: os_log("BGTaskScheduler: Background tasks unavailable", type: .error)
-                default: os_log("BGTaskScheduler error: %{public}@", type: .error, error.localizedDescription)
-                }
-            } else {
-                os_log("Failed to schedule background filter update: %{public}@", type: .error, error.localizedDescription)
-            }
+            os_log("Failed to schedule %{public}@: %{public}@", type: .error, request.identifier, details.message)
             await ProtobufDataManager.shared.recordAutoUpdateTaskScheduleAttempt(
                 kind,
                 result: details.result,
@@ -821,19 +802,12 @@ extension AppDelegate: UIApplicationDelegate {
     }
     
     private func taskScheduleFailureDetails(for error: NSError) -> (result: AutoUpdateDiagnosticResult, message: String) {
-        guard error.domain == "BGTaskSchedulerErrorDomain" else {
-            return (.submitFailed, error.localizedDescription)
-        }
-
-        switch error.code {
-        case 1:
-            return (.infoPlistMissing, "Identifier not in Info.plist")
-        case 2:
-            return (.tooManyPending, "Too many pending tasks")
-        case 3:
-            return (.unavailable, "Background tasks unavailable")
-        default:
-            return (.schedulerError, error.localizedDescription)
+        guard error.domain == BGTaskScheduler.errorDomain else { return (.submitFailed, error.localizedDescription) }
+        switch BGTaskScheduler.Error.Code(rawValue: error.code) {
+        case .unavailable: return (.unavailable, "Background tasks unavailable")
+        case .tooManyPendingTaskRequests: return (.tooManyPending, "Too many pending tasks")
+        case .notPermitted: return (.schedulerError, "Background task not permitted: " + error.localizedDescription)
+        default: return (.schedulerError, error.localizedDescription)
         }
     }
 
@@ -880,53 +854,25 @@ extension AppDelegate: UIApplicationDelegate {
     }
 
     private func handleBackgroundFilterUpdate(task: BGAppRefreshTask) {
-        handleForcedBackgroundTask(
-            task: task,
-            taskLabel: "Background filter update task",
-            kind: .appRefresh,
-            trigger: "BGAppRefreshTask",
-            onSuccess: { delegate in
-                await delegate.scheduleBackgroundFilterUpdate()
-                await delegate.scheduleBackgroundProcessingUpdate()
-            },
-            onExpiration: { delegate in
-                await delegate.scheduleBackgroundFilterUpdate()
-            }
-        )
+        handleBackgroundTask(task, kind: .appRefresh, trigger: "BGAppRefreshTask")
     }
 
     private func handleBackgroundProcessingUpdate(task: BGProcessingTask) {
-        handleForcedBackgroundTask(
-            task: task,
-            taskLabel: "Background processing update task",
-            kind: .processing,
-            trigger: "BGProcessingTask",
-            onSuccess: { delegate in
-                await delegate.scheduleBackgroundFilterUpdate()
-                await delegate.scheduleBackgroundProcessingUpdate()
-            },
-            onExpiration: { delegate in
-                await delegate.scheduleBackgroundProcessingUpdate()
-            }
-        )
+        handleBackgroundTask(task, kind: .processing, trigger: "BGProcessingTask")
     }
 
-    private func handleForcedBackgroundTask(
-        task: BGTask,
-        taskLabel: String,
-        kind: AutoUpdateDiagnosticTaskKind,
-        trigger: String,
-        onSuccess: @escaping @MainActor (AppDelegate) async -> Void,
-        onExpiration: @escaping @MainActor (AppDelegate) async -> Void
-    ) {
+    private func handleBackgroundTask(_ task: BGTask, kind: AutoUpdateDiagnosticTaskKind, trigger: String) {
+        let taskLabel = task.identifier
         os_log("%{public}@ started", type: .info, taskLabel)
         let completionState = BGTaskCompletionState()
         let updateTask = Task {
-            await self.scheduleBackgroundFilterUpdate()
-            await self.scheduleBackgroundProcessingUpdate()
-            await ProtobufDataManager.shared.recordAutoUpdateTaskStart(kind)
             let policy = self.backgroundAutoUpdatePolicy(kind: kind, trigger: trigger)
-            let outcome = await self.runForcedAutoUpdate(trigger: trigger, policy: policy)
+            await self.rescheduleBackgroundTasks(reason: trigger)
+            guard !Task.isCancelled else { return }
+            await ProtobufDataManager.shared.recordAutoUpdateTaskStart(kind)
+            // Refresh and processing can arrive together. Respect a completed
+            // check and resume partial runs without rechecking fresh lists.
+            let outcome = await SharedAutoUpdateManager.shared.maybeRunAutoUpdate(trigger: trigger, policy: policy)
             let success = outcome.isSuccessfulForBackgroundTask
             let result = diagnosticResult(for: outcome)
 
@@ -937,6 +883,8 @@ extension AppDelegate: UIApplicationDelegate {
                 os_log("%{public}@ deferred at %{public}@", type: .info, taskLabel, phase)
             case let .failed(message):
                 os_log("%{public}@ failed: %{public}@", type: .error, taskLabel, message)
+            case .overLimit(let message):
+                os_log("%{public}@ over limit: %{public}@", type: .error, taskLabel, message)
             case .cancelled:
                 os_log("%{public}@ cancelled", type: .default, taskLabel)
             @unknown default:
@@ -947,11 +895,7 @@ extension AppDelegate: UIApplicationDelegate {
             await ProtobufDataManager.shared.recordAutoUpdateTaskCompletion(kind, result: result)
             // Finish rescheduling and its AutoUpdateStateStore FileLock writes BEFORE
             // telling iOS the BGTask is done so suspension cannot hit 0xdead10cc.
-            if success {
-                await onSuccess(self)
-            } else {
-                await onExpiration(self)
-            }
+            await self.rescheduleBackgroundTasks(reason: trigger)
             task.setTaskCompleted(success: success)
         }
 

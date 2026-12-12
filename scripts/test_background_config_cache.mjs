@@ -665,7 +665,17 @@ const loadBg = (opts = {}) => makeBackgroundHarness({ source: bundleSource, tabs
     bcast.tabMessages.some(({ message }) => message?.type === "wblock:clearDocumentStartSessionCache")
       && !bcast.nativeMessages.some((m) => m?.action === "getDocumentStartUserScriptCatalog"));
 
+  let wallTime = Date.now();
+  const clock = loadBg({ DateImpl: class extends Date { static now() { return wallTime; } },
+    nativeHandler: () => ({ updated: 0, staged: 0 }) });
+  for (const delta of [0, 1000, -3600000]) {
+    wallTime += delta;
+    clock.events.onTabUpdated.emit(7, { status: "complete" }, { id: 7, url: "https://clock.example/" });
+    await settle();
+  }
   for (const maintenanceAction of ["maybeUpdateUserScripts", "maybeStageFilterUpdates"]) {
+    check(maintenanceAction + " throttles repeated loads and recovers after clock rollback",
+      clock.nativeMessages.filter(m => m.action === maintenanceAction).length === 2);
     const heldMaint = deferred();
     const maintStarted = deferred();
     const heldPage = deferred();

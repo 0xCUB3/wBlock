@@ -514,6 +514,34 @@ struct FilterDownloadsAndValidationSuite {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("wblock-chain-\(UUID().uuidString)")
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }
+        let filter = FilterList(name: "Missing", url: primary, category: .custom, isCustom: true)
+        let source = dir.appendingPathComponent(ContentBlockerIncrementalCache.localFilename(for: filter))
+        let baselineURL = FilterListFetchChain.diffBaselineURL(for: filter, containerURL: dir)
+        do {
+            try Data("! Diff-Path: ../patches/2999.1.1.0.patch#a\n||a.com^\n".utf8).write(to: baselineURL)
+            for empty in [false, true] {
+                if empty { try Data().write(to: source) }
+                reset([200], [installed])
+                let restored = try await FilterListFetchChain.fetchList(
+                    session: session, filter: filter, containerURL: dir, etag: "old", lastModified: "old",
+                    timeout: 5, patches: FilterPatchCache())
+                expect(restored.data == installed && ChainProtocol.requests.count == 1 &&
+                    ChainProtocol.requests.first?.value(forHTTPHeaderField: "If-None-Match") == nil &&
+                    ChainProtocol.requests.first?.value(forHTTPHeaderField: "If-Modified-Since") == nil, "recover missing or empty source")
+            }
+            expect(FilterUpdateResponseClassifier.contentDiffers(remoteData: Data(remoteInc.utf8), localData: Data(),
+                localNormalizedDigest: incDigest), "stale digest cannot mask empty file")
+            try installed.write(to: source)
+            reset([])
+            let kept = try await FilterListFetchChain.fetchList(session: session, filter: filter, containerURL: dir,
+                etag: "old", lastModified: nil, timeout: 5, patches: FilterPatchCache())
+            expect(kept.response.statusCode == 304 && ChainProtocol.requests.isEmpty, "intact source keeps delta optimization")
+        } catch { fail("source recovery: \(error)") }
+        reset([304, 200], [nil, installed])
+        do {
+            let r = try await FilterListFetchChain.fetch(session: session, primaryURL: primary, fallbackURLs: [fallback])
+            expect(r.servedFallback && r.data == installed, "unconditional 304 needs a usable mirror")
+        } catch { fail("unconditional 304: \(error)") }
         func baseline(_ patch: String) -> URL {
             let u = dir.appendingPathComponent(UUID().uuidString)
             try? Data("! Diff-Path: ../patches/\(patch).patch#a\n||a.com^\n".utf8).write(to: u); return u
@@ -912,6 +940,8 @@ struct FilterDownloadsAndValidationSuite {
             ("!#if false\n!#include skipped.txt\n!#endif\nkept", "kept"),
             ("!#if true\n\n!#endif", ""),
             ("a\n!#if false\nb\n!#else\nc", "a\nb\nc"),
+            ("例子.example\n!#if false\nskip\n!#endif\n💡", "例子.example\n💡"),
+            ("\u{2002}!#if true\r\na\r\n!#endif", "\na\n"),
             (plain, plain), ("||a.example^\r\n||b.example^", "||a.example^\n\n||b.example^"),
             ("||a.example^\n!#if\u{00a0}", "||a.example^"), ("\u{00a0}!#if false\n||drop.example^\n!#endif\n||keep.example^", "||keep.example^"),
         ] {
