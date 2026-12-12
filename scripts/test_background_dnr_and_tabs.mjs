@@ -6,6 +6,7 @@
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
+import vm from "node:vm";
 import {
   BACKGROUND_FILES,
   createSuite,
@@ -736,6 +737,39 @@ for (const [label, filePath] of BACKGROUND_FILES) {
   }
   check("$popup creation, delayed URL, redirects, original opener, and blob:/data: targets",
     JSON.stringify(h.tabsRemoved) === JSON.stringify([3, 6, 7, 8, 9, 10]));
+}
+
+for (const [label, source] of [['source', canonicalSource], ['bundle', bundleSource]]) {
+  let expensive = false, id = 'first';
+  const h = makeBackgroundHarness({ source, nativeHandler: m =>
+    m.action === 'getYouTubeNetwork' ? { expensive } : emptyPayload });
+  const request = (url = 'https://m.youtube.com/watch?v=first') => h.onMessage(
+    { action: 'wblock:youtubeQuality' }, { tab: { id: 9 }, frameId: 0, url });
+  await request();
+  assert.ok(!h.nativeMessages.some(m => m.action === 'getYouTubeNetwork'));
+  Object.assign(h.storage, { youtubeWifi: 2160, youtubeMobile: 1440 });
+  await request('https://notyoutube.com/');
+  assert.ok(!h.nativeMessages.some(m => m.action === 'getYouTubeNetwork'));
+  const calls = [];
+  const player = {
+    classList: { contains: () => false }, getVideoData: () => ({ video_id: id }),
+    getAvailableQualityLevels: () => ['hd720', 'hd2160', 'hd1080'],
+    setPlaybackQualityRange: (...args) => calls.push(args),
+  };
+  const play = async () => {
+    await request();
+    const injection = h.executed.at(-1);
+    assert.equal(injection?.world, 'MAIN');
+    vm.runInNewContext(`(${injection.func})(...args)`, { args: injection.args,
+      location: { hostname: 'm.youtube.com' }, document: { querySelector: () => player } });
+  };
+  await play();
+  await play(); // Resuming must not undo a manual selection.
+  id = 'next';
+  expensive = true;
+  await play();
+  assert.deepEqual(calls, [['hd2160', 'hd2160'], ['hd1080', 'hd1080']]);
+  check(`[${label}] YouTube presets follow network cost, fall back and apply once per video`, true);
 }
 
 suite.finish();

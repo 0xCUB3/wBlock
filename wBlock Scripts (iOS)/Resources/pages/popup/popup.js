@@ -2036,6 +2036,25 @@ function lockSiteControls() {
     }
 }
 
+async function showYouTubeQuality(siteHost) {
+    const section = document.getElementById('youtube-quality');
+    if (!section) return;
+    section.hidden = !/(^|\.)youtube\.com$/.test(siteHost);
+    if (section.hidden || section.dataset.ready) return;
+    const keys = ['youtubeWifi', 'youtubeMobile'];
+    const prefs = await browser.storage.local.get(keys);
+    for (const key of keys) {
+        const select = document.getElementById(key);
+        select.replaceChildren(new Option(t('popup_youtube_auto', undefined, 'Auto'), '0'));
+        for (const height of [2160, 1440, 1080, 720, 480, 360, 240, 144]) {
+            select.add(new Option(`${height}p`, String(height)));
+        }
+        select.value = String(prefs[key] || 0);
+        select.onchange = () => browser.storage.local.set({ [key]: Number(select.value) });
+    }
+    section.dataset.ready = 'true';
+}
+
 function setupListeners() {
     const rulesToggle = document.getElementById('zapper-rules-toggle');
     const rulesContainer = document.getElementById('zapper-rules');
@@ -2622,6 +2641,7 @@ async function refreshUi(options = {}) {
     tab = activeTab;
     if (pageSupport.host !== host) lockSiteControls();
     host = pageSupport.host;
+    void showYouTubeQuality(host);
 
     if (hostEl) hostEl.textContent = host || '—';
 

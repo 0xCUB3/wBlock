@@ -274,6 +274,10 @@
     "message": "Block Autoplay",
     "description": "Section title for the Block Autoplay controls in the popup; off by default."
   },
+  "popup_youtube_quality": { "message": "YouTube video quality" },
+  "popup_youtube_wifi": { "message": "Wi-Fi or Ethernet" },
+  "popup_youtube_mobile": { "message": "Cellular or hotspot" },
+  "popup_youtube_auto": { "message": "Auto" },
   "popup_autoplay_site": {
     "message": "Block autoplay on this site",
     "description": "Label for the per-site autoplay switch; overrides the global default either way."

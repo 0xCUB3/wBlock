@@ -1850,6 +1850,24 @@
     ? browser.runtime.getURL("pages/popup/popup.html")
     : "";
   let lastFilterSubscriptionOpenAt = 0;
+  // Runs in the page world. YouTube can reuse the same player across videos.
+  function applyYouTubeQuality(height) {
+    if (!/(^|\.)youtube\.com$/.test(location.hostname)) return;
+    const player = document.querySelector('#movie_player, #player .html5-video-player');
+    if (!player?.setPlaybackQualityRange || player.classList.contains('ad-showing')) return;
+    const id = player.getVideoData?.()?.video_id;
+    if (!id || player.wBlockQualityVideo === id) return;
+    const levels = player.getAvailableQualityLevels?.();
+    const names = { 2160: 'hd2160', 1440: 'hd1440', 1080: 'hd1080', 720: 'hd720',
+      480: 'large', 360: 'medium', 240: 'small', 144: 'tiny' };
+    const available = Object.keys(names).filter(h => levels?.includes(names[h]));
+    const best = available.filter(h => Number(h) <= height).pop() || available[0];
+    if (!best) return;
+    const quality = names[best];
+    player.setPlaybackQualityRange(quality, quality);
+    player.wBlockQualityVideo = id;
+  }
+
   const handleMessages = async (request, sender) => {
     // Cast the incoming request to `Message`.
     let message = request;
@@ -1928,6 +1946,21 @@
         return {ok:false, error:"Userscript request requires a verified frame"};
       }
       message = {...message, url:sender.url, pageURL:sender.url, isTopFrame:sender.frameId === 0};
+    }
+    if (message?.action === 'wblock:youtubeQuality') {
+      if (sender?.frameId !== 0 || !sender.tab || !sender.url) return;
+      const { hostname, protocol } = new URL(sender.url);
+      if (protocol !== 'https:' || !/(^|\.)youtube\.com$/.test(hostname)) return;
+      const prefs = await browser.storage.local.get(['youtubeWifi', 'youtubeMobile']);
+      if (!prefs.youtubeWifi && !prefs.youtubeMobile) return;
+      const network = await sendPriorityNativeMessage({ action: 'getYouTubeNetwork', host: hostname });
+      if (typeof network?.expensive !== 'boolean') return;
+      const height = network.expensive ? prefs.youtubeMobile : prefs.youtubeWifi;
+      if (height) await browser.scripting.executeScript({
+        target: { tabId: sender.tab.id, frameIds: [0] }, world: 'MAIN',
+        func: applyYouTubeQuality, args: [height]
+      });
+      return;
     }
     if (message && message.action === "wblock:noAutoplay:injectGate") {
       // Page-world fallback for the No Autoplay gate when the page's CSP

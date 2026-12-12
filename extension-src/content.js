@@ -232,6 +232,16 @@
       }
       return;
     }
+    if (window.top === window && /(^|\.)youtube\.com$/.test(window.location.hostname)) {
+      const requestQuality = () => {
+        void browser.runtime.sendMessage({ action: 'wblock:youtubeQuality' }).catch(() => {});
+      };
+      document.addEventListener('playing', event => {
+        if (event.target.matches?.('video.html5-main-video')) requestQuality();
+      }, true);
+      document.addEventListener('yt-navigate-finish', requestQuality);
+      if (document.querySelector('video.html5-main-video')?.readyState >= 2) requestQuality();
+    }
     // If the background page returned payload with configuration, it means
     // that it cannot apply it on its own and commands the content script
     // to do that.

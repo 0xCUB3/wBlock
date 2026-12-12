@@ -6,6 +6,7 @@
 //
 
 import Foundation
+import Network
 internal import WBEngine
 #if os(macOS)
 import AppKit
@@ -225,6 +226,30 @@ public enum WebExtensionRequestHandler {
         // Check if this is a userscript-related request
         if let action = message?["action"] as? String {
             switch action {
+            case "getYouTubeNetwork":
+                let host = message?["host"] as? String ?? ""
+                Task { @MainActor in
+                    let manager = await freshDataManager()
+                    guard !host.isEmpty, !BlockingPauseStore.isPaused(),
+                          !manager.areAllSiteComponentsDisabled(onHost: host) else {
+                        reply(context, [:])
+                        return
+                    }
+                    // Personal Hotspot can be Wi-Fi and expensive at the same time.
+                    let monitor = NWPathMonitor()
+                    let paths = AsyncStream<NWPath> { continuation in
+                        monitor.pathUpdateHandler = { path in continuation.yield(path) }
+                    }
+                    monitor.start(queue: .global(qos: .utility))
+                    defer { monitor.cancel() }
+                    for await path in paths {
+                        guard path.status == .satisfied else { break }
+                        reply(context, ["expensive": path.isExpensive || path.usesInterfaceType(.cellular)])
+                        return
+                    }
+                    reply(context, [:])
+                }
+                return
             case "getUserScripts":
                 handleGetUserScriptsRequest(message: message!, context: context)
                 return
