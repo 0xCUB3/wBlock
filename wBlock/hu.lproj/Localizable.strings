@@ -1286,16 +1286,12 @@ Az újbóli engedélyezésükhöz tilts le más nagy szűrőket, majd alkalmazd 
 "Edit Redirect" = "Átirányítás szerkesztése";
 "No Regex Redirects" = "Nincsenek regex átirányítások";
 "No Matching Redirects" = "Nincsenek egyező átirányítások";
-"Applied to Safari" = "Alkalmazva a Safariban";
 "Applying to Safari…" = "Alkalmazás a Safariban…";
-"Apply Now" = "Alkalmazás most";
 "Unapplied Changes" = "Nem alkalmazott módosítások";
 "Apply pending filter and redirect changes to Safari." = "A függőben lévő szűrő- és átirányítási módosítások alkalmazása a Safariban.";
-"Changes apply automatically, or apply now to force a rebuild." = "A módosítások automatikusan érvényesülnek, vagy az Alkalmazás most gombbal azonnal újraépítheted őket.";
 "Filtering is paused" = "A szűrés szünetel";
 "Resume filtering to apply redirect rules in Safari." = "Folytasd a szűrést az átirányítási szabályok Safariban való alkalmazásához.";
 "Could not save redirect rules" = "Az átirányítási szabályok mentése sikertelen";
-"Safari Redirects" = "Safari átirányítások";
 "Safari Address Bar" = "Safari címsor";
 "Safari default" = "Safari alapértelmezett";
 "Search Engine" = "Keresőmotor";

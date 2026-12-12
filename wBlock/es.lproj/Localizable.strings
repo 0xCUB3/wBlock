@@ -1286,16 +1286,12 @@ Para volver a activarlos, desactiva otros filtros grandes y aplica los cambios d
 "Edit Redirect" = "Editar redirección";
 "No Regex Redirects" = "Sin redirecciones Regex";
 "No Matching Redirects" = "Sin redirecciones coincidentes";
-"Applied to Safari" = "Aplicado en Safari";
 "Applying to Safari…" = "Aplicando en Safari…";
-"Apply Now" = "Aplicar ahora";
 "Unapplied Changes" = "Cambios sin aplicar";
 "Apply pending filter and redirect changes to Safari." = "Aplica en Safari los cambios pendientes de filtros y redirecciones.";
-"Changes apply automatically, or apply now to force a rebuild." = "Los cambios se aplican automáticamente, o aplícalos ahora para forzar una reconstrucción.";
 "Filtering is paused" = "El filtrado está en pausa";
 "Resume filtering to apply redirect rules in Safari." = "Reanuda el filtrado para aplicar reglas de redirección en Safari.";
 "Could not save redirect rules" = "No se pudieron guardar las reglas de redirección";
-"Safari Redirects" = "Redirecciones de Safari";
 "Safari Address Bar" = "Barra de direcciones de Safari";
 "Safari default" = "Predeterminado de Safari";
 "Search Engine" = "Buscador";

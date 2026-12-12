@@ -6,8 +6,6 @@ struct RegexRedirectsView: View {
     private enum SyncStatus: Equatable {
         case idle
         case syncing
-        case synced
-        case paused
         case failed
     }
 
@@ -32,9 +30,7 @@ struct RegexRedirectsView: View {
 
     var body: some View {
         SettingsPage {
-            if filterManager.hasUnappliedChanges || !rules.isEmpty || syncStatus != .idle {
-                applySection
-            }
+            applySection
             if !filteredRules.isEmpty {
                 Section {
                     ForEach(filteredRules) { rule in
@@ -241,49 +237,32 @@ struct RegexRedirectsView: View {
         apply(next)
     }
 
+    @ViewBuilder
     private var applySection: some View {
-        Section {
-            HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 2) {
-                    if filterManager.hasUnappliedChanges {
+        if filterManager.pausedComponents.contains(.filters) {
+            if !rules.isEmpty || filterManager.hasUnappliedChanges {
+                Section {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Filtering is paused")
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(.orange)
+                        Text("Resume filtering to apply redirect rules in Safari.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+        } else if filterManager.hasUnappliedChanges {
+            Section {
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2) {
                         Text("Unapplied Changes")
                             .font(.subheadline.weight(.medium))
                         Text("Apply pending filter and redirect changes to Safari.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
-                    } else {
-                        switch syncStatus {
-                        case .syncing:
-                            Text("Applying to Safari…")
-                                .font(.subheadline.weight(.medium))
-                        case .synced:
-                            Label("Applied to Safari", systemImage: "checkmark.circle.fill")
-                                .font(.subheadline.weight(.medium))
-                                .foregroundStyle(.green)
-                        case .paused:
-                            Text("Filtering is paused")
-                                .font(.subheadline.weight(.medium))
-                                .foregroundStyle(.orange)
-                            Text("Resume filtering to apply redirect rules in Safari.")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        case .failed:
-                            Text("Could not save redirect rules")
-                                .font(.subheadline.weight(.medium))
-                                .foregroundStyle(.red)
-                        case .idle:
-                            Text("Safari Redirects")
-                                .font(.subheadline.weight(.medium))
-                            Text("Changes apply automatically, or apply now to force a rebuild.")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
                     }
-                }
-
-                Spacer(minLength: 8)
-
-                if filterManager.hasUnappliedChanges {
+                    Spacer(minLength: 8)
                     Button("Apply Changes") {
                         Haptics.play(.toggle)
                         filterManager.checkAndEnableFilters(forceReload: true)
@@ -291,21 +270,27 @@ struct RegexRedirectsView: View {
                     .buttonStyle(.borderedProminent)
                     .controlSize(.small)
                     .disabled(filterManager.isLoading || filterManager.showingApplyProgressSheet)
-                } else {
-                    Button {
+                }
+            }
+        } else if syncStatus == .syncing {
+            Section {
+                ProgressView("Applying to Safari…")
+                    .controlSize(.small)
+            }
+        } else if syncStatus == .failed {
+            Section {
+                HStack {
+                    Text("Could not save redirect rules")
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(.red)
+                    Spacer()
+                    Button("Retry") {
                         Haptics.play(.toggle)
                         Task { await refreshRedirectsNow() }
-                    } label: {
-                        if syncStatus == .syncing {
-                            ProgressView()
-                                .controlSize(.small)
-                        } else {
-                            Text("Apply Now")
-                        }
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
-                    .disabled(syncStatus == .syncing || filterManager.isLoading)
+                    .disabled(filterManager.isLoading)
                 }
             }
         }
@@ -318,17 +303,10 @@ struct RegexRedirectsView: View {
     }
 
     private func refreshRedirectsNow() async {
-        if BlockingPauseStore.isPaused(.filters) {
-            syncStatus = .paused
-            return
-        }
+        guard !BlockingPauseStore.isPaused(.filters) else { return }
         syncStatus = .syncing
         let saved = await filterManager.refreshDNRRules()
-        if BlockingPauseStore.isPaused(.filters) {
-            syncStatus = .paused
-        } else {
-            syncStatus = saved ? .synced : .failed
-        }
+        syncStatus = saved || BlockingPauseStore.isPaused(.filters) ? .idle : .failed
     }
 }
 

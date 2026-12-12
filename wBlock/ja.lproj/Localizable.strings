@@ -1295,16 +1295,12 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Edit Redirect" = "リダイレクトを編集";
 "No Regex Redirects" = "正規表現リダイレクトはありません";
 "No Matching Redirects" = "一致するリダイレクトはありません";
-"Applied to Safari" = "Safariに適用済み";
 "Applying to Safari…" = "Safariに適用中…";
-"Apply Now" = "今すぐ適用";
 "Unapplied Changes" = "未適用の変更";
 "Apply pending filter and redirect changes to Safari." = "保留中のフィルターおよびリダイレクトの変更をSafariに適用します。";
-"Changes apply automatically, or apply now to force a rebuild." = "変更は自動的に適用されます。「今すぐ適用」で強制的に再構築することもできます。";
 "Filtering is paused" = "フィルタリングは一時停止中です";
 "Resume filtering to apply redirect rules in Safari." = "Safariにリダイレクトルールを適用するにはフィルタリングを再開してください。";
 "Could not save redirect rules" = "リダイレクトルールを保存できませんでした";
-"Safari Redirects" = "Safariリダイレクト";
 "Safari Address Bar" = "Safariのアドレスバー";
 "Safari default" = "Safariのデフォルト";
 "Search Engine" = "検索エンジン";

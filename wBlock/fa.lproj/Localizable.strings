@@ -1295,16 +1295,12 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Edit Redirect" = "ویرایش تغییر مسیر";
 "No Regex Redirects" = "هیچ تغییر مسیر Regex وجود ندارد";
 "No Matching Redirects" = "هیچ تغییر مسیر منطبقی یافت نشد";
-"Applied to Safari" = "در Safari اعمال شد";
 "Applying to Safari…" = "در حال اعمال به Safari…";
-"Apply Now" = "اعمال اکنون";
 "Unapplied Changes" = "تغییرات اعمال‌نشده";
 "Apply pending filter and redirect changes to Safari." = "تغییرات معلق فیلتر و تغییر مسیر را به Safari اعمال کنید.";
-"Changes apply automatically, or apply now to force a rebuild." = "تغییرات به‌طور خودکار اعمال می‌شوند، یا برای بازسازی فوری «اعمال اکنون» را بزنید.";
 "Filtering is paused" = "فیلترینگ متوقف شده است";
 "Resume filtering to apply redirect rules in Safari." = "برای اعمال قوانین تغییر مسیر در Safari فیلترینگ را از سر بگیرید.";
 "Could not save redirect rules" = "ذخیره قوانین تغییر مسیر ناموفق بود";
-"Safari Redirects" = "تغییر مسیرهای Safari";
 "Safari Address Bar" = "نوار نشانی Safari";
 "Safari default" = "پیش‌فرض Safari";
 "Search Engine" = "موتور جستجو";

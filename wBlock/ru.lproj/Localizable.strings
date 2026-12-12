@@ -1286,16 +1286,12 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Edit Redirect" = "Редактировать перенаправление";
 "No Regex Redirects" = "Нет Regex-перенаправлений";
 "No Matching Redirects" = "Нет подходящих перенаправлений";
-"Applied to Safari" = "Применено в Safari";
 "Applying to Safari…" = "Применение в Safari…";
-"Apply Now" = "Применить сейчас";
 "Unapplied Changes" = "Неприменённые изменения";
 "Apply pending filter and redirect changes to Safari." = "Применить ожидающие изменения фильтров и перенаправлений в Safari.";
-"Changes apply automatically, or apply now to force a rebuild." = "Изменения применяются автоматически, либо нажмите «Применить сейчас» для принудительной пересборки.";
 "Filtering is paused" = "Фильтрация приостановлена";
 "Resume filtering to apply redirect rules in Safari." = "Возобновите фильтрацию, чтобы применить правила перенаправления в Safari.";
 "Could not save redirect rules" = "Не удалось сохранить правила перенаправления";
-"Safari Redirects" = "Перенаправления Safari";
 "Safari Address Bar" = "Адресная строка Safari";
 "Safari default" = "По умолчанию Safari";
 "Search Engine" = "Поисковая система";

@@ -1286,16 +1286,12 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Edit Redirect" = "리디렉션 편집";
 "No Regex Redirects" = "정규식 리디렉션 없음";
 "No Matching Redirects" = "일치하는 리디렉션 없음";
-"Applied to Safari" = "Safari에 적용됨";
 "Applying to Safari…" = "Safari에 적용 중…";
-"Apply Now" = "지금 적용";
 "Unapplied Changes" = "적용되지 않은 변경 사항";
 "Apply pending filter and redirect changes to Safari." = "대기 중인 필터 및 리디렉션 변경 사항을 Safari에 적용합니다.";
-"Changes apply automatically, or apply now to force a rebuild." = "변경 사항은 자동으로 적용되며, 지금 적용을 눌러 강제로 다시 빌드할 수 있습니다.";
 "Filtering is paused" = "필터링이 일시 중지됨";
 "Resume filtering to apply redirect rules in Safari." = "Safari에 리디렉션 규칙을 적용하려면 필터링을 재개하세요.";
 "Could not save redirect rules" = "리디렉션 규칙을 저장할 수 없음";
-"Safari Redirects" = "Safari 리디렉션";
 "Safari Address Bar" = "Safari 주소창";
 "Safari default" = "Safari 기본값";
 "Search Engine" = "검색 엔진";

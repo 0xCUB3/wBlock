@@ -419,6 +419,12 @@ function check(name, cond, detail = '') {
 
   const sheetDS = read('wBlock/SheetDesignSystem.swift');
   const redirects = read('wBlock/RegexRedirectsView.swift');
+  check(
+    'Regex redirects auto-save without a redundant apply button or unconfirmed Safari success',
+    !redirects.includes('"Apply Now"') && !redirects.includes('"Applied to Safari"')
+      && redirects.includes('Button("Retry")') && redirects.includes('Button("Apply Changes")'),
+    'Offer retry for a failed save and keep the separate action for unapplied filter changes',
+  );
   const siteOverrides = read('wBlock/SiteOverridesView.swift');
   check(
     'Edit Redirect and Add Site Override use FormActionSheet for consistent macOS sheet chrome',
