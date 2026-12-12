@@ -64,6 +64,7 @@ private final class FakeActivitySystem: @unchecked Sendable {
         condition.lock()
         let expiredAtOnce = noBackgroundTime
         bodies.append(body); openActivities += 1; totalStarted += 1
+        condition.broadcast()
         condition.unlock()
         let work: @Sendable () -> Void = { [self] in
             body(expiredAtOnce)
@@ -134,6 +135,20 @@ struct AutoUpdateAndLocksSuite {
                 now: now, intervalHours: 1, nextEligibleTime: next, lastCheckTime: last)
             expectEqual(date.timeIntervalSince(now), delay, "schedule after clock change or retry")
         }
+        let logURL = root.appendingPathComponent("test.log")
+        DispatchQueue.concurrentPerform(iterations: 100) { i in
+            SharedLogFile.append("line-\(i)", to: "test.log", containerURL: root)
+        }
+        let lines = try String(contentsOf: logURL, encoding: .utf8).split(separator: "\n")
+        expectEqual(Set(lines.compactMap { $0.split(separator: " ").last.map(String.init) }),
+                    Set((0..<100).map { "line-\($0)" }), "concurrent log lines stay intact")
+        expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent(".test.log.lock").path),
+               "diagnostics must not take an app group file lock")
+        try Data(repeating: 65, count: SharedLogFile.byteLimit).write(to: logURL)
+        SharedLogFile.append("trim", to: "test.log", containerURL: root)
+        let trimmed = try Data(contentsOf: logURL)
+        expect(trimmed.count <= SharedLogFile.byteLimit / 2, "log is still bounded")
+
         await testWorkLifetime()
         testPopupStatus(root: root.appendingPathComponent("popup-status"))
         await testAutoUpdateStateStore(root: root.appendingPathComponent("state-store"))
@@ -571,7 +586,24 @@ struct AutoUpdateAndLocksSuite {
         let holder = FileLock(filePath: path, suspension: nil)!; expect(holder.tryLock(), "bare holder")
         let contender = FileLock(filePath: path, suspension: guardObj)!, opened = sys.bodies.count
         expect(!contender.lock(before: Date().addingTimeInterval(0.3)) && sys.bodies.count - opened == 1 && sys.waitForActivities(0), "contended wait opens 1 activity")
+        // Make the file available after expiration but before the next flock retry.
+        let finished = DispatchSemaphore(value: 0)
+        Thread.detachNewThread {
+            let waiter = FileLock(filePath: path, suspension: guardObj)!
+            expect(!waiter.lock(before: Date().addingTimeInterval(2)), "expired waiter must not enter the critical section")
+            finished.signal()
+        }
+        expect(sys.waitForActivities(1), "waiter started")
+        usleep(2_000)
+        sys.expire()
+        let expirationLimit = Date().addingTimeInterval(1)
+        while !guardObj.isRefusing && Date() < expirationLimit { usleep(50) }
+        expect(guardObj.isRefusing, "activity expired")
         holder.unlock()
+        expect(finished.wait(timeout: .now() + 1) == .success, "expired waiter stopped")
+        expect(holder.tryLock(), "expired waiter returned the kernel lock")
+        holder.unlock()
+        expect(sys.waitForActivities(0), "expired wait balanced")
 
         // Stalled activity & slow start recovery
         let stalledBegins = AtomicCounter()

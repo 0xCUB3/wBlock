@@ -367,8 +367,9 @@ public struct FilterList: Identifiable, Codable, Hashable, Sendable {
 
 public enum FilterRefreshPlanner {
     public static func isFresh(_ date: Date?, interval: TimeInterval, now: Date = Date()) -> Bool {
-        guard let date, date <= now else { return false }
-        return now.timeIntervalSince(date) < interval
+        guard let date else { return false }
+        let age = now.timeIntervalSince(date)
+        return age >= 0 && age < interval
     }
 
     /// Apply should not re-download lists that already exist when global automatic

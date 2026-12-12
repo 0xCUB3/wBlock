@@ -34,7 +34,7 @@ public final class SharedAutoUpdateLease: @unchecked Sendable {
         let deadline = Date().addingTimeInterval(max(0, timeout))
         repeat {
             if lock.tryLock() { return SharedAutoUpdateLease(lock: lock) }
-            if Date() >= deadline || Task.isCancelled { break }
+            if deadline.timeIntervalSinceNow <= 0 || Task.isCancelled { break }
             do {
                 try await Task.sleep(nanoseconds: 10_000_000)
             } catch {

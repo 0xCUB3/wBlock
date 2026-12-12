@@ -868,7 +868,7 @@ public actor SharedAutoUpdateManager {
 
         // Check cache validity
         if let lastCheck = lastStatusCheck,
-           now >= lastCheck, now.timeIntervalSince(lastCheck) < statusCacheTTL,
+           (0..<statusCacheTTL).contains(now.timeIntervalSince(lastCheck)),
            let cached = cachedStatus {
             return cached
         }

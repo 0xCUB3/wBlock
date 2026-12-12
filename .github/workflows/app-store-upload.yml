@@ -143,6 +143,16 @@ jobs:
                 echo "No embedded provisioning profile"
               fi
               echo "macOS toolbar weak-link check passed"
+            elif [[ "${platform}" == "iOS" ]]; then
+              # Avoid weak Date operators implicated in iOS 27.2 null calls.
+              xcrun nm -u -m "${app}/Frameworks/wBlockCoreService.framework/wBlockCoreService" | xcrun swift-demangle > "${RUNNER_TEMP}/core-imports.log"
+              if grep -E 'Foundation[.]Date[.](>=|<=) infix' "${RUNNER_TEMP}/core-imports.log"; then
+                echo "Use time intervals for inclusive Date comparisons" >&2
+                exit 1
+              fi
+              for bundle in "${app}" "${app}/PlugIns/wBlock Zapper iOS.appex"; do
+                test -n "$(plutil -extract NSPhotoLibraryAddUsageDescription raw -o - "${bundle}/Info.plist")"
+              done
             fi
             echo "== Uploading ${platform}"
             xcodebuild -exportArchive -archivePath "${archive}" \

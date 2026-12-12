@@ -92,7 +92,14 @@ final class FileLock {
     private func acquireKernelLock() -> Bool {
         var result: Int32
         repeat { result = flock(fileDescriptor, LOCK_EX | LOCK_NB) } while result == -1 && errno == EINTR
-        return result == 0
+        guard result == 0 else { return false }
+        // Expiration can race a successful flock, especially during the retry sleep.
+        // Give the lock back before the caller can start any protected work.
+        if suspension?.isRefusing == true {
+            _ = flock(fileDescriptor, LOCK_UN)
+            return false
+        }
+        return true
     }
 
     func unlock() {
@@ -211,7 +218,7 @@ public final class SuspensionGuard: @unchecked Sendable {
     var isRefusing: Bool {
         condition.lock()
         defer { condition.unlock() }
-        return activityOpen && expired
+        return expired
     }
 
     /// Counts a lock about to be taken. Fails when suspension is imminent, or
@@ -294,7 +301,7 @@ public final class SuspensionGuard: @unchecked Sendable {
                 return .acquired
             }
 
-            if Date() >= deadline {
+            if deadline.timeIntervalSinceNow <= 0 {
                 if !activityStarted && activityOpen && generation == watched {
                     activityOpen = false
                     generation += 1
