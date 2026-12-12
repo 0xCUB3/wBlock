@@ -216,19 +216,32 @@ struct CatalogAndAppPresentationSuite {
         let other = list("Other", "https://example.org/other.txt", custom: true)
         let twin = list("Twin", "https://example.org/twin.txt")
         let texts: [UUID: String] = [builtIn.id: minified, copy.id: full, other.id: (0..<1000).map { "||other\($0).example^" }.joined(separator: "\n"), twin.id: minified]
-        let read: (FilterList) -> Set<String>? = { texts[$0.id].map(FilterListDuplicates.rules(in:)) }
+        let read: (FilterList) -> Set<String>? = { texts[$0.id].map(FilterRuleAnalysis.literalRules(in:)) }
 
-        let found = FilterListDuplicates.pairs(in: [builtIn, other, copy], dismissed: [], rules: read)
-        expect(found == [.init(original: builtIn, copy: copy)]
-               && FilterListDuplicates.pairs(in: [copy, builtIn], dismissed: [], rules: read) == [.init(original: builtIn, copy: copy)]
-               && FilterListDuplicates.pairs(in: [builtIn, copy], dismissed: [found[0].key], rules: read).isEmpty
-               && FilterListDuplicates.pairs(in: [builtIn, twin], dismissed: [], rules: read).isEmpty
-               && FilterListDuplicates.pairs(in: [builtIn, copy], dismissed: [], rules: { _ in nil }).isEmpty, "duplicate pair rules")
+        let expected = FilterListDuplicates.Pair(original: builtIn, copy: copy)
+        expect(FilterRuleAnalysis.literalRules(in: "# comment\r\n#\n  ##.ad  \n! text\n[a]\n##.ad") == ["##.ad"], "ignore hosts comments, keep cosmetics")
+        for size in 1...40 {
+            let a = Set(rules.prefix(size))
+            for offset in 0...size {
+                let b = Set(rules.dropFirst(offset).prefix(size))
+                let match = FilterListDuplicates.firstPair(in: [builtIn, copy], dismissed: []) { $0.id == builtIn.id ? a : b }
+                expect((match != nil) == (Double(a.intersection(b).count) >= 0.9 * Double(a.union(b).count)), "overlap \(size) offset \(offset)")
+            }
+        }
+        let found = FilterListDuplicates.firstPair(in: [builtIn, other, copy, twin], dismissed: []) {
+            expect($0.id != twin.id, "skip later lists after first match")
+            return read($0)
+        }
+        expect(found == expected
+               && FilterListDuplicates.firstPair(in: [copy, builtIn], dismissed: [], rules: read) == .init(original: builtIn, copy: copy)
+               && FilterListDuplicates.firstPair(in: [builtIn, copy], dismissed: [expected.key], rules: read) == nil
+               && FilterListDuplicates.firstPair(in: [builtIn, twin], dismissed: [], rules: read) == nil
+               && FilterListDuplicates.firstPair(in: [builtIn, copy], dismissed: [], rules: { _ in nil }) == nil, "duplicate pair rules")
         let subset = list("Subset", "https://example.org/subset.txt", custom: true)
         let subText = rules.prefix(500).joined(separator: "\n")
-        expect(FilterListDuplicates.pairs(in: [builtIn, subset], dismissed: [], rules: { $0.id == subset.id ? FilterListDuplicates.rules(in: subText) : read($0) }).isEmpty, "subset != duplicate")
+        expect(FilterListDuplicates.firstPair(in: [builtIn, subset], dismissed: [], rules: { $0.id == subset.id ? FilterRuleAnalysis.literalRules(in: subText) : read($0) }) == nil, "subset != duplicate")
         var reads = 0
-        expect(FilterListDuplicates.pairs(in: [list("Big", "https://example.org/big", count: 100_000), list("Small", "https://example.org/small", custom: true, count: 1_000)], dismissed: [], rules: { _ in reads += 1; return nil }).isEmpty && reads == 0, "size mismatch skips read")
+        expect(FilterListDuplicates.firstPair(in: [list("Big", "https://example.org/big", count: 100_000), list("Small", "https://example.org/small", custom: true, count: 1_000)], dismissed: [], rules: { _ in reads += 1; return nil }) == nil && reads == 0, "size mismatch skips read")
     }
 
     // MARK: - 5. FilterCatalogMigrations

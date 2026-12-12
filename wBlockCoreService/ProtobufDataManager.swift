@@ -1079,7 +1079,20 @@ public class ProtobufDataManager: ObservableObject {
     }
     @MainActor public func setAutoUpdateIntervalHours(_ value: Double) async { await updateData { $0.autoUpdate.intervalHours = value } }
     @MainActor public func setBackgroundAgentDisabled(_ value: Bool) async { await updateData { $0.autoUpdate.backgroundAgentDisabled = value } }
-    @MainActor public func setAutoUpdateLastCheckTime(_ value: Int64) async { await updateAutoUpdateState { $0.lastCheckTime = value } }
+    /// Save the attempt and its recovery deadline together. A killed first
+    /// check must not look like a completed legacy interval on the next launch.
+    @MainActor
+    func recordAutoUpdateAttempt(at timestamp: Int64, staging: Bool, consumeForce: Bool = false) async {
+        await updateAutoUpdateState { state in
+            if state.nextEligibleTime <= 0 { state.nextEligibleTime = timestamp }
+            state.lastCheckTime = timestamp
+            if !staging {
+                state.isRunning = true
+                state.runningSinceTimestamp = timestamp
+                if consumeForce { state.forceNext = false }
+            }
+        }
+    }
     @MainActor public func setAutoUpdateLastSuccessfulTime(_ value: Int64) async { await updateAutoUpdateState { $0.lastSuccessfulTime = value } }
     @MainActor public func setAutoUpdateNextEligibleTime(_ value: Int64) async { await updateAutoUpdateState { $0.nextEligibleTime = value } }
     @MainActor public func setAutoUpdateForceNext(_ value: Bool) async { await updateAutoUpdateState { $0.forceNext = value } }
@@ -1154,10 +1167,6 @@ public class ProtobufDataManager: ObservableObject {
     @MainActor public func recordAutoUpdateTaskCompletion(_ kind: AutoUpdateDiagnosticTaskKind, result: AutoUpdateDiagnosticResult) async {
         let timestamp = Self.currentUnixTimestamp()
         await updateBackgroundTaskDiagnostics(kind) { $0.lastCompletionTime = timestamp; $0.lastCompletionResult = result.rawValue }
-    }
-    @MainActor public func recordAutoUpdateTaskExpiration(_ kind: AutoUpdateDiagnosticTaskKind) async {
-        let timestamp = Self.currentUnixTimestamp()
-        await updateBackgroundTaskDiagnostics(kind) { $0.lastExpirationTime = timestamp }
     }
     @MainActor public func recordAutoUpdateForegroundCatchUp(reason: AutoUpdateDiagnosticResult) async {
         let timestamp = Self.currentUnixTimestamp()
@@ -1451,21 +1460,6 @@ public class ProtobufDataManager: ObservableObject {
             ruleList.pendingDeletions = Array(Set(ruleList.pendingDeletions + ruleList.selectors)).sorted()
             ruleList.selectors.removeAll()
             Self.storeZapperRuleList(ruleList, forHost: host, in: &data)
-            data.extensionData.lastUpdated = Int64(Date().timeIntervalSince1970)
-        }
-    }
-
-    /// Re-inserts a selector at the given index (clamped to bounds).
-    @MainActor
-    public func restoreZapperRule(_ selector: String, forHost host: String, at index: Int) async {
-        let host = Self.normalizedZapperHost(host)
-        await updateDataImmediately { data in
-            var ruleList = data.extensionData.zapperRulesByHost[host] ?? Wblock_Data_ZapperRuleList()
-            guard !ruleList.selectors.contains(selector) else { return }
-            let insertIndex = min(max(index, 0), ruleList.selectors.count)
-            ruleList.pendingDeletions.removeAll { $0 == selector }
-            ruleList.selectors.insert(selector, at: insertIndex)
-            data.extensionData.zapperRulesByHost[host] = ruleList
             data.extensionData.lastUpdated = Int64(Date().timeIntervalSince1970)
         }
     }

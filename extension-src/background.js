@@ -3014,7 +3014,7 @@
     let inFlight = null;
     return () => {
       const now = Date.now();
-      if (inFlight || now - lastPingAt < MAINTENANCE_PING_INTERVAL_MS) {
+      if (inFlight || (now >= lastPingAt && now - lastPingAt < MAINTENANCE_PING_INTERVAL_MS)) {
         return inFlight || Promise.resolve();
       }
       lastPingAt = now;

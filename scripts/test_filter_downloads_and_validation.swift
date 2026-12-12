@@ -336,6 +336,9 @@ struct FilterDownloadsAndValidationSuite {
 
         let revStore = container.appendingPathComponent(PendingFilterUpdateRevisions.filename)
         let savedSource = try Data(contentsOf: publishedURL)
+        let digest = FilterListNormalizedDigest.load(for: filter, containerURL: container)
+        expectEqual(digest, DigestSupport.sha256Hex(FilterListContentProcessing.normalizedContent(from: raw)), "digest before expansion")
+        expect(!FilterUpdateResponseClassifier.contentDiffers(remoteData: Data(raw.utf8), localData: savedSource, localNormalizedDigest: digest), "unchanged include body")
         let savedRevs = PendingFilterUpdateRevisions.load(storeURL: revStore)
         func expectFailedInclude(_ label: String) async {
             do {
@@ -383,6 +386,7 @@ struct FilterDownloadsAndValidationSuite {
             data: Data(noDiffRaw.utf8), sourceURL: sourceURL, filter: processed.filter,
             containerURL: container, etag: nil, lastModified: nil, urlSession: session)
         let rev2 = PendingFilterUpdateRevisions.load(storeURL: revStore)[filter.id.uuidString]
+        expectEqual(FilterListNormalizedDigest.load(for: filter, containerURL: container), DigestSupport.sha256Hex(noDiffRaw), "replacement digest")
         expect(second.filter.description == "My Description" && !FileManager.default.fileExists(atPath: baselineURL.path)
                && rev2 != nil && rev2?.etag == nil && rev2?.lastModified == nil, "non-delta clears baseline & nil validators")
 
@@ -510,6 +514,34 @@ struct FilterDownloadsAndValidationSuite {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("wblock-chain-\(UUID().uuidString)")
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }
+        let filter = FilterList(name: "Missing", url: primary, category: .custom, isCustom: true)
+        let source = dir.appendingPathComponent(ContentBlockerIncrementalCache.localFilename(for: filter))
+        let baselineURL = FilterListFetchChain.diffBaselineURL(for: filter, containerURL: dir)
+        do {
+            try Data("! Diff-Path: ../patches/2999.1.1.0.patch#a\n||a.com^\n".utf8).write(to: baselineURL)
+            for empty in [false, true] {
+                if empty { try Data().write(to: source) }
+                reset([200], [installed])
+                let restored = try await FilterListFetchChain.fetchList(
+                    session: session, filter: filter, containerURL: dir, etag: "old", lastModified: "old",
+                    timeout: 5, patches: FilterPatchCache())
+                expect(restored.data == installed && ChainProtocol.requests.count == 1 &&
+                    ChainProtocol.requests.first?.value(forHTTPHeaderField: "If-None-Match") == nil &&
+                    ChainProtocol.requests.first?.value(forHTTPHeaderField: "If-Modified-Since") == nil, "recover missing or empty source")
+            }
+            expect(FilterUpdateResponseClassifier.contentDiffers(remoteData: Data(remoteInc.utf8), localData: Data(),
+                localNormalizedDigest: incDigest), "stale digest cannot mask empty file")
+            try installed.write(to: source)
+            reset([])
+            let kept = try await FilterListFetchChain.fetchList(session: session, filter: filter, containerURL: dir,
+                etag: "old", lastModified: nil, timeout: 5, patches: FilterPatchCache())
+            expect(kept.response.statusCode == 304 && ChainProtocol.requests.isEmpty, "intact source keeps delta optimization")
+        } catch { fail("source recovery: \(error)") }
+        reset([304, 200], [nil, installed])
+        do {
+            let r = try await FilterListFetchChain.fetch(session: session, primaryURL: primary, fallbackURLs: [fallback])
+            expect(r.servedFallback && r.data == installed, "unconditional 304 needs a usable mirror")
+        } catch { fail("unconditional 304: \(error)") }
         func baseline(_ patch: String) -> URL {
             let u = dir.appendingPathComponent(UUID().uuidString)
             try? Data("! Diff-Path: ../patches/\(patch).patch#a\n||a.com^\n".utf8).write(to: u); return u
@@ -649,6 +681,7 @@ struct FilterDownloadsAndValidationSuite {
             "console.log('js');", "! comment\nwindow.alert('js');", "const rule = '||example.com^';", "(() => { document.example = true; })();",
         ] { expect(!FilterListContentValidator.appearsToBeFilterList(bad), "invalid filter content") }
 
+        expectEqual(FilterListContentValidator.firstInvalidRuleLine(in: "a\r\n\r\n||valid^\u{2028}bad\u{a0}rule"), 4, "Unicode whitespace and CRLF line numbers")
         expectEqual(FilterListContentValidator.firstInvalidRuleLine(in: "||ads.example^\nnot a rule\nexample.com##.ad"), 2, "prose line fails")
         expectEqual(FilterListContentValidator.firstInvalidRuleLine(in: "! c\n# h\n[Adblock Plus 2.0]\n0.0.0.0 ads.example\n127.0.0.1\ttracker.example\nexample.com##div[title=\"a b\"]\nexample.com#$#body { color: red !important; }\nexample.com##+js(set, a b)\n/ad banner/$script\n||a.com^$domain=x.com|y.com\n"), nil, "valid rule forms")
 
@@ -893,8 +926,22 @@ struct FilterDownloadsAndValidationSuite {
         let fetched = FetchedIncludes()
         let prep = FilterPreprocessor(urlSession: session, onFetchError: { url, _ in await fetched.record(url) })
         let listURL = URL(string: "https://example.com/filters/Foo.txt")!
+        for text in ["", "# hosts\r\n0.0.0.0 one.example two.example\r\n127.0.0.1 localhost",
+                     "one.example\u{2028}two.example", "!#unsupported x\n##.ad\n# comment\n[header]\n||host^",
+                     "||one^\r||two^\u{85}||three^\u{2029}", "||one^\n||two^\n"] {
+            let (body, count) = FilterListContentProcessing.normalize(from: text, onStrip: nil)
+            expectEqual(count, FilterList.countRules(in: body), "normalized count \(text.debugDescription)")
+        }
+        let nested = Array(repeating: "!#if true", count: 4096) + ["keep"] + Array(repeating: "!#endif", count: 4096)
+        expectEqual(ConditionalEvaluator.evaluate(lines: nested), ["keep"], "deep conditionals")
         let plain = "! Title: Test\n!#safari_cb_affinity(general)\n||a.example^\n!#if_not_directive\n"
         for (src, exp) in [
+            ("a\n\n!#if true\nb\n!#if false\nx\n!#else\nc\n!#endif\n!#endif\n\nd\n", "a\n\nb\nc\n\nd\n"),
+            ("!#if false\n!#include skipped.txt\n!#endif\nkept", "kept"),
+            ("!#if true\n\n!#endif", ""),
+            ("a\n!#if false\nb\n!#else\nc", "a\nb\nc"),
+            ("例子.example\n!#if false\nskip\n!#endif\n💡", "例子.example\n💡"),
+            ("\u{2002}!#if true\r\na\r\n!#endif", "\na\n"),
             (plain, plain), ("||a.example^\r\n||b.example^", "||a.example^\n\n||b.example^"),
             ("||a.example^\n!#if\u{00a0}", "||a.example^"), ("\u{00a0}!#if false\n||drop.example^\n!#endif\n||keep.example^", "||keep.example^"),
         ] {

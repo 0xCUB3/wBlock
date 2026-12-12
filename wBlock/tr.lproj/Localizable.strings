@@ -31,17 +31,11 @@
 "%d/%d" = "%d/%d";
 "(%@ rules)" = "(%@ kural)";
 "%@ rules" = "%@ kural";
-"(\\(sourceCount.formatted()) source rules)" = "(\\(sourceCount.formatted()) kaynak kural)";
 "(pending)" = "(beklemede)";
 "1." = "1.";
 "1h" = "1s";
 "2." = "2.";
 "7d" = "7g";
-"\\(filteredEntries.count) entries" = "\\(filteredEntries.count) girdi";
-"\\(index + 1)." = "\\(index + 1).";
-"\\(Int(refreshProgress * 100))%" = "\\(Int(refreshProgress * 100))%";
-"\\(level.emoji) \\(level.localizedName)" = "\\(level.emoji) \\(level.localizedName)";
-"\\(progressPercentage)%" = "\\(progressPercentage)%";
 "A filter list for websites in Serbian, Montenegrin, Croatian, and Bosnian." = "Sırpça, Karadağca, Hırvatça ve Boşnakça dillerindeki siteler için filtre listesi.";
 "A filter list with this name already exists." = "Bu isimde bir filtre listesi zaten mevcut.";
 "A filter list with this URL already exists in wBlock." = "wBlock'ta bu URL'ye sahip bir filtre listesi zaten mevcut.";
@@ -340,7 +334,6 @@
 "Keep All" = "Tümünü tut";
 "Keeps the app in portrait even if the device is rotated." = "Cihaz döndürülse bile uygulamanın dikey kalmasını sağlar.";
 "Languages: %@" = "Dil: %@";
-"Languages: \\(languageSummary)" = "Dil: \\(languageSummary)";
 "last updated %@" = "son güncelleme %@";
 "Latvian List" = "Latvian List";
 "Line %d isn’t a valid filter rule." = "%d satır geçerli bir filtre kuralı değil.";
@@ -366,7 +359,6 @@
 "Next" = "Sonraki";
 "next" = "sonraki";
 "Next: %@" = "Sonraki: %@";
-"Next: \\(compactStatusLine)" = "Sonraki: \\(compactStatusLine)";
 "No advanced rules found, clearing filter engine" = "Gelişmiş kural bulunamadı, filtreleme motoru temizleniyor";
 "No background run recorded" = "Kayıtlı arka plan çalıştırması yok";
 "No Content Available" = "İçerik mevcut değil";
@@ -477,7 +469,6 @@
 "Settings → Apps → Safari → Extensions" = "Ayarlar → Uygulamalar → Safari → Genişletmeler";
 "Setup Instructions" = "Kurulum Talimatları";
 "Show Enabled Only" = "Sadece etkin olanları göster";
-"Showing preview (\\(formatFileSize(previewLength)) of \\(formatFileSize(script.content.count)))" = "Ön izleme gösteriliyor (\\(formatFileSize(previewLength)) / \\(formatFileSize(script.content.count)))";
 "Site Settings" = "Site ayarları";
 "Size:" = "Boyut:";
 "Skipped overlapping apply request" = "Tekrarlanan uygulama isteği atlandı";
@@ -529,7 +520,6 @@
 "Auto-update: %@" = "Otomatik güncelleme: %@";
 "That doesn't look like a filter list." = "Bu bir filtre listesine benzemiyor.";
 "That name is already used by another filter list." = "Bu isim başka bir filtre listesi tarafından zaten kullanılıyor.";
-"The \\(bypassScript.name) userscript requires the \\(filterName)" = "\\(bypassScript.name) kullanıcı betiği, \\(filterName) gerektirir";
 "The following filters were automatically disabled:
 
 %@
@@ -550,7 +540,6 @@ Bu filtreleri yeniden etkinleştirmek için diğer büyük filtreleri devre dı�
 "Title is required." = "Ad gereklidir.";
 "Too many pending tasks" = "Bekleyen çok fazla görev var";
 "Trace" = "İzleme";
-"Trust: \\(trust.capitalized)" = "Güven: \\(trust.capitalized)";
 "Unable to access shared container" = "Paylaşılan kapsayıcıya erişilemiyor";
 "Unapplied Filter Changes" = "Uygulanmayan filtre değişiklikleri";
 "Unavailable" = "Mevcut değil";
@@ -570,7 +559,6 @@ Bu filtreleri yeniden etkinleştirmek için diğer büyük filtreleri devre dı�
 "Updating disabled sites..." = "Devre dışı bırakılan siteler güncelleniyor...";
 "Updating…" = "Güncelleniyor…";
 "URL" = "URL";
-"URL Patterns (\\(script.matches.count))" = "URL kalıpları (\\(script.matches.count))";
 "URLs" = "URL'ler";
 "Use existing iCloud setup?" = "Mevcut iCloud kurulumu kullanılsın mı?";
 "Use iCloud Setup" = "iCloud kurulumunu kullan";
@@ -587,8 +575,6 @@ Bu filtreleri yeniden etkinleştirmek için diğer büyük filtreleri devre dı�
 "Userstyles" = "Kullanıcı stilleri";
 "v%@" = "v%@";
 "Version %@" = "Sürüm %@";
-"Version \\(filter.version)" = "Sürüm \\(filter.version)";
-"Version \\(script.version)" = "Sürüm \\(script.version)";
 "Vietnamese adblock filter list." = "Vietnamca reklam engelleme filtre listesi.";
 "Delete Script" = "Betiği sil";
 "Delete Style" = "Stili sil";
@@ -602,7 +588,6 @@ Bu filtreleri yeniden etkinleştirmek için diğer büyük filtreleri devre dı�
 "wBlock" = "wBlock";
 "wBlock filter update started." = "wBlock filtre güncellemesi başlatıldı.";
 "wBlock will fetch and enable the script automatically." = "wBlock, betiği otomatik olarak indirip etkinleştirecektir.";
-"We found an existing wBlock configuration in iCloud (\\(remoteConfigUpdatedAtText)). You can skip onboarding and use that instead." = "iCloud'da (\\(remoteConfigUpdatedAtText)) mevcut bir wBlock yapılandırması bulundu. Kurulum sürecini atlayıp bunun yerine onu kullanabilirsiniz.";
 "Web extension %@" = "Web genişletmesi %@";
 "Whitelist" = "İzin listesi";
 "Whitelisted" = "İzin listesinde";

@@ -548,9 +548,6 @@ public actor SharedAutoUpdateManager {
 
     private let sharedAutoUpdateLogFilename = "auto_update.log"
 
-    // Default interval (6 hours) — conservative to limit energy usage
-    private let defaultIntervalHours: Double = 6
-
     private let log = OSLog(subsystem: "wBlockCoreService", category: "SharedAutoUpdate")
     private static let isAppExtensionProcess: Bool = {
         let mainBundle = Bundle.main
@@ -759,17 +756,18 @@ public actor SharedAutoUpdateManager {
         let nextEligibleTime: Int64
         let forceNext: Bool
         let isRunning: Bool
+
+        func dueTime(now: TimeInterval) -> TimeInterval? {
+            BackgroundUpdateSchedule.dueTime(now: now, intervalHours: intervalHours,
+                nextEligibleTime: nextEligibleTime, lastCheckTime: lastCheckTime)
+        }
     }
 
     /// Reads all auto-update settings in a single MainActor hop.
     private func readAutoUpdateSettings() async -> AutoUpdateSettingsSnapshot {
-        let fallbackInterval = defaultIntervalHours
         return await MainActor.run {
             let manager = ProtobufDataManager.shared
-            let rawInterval = manager.autoUpdateIntervalHours
-            let interval = (rawInterval.isFinite && rawInterval > 0)
-                ? min(max(rawInterval, 1.0), 24.0 * 7.0)
-                : fallbackInterval
+            let interval = BackgroundUpdateSchedule.intervalHours(manager.autoUpdateIntervalHours)
             return AutoUpdateSettingsSnapshot(
                 hasCompletedOnboarding: manager.hasCompletedOnboarding,
                 isScheduleActive: manager.isAutoUpdateScheduleActive,
@@ -835,9 +833,7 @@ public actor SharedAutoUpdateManager {
         policy: AutoUpdateExecutionPolicy
     ) async -> AutoUpdateRunOutcome {
         #if os(iOS)
-        // A started run holds an exclusive kernel flock on the app group's
-        // auto-update lease (and, during rebuilds, the engine file lock) for
-        // its entire duration. iOS kills any app that suspends while holding
+        // iOS kills any app that suspends while holding
         // a file lock in a shared container (0xDEAD10CC), so in the app
         // process every run is shielded by an expiring-activity assertion
         // that defers suspension and cancels the run when suspension becomes
@@ -872,7 +868,7 @@ public actor SharedAutoUpdateManager {
 
         // Check cache validity
         if let lastCheck = lastStatusCheck,
-           now.timeIntervalSince(lastCheck) < statusCacheTTL,
+           now >= lastCheck, now.timeIntervalSince(lastCheck) < statusCacheTTL,
            let cached = cachedStatus {
             return cached
         }
@@ -919,60 +915,17 @@ public actor SharedAutoUpdateManager {
         let lastSuccessfulInt64 = settings.lastSuccessfulTime
         let lastSuccessful: Date? = lastSuccessfulInt64 > 0 ? Date(timeIntervalSince1970: TimeInterval(lastSuccessfulInt64)) : nil
 
-        let result: AutoUpdateStatus
-
-        let nextEligibleInt64 = settings.nextEligibleTime
-        if nextEligibleInt64 > 0 {
-            let nextEligible = TimeInterval(nextEligibleInt64)
-            let remaining = max(0, nextEligible - nowTimestamp)
-            let isOverdue = remaining == 0 && !isRunning
-            result = AutoUpdateStatus(
-                scheduledAt: Date(timeIntervalSince1970: nextEligible),
-                remaining: remaining,
-                intervalHours: interval,
-                lastCheckTime: lastCheckTime,
-                lastSuccessful: lastSuccessful,
-                isRunning: isRunning,
-                isOverdue: isOverdue
-            )
-        } else if let lastCheckTime = lastCheckTime {
-            // Fallback: derive from lastCheck if present, but no scheduled time yet
-            let lastCheck = lastCheckTime.timeIntervalSince1970
-            let theoretical = lastCheck + interval * 3600
-            if theoretical <= nowTimestamp { // already due, but no trigger yet
-                let isOverdue = !isRunning
-                result = AutoUpdateStatus(
-                    scheduledAt: Date(timeIntervalSince1970: nowTimestamp),
-                    remaining: 0,
-                    intervalHours: interval,
-                    lastCheckTime: lastCheckTime,
-                    lastSuccessful: lastSuccessful,
-                    isRunning: isRunning,
-                    isOverdue: isOverdue
-                )
-            } else {
-                result = AutoUpdateStatus(
-                    scheduledAt: Date(timeIntervalSince1970: theoretical),
-                    remaining: theoretical - nowTimestamp,
-                    intervalHours: interval,
-                    lastCheckTime: lastCheckTime,
-                    lastSuccessful: lastSuccessful,
-                    isRunning: isRunning,
-                    isOverdue: false
-                )
-            }
-        } else {
-            // No prior run – return nil schedule
-            result = AutoUpdateStatus(
-                scheduledAt: nil,
-                remaining: nil,
-                intervalHours: interval,
-                lastCheckTime: lastCheckTime,
-                lastSuccessful: lastSuccessful,
-                isRunning: isRunning,
-                isOverdue: false
-            )
-        }
+        let due = settings.dueTime(now: nowTimestamp)
+        let remaining = due.map { max(0, $0 - nowTimestamp) }
+        let result = AutoUpdateStatus(
+            scheduledAt: due.map { Date(timeIntervalSince1970: $0) },
+            remaining: remaining,
+            intervalHours: interval,
+            lastCheckTime: lastCheckTime,
+            lastSuccessful: lastSuccessful,
+            isRunning: isRunning,
+            isOverdue: remaining == 0 && !isRunning
+        )
 
         // Update cache
         cachedStatus = result
@@ -1024,7 +977,7 @@ public actor SharedAutoUpdateManager {
     ) -> Bool {
         guard persistedIsRunning else { return false }
         let runStarted = TimeInterval(runningSince > 0 ? runningSince : lastCheck)
-        return now - runStarted <= staleInterval
+        return runStarted <= now && now - runStarted <= staleInterval
     }
 
     /// Computes the next eligible auto-update timestamp after a run completes.
@@ -1059,13 +1012,13 @@ public actor SharedAutoUpdateManager {
         force: Bool,
         hasPendingRevision: Bool,
         lastChecked: Int64?,
-        expirySeconds: TimeInterval?,
+        expirySeconds: @autoclosure () -> TimeInterval?,
         intervalSeconds: TimeInterval,
         now: TimeInterval
     ) -> Bool {
         if force || hasPendingRevision { return true }
-        guard let checkedAt = lastChecked, checkedAt > 0 else { return true }
-        guard let expires = expirySeconds else { return true }
+        guard let checkedAt = lastChecked, checkedAt > 0, TimeInterval(checkedAt) <= now else { return true }
+        guard let expires = expirySeconds() else { return true }
         let effectiveExpiry = intervalSeconds > 0 ? min(expires, intervalSeconds) : expires
         return now - TimeInterval(checkedAt) >= effectiveExpiry
     }
@@ -1232,34 +1185,11 @@ public actor SharedAutoUpdateManager {
 
         // A downloaded revision the app has not applied yet runs even inside the throttle
         // window, so a background download does not wait out the whole interval.
-        if !shouldForce {
-            let nextEligibleInt64 = settings.nextEligibleTime
-            if nextEligibleInt64 > 0 {
-                let nextEligible = TimeInterval(nextEligibleInt64)
-                if now < nextEligible, !(await hasPendingFilterRevisions(trigger: trigger)) {
-                    let remainingSeconds = Int(max(0, nextEligible - now))
-                    appendSkipTelemetry(
-                        trigger: trigger,
-                        reason: "throttled_not_eligible",
-                        extra: ["remaining_seconds": "\(remainingSeconds)"]
-                    )
-                    return .skipped(reason: "throttled_not_eligible")
-                }
-            } else {
-                let lastCheckInt64 = settings.lastCheckTime
-                if lastCheckInt64 > 0 {
-                    let lastCheck = TimeInterval(lastCheckInt64)
-                    if now - lastCheck < interval * 3600, !(await hasPendingFilterRevisions(trigger: trigger)) {
-                        let remainingSeconds = Int(max(0, interval * 3600 - (now - lastCheck)))
-                        appendSkipTelemetry(
-                            trigger: trigger,
-                            reason: "throttled_legacy_interval",
-                            extra: ["remaining_seconds": "\(remainingSeconds)"]
-                        )
-                        return .skipped(reason: "throttled_legacy_interval")
-                    }
-                }
-            }
+        if !shouldForce, let due = settings.dueTime(now: now), now < due,
+           !(await hasPendingFilterRevisions(trigger: trigger)) {
+            let reason = settings.nextEligibleTime > 0 ? "throttled_not_eligible" : "throttled_legacy_interval"
+            appendSkipTelemetry(trigger: trigger, reason: reason, extra: ["remaining_seconds": "\(Int(due - now))"])
+            return .skipped(reason: reason)
         }
 
         // The checks above await, so app work may have begun since the first
@@ -1269,12 +1199,8 @@ public actor SharedAutoUpdateManager {
             return .skipped(reason: "foreground_apply")
         }
 
-        if forceFlag {
-            await ProtobufDataManager.shared.setAutoUpdateForceNext(false)
-        }
-
         let startTimestamp = Date().timeIntervalSince1970
-        await ProtobufDataManager.shared.setAutoUpdateIsRunning(true)
+        await ProtobufDataManager.shared.recordAutoUpdateAttempt(at: Int64(startTimestamp), staging: false, consumeForce: forceFlag)
         await reportRunProgress(.checking(done: 0, total: 0))
         invalidateStatusCache()
         os_log("Auto-update started at %.0f (trigger: %{public}@, forced: %d)", log: log, type: .info, startTimestamp, trigger, shouldForce)
@@ -1337,6 +1263,19 @@ public actor SharedAutoUpdateManager {
             )
         }
 
+        func scheduleNextCheck(hadErrors: Bool, skipped: Bool = false) async -> Int {
+            let completion = Date().timeIntervalSince1970
+            let next = Self.nextEligibleTimestamp(
+                existingNextEligible: await ProtobufDataManager.shared.autoUpdateNextEligibleTime,
+                now: completion, intervalSeconds: interval * 3600,
+                retryDelaySeconds: Self.retryDelaySeconds(intervalHours: interval),
+                hadErrors: hadErrors, hasSkippedFilters: skipped, forced: shouldForce
+            )
+            await ProtobufDataManager.shared.setAutoUpdateNextEligibleTime(next)
+            invalidateStatusCache()
+            return max(0, Int(TimeInterval(next) - completion))
+        }
+
         func requireUserScriptsBudget() throws {
             try requireBudget(
                 AutoUpdateBudgetPhase.userScripts,
@@ -1345,7 +1284,6 @@ public actor SharedAutoUpdateManager {
         }
 
         do {
-            await ProtobufDataManager.shared.setAutoUpdateLastCheckTime(Int64(now))
             try requireRunStartSaveBudget()
             try await saveAutoUpdateStateImmediately(context: AutoUpdateBudgetPhase.runStartSave)
             appendSharedLog(
@@ -1405,14 +1343,11 @@ public actor SharedAutoUpdateManager {
                     await ProtobufDataManager.shared.setAutoUpdateLastSuccessfulTime(Int64(Date().timeIntervalSince1970))
                 }
 
-                let completionTime = Date().timeIntervalSince1970
-                let nextEligibleTime = completionTime + interval * 3600
                 try requireFinalSaveBudget()
-                await ProtobufDataManager.shared.setAutoUpdateNextEligibleTime(Int64(nextEligibleTime))
-                invalidateStatusCache()
+                let nextCheckInSeconds = await scheduleNextCheck(hadErrors: scriptsResult.failed > 0)
 
                 appendSharedLog(
-                    "Auto-update skipped: no selected filters, output=\(outputStatus), userscripts +\(scriptsResult.updated)/-\(scriptsResult.failed), nextCheckIn=\(formatDurationSeconds(Int(interval * 3600)))"
+                    "Auto-update skipped: no selected filters, output=\(outputStatus), userscripts +\(scriptsResult.updated)/-\(scriptsResult.failed), nextCheckIn=\(formatDurationSeconds(nextCheckInSeconds))"
                 )
                 let durationMs = currentDurationMs()
                 appendTelemetry(
@@ -1426,7 +1361,7 @@ public actor SharedAutoUpdateManager {
                         "error_count": "0",
                         "scripts_updated": "\(scriptsResult.updated)",
                         "scripts_failed": "\(scriptsResult.failed)",
-                        "next_check_seconds": "\(Int(interval * 3600))",
+                        "next_check_seconds": "\(nextCheckInSeconds)",
                         "duration_ms": durationMs
                     ]
                 )
@@ -1497,24 +1432,11 @@ public actor SharedAutoUpdateManager {
                     }
                 }
 
-                let completionTime = Date().timeIntervalSince1970
-                let existingNextEligible = await MainActor.run { ProtobufDataManager.shared.autoUpdateNextEligibleTime }
-                let nextEligible = Self.nextEligibleTimestamp(
-                    existingNextEligible: existingNextEligible,
-                    now: completionTime,
-                    intervalSeconds: interval * 3600,
-                    retryDelaySeconds: Self.retryDelaySeconds(intervalHours: interval),
-                    hadErrors: hadErrors,
-                    hasSkippedFilters: updateResult.skippedCount > 0,
-                    forced: shouldForce
-                )
-                let nextCheckInSeconds = max(0, Int(TimeInterval(nextEligible) - completionTime))
-                try requireFinalSaveBudget()
-                await ProtobufDataManager.shared.setAutoUpdateNextEligibleTime(nextEligible)
-                invalidateStatusCache()
-
                 try requireUserScriptsBudget()
                 let scriptsResult = await autoUpdateUserScriptsIfNeeded()
+                try requireFinalSaveBudget()
+                let nextCheckInSeconds = await scheduleNextCheck(
+                    hadErrors: hadErrors || scriptsResult.failed > 0, skipped: updateResult.skippedCount > 0)
                 if reloadStatus == "ok" || scriptsResult.updated > 0 {
                     await ProtobufDataManager.shared.setAutoUpdateLastSuccessfulTime(Int64(Date().timeIntervalSince1970))
                 }
@@ -1655,24 +1577,14 @@ public actor SharedAutoUpdateManager {
                 await ProtobufDataManager.shared.setAutoUpdateLastSuccessfulTime(Int64(successTime))
             }
             if helperStagedUpdates || fullyApplied {
-                let existingNextEligible = await MainActor.run { ProtobufDataManager.shared.autoUpdateNextEligibleTime }
-                let nextEligible = Self.nextEligibleTimestamp(
-                    existingNextEligible: existingNextEligible,
-                    now: successTime,
-                    intervalSeconds: interval * 3600,
-                    retryDelaySeconds: Self.retryDelaySeconds(intervalHours: interval),
-                    hadErrors: hadErrors,
-                    hasSkippedFilters: updateResult.skippedCount > 0,
-                    forced: shouldForce
-                )
-                nextCheckInSeconds = max(0, Int(TimeInterval(nextEligible) - successTime))
-                await ProtobufDataManager.shared.setAutoUpdateNextEligibleTime(nextEligible)
+                nextCheckInSeconds = await scheduleNextCheck(
+                    hadErrors: hadErrors || scriptsResult.failed > 0, skipped: updateResult.skippedCount > 0)
             } else {
                 // A single-blocker background rebuild left other pending downloads unapplied;
                 // keep the schedule due so foreground catch-up finishes them.
                 nextCheckInSeconds = 0
+                invalidateStatusCache()
             }
-            invalidateStatusCache()
 
             appendSharedLog(
                 "Applied \(updatedFilterSet.count) filter update(s): \(updatedPreview)\(updatedFilterSet.count > 3 ? ", ..." : "")."
@@ -1876,15 +1788,8 @@ public actor SharedAutoUpdateManager {
         try Task.checkCancellation()
         let now = Date().timeIntervalSince1970
         let interval = settings.intervalHours
-        let nextEligible = settings.nextEligibleTime
-        if nextEligible > 0, now < TimeInterval(nextEligible) {
-            return .skipped(reason: "throttled_not_eligible")
-        }
-        if nextEligible <= 0 {
-            let lastCheck = settings.lastCheckTime
-            if lastCheck > 0, now - TimeInterval(lastCheck) < interval * 3600 {
-                return .skipped(reason: "throttled_legacy_interval")
-            }
+        if let due = settings.dueTime(now: now), now < due {
+            return .skipped(reason: settings.nextEligibleTime > 0 ? "throttled_not_eligible" : "throttled_legacy_interval")
         }
 
         try Task.checkCancellation()
@@ -1899,7 +1804,7 @@ public actor SharedAutoUpdateManager {
             return .skipped(reason: "staging_marker_unavailable")
         }
         try Task.checkCancellation()
-        await ProtobufDataManager.shared.setAutoUpdateLastCheckTime(Int64(now))
+        await ProtobufDataManager.shared.recordAutoUpdateAttempt(at: Int64(now), staging: true)
         try Task.checkCancellation()
         appendSharedLog("Extension staging started: trigger=\(trigger), intervalHours=\(String(format: "%.1f", interval))")
 
@@ -2204,7 +2109,8 @@ public actor SharedAutoUpdateManager {
 
     /// The shorter of a list's `! Diff-Expires:` and `! Expires:` intervals, or nil when it advertises neither.
     private func expirySeconds(for filter: FilterList, containerURL: URL) -> TimeInterval? {
-        [diffExpirySeconds(for: filter, containerURL: containerURL), listExpiresSeconds(for: filter, containerURL: containerURL)]
+        guard FilterListFetchChain.hasLocalSource(filter, in: containerURL) else { return nil }
+        return [diffExpirySeconds(for: filter, containerURL: containerURL), listExpiresSeconds(for: filter, containerURL: containerURL)]
             .compactMap { $0 }
             .min()
     }
@@ -2247,7 +2153,7 @@ public actor SharedAutoUpdateManager {
         )
         if case .updated = fetched { return fetched }
         if case .cancelled = fetched { return fetched }
-        guard let pending else { return fetched }
+        guard let pending, FilterListFetchChain.hasLocalSource(filter, in: containerURL) else { return fetched }
         var updated = filter
         if let data = localDataForComparison(filter: filter, containerURL: containerURL) {
             updated.sourceRuleCount = FilterList.countRules(in: String(decoding: data, as: UTF8.self))
@@ -2273,11 +2179,9 @@ public actor SharedAutoUpdateManager {
         let uuid = filter.id.uuidString
         let (etag, lastModified) = await getFilterValidators(uuid)
         do {
-            let result = try await FilterListFetchChain.fetch(
-                session: urlSession, primaryURL: filter.url,
-                fallbackURLs: FilterListURLMirror.fallbackURLs(for: filter.url),
+            let result = try await FilterListFetchChain.fetchList(
+                session: urlSession, filter: filter, containerURL: containerURL,
                 etag: etag, lastModified: lastModified, timeout: timeout,
-                diffBaselineURL: FilterListFetchChain.diffBaselineURL(for: filter, containerURL: containerURL),
                 patches: patches, hedgedFallback: hedgedFallback,
                 log: { await self.appendSharedLog("Diff update: \(filter.name) \($0)") })
             let data = result.data
@@ -2338,7 +2242,6 @@ public actor SharedAutoUpdateManager {
                     )
                 }
             )
-            FilterListNormalizedDigest.record(body: data, for: filter, containerURL: containerURL)
             if !processed.strippedDirectives.isEmpty {
                 appendSharedLog(
                     "Stripped unknown directives: filter=\(filter.name), directives=\(processed.strippedDirectives.joined(separator: ", "))"

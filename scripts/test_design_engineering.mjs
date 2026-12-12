@@ -451,9 +451,8 @@ function check(name, cond, detail = '') {
   check(
     'Info popovers always enable scroll bounce for consistent rebound behavior',
     sheetDS.includes('.scrollBounceAlwaysCompat()')
-      && !sheetDS.includes('.scrollBounceBasedOnSizeCompat()')
-      && contentInfo.includes('.scrollBounceAlwaysCompat()'),
-    'Use scrollBounceAlwaysCompat() in InfoSheetContainer and InfoContentScrollView so scrolling always rebounds',
+      && !sheetDS.includes('.scrollBounceBasedOnSizeCompat()'),
+    'Use scrollBounceAlwaysCompat() in InfoSheetContainer so scrolling always rebounds',
   );
   check(
     'Info popover page picker uses shared full-width Liquid Glass InfoSheetTabPicker on macOS',

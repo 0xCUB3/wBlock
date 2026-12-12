@@ -3286,23 +3286,6 @@ public class UserScriptManager: ObservableObject {
         await persistUserScriptsNow(invalidateExecutionCache: false)
     }
 
-    /// Puts built-in userscripts back in their default categories and moves custom ones to Other.
-    public func resetCategories() async {
-        var changed = false
-        var scripts = userScripts
-        for index in scripts.indices {
-            let category: FilterListCategory = isDefaultUserScript(scripts[index]) ? .scripts : .scriptOther
-            guard scripts[index].category != category else { continue }
-            scripts[index].category = category
-            recordScriptMutation(scripts[index].id)
-            changed = true
-        }
-        if changed {
-            userScripts = scripts
-            await persistUserScriptsNow(invalidateExecutionCache: false)
-        }
-    }
-
     /// Sets whether bulk and scheduled updates should include this userscript.
     public func setUserScript(
         _ userScript: UserScript,
@@ -3805,16 +3788,13 @@ public class UserScriptManager: ObservableObject {
         now: Date = Date()
     ) -> [UserScript] {
         candidates.filter { script in
-            guard let checked = lastChecked(script.id) else { return true }
-            return now.timeIntervalSince(checked) >= interval
+            !FilterRefreshPlanner.isFresh(lastChecked(script.id), interval: interval, now: now)
         }
     }
 
     private func scriptFreshnessInterval() async -> TimeInterval {
         await dataManager.waitUntilLoaded()
-        let hours = dataManager.autoUpdateIntervalHours
-        let intervalHours = hours.isFinite && hours > 0 ? min(max(hours, 1), 24 * 7) : 6
-        return intervalHours * 3600
+        return BackgroundUpdateSchedule.intervalHours(dataManager.autoUpdateIntervalHours) * 3600
     }
 
     /// Evicts downloaded copies at a successful checkpoint, never local imports or the record.

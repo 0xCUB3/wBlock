@@ -12,8 +12,6 @@ import Foundation
 import SafariServices
 import os.log
 
-private final class ContentBlockerServiceBundleMarker {}
-
 /// ContentBlockerService provides functionality to convert AdGuard rules to Safari content blocking format
 /// and manage content blocker extensions.
 public enum ContentBlockerService {

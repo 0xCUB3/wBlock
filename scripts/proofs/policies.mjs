@@ -33,6 +33,15 @@ function decision(name, inputs, outputs, laws, broken) {
 }
 const booleans = (...names) => Object.fromEntries(names.map(k => [k, bool]));
 
+decision('duplicateOverlap', {shared: nat, union: nat, misses: nat},
+  ({shared, union}) => ({matches: shared.atLeast(union.minus(union.divBy(10)))}), m => [
+    m.law('a rejected pair cannot reach 90% after further misses',
+      ({shared, union, misses}) => shared.minus(misses).times(10).atLeast(union.plus(misses).times(9)),
+      o => o.matches),
+    m.law('an accepted pair shares at least 90% of the union',
+      ({shared, union}) => shared.times(10).lt(union.times(9)), o => o.matches.not()),
+  ], () => ({matches: no}));
+
 decision('menus', booleans('remote', 'inline', 'custom', 'downloaded', 'builtIn', 'local', 'hasPatterns', 'hasFallbacks'),
   ({remote, inline, custom, downloaded, builtIn, local, hasPatterns, hasFallbacks}) => ({
     filterFallbacks: remote,
@@ -52,7 +61,7 @@ decision('menus', booleans('remote', 'inline', 'custom', 'downloaded', 'builtIn'
     m.law('scripts without fallbacks omit fallbacks', ({hasFallbacks}) => hasFallbacks.not(), o => o.scriptFallbacks.not()),
   ], e => ({scriptEdit: e.builtIn.or(e.builtIn.not())}));
 
-const recent = (has, timestamp, {now, interval}) => has.and(interval.gt(0), now.lt(timestamp.plus(interval)));
+const recent = (has, timestamp, {now, interval}) => has.and(timestamp.atMost(now), now.lt(timestamp.plus(interval)));
 decision('refresh', {...booleans('remote', 'exists', 'globalAuto', 'automatic', 'optIn', 'hasGlobal', 'hasDownload', 'hasCheck'), now:nat, interval:nat, global:nat, download:nat, check:nat},
   e => {
     const freshDownload = recent(e.hasDownload, e.download, e);
@@ -292,16 +301,18 @@ decision('importReview', booleans('present','same','blank'),
 decision('persistedRunActive', {persisted:bool, runningSince:nat, lastCheck:nat, now:nat, stale:nat},
   ({persisted,runningSince,lastCheck,now,stale}) => {
     const started = when(runningSince.gt(0), runningSince, lastCheck);
-    return {active: persisted.and(now.atMost(started.plus(stale)))};
+    return {active: persisted.and(started.atMost(now), now.atMost(started.plus(stale)))};
   }, m => [
     m.law('cleared flag is never active', ({persisted}) => persisted.not(), o => o.active.not()),
     m.law('stale runningSince expires', ({runningSince,now,stale}) => runningSince.gt(0).and(now.gt(runningSince.plus(stale))), o => o.active.not()),
     m.law('legacy flag without runningSince expires by lastCheck', ({runningSince,lastCheck,now,stale}) => runningSince.eq(0).and(now.gt(lastCheck.plus(stale))), o => o.active.not()),
-    m.law('recent running flag stays active', ({persisted,runningSince,now,stale}) => persisted.and(runningSince.gt(0), now.atMost(runningSince.plus(stale))), o => o.active),
+    m.law('future run timestamps cannot lock out staging', ({runningSince,lastCheck,now}) => when(runningSince.gt(0), runningSince, lastCheck).gt(now), o => o.active.not()),
+    m.law('recent running flag stays active', ({persisted,runningSince,now,stale}) => persisted.and(runningSince.gt(0), runningSince.atMost(now), now.atMost(runningSince.plus(stale))), o => o.active),
   ], [
     e => ({active: e.persisted.or(e.persisted.not())}),
     e => ({active: e.persisted}),
     e => ({active: e.persisted.and(e.runningSince.eq(0).or(e.now.atMost(e.runningSince.plus(e.stale))))}),
+    e => ({active: e.persisted}),
     e => ({active: e.persisted.and(e.persisted.not())}),
   ]);
 
@@ -310,16 +321,17 @@ decision('persistedRunActive', {persisted:bool, runningSince:nat, lastCheck:nat,
 decision('filterDueCheck', {force:bool, pending:bool, hasExpiry:bool, lastChecked:nat, expiry:nat, interval:nat, now:nat},
   ({force,pending,hasExpiry,lastChecked,expiry,interval,now}) => {
     const effective = when(interval.gt(0), min(expiry, interval), expiry);
-    return {due: force.or(pending, lastChecked.eq(0), hasExpiry.not(), now.atLeast(lastChecked.plus(effective)))};
+    return {due: force.or(pending, lastChecked.eq(0), lastChecked.gt(now), hasExpiry.not(), now.atLeast(lastChecked.plus(effective)))};
   }, m => [
     m.law('forced runs always check every list', ({force}) => force, o => o.due),
     m.law('pending revisions always check', ({pending}) => pending, o => o.due),
     m.law('never-checked lists always check', ({lastChecked}) => lastChecked.eq(0), o => o.due),
     m.law('lists without expiry always check', ({hasExpiry}) => hasExpiry.not(), o => o.due),
     m.law('lists are never skipped past configured interval', ({interval,lastChecked,now}) => interval.gt(0).and(now.atLeast(lastChecked.plus(interval))), o => o.due),
+    m.law('clock rollback makes a future check due', ({lastChecked,now}) => lastChecked.gt(now), o => o.due),
     m.law('recently checked lists within both expiry and interval are skipped',
       ({force,pending,lastChecked,hasExpiry,expiry,interval,now}) =>
-        force.not().and(pending.not(), lastChecked.gt(0), hasExpiry, now.lt(lastChecked.plus(expiry)), interval.eq(0).or(now.lt(lastChecked.plus(interval)))),
+        force.not().and(pending.not(), lastChecked.gt(0), lastChecked.atMost(now), hasExpiry, now.lt(lastChecked.plus(expiry)), interval.eq(0).or(now.lt(lastChecked.plus(interval)))),
       o => o.due.not()),
   ], [
     e => ({due: e.pending.or(e.lastChecked.eq(0), e.hasExpiry.not(), e.now.atLeast(e.lastChecked.plus(when(e.interval.gt(0), min(e.expiry, e.interval), e.expiry))))}),
@@ -327,6 +339,7 @@ decision('filterDueCheck', {force:bool, pending:bool, hasExpiry:bool, lastChecke
     e => ({due: e.force.or(e.pending, e.hasExpiry.not(), e.now.atLeast(e.lastChecked.plus(when(e.interval.gt(0), min(e.expiry, e.interval), e.expiry))))}),
     e => ({due: e.force.or(e.pending, e.lastChecked.eq(0), e.now.atLeast(e.lastChecked.plus(when(e.interval.gt(0), min(e.expiry, e.interval), e.expiry))))}),
     e => ({due: e.force.or(e.pending, e.lastChecked.eq(0), e.hasExpiry.not(), e.now.atLeast(e.lastChecked.plus(e.expiry)))}),
+    e => ({due: e.now.atLeast(e.lastChecked)}),
     e => ({due: e.force.or(e.force.not())}),
   ]);
 

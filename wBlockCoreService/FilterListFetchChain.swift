@@ -63,6 +63,30 @@ public actor FilterPatchCache {
 }
 
 public enum FilterListFetchChain {
+    /// Validators and delta baselines outlive an evicted source file. Neither
+    /// can establish "unchanged" until we have a usable local copy again.
+    public static func fetchList(
+        session: URLSession, filter: FilterList, containerURL: URL?,
+        etag: String?, lastModified: String?, timeout: TimeInterval,
+        patches: FilterPatchCache, hedgedFallback: Bool = false,
+        log: (@Sendable (String) async -> Void)? = nil
+    ) async throws -> FilterListFetchResult {
+        let baseline = containerURL.flatMap { directory -> URL? in
+            guard hasLocalSource(filter, in: directory) else { return nil }
+            return diffBaselineURL(for: filter, containerURL: directory)
+        }
+        return try await fetch(
+            session: session, primaryURL: filter.url, fallbackURLs: FilterListURLMirror.fallbackURLs(for: filter.url),
+            etag: baseline == nil ? nil : etag, lastModified: baseline == nil ? nil : lastModified,
+            timeout: timeout, diffBaselineURL: baseline, patches: patches, hedgedFallback: hedgedFallback, log: log)
+    }
+
+    static func hasLocalSource(_ filter: FilterList, in directory: URL) -> Bool {
+        let url = directory.appendingPathComponent(ContentBlockerIncrementalCache.localFilename(for: filter))
+        guard let attrs = try? FileManager.default.attributesOfItem(atPath: url.path) else { return false }
+        return attrs[.type] as? FileAttributeType == .typeRegular && (attrs[.size] as? Int ?? 0) > 0
+    }
+
     /// Raw copy of a list's last full download that advertised `! Diff-Path:`,
     /// which that list's next patch applies to.
     public static func diffBaselineURL(for filter: FilterList, containerURL: URL) -> URL {
@@ -180,7 +204,7 @@ public enum FilterListFetchChain {
                 }
                 continue
             }
-            if response.statusCode == 304 {
+            if response.statusCode == 304, etag?.isEmpty == false || lastModified?.isEmpty == false {
                 return FilterListFetchResult(data: data, response: response, sourceURL: url, servedFallback: false)
             }
             if isValidList(data, response) {
@@ -560,11 +584,10 @@ public enum FilterListNormalizedDigest {
         return "\(size)|\(modified.timeIntervalSince1970)"
     }
 
-    /// Call after the saved file holds `body`, so the identity names the bytes just written.
-    public static func record(body: Data, for filter: FilterList, containerURL: URL) {
+    /// Associate the normalized, unexpanded digest with the file just published.
+    static func record(digest: String, for filter: FilterList, containerURL: URL) {
         let fileURL = savedFileURL(for: filter, containerURL: containerURL)
         guard let saved = identity(of: fileURL) else { return }
-        let digest = DigestSupport.sha256Hex(FilterListContentProcessing.normalizedContent(from: String(decoding: body, as: UTF8.self)))
         try? "\(digest)|\(saved)".write(to: sidecarURL(for: filter, containerURL: containerURL), atomically: true, encoding: .utf8)
     }
 

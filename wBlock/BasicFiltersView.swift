@@ -582,10 +582,6 @@ struct BasicFiltersView: View {
         }.count
     }
 
-    private var hasActiveStricterAnnoyance: Bool {
-        activeStricterAnnoyanceCount > 0
-    }
-
     private var annoyancesSection: some View {
         let primary = primaryAnnoyances
         let stricter = stricterAnnoyances

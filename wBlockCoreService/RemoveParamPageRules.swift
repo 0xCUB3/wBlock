@@ -12,12 +12,13 @@ extension RemoveParamDNRRuleGenerator {
         var includedSites: [String]? = nil
     }
 
-    static func pageRule(_ line: String) -> PageRule? {
-        guard let rule = parseRule(line), !rule.options.contains("badfilter"), !rule.options.contains(where: { optionNameAndValue($0).name == "method" }),
-              !containsUnsupportedCriticalOptions(rule.options.map(optionNameAndValue)),
+    static func pageRule(_ rule: ParsedRule) -> PageRule? {
+        let options = rule.options.map(optionNameAndValue)
+        guard !rule.options.contains("badfilter"), !options.contains(where: { $0.name == "method" }),
+              !containsUnsupportedCriticalOptions(options),
               urlPatternRegex(rule.pattern, caseSensitive: rule.options.contains("match-case")) != nil
         else { return nil }
-        for option in rule.options.map(optionNameAndValue) where ["domain", "to", "denyallow"].contains(option.name) {
+        for option in options where ["domain", "to", "denyallow"].contains(option.name) {
             guard let value = option.value, !value.isEmpty else { return nil }
             for part in value.split(separator: "|", omittingEmptySubsequences: false) {
                 let domain = part.hasPrefix("~") ? String(part.dropFirst()) : String(part)
@@ -34,7 +35,7 @@ extension RemoveParamDNRRuleGenerator {
     }
 
     static func generatePageRules(from text: String) -> [PageRule] {
-        activeRulesText(text).components(separatedBy: .newlines).compactMap(pageRule)
+        activeRules(text).compactMap(pageRule)
     }
 
     private static let expressionCache = NSCache<NSString, NSRegularExpression>()

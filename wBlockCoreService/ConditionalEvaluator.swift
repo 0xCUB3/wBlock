@@ -10,131 +10,56 @@
 
 import Foundation
 
-/// Evaluates `!#if` / `!#else` / `!#endif` conditional blocks in filter list lines.
-///
-/// Input is a slice of filter list lines (already split by newline).
-/// Output is the subset of lines that apply for the current platform.
-/// Directive lines (`!#if`, `!#else`, `!#endif`) are never present in the output.
-/// Nesting is supported. Malformed blocks are treated as no-ops (block excluded, orphaned
-/// directives skipped silently).
-///
-/// The expression language supports:
-/// - `||`  OR  (lowest precedence)
-/// - `&&`  AND
-/// - `!`   NOT (unary prefix)
-/// - `(…)` Parentheses (highest precedence)
-/// - Identifiers — looked up via `PlatformConstants.value(for:)`
-///
-/// Unknown identifiers return `false` (PREP-08). The literal tokens `true` and `false`
-/// are also recognised by `PlatformConstants`.
+/// Resolve nested filter conditions before fetching any included lists.
 public enum ConditionalEvaluator {
-
-    /// Processes filter list lines and returns only the lines that should be
-    /// included for the current platform.
-    ///
-    /// - Parameter lines: Raw filter list lines (may include `!#if` / `!#else` / `!#endif`)
-    /// - Returns: Lines with conditional blocks resolved; all directive lines removed.
-    ///            Non-directive lines are preserved verbatim (not trimmed or modified).
-    public static func evaluate(lines: [String]) -> [String] {
-        resolveConditions(lines)
+    static func evaluate(_ content: String) -> [String] {
+        var lines: [String] = []
+        RuleText.forEachLine(content, emptyLines: .keptPerScalar) { lines.append(String($0)) }
+        return evaluate(lines: lines)
     }
 
-    // MARK: - Block processor
+    /// Pair directives once. A missing end leaves the opener and its else
+    /// as orphans, so their contents still pass through. Only evaluate
+    /// conditions in the selected branch, even for deeply nested lists.
+    public static func evaluate(lines: [String]) -> [String] {
+        var open: [(start: Int, alternative: Int?)] = []
+        var jumps: [Int: Int] = [:]
+        for (i, line) in lines.enumerated() {
+            let trimmed = RuleText.trimmed(line, newlines: true)
+            if trimmed == "!#if" || trimmed.hasPrefix("!#if ") {
+                open.append((i, nil))
+            } else if trimmed.hasPrefix("!#else") {
+                if !open.isEmpty, open.last?.alternative == nil { open[open.count - 1].alternative = i }
+            } else if trimmed.hasPrefix("!#endif") {
+                if let block = open.popLast() {
+                    jumps[block.start] = (block.alternative ?? i) + 1
+                    if let alternative = block.alternative { jumps[alternative] = i + 1 }
+                }
+            } else {
+                continue
+            }
+            jumps[i] = i + 1
+        }
+        guard !jumps.isEmpty else { return lines }
 
-    private static func resolveConditions(_ lines: [String]) -> [String] {
         var result: [String] = []
         var i = 0
-
         while i < lines.count {
-            let trimmed = lines[i].trimmingCharacters(in: .whitespacesAndNewlines)
-
-            if trimmed == "!#if" || trimmed.hasPrefix("!#if ") {
-                // Find the matching !#endif (respects nesting)
-                let endIndex = findBlockEnd(
-                    lines: lines,
-                    seeking: "!#endif",
-                    from: i + 1,
-                    to: lines.count
-                )
-
-                guard endIndex != -1 else {
-                    // Unmatched !#if — skip the directive, continue
-                    i += 1
-                    continue
-                }
-
-                // Find a same-level !#else within this block (if any)
-                let elseIndex = findBlockEnd(
-                    lines: lines,
-                    seeking: "!#else",
-                    from: i + 1,
-                    to: endIndex
-                )
-
-                let conditionMet = evaluateCondition(trimmed)
-
-                if conditionMet {
-                    let trueSlice = Array(lines[(i + 1)..<(elseIndex == -1 ? endIndex : elseIndex)])
-                    result += resolveConditions(trueSlice)
-                } else if elseIndex != -1 {
-                    let falseSlice = Array(lines[(elseIndex + 1)..<endIndex])
-                    result += resolveConditions(falseSlice)
-                }
-                // Skip past the entire block (including the !#endif line)
-                i = endIndex + 1
-
-            } else if trimmed.hasPrefix("!#else") || trimmed.hasPrefix("!#endif") {
-                // Orphaned directive — skip silently
-                i += 1
-
-            } else {
-                // Non-directive line — preserve verbatim (never trim)
+            guard let next = jumps[i] else {
                 result.append(lines[i])
                 i += 1
+                continue
+            }
+            // A matched opener skips to its false branch. A matched else
+            // skips to the end. All other directives consume just one line.
+            if next > i + 1, evaluateCondition(lines[i].trimmingCharacters(in: .whitespacesAndNewlines)) {
+                i += 1
+            } else {
+                i = next
             }
         }
-
         return result
     }
-
-    // MARK: - Nesting finder
-
-    /// Finds the index of a matching directive (`!#else` or `!#endif`) at the same nesting
-    /// level as the `!#if` that preceded `start`. Returns `-1` if not found in `[start, end)`.
-    ///
-    /// Depth logic: increment on every `!#if`; decrement on every `!#endif` (regardless of
-    /// what target we're seeking). Return when `depth == 0` AND line matches `target`.
-    /// This correctly skips over nested `!#if...!#endif` pairs when searching for `!#else`.
-    private static func findBlockEnd(
-        lines: [String],
-        seeking target: String,
-        from start: Int,
-        to end: Int
-    ) -> Int {
-        var depth = 0
-
-        for i in start..<end {
-            let trimmed = lines[i].trimmingCharacters(in: .whitespacesAndNewlines)
-
-            if trimmed == "!#if" || trimmed.hasPrefix("!#if ") {
-                depth += 1
-            } else if trimmed.hasPrefix("!#endif") {
-                if depth == 0 {
-                    // This !#endif closes the block we were called from
-                    if target == "!#endif" { return i }
-                    // We were looking for !#else but found the closing !#endif — not found
-                    return -1
-                }
-                depth -= 1
-            } else if trimmed.hasPrefix(target) && depth == 0 {
-                return i
-            }
-        }
-
-        return -1 // target not found
-    }
-
-    // MARK: - Expression evaluator
 
     /// Strips the `!#if ` prefix and delegates to `evaluateExpression(_:)`.
     private static func evaluateCondition(_ ifLine: String) -> Bool {
@@ -186,7 +111,13 @@ public enum ConditionalEvaluator {
             return !evaluateExpression(operand)
         }
 
-        // Step 5: Base case — constant lookup (PREP-08: unknown name → false)
-        return PlatformConstants.value(for: expr)
+        // wbe supports both AdGuard and uBO syntax. Unknown flags are false.
+        switch expr {
+        case "true", "adguard", "adguard_ext_safari", "env_safari", "ext_ublock": return true
+        #if os(iOS)
+        case "env_mobile": return true
+        #endif
+        default: return false
+        }
     }
 }

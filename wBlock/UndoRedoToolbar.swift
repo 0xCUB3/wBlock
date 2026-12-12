@@ -1,26 +1,5 @@
 import SwiftUI
 
-struct UndoRedoToolbar: ToolbarContent {
-    let canUndo: Bool
-    let canRedo: Bool
-    let undo: () -> Void
-    let redo: () -> Void
-
-    private var placement: ToolbarItemPlacement {
-        #if os(iOS)
-        .topBarTrailing
-        #else
-        .automatic
-        #endif
-    }
-
-    var body: some ToolbarContent {
-        ToolbarItemGroup(placement: placement) {
-            UndoRedoButtons(canUndo: canUndo, canRedo: canRedo, undo: undo, redo: redo)
-        }
-    }
-}
-
 /// The two buttons without a toolbar wrapper, so macOS can place them in a
 /// shared glass group apart from search (#771). A builder rather than a View
 /// type: wrapped in its own view, AppKit read the first button's name for

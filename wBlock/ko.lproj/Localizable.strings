@@ -31,17 +31,11 @@
 "%d/%d" = "%d/%d";
 "(%@ rules)" = "(규칙 %@개)";
 "%@ rules" = "규칙 %@개";
-"(\\(sourceCount.formatted()) source rules)" = "(\\(sourceCount.formatted()) 소스 규칙)";
 "(pending)" = "(대기 중)";
 "1." = "1.";
 "1h" = "1시간";
 "2." = "2.";
 "7d" = "7일";
-"\\(filteredEntries.count) entries" = "\\(filteredEntries.count)개 항목";
-"\\(index + 1)." = "\\(index + 1).";
-"\\(Int(refreshProgress * 100))%" = "\\(Int(refreshProgress * 100))%";
-"\\(level.emoji) \\(level.localizedName)" = "\\(level.emoji) \\(level.localizedName)";
-"\\(progressPercentage)%" = "\\(progressPercentage)%";
 "A filter list for websites in Serbian, Montenegrin, Croatian, and Bosnian." = "세르비아어, 몬테네그로어, 크로아티아어, 보스니아어 웹사이트에 대한 필터 목록입니다.";
 "A filter list with this name already exists." = "이 이름을 가진 필터 목록이 이미 존재합니다.";
 "A filter list with this URL already exists in wBlock." = "이 URL을 가진 필터 목록이 이미 wBlock에 존재합니다.";
@@ -340,7 +334,6 @@
 "Keep All" = "모두 유지";
 "Keeps the app in portrait even if the device is rotated." = "기기를 돌려도 앱을 세로 방향으로 유지합니다.";
 "Languages: %@" = "언어: %@";
-"Languages: \\(languageSummary)" = "언어: \\(languageSummary)";
 "last updated %@" = "최근 업데이트: %@";
 "Latvian List" = "Latvian List";
 "Line %d isn’t a valid filter rule." = "%d번째 줄은 올바른 필터 규칙이 아닙니다.";
@@ -366,7 +359,6 @@
 "Next" = "다음";
 "next" = "다음";
 "Next: %@" = "다음: %@";
-"Next: \\(compactStatusLine)" = "다음: \\(compactStatusLine)";
 "No advanced rules found, clearing filter engine" = "고급 규칙이 없어 필터 엔진을 지웁니다";
 "No background run recorded" = "기록된 백그라운드 실행이 없습니다";
 "No Content Available" = "콘텐츠 없음";
@@ -477,7 +469,6 @@
 "Settings → Apps → Safari → Extensions" = "설정 → 앱 → Safari → 확장 프로그램";
 "Setup Instructions" = "설정 지침";
 "Show Enabled Only" = "활성화된 항목만 보기";
-"Showing preview (\\(formatFileSize(previewLength)) of \\(formatFileSize(script.content.count)))" = "미리보기 표시 중 (\\(formatFileSize(previewLength)) / \\(formatFileSize(script.content.count)))";
 "Site Settings" = "사이트 설정";
 "Size:" = "크기:";
 "Skipped overlapping apply request" = "겹치는 적용 요청을 건너뛰었습니다";
@@ -529,7 +520,6 @@
 "Auto-update: %@" = "자동 업데이트: %@";
 "That doesn't look like a filter list." = "필터 목록이 아닌 것 같습니다.";
 "That name is already used by another filter list." = "해당 이름은 이미 다른 필터 목록에서 사용 중입니다.";
-"The \\(bypassScript.name) userscript requires the \\(filterName)" = "\\(bypassScript.name) 유저스크립트는 \\(filterName)이(가) 필요합니다";
 "The following filters were automatically disabled:
 
 %@
@@ -550,7 +540,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Title is required." = "이름이 필요합니다.";
 "Too many pending tasks" = "보류 중인 작업이 너무 많습니다";
 "Trace" = "추적";
-"Trust: \\(trust.capitalized)" = "신뢰도: \\(trust.capitalized)";
 "Unable to access shared container" = "공유 컨테이너에 접근할 수 없습니다";
 "Unapplied Filter Changes" = "적용되지 않은 필터 변경 사항";
 "Unavailable" = "사용할 수 없음";
@@ -570,7 +559,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Updating disabled sites..." = "비활성화된 사이트 업데이트 중...";
 "Updating…" = "업데이트 중…";
 "URL" = "URL";
-"URL Patterns (\\(script.matches.count))" = "URL 패턴 (\\(script.matches.count))";
 "URLs" = "URL";
 "Use existing iCloud setup?" = "기존 iCloud 설정을 사용할까요?";
 "Use iCloud Setup" = "iCloud 설정 사용";
@@ -587,8 +575,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Userstyles" = "유저스타일";
 "v%@" = "v%@";
 "Version %@" = "버전 %@";
-"Version \\(filter.version)" = "버전 \\(filter.version)";
-"Version \\(script.version)" = "버전 \\(script.version)";
 "Vietnamese adblock filter list." = "베트남어 광고 차단 필터 목록.";
 "Delete Script" = "스크립트 삭제";
 "Delete Style" = "스타일 삭제";
@@ -602,7 +588,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "wBlock" = "wBlock";
 "wBlock filter update started." = "wBlock 필터 업데이트를 시작했습니다.";
 "wBlock will fetch and enable the script automatically." = "wBlock이 자동으로 스크립트를 가져와 활성화합니다.";
-"We found an existing wBlock configuration in iCloud (\\(remoteConfigUpdatedAtText)). You can skip onboarding and use that instead." = "iCloud에서 기존 wBlock 구성(\\(remoteConfigUpdatedAtText))을 찾았습니다. 온보딩을 건너뛰고 해당 구성을 사용할 수 있습니다.";
 "Web extension %@" = "웹 확장 프로그램 %@";
 "Whitelist" = "허용 목록";
 "Whitelisted" = "허용 목록에 추가됨";

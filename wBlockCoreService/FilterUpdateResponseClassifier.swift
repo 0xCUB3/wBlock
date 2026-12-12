@@ -86,7 +86,7 @@ public enum FilterUpdateResponseClassifier {
         usedFallbackMirror: Bool = false,
         localNormalizedDigest: String? = nil
     ) -> Bool {
-        guard let localData else { return true }
+        guard let localData, !localData.isEmpty else { return true }
         guard remoteData != localData else { return false }
         let remoteText = String(decoding: remoteData, as: UTF8.self)
         if usedFallbackMirror,

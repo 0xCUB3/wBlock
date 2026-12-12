@@ -31,17 +31,11 @@
 "%d/%d" = "%d/%d";
 "(%@ rules)" = "(%@ szabály)";
 "%@ rules" = "%@ szabály";
-"(\\(sourceCount.formatted()) source rules)" = "(\\(sourceCount.formatted()) forrásszabály)";
 "(pending)" = "(függőben)";
 "1." = "1.";
 "1h" = "1h";
 "2." = "2.";
 "7d" = "7d";
-"\\(filteredEntries.count) entries" = "\\(filteredEntries.count) bejegyzés";
-"\\(index + 1)." = "\\(index + 1).";
-"\\(Int(refreshProgress * 100))%" = "\\(Int(refreshProgress * 100))%";
-"\\(level.emoji) \\(level.localizedName)" = "\\(level.emoji) \\(level.localizedName)";
-"\\(progressPercentage)%" = "\\(progressPercentage)%";
 "A filter list for websites in Serbian, Montenegrin, Croatian, and Bosnian." = "Szűrőlista szerb, montenegrói, horvát és bosnyák nyelvű webhelyekhez.";
 "A filter list with this name already exists." = "Már létezik ilyen nevű szűrőlista.";
 "A filter list with this URL already exists in wBlock." = "Már létezik ilyen URL-ű szűrőlista a wBlockban.";
@@ -340,7 +334,6 @@
 "Keep All" = "Összes megtartása";
 "Keeps the app in portrait even if the device is rotated." = "Álló helyzetben tartja az appot akkor is, ha elforgatod a készüléket.";
 "Languages: %@" = "Nyelvek: %@";
-"Languages: \\(languageSummary)" = "Nyelvek: \\(languageSummary)";
 "last updated %@" = "utoljára frissítve: %@";
 "Latvian List" = "Latvian List";
 "Line %d isn’t a valid filter rule." = "A(z) %d. sor nem érvényes szűrőszabály.";
@@ -366,7 +359,6 @@
 "Next" = "Következő";
 "next" = "következő";
 "Next: %@" = "Következő: %@";
-"Next: \\(compactStatusLine)" = "Következő: \\(compactStatusLine)";
 "No advanced rules found, clearing filter engine" = "Nem találhatók speciális szabályok, a szűrőmotor törlése";
 "No background run recorded" = "Nincs rögzített háttérfutás";
 "No Content Available" = "Nincs elérhető tartalom";
@@ -477,7 +469,6 @@
 "Settings → Apps → Safari → Extensions" = "Beállítások → Alkalmazások → Safari → Bővítmények";
 "Setup Instructions" = "Beállítási útmutató";
 "Show Enabled Only" = "Csak az engedélyezettek";
-"Showing preview (\\(formatFileSize(previewLength)) of \\(formatFileSize(script.content.count)))" = "Előnézet megjelenítése (\\(formatFileSize(previewLength)) / \\(formatFileSize(script.content.count)))";
 "Site Settings" = "Webhelybeállítások";
 "Size:" = "Méret:";
 "Skipped overlapping apply request" = "Skipped overlapping apply request";
@@ -529,7 +520,6 @@
 "Auto-update: %@" = "Automatikus frissítés: %@";
 "That doesn't look like a filter list." = "Ez nem úgy néz ki, mint egy szűrőlista.";
 "That name is already used by another filter list." = "Ezt a nevet már használja egy másik szűrőlista.";
-"The \\(bypassScript.name) userscript requires the \\(filterName)" = "A(z) \\(bypassScript.name) felhasználói szkripthez szükséges ez: \\(filterName)";
 "The following filters were automatically disabled:
 
 %@
@@ -550,7 +540,6 @@ Az újbóli engedélyezésükhöz tilts le más nagy szűrőket, majd alkalmazd 
 "Title is required." = "A név megadása kötelező.";
 "Too many pending tasks" = "Túl sok függő feladat";
 "Trace" = "Nyomkövetés";
-"Trust: \\(trust.capitalized)" = "Megbízhatóság: \\(trust.capitalized)";
 "Unable to access shared container" = "Nem érhető el a megosztott konténer";
 "Unapplied Filter Changes" = "Nem alkalmazott szűrőmódosítások";
 "Unavailable" = "Nem érhető el";
@@ -570,7 +559,6 @@ Az újbóli engedélyezésükhöz tilts le más nagy szűrőket, majd alkalmazd 
 "Updating disabled sites..." = "Letiltott webhelyek frissítése...";
 "Updating…" = "Frissítés…";
 "URL" = "URL";
-"URL Patterns (\\(script.matches.count))" = "URL minták (\\(script.matches.count))";
 "URLs" = "URL-ek";
 "Use existing iCloud setup?" = "Meglévő iCloud-beállítás használata?";
 "Use iCloud Setup" = "iCloud beállítás használata";
@@ -587,8 +575,6 @@ Az újbóli engedélyezésükhöz tilts le más nagy szűrőket, majd alkalmazd 
 "Userstyles" = "Felhasználói stílusok";
 "v%@" = "v%@";
 "Version %@" = "Verzió %@";
-"Version \\(filter.version)" = "Verzió \\(filter.version)";
-"Version \\(script.version)" = "Verzió \\(script.version)";
 "Vietnamese adblock filter list." = "Vietnami hirdetésblokkoló szűrőlista.";
 "Delete Script" = "Szkript törlése";
 "Delete Style" = "Stílus törlése";
@@ -602,7 +588,6 @@ Az újbóli engedélyezésükhöz tilts le más nagy szűrőket, majd alkalmazd 
 "wBlock" = "wBlock";
 "wBlock filter update started." = "wBlock filter update started.";
 "wBlock will fetch and enable the script automatically." = "A wBlock automatikusan letölti és engedélyezi a szkriptet.";
-"We found an existing wBlock configuration in iCloud (\\(remoteConfigUpdatedAtText)). You can skip onboarding and use that instead." = "Találtunk egy meglévő wBlock konfigurációt az iCloudban (\\(remoteConfigUpdatedAtText)). Kihagyhatod a kezdő beállítást, és ezt használhatod.";
 "Web extension %@" = "Webes kiterjesztés %@";
 "Whitelist" = "Engedélyezőlista";
 "Whitelisted" = "Engedélyezőlistán";

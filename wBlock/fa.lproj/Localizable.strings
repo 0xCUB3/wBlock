@@ -31,17 +31,11 @@
 "%d/%d" = "%d/%d";
 "(%@ rules)" = "(%@ قانون)";
 "%@ rules" = "%@ قانون";
-"(\\(sourceCount.formatted()) source rules)" = "\U200F(\\(sourceCount.formatted()) قانون منبع)";
 "(pending)" = "(در انتظار)";
 "1." = "1.";
 "1h" = "1h";
 "2." = "2.";
 "7d" = "7d";
-"\\(filteredEntries.count) entries" = "\U200F\\(filteredEntries.count) ورودی";
-"\\(index + 1)." = "\\(index + 1).";
-"\\(Int(refreshProgress * 100))%" = "\\(Int(refreshProgress * 100))%";
-"\\(level.emoji) \\(level.localizedName)" = "\\(level.emoji) \\(level.localizedName)";
-"\\(progressPercentage)%" = "\\(progressPercentage)%";
 "A filter list for websites in Serbian, Montenegrin, Croatian, and Bosnian." = "فهرست فیلتر برای وب‌سایت‌های به زبان‌های صربی، مونته‌نگرویی، کرواتی و بوسنیایی.";
 "A filter list with this name already exists." = "فهرست فیلتری با این نام از قبل وجود دارد.";
 "A filter list with this URL already exists in wBlock." = "فهرست فیلتری با این URL از قبل در wBlock وجود دارد.";
@@ -340,7 +334,6 @@
 "Keep All" = "نگه‌داشتن همه";
 "Keeps the app in portrait even if the device is rotated." = "برنامه را حتی در صورت چرخاندن دستگاه در حالت عمودی نگه می‌دارد.";
 "Languages: %@" = "زبان‌ها: %@";
-"Languages: \\(languageSummary)" = "زبان‌ها: \\(languageSummary)";
 "last updated %@" = "آخرین به‌روزرسانی %@";
 "Latvian List" = "Latvian List";
 "Line %d isn’t a valid filter rule." = "خط %d یک قانون فیلتر معتبر نیست.";
@@ -366,7 +359,6 @@
 "Next" = "بعدی";
 "next" = "بعدی";
 "Next: %@" = "بعدی: %@";
-"Next: \\(compactStatusLine)" = "بعدی: \\(compactStatusLine)";
 "No advanced rules found, clearing filter engine" = "هیچ قانون پیشرفته‌ای یافت نشد، در حال پاک‌سازی موتور فیلتر";
 "No background run recorded" = "هیچ اجرای پس‌زمینه‌ای ثبت نشده است";
 "No Content Available" = "هیچ محتوایی در دسترس نیست";
@@ -477,7 +469,6 @@
 "Settings → Apps → Safari → Extensions" = "Settings → Apps → Safari → Extensions";
 "Setup Instructions" = "دستورالعمل‌های راه‌اندازی";
 "Show Enabled Only" = "نمایش فقط موارد فعال";
-"Showing preview (\\(formatFileSize(previewLength)) of \\(formatFileSize(script.content.count)))" = "در حال نمایش پیش‌نمایش (\\(formatFileSize(previewLength)) از \\(formatFileSize(script.content.count)))";
 "Site Settings" = "تنظیمات سایت";
 "Size:" = "اندازه:";
 "Skipped overlapping apply request" = "درخواست اعمال هم‌پوشان نادیده گرفته شد";
@@ -529,7 +520,6 @@
 "Auto-update: %@" = "به‌روزرسانی خودکار: %@";
 "That doesn't look like a filter list." = "این شبیه یک فهرست فیلتر نیست.";
 "That name is already used by another filter list." = "این نام از قبل توسط یک فهرست فیلتر دیگر استفاده شده است.";
-"The \\(bypassScript.name) userscript requires the \\(filterName)" = "اسکریپت کاربر \\(bypassScript.name) به \\(filterName) نیاز دارد";
 "The following filters were automatically disabled:
 
 %@
@@ -550,7 +540,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Title is required." = "نام الزامی است.";
 "Too many pending tasks" = "کارهای در انتظار بسیار زیاد است";
 "Trace" = "ردیابی";
-"Trust: \\(trust.capitalized)" = "اعتماد: \\(trust.capitalized)";
 "Unable to access shared container" = "دسترسی به محفظهٔ مشترک امکان‌پذیر نیست";
 "Unapplied Filter Changes" = "تغییرات اعمال‌نشدهٔ فیلتر";
 "Unavailable" = "در دسترس نیست";
@@ -570,7 +559,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Updating disabled sites..." = "در حال به‌روزرسانی سایت‌های غیرفعال...";
 "Updating…" = "در حال به‌روزرسانی…";
 "URL" = "URL";
-"URL Patterns (\\(script.matches.count))" = "الگوهای URL (\\(script.matches.count))";
 "URLs" = "نشانی‌های URL";
 "Use existing iCloud setup?" = "از راه‌اندازی موجود iCloud استفاده شود؟";
 "Use iCloud Setup" = "استفاده از راه‌اندازی iCloud";
@@ -587,8 +575,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Userstyles" = "استایل‌های کاربر";
 "v%@" = "v%@";
 "Version %@" = "نسخهٔ %@";
-"Version \\(filter.version)" = "نسخهٔ \\(filter.version)";
-"Version \\(script.version)" = "نسخهٔ \\(script.version)";
 "Vietnamese adblock filter list." = "فهرست فیلتر مسدودکنندهٔ تبلیغات ویتنامی.";
 "Delete Script" = "حذف اسکریپت";
 "Delete Style" = "حذف استایل";
@@ -602,7 +588,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "wBlock" = "wBlock";
 "wBlock filter update started." = "به‌روزرسانی فیلتر wBlock آغاز شد.";
 "wBlock will fetch and enable the script automatically." = "اسکریپت را wBlock به‌طور خودکار دریافت و فعال خواهد کرد.";
-"We found an existing wBlock configuration in iCloud (\\(remoteConfigUpdatedAtText)). You can skip onboarding and use that instead." = "ما یک پیکربندی موجود wBlock در iCloud (\\(remoteConfigUpdatedAtText)) پیدا کردیم. می‌توانید از آشنایی اولیه صرف‌نظر کرده و در عوض از آن استفاده کنید.";
 "Web extension %@" = "افزونهٔ وب %@";
 "Whitelist" = "فهرست مجاز";
 "Whitelisted" = "در فهرست مجاز";

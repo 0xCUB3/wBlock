@@ -105,10 +105,6 @@ enum DesignRadius {
     }
 
     static var control: CGFloat { 8 }
-
-    static func concentric(outer: CGFloat, inset: CGFloat) -> CGFloat {
-        max(0, outer - inset)
-    }
 }
 
 /// Unified section header typography across Basic, Advanced, and Settings.
