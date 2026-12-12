@@ -49,7 +49,6 @@
 		DD54A946D036A7EE47BAD897 /* wBlock Zapper iOS.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 8F9D80F7FB390D2D0B31D687 /* wBlock Zapper iOS.appex */; platformFilters = (ios, xros, ); settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		F00100000000000000000001 /* FilterUpdateLoginItem.app in Embed Login Items */ = {isa = PBXBuildFile; fileRef = F00100000000000000000003 /* FilterUpdateLoginItem.app */; platformFilters = (macos, ); settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
 		F00100000000000000000002 /* wBlockCoreService.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = C1A41C452DE089C50056F63D /* wBlockCoreService.framework */; };
-		F00100000000000000000012 /* wBlockCoreService.framework in Embed Frameworks */ = {isa = PBXBuildFile; fileRef = C1A41C452DE089C50056F63D /* wBlockCoreService.framework */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
 		FED6926A584C456FB473D01D /* main.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5FDD950C25AE42E1AE1469FC /* main.swift */; };
 /* End PBXBuildFile section */
 
@@ -273,17 +272,6 @@
 				F00100000000000000000001 /* FilterUpdateLoginItem.app in Embed Login Items */,
 			);
 			name = "Embed Login Items";
-			runOnlyForDeploymentPostprocessing = 0;
-		};
-		F00100000000000000000011 /* Embed Frameworks */ = {
-			isa = PBXCopyFilesBuildPhase;
-			buildActionMask = 2147483647;
-			dstPath = "";
-			dstSubfolderSpec = 10;
-			files = (
-				F00100000000000000000012 /* wBlockCoreService.framework in Embed Frameworks */,
-			);
-			name = "Embed Frameworks";
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXCopyFilesBuildPhase section */
@@ -1232,7 +1220,6 @@
 				F00100000000000000000005 /* Sources */,
 				F00100000000000000000006 /* Frameworks */,
 				F00100000000000000000007 /* Resources */,
-				F00100000000000000000011 /* Embed Frameworks */,
 			);
 			buildRules = (
 			);
@@ -3252,7 +3239,7 @@
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
-					"@executable_path/../Frameworks",
+					"@executable_path/../../../../../Frameworks",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 12.3;
 				MARKETING_VERSION = 4.0.2;
@@ -3287,7 +3274,7 @@
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
-					"@executable_path/../Frameworks",
+					"@executable_path/../../../../../Frameworks",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 12.3;
 				MARKETING_VERSION = 4.0.2;
