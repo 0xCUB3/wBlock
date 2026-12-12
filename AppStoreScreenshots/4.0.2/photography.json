@@ -1,0 +1,10 @@
+{
+  "subject": "iPhone 15 Pro Max",
+  "photographer": "visualsbying",
+  "camera": "FUJIFILM X-T30 II",
+  "source": "https://unsplash.com/photos/aBobRTxKsaI",
+  "license": "https://unsplash.com/license",
+  "sourceSHA256": "7e6efefbb661638c5f19c1e4ebd6b8def9f47a01e20bedac9a29703cdc3f1346",
+  "composite": "Photographed handset with wBlock interface over the original wallpaper",
+  "uses": ["iphone/01-safari.png", "iphone/06-free.png", "docs/media/img/hero_image.png", "/projects/wblock/hero.png", "/projects/wblock/ios.png"]
+}

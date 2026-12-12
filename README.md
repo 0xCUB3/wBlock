@@ -1,46 +1,26 @@
 <div align="center">
 
-<img src="docs/media/img/wblock_logo.png" alt="wBlock logo" width="112" />
+<img src="docs/media/img/wblock_logo.png" alt="" width="76" />
 
 # wBlock
 
-### The end of Safari ad-blocking B.S.
+**A free, open-source ad blocker for Safari on Mac, iPhone, iPad, and Apple Vision Pro.**
 
-A free, open-source ad blocker for Safari on Mac, iPhone, iPad, and Apple Vision Pro.
+[App Store](https://apps.apple.com/app/id6746388723) · [Homebrew](#install) · [Mac releases](https://github.com/0xCUB3/wBlock/releases/latest) · [Interactive demo](https://skula.me/project/wblock/)
 
+<a href="https://skula.me/project/wblock/"><img src="docs/media/img/hero_image.png" alt="wBlock in Standard mode on Mac and Show All Lists on iPhone" width="920" /></a>
 
-<a href="https://apps.apple.com/us/app/wblock/id6746388723?itscg=30200&itsct=apps_box_badge&mttnsubad=6746388723">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://toolbox.marketingtools.apple.com/api/v2/badges/download-on-the-app-store/white/en-us?releaseDate=1760313600" width="220" />
-    <source media="(prefers-color-scheme: light)" srcset="https://toolbox.marketingtools.apple.com/api/v2/badges/download-on-the-app-store/black/en-us?releaseDate=1760313600" width="220" />
-    <img src="https://toolbox.marketingtools.apple.com/api/v2/badges/download-on-the-app-store/black/en-us?releaseDate=1760313600" alt="Download on the App Store" width="220" />
-  </picture>
-</a>
-
-<br>
-<br>
-
-[![Version](https://img.shields.io/github/v/release/0xCUB3/wBlock?style=flat&label=version&color=gray)](https://github.com/0xCUB3/wBlock/releases/latest)
-![Platforms](https://img.shields.io/badge/macOS_12.3+_|_iOS_15.4+_|_visionOS_2.0+-gray?style=flat&logo=apple&logoColor=white)
-![License](https://img.shields.io/badge/GPL--3.0-gray?style=flat&label=license)
-[![Discord](https://img.shields.io/badge/Discord-5865F2?style=flat&logo=discord&logoColor=white)](https://discord.gg/Y3yTFPpbXr)
-[![Featured on FMHY](https://img.shields.io/badge/featured_on-FMHY-3E1E56?style=flat&logo=data:image/svg%2bxml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCI+PHBhdGggZmlsbD0id2hpdGUiIGQ9Ik01IDIuNSAyMSAxMiA1IDIxLjV6Ii8+PC9zdmc+)](https://fmhy.net/beginners-guide#browsers)
-[![Mentioned in Open-Source iOS Apps](https://awesome.re/mentioned-badge.svg)](https://github.com/dkhamsing/open-source-ios-apps)
-
-<br>
-
-<img src="docs/media/img/hero_image.png" alt="wBlock on macOS in light and dark mode" width="900" />
-
-<br>
-<br>
-
-[Website](https://skula.me/project/wblock/) · [Features](#features) · [Screenshots](#screenshots) · [Install](#install) · [How it works](#how-it-works) · [FAQ](#faq) · [Support](#support)
+[Features](#features) · [Screenshots](#screenshots) · [Install](#install) · [How it works](#how-it-works) · [FAQ](#faq) · [Support](#support)
 
 </div>
+
+Express Setup walks you through enabling wBlock’s extensions. You can then close the app. Safari applies the rules on your device as you browse. No account, subscription, or telemetry.
 
 ## Features
 
 ### Blocking
+
+**Standard** gives you a few switches for cookie notices, pop-ups, and app banners. For **advanced controls**, turn on **Show All Lists** in Settings → General. Both layouts use the same blocking engine.
 
 Up to 750,000 Safari content-blocking rules across five content blockers plus 30,000 Declarative Net Request rules, powered by a custom Rust filter engine (`wblock-engine`) built around uBlock Origin defaults with full AdGuard and ABP compatibility.
 
@@ -48,10 +28,10 @@ Up to 750,000 Safari content-blocking rules across five content blockers plus 30
 <summary>More about blocking</summary>
 <br>
 
-- Start in Standard mode with a 2-step Express Setup, a clean protection overview, category toggles, and an annoyances picker for cookie notices, pop-ups, mobile banners, social widgets, and AI lists. Turn on Show All Lists in Settings anytime for full list management, drag-and-drop ordering, custom lists by URL, pasted text, file import, or one-click `abp:`/`ubo:`/AdGuard subscribe links.
+- Start in Standard mode with Express Setup, a clean protection overview, category toggles, and an annoyances picker for cookie notices, pop-ups, mobile banners, social widgets, and AI lists. Turn on Show All Lists in Settings anytime for full list management, drag-and-drop ordering, custom lists by URL, pasted text, file import, or one-click `abp:`/`ubo:`/AdGuard subscribe links.
 - Rules pack dynamically across five content blockers (`wBlock 1` through `wBlock 5`, up to 150,000 rules each), automatically splitting oversized lists across slots. Safari applies compiled rules outside the app process.
 - Scheduled updates from hourly to weekly using uBO diff patches when available, with separate filter and userscript auto-update toggles plus per-item opt-in. On macOS, a launch agent checks for updates while the app is closed.
-- Safari Declarative Net Request handles `$removeparam` tracking cleanup, `$uritransform` rewrites, `$redirect` stand-ins, opt-in Global Privacy Control (`Sec-GPC`), and user Regex Redirects with exclusion patterns, a Search Engine builder, and built-in presets (Google Web Search `udm=14`, Forums `udm=18`, Verbatim `tbs=li:1`, AI Mode `udm=50`, YouTube Shorts, Old Reddit, and desktop Wikipedia).
+- Safari Declarative Net Request handles `$removeparam` tracking cleanup, `$uritransform` rewrites, `$redirect` stand-ins, opt-in Global Privacy Control (`Sec-GPC`), and user Regex Redirects with exclusion patterns, a Search Engine builder, and built-in presets (Google Web Search `udm=14`, Forums `udm=18`, Verbatim `tbs=li:1`, AI Mode `udm=50`, Old Reddit, and desktop Wikipedia).
 - The Applied Rules sheet breaks down usage by engine (content blockers and DNR) and shows compiled rules, unsupported entries, duplicates, and changes from the latest update.
 
 </details>
@@ -67,7 +47,7 @@ A Greasemonkey-compatible engine, UserCSS themes, and a built-in catalog with Tu
 - A separate scripts extension supports scriptlets, cosmetic filtering, userscripts, userstyles, and element hiding.
 - A Greasemonkey-compatible engine supporting `GM_*` and `GM.*` APIs and `.tld` magic TLD matching via the Public Suffix List. `GM_xmlhttpRequest` is restricted to hosts declared in a script's `@connect` metadata.
 - UserCSS themes (`.user.css`) with Less and Stylus support. See [docs/USERSTYLES.md](docs/USERSTYLES.md).
-- A built-in catalog with Tube Cleaner, Player Cleaner, DeArrow, Dark Reader (including OLED mode), Return YouTube Dislike, Bypass Paywalls Clean, Disable AMP, Cross-Site Redirect Protection (Safari 26.2+), AdGuard Extra, AdGuard Popup Blocker, and TwitchAdSolutions. Catalog scripts are off by default except tinyShield, which handles anti-adblock checks.
+- A built-in catalog with Tube Cleaner, Player Cleaner, DeArrow, Dark Reader (including OLED mode), Bypass Paywalls Clean, Disable AMP, Cross-Site Redirect Protection (Safari 26.2+), AdGuard Extra, AdGuard Popup Blocker, and TwitchAdSolutions. Catalog scripts are off by default except tinyShield, which handles anti-adblock checks.
 
 </details>
 
@@ -81,7 +61,7 @@ Tube Cleaner and Player Cleaner give videos Safari's own controls, with Picture-
 
 Tube Cleaner and Player Cleaner turn on Safari's native controls for existing video elements before the page renders, including Picture-in-Picture, background audio, fullscreen playback, and Now Playing.
 
-Tube Cleaner works on YouTube and keeps its original video stream. It puts chapters and captions into Safari's native menus and skips sponsors with SponsorBlock, with settings per category. DeArrow is available separately for alternative titles and thumbnails.
+Tube Cleaner puts chapters and captions into Safari's native menus and skips sponsors with SponsorBlock, with settings per category. DeArrow is available separately for alternative titles and thumbnails.
 
 Player Cleaner supports video.js, JW Player, Plyr, Flowplayer, MediaElement, Clappr, Media Chrome, and shadow-root players such as Archive.org's. It saves playback speed, volume, captions, and position per site.
 
@@ -112,47 +92,15 @@ wBlock collects no data. Safari applies the rules outside the app, and idle memo
 
 ## Screenshots
 
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/media/img/filters_macos_dark.png" />
-    <img src="docs/media/img/filters_macos_light.png" alt="Filters on macOS" width="760" />
-  </picture>
-  <br><sub>Filters on macOS</sub>
-</p>
+| Standard | Advanced | Safari toolbar |
+| :---: | :---: | :---: |
+| [![Standard mode with category switches on Mac](docs/media/img/showcase-standard.png)](docs/media/img/showcase-standard.png) | [![Show All Lists with enabled filters and rule counts on Mac](docs/media/img/showcase-screenshot-1.png)](docs/media/img/showcase-screenshot-1.png) | [![Element Zapper and per-site controls](docs/media/img/showcase-settings.png)](docs/media/img/showcase-settings.png) |
 
-<br>
-
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/media/img/scripts_popup_ios_dark.png" />
-    <img src="docs/media/img/scripts_popup_ios_light.png" alt="The Safari popup on iPhone" height="560" />
-  </picture>
-  &nbsp;&nbsp;&nbsp;&nbsp;
-  <img src="docs/media/img/tube_cleaner_sponsorblock.png" alt="SponsorBlock settings in Tube Cleaner" height="560" />
-  <br><br><sub>The Safari popup on iPhone, and SponsorBlock in Tube Cleaner</sub>
-</p>
-
-<br>
-
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/media/img/userscripts_macos_dark.png" />
-    <img src="docs/media/img/userscripts_macos_light.png" alt="Userscripts on macOS" width="760" />
-  </picture>
-  <br><sub>Userscripts on macOS</sub>
-</p>
-
-<br>
-
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/media/img/settings_macos_dark.png" />
-    <img src="docs/media/img/settings_macos_light.png" alt="Settings on macOS" width="760" />
-  </picture>
-  <br><sub>Settings on macOS</sub>
-</p>
+[iPhone: Standard](AppStoreScreenshots/4.0.2/iphone/02-standard.png) · [iPhone: Advanced](AppStoreScreenshots/4.0.2/iphone/03-advanced.png) · [iPad filters](docs/media/img/filters_ipados_light.png) · [Mac settings](docs/media/img/settings_macos_light.png)
 
 ## Install
+
+macOS 12.3+ · iOS and iPadOS 15.4+ · visionOS 2.0+ · [GPL-3.0](LICENSE)
 
 The [App Store](https://apps.apple.com/us/app/wblock-ad-blocker-for-safari/id6746388723) version is the recommended way to install wBlock. It updates automatically and is signed and reviewed by Apple. On iPhone, iPad, and Apple Vision Pro, the App Store is the only way to get it.
 
@@ -185,8 +133,6 @@ No. Use one general-purpose content blocker at a time.
 Multiple blockers can make conflicting changes to the same page or request. Mozilla's [webRequest documentation](https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/API/webRequest/onHeadersReceived) describes how conflicting response modifications may allow only one extension's change to succeed. The [uBlock Origin documentation](https://github.com/gorhill/ublock#all-programs) advises against using another content blocker alongside it. [AdGuard's guidance](https://adguard.com/en/adguard-browser-extension/opera/overview.html) identifies slower loading, broken sites, and video-playback problems as possible consequences.
 
 Disable other ad blockers before reporting a wBlock issue. This allows the cause of a blocking failure or site compatibility problem to be isolated.
-
-<img width="1560" height="176" alt="Skill Issue" src="https://github.com/user-attachments/assets/b9c519bf-bbc7-40c0-bc4c-6a6d1fccb488" />
 
 </details>
 
@@ -290,41 +236,12 @@ On iOS and iPadOS, background updates are scheduled by the operating system. Dis
 
 ## Support
 
-<div align="center">
-
-wBlock is free and open source. If it's useful to you, you can support development on Open Collective.
-
-<br>
-
-<a href="https://opencollective.com/skula/projects/wblock">
-  <img src="https://opencollective.com/about-this-hack/donate/button@2x.png?color=blue" alt="Donate on Open Collective" width="220" />
-</a>
-
-<br>
-<br>
+wBlock is free and open source. If it's useful to you, you can [support development on Open Collective](https://opencollective.com/skula/projects/wblock).
 
 [Website](https://skula.me/project/wblock/) · [Report a bug or request a feature](https://github.com/0xCUB3/wBlock/issues) · [Join the Discord](https://discord.gg/Y3yTFPpbXr) · [Privacy policy](PRIVACY_POLICY.md)
 
-</div>
-
 ## Credits
-
-<div align="center">
 
 <sub>Contributors include [@arjpar](https://github.com/arjpar), [@ameshkov](https://github.com/ameshkov), [@shindgew](https://github.com/shindgew), and [@braverug](https://github.com/braverug). Default filter lists and scriptlets draw from [uBlock Origin](https://github.com/gorhill/uBlock), [EasyList](https://easylist.to/), and [AdGuard](https://github.com/AdguardTeam). SponsorBlock and DeArrow data come from [Ajay Ramachandran's](https://sponsor.ajay.app/) projects under CC BY-NC-SA 4.0.</sub>
 
-<br>
-<br>
-
-</div>
-
-<div align="center">
-
-<a href="https://www.star-history.com/?repos=0xCUB3%2FwBlock&type=date&legend=top-left">
- <picture>
-   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=0xCUB3/wBlock&type=date&theme=dark&legend=top-left&sealed_token=FHF3tvPu6mhBn3K4_1fpH1nj2W36bTa6aW6_u-990mCb5zN_PRort245hoHzQEhFBRJo38qUYoOzU1huHG4_mHDsYpO7YxzKOIJEUaQI4NQNRDSdt9aZ_T1PVVSIaXqpdYnrBTTIlKhCEkYdneNsXEnpXhiUB3GW2F-tnsMNC4DPQJUKAmJK90omDnb2" />
-   <img alt="Star history" src="https://api.star-history.com/chart?repos=0xCUB3/wBlock&type=date&legend=top-left&sealed_token=FHF3tvPu6mhBn3K4_1fpH1nj2W36bTa6aW6_u-990mCb5zN_PRort245hoHzQEhFBRJo38qUYoOzU1huHG4_mHDsYpO7YxzKOIJEUaQI4NQNRDSdt9aZ_T1PVVSIaXqpdYnrBTTIlKhCEkYdneNsXEnpXhiUB3GW2F-tnsMNC4DPQJUKAmJK90omDnb2" />
- </picture>
-</a>
-
-</div>
+[Star history](https://www.star-history.com/?repos=0xCUB3%2FwBlock&type=date&legend=top-left)
