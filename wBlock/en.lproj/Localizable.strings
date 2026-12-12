@@ -1295,6 +1295,7 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Edit Redirect" = "Edit Redirect";
 "No Regex Redirects" = "No Regex Redirects";
 "No Matching Redirects" = "No Matching Redirects";
+"Saved" = "Saved";
 "Applying to Safari…" = "Applying to Safari…";
 "Unapplied Changes" = "Unapplied Changes";
 "Apply pending filter and redirect changes to Safari." = "Apply pending filter and redirect changes to Safari.";

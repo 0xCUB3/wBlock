@@ -1286,6 +1286,7 @@ Az újbóli engedélyezésükhöz tilts le más nagy szűrőket, majd alkalmazd 
 "Edit Redirect" = "Átirányítás szerkesztése";
 "No Regex Redirects" = "Nincsenek regex átirányítások";
 "No Matching Redirects" = "Nincsenek egyező átirányítások";
+"Saved" = "Mentve";
 "Applying to Safari…" = "Alkalmazás a Safariban…";
 "Unapplied Changes" = "Nem alkalmazott módosítások";
 "Apply pending filter and redirect changes to Safari." = "A függőben lévő szűrő- és átirányítási módosítások alkalmazása a Safariban.";

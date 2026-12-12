@@ -1286,6 +1286,7 @@ Pour les réactiver, désactivez d’autres gros filtres puis appliquez à nouve
 "Edit Redirect" = "Modifier la redirection";
 "No Regex Redirects" = "Aucune redirection Regex";
 "No Matching Redirects" = "Aucune redirection correspondante";
+"Saved" = "Enregistré";
 "Applying to Safari…" = "Application à Safari…";
 "Unapplied Changes" = "Modifications non appliquées";
 "Apply pending filter and redirect changes to Safari." = "Appliquez les modifications de filtres et de redirections en attente dans Safari.";

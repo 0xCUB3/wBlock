@@ -1286,6 +1286,7 @@ Aby włączyć je ponownie, wyłącz inne duże filtry i ponownie zastosuj zmian
 "Edit Redirect" = "Edytuj przekierowanie";
 "No Regex Redirects" = "Brak przekierowań Regex";
 "No Matching Redirects" = "Brak pasujących przekierowań";
+"Saved" = "Zapisano";
 "Applying to Safari…" = "Stosowanie w Safari…";
 "Unapplied Changes" = "Niezastosowane zmiany";
 "Apply pending filter and redirect changes to Safari." = "Zastosuj oczekujące zmiany filtrów i przekierowań w Safari.";

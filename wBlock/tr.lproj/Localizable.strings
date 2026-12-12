@@ -1295,6 +1295,7 @@ Bu filtreleri yeniden etkinleştirmek için diğer büyük filtreleri devre dı�
 "Edit Redirect" = "Yönlendirmeyi Düzenle";
 "No Regex Redirects" = "Regex Yönlendirmesi Yok";
 "No Matching Redirects" = "Eşleşen Yönlendirme Yok";
+"Saved" = "Kaydedildi";
 "Applying to Safari…" = "Safari’ye Uygulanıyor…";
 "Unapplied Changes" = "Uygulanmamış Değişiklikler";
 "Apply pending filter and redirect changes to Safari." = "Bekleyen filtre ve yönlendirme değişikliklerini Safari’ye uygulayın.";

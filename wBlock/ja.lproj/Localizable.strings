@@ -1295,6 +1295,7 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Edit Redirect" = "リダイレクトを編集";
 "No Regex Redirects" = "正規表現リダイレクトはありません";
 "No Matching Redirects" = "一致するリダイレクトはありません";
+"Saved" = "保存済み";
 "Applying to Safari…" = "Safariに適用中…";
 "Unapplied Changes" = "未適用の変更";
 "Apply pending filter and redirect changes to Safari." = "保留中のフィルターおよびリダイレクトの変更をSafariに適用します。";

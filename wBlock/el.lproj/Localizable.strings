@@ -1286,6 +1286,7 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Edit Redirect" = "Επεξεργασία ανακατεύθυνσης";
 "No Regex Redirects" = "Καμία ανακατεύθυνση Regex";
 "No Matching Redirects" = "Καμία αντίστοιχη ανακατεύθυνση";
+"Saved" = "Αποθηκεύτηκε";
 "Applying to Safari…" = "Εφαρμογή στο Safari…";
 "Unapplied Changes" = "Μη εφαρμοσμένες αλλαγές";
 "Apply pending filter and redirect changes to Safari." = "Εφαρμόστε τις εκκρεμείς αλλαγές φίλτρων και ανακατευθύνσεων στο Safari.";

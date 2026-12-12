@@ -1286,6 +1286,7 @@ Um diese Filter wieder zu aktivieren, deaktiviere andere große Filter und wende
 "Edit Redirect" = "Weiterleitung bearbeiten";
 "No Regex Redirects" = "Keine Regex-Weiterleitungen";
 "No Matching Redirects" = "Keine passenden Weiterleitungen";
+"Saved" = "Gespeichert";
 "Applying to Safari…" = "Wird in Safari angewendet…";
 "Unapplied Changes" = "Nicht angewendete Änderungen";
 "Apply pending filter and redirect changes to Safari." = "Ausstehende Filter- und Weiterleitungsänderungen in Safari anwenden.";

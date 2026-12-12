@@ -6,6 +6,7 @@ struct RegexRedirectsView: View {
     private enum SyncStatus: Equatable {
         case idle
         case syncing
+        case saved
         case failed
     }
 
@@ -37,7 +38,22 @@ struct RegexRedirectsView: View {
                         ruleRow(rule)
                     }
                 } header: {
-                    Text("Redirects")
+                    HStack {
+                        Text("Redirects")
+                        Spacer()
+                        if !filterManager.hasUnappliedChanges && !filterManager.pausedComponents.contains(.filters) {
+                            if syncStatus == .syncing {
+                                ProgressView()
+                                    .controlSize(.small)
+                                    .accessibilityLabel("Applying to Safari…")
+                            } else if syncStatus == .saved {
+                                Label("Saved", systemImage: "checkmark")
+                                    .foregroundStyle(.green)
+                                    .textCase(nil)
+                                    .transition(.opacity)
+                            }
+                        }
+                    }
                 } footer: {
                     Text("Redirects apply automatically in Safari using regular expressions and capture groups ($1, $2, …).")
                 }
@@ -87,6 +103,12 @@ struct RegexRedirectsView: View {
             }
         }
         .pageTitle("Regex Redirects")
+        .task(id: syncStatus) {
+            guard syncStatus == .saved else { return }
+            try? await TaskSleep.sleep(for: .milliseconds(1500))
+            guard !Task.isCancelled, syncStatus == .saved else { return }
+            withMotion(.fade) { syncStatus = .idle }
+        }
         .modifier(SitePageToolbar(
             canUndo: !undoStack.isEmpty,
             canRedo: !redoStack.isEmpty,
@@ -134,6 +156,7 @@ struct RegexRedirectsView: View {
         let latest = RegexRedirectPreference.rules()
         guard latest != rules else { return }
         rules = latest
+        syncStatus = .idle
         undoStack = []
         redoStack = []
     }
@@ -272,11 +295,6 @@ struct RegexRedirectsView: View {
                     .disabled(filterManager.isLoading || filterManager.showingApplyProgressSheet)
                 }
             }
-        } else if syncStatus == .syncing {
-            Section {
-                ProgressView("Applying to Safari…")
-                    .controlSize(.small)
-            }
         } else if syncStatus == .failed {
             Section {
                 HStack {
@@ -306,7 +324,7 @@ struct RegexRedirectsView: View {
         guard !BlockingPauseStore.isPaused(.filters) else { return }
         syncStatus = .syncing
         let saved = await filterManager.refreshDNRRules()
-        syncStatus = saved || BlockingPauseStore.isPaused(.filters) ? .idle : .failed
+        syncStatus = BlockingPauseStore.isPaused(.filters) ? .idle : (saved ? .saved : .failed)
     }
 }
 

@@ -1286,6 +1286,7 @@ Pentru a le reactiva, dezactivează alte filtre mari și aplică din nou modific
 "Edit Redirect" = "Editează redirecționarea";
 "No Regex Redirects" = "Nicio redirecționare Regex";
 "No Matching Redirects" = "Nicio redirecționare potrivită";
+"Saved" = "Salvat";
 "Applying to Safari…" = "Se aplică în Safari…";
 "Unapplied Changes" = "Modificări neaplicate";
 "Apply pending filter and redirect changes to Safari." = "Aplică în Safari modificările în așteptare pentru filtre și redirecționări.";

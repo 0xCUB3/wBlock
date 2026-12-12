@@ -1286,6 +1286,7 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Edit Redirect" = "تعديل إعادة التوجيه";
 "No Regex Redirects" = "لا توجد قواعد إعادة توجيه Regex";
 "No Matching Redirects" = "لا توجد قواعد إعادة توجيه مطابقة";
+"Saved" = "تم الحفظ";
 "Applying to Safari…" = "جارٍ التطبيق في Safari…";
 "Unapplied Changes" = "تغييرات غير مطبّقة";
 "Apply pending filter and redirect changes to Safari." = "تطبيق تغييرات التصفية وإعادة التوجيه المعلقة في Safari.";

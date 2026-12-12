@@ -422,6 +422,8 @@ function check(name, cond, detail = '') {
   check(
     'Regex redirects auto-save without a redundant apply button or unconfirmed Safari success',
     !redirects.includes('"Apply Now"') && !redirects.includes('"Applied to Safari"')
+      && redirects.includes('Label("Saved", systemImage: "checkmark")')
+      && redirects.includes('.task(id: syncStatus)') && redirects.includes('!Task.isCancelled')
       && redirects.includes('Button("Retry")') && redirects.includes('Button("Apply Changes")'),
     'Offer retry for a failed save and keep the separate action for unapplied filter changes',
   );

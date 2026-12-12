@@ -1286,6 +1286,7 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Edit Redirect" = "編輯重新導向";
 "No Regex Redirects" = "沒有正規表示式重新導向";
 "No Matching Redirects" = "沒有符合的重新導向";
+"Saved" = "已儲存";
 "Applying to Safari…" = "正在套用至 Safari…";
 "Unapplied Changes" = "未套用的變更";
 "Apply pending filter and redirect changes to Safari." = "將待套用的過濾器與重新導向變更套用至 Safari。";

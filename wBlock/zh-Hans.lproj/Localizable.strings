@@ -1286,6 +1286,7 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Edit Redirect" = "编辑重定向";
 "No Regex Redirects" = "无正则重定向";
 "No Matching Redirects" = "无匹配的重定向";
+"Saved" = "已保存";
 "Applying to Safari…" = "正在应用到 Safari…";
 "Unapplied Changes" = "未应用的更改";
 "Apply pending filter and redirect changes to Safari." = "将待处理的过滤器和重定向更改应用到 Safari。";

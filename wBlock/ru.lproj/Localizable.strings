@@ -1286,6 +1286,7 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Edit Redirect" = "Редактировать перенаправление";
 "No Regex Redirects" = "Нет Regex-перенаправлений";
 "No Matching Redirects" = "Нет подходящих перенаправлений";
+"Saved" = "Сохранено";
 "Applying to Safari…" = "Применение в Safari…";
 "Unapplied Changes" = "Неприменённые изменения";
 "Apply pending filter and redirect changes to Safari." = "Применить ожидающие изменения фильтров и перенаправлений в Safari.";

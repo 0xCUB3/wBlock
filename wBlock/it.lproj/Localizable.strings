@@ -1286,6 +1286,7 @@ Per riattivarli, disattiva altri filtri grandi e applica di nuovo le modifiche."
 "Edit Redirect" = "Modifica reindirizzamento";
 "No Regex Redirects" = "Nessun reindirizzamento Regex";
 "No Matching Redirects" = "Nessun reindirizzamento corrispondente";
+"Saved" = "Salvato";
 "Applying to Safari…" = "Applicazione a Safari…";
 "Unapplied Changes" = "Modifiche non applicate";
 "Apply pending filter and redirect changes to Safari." = "Applica a Safari le modifiche in sospeso a filtri e reindirizzamenti.";
