@@ -304,6 +304,20 @@ const runInjector = async (opts = {}, setup = null) => {
       !r.sb.__sentMessages.some((m) => m.action === "validateUserScriptExecutions") && r.sb.__darkReaderTamperedExecuted !== true);
   }
 
+  const stored = await runInjector({userScripts: [{
+    ...drScript, grant: [...drScript.grant, "GM_getValue", "GM_registerMenuCommand"],
+    storageSnapshot: {"force:private.test": "true"},
+  }]});
+  const hint = stored.sb.__localValues.get("__wblock_warm_start_v1") || "";
+  const guarded = await runInjector({
+    initialLocalValue: hint, userScripts: [],
+    nativeHandler: m => m.action === "getUserScripts" ? new Promise(() => {}) : {ok: true},
+  }, sb => { sb.matchMedia = () => ({matches: true}); });
+  check("Dark Reader with site overrides caches only a paint hint and waits for native settings",
+    guarded.sb.document.head.children.some(c => c.textContent.includes("#181a1b"))
+      && !hint.includes("private.test") && !hint.includes(drContent)
+      && !guarded.sb.__sentMessages.some(m => m.action === "validateUserScriptExecutions"));
+
   const drVal = deferred();
   const dr = await runInjector({
     initialSessionValue: JSON.stringify({ version: 1, savedAt: Date.now(), scripts: [drScript] }),

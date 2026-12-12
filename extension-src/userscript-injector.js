@@ -1796,9 +1796,14 @@ if (window.wBlockUserscriptInjectorHasRun) {
         // paint. Paint the root dark meanwhile (#973). The guard goes just before
         // Dark Reader runs, since its adapter installs its own and must not
         // measure ours, or once this load turns out not to run it.
+        darkReaderFollowsSystem(script) {
+            return script.followsSystem !== false
+                && !String(script.content).startsWith('const __wblockDarkReaderFollowsSystemAppearance = false;');
+        }
+
         showDarkReaderGuard(script) {
             if (window !== window.top) return;
-            const followsSystem = !String(script.content).startsWith('const __wblockDarkReaderFollowsSystemAppearance = false;');
+            const followsSystem = this.darkReaderFollowsSystem(script);
             if (followsSystem && !(typeof matchMedia === 'function' && matchMedia('(prefers-color-scheme: dark)').matches)) return;
             const guard = document.createElement('style');
             // Dark Reader's own fallback, so the page looks the same once it takes over.
@@ -1863,12 +1868,20 @@ if (window.wBlockUserscriptInjectorHasRun) {
                 let bytes = encoder.encode(head).length + 2;
                 for (const script of scripts) {
                     if (parts.length >= WBLOCK_WARM_START_MAX_SCRIPTS) break;
-                    if (!this.isWarmStartEligible(script)) continue;
-                    const {
-                        storageBridgeId, menuBridgeId, xhrBridgeId, portBridgeId,
-                        storageSnapshot, __wblockWarmStart, ...cached
-                    } = script;
-                    const part = JSON.stringify(cached);
+                    let part;
+                    if (this.isWarmStartEligible(script)) {
+                        const {
+                            storageBridgeId, menuBridgeId, xhrBridgeId, portBridgeId,
+                            storageSnapshot, __wblockWarmStart, ...cached
+                        } = script;
+                        part = JSON.stringify(cached);
+                    } else if (script?.sourceURL === WBLOCK_DARK_READER_URL && script.isEnabled && script.storageSnapshot) {
+                        // Site overrides require fresh native storage. Cache only enough to paint before it arrives.
+                        part = JSON.stringify({
+                            sourceURL: script.sourceURL, isEnabled: true, matches: script.matches,
+                            followsSystem: this.darkReaderFollowsSystem(script)
+                        });
+                    } else continue;
                     const partBytes = encoder.encode(part).length + (parts.length > 0 ? 1 : 0);
                     if (bytes + partBytes <= WBLOCK_WARM_START_MAX_BYTES) {
                         parts.push(part);
