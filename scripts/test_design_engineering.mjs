@@ -427,6 +427,13 @@ function check(name, cond, detail = '') {
       && redirects.includes('Button("Retry")') && redirects.includes('Button("Apply Changes")'),
     'Offer retry for a failed save and keep the separate action for unapplied filter changes',
   );
+  const redirectList = redirects.slice(redirects.indexOf('SettingsPage {'), redirects.indexOf('.pageTitle("Regex Redirects")'));
+  check(
+    'Redirect save feedback stays in the shared header for empty lists and searches',
+    redirectList.match(/\bSection \{/g)?.length === 1
+      && redirectList.indexOf('} header: {') > redirectList.indexOf('Text("No Matching Redirects")')
+      && redirectList.indexOf('Label("Saved"') > redirectList.indexOf('} header: {'),
+  );
   const siteOverrides = read('wBlock/SiteOverridesView.swift');
   check(
     'Edit Redirect and Add Site Override use FormActionSheet for consistent macOS sheet chrome',

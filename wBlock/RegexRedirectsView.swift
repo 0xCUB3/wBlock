@@ -32,33 +32,13 @@ struct RegexRedirectsView: View {
     var body: some View {
         SettingsPage {
             applySection
-            if !filteredRules.isEmpty {
-                Section {
-                    ForEach(filteredRules) { rule in
+            let visibleRules = filteredRules
+            Section {
+                if !visibleRules.isEmpty {
+                    ForEach(visibleRules) { rule in
                         ruleRow(rule)
                     }
-                } header: {
-                    HStack {
-                        Text("Redirects")
-                        Spacer()
-                        if !filterManager.hasUnappliedChanges && !filterManager.pausedComponents.contains(.filters) {
-                            if syncStatus == .syncing {
-                                ProgressView()
-                                    .controlSize(.small)
-                                    .accessibilityLabel("Applying to Safari…")
-                            } else if syncStatus == .saved {
-                                Label("Saved", systemImage: "checkmark")
-                                    .foregroundStyle(.green)
-                                    .textCase(nil)
-                                    .transition(.opacity)
-                            }
-                        }
-                    }
-                } footer: {
-                    Text("Redirects apply automatically in Safari using regular expressions and capture groups ($1, $2, …).")
-                }
-            } else if rules.isEmpty {
-                Section {
+                } else if rules.isEmpty {
                     VStack(spacing: 12) {
                         Image(systemName: "arrow.triangle.turn.up.right.circle")
                             .scaledSystemFont(size: 44, relativeTo: .largeTitle)
@@ -83,9 +63,7 @@ struct RegexRedirectsView: View {
                     }
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 36)
-                }
-            } else {
-                Section {
+                } else {
                     VStack(spacing: 12) {
                         Image(systemName: "magnifyingglass")
                             .scaledSystemFont(size: 36, relativeTo: .largeTitle)
@@ -99,6 +77,27 @@ struct RegexRedirectsView: View {
                     }
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 32)
+                }
+            } header: {
+                HStack {
+                    Text("Redirects")
+                    Spacer()
+                    if !filterManager.hasUnappliedChanges && !filterManager.pausedComponents.contains(.filters) {
+                        if syncStatus == .syncing {
+                            ProgressView()
+                                .controlSize(.small)
+                                .accessibilityLabel("Applying to Safari…")
+                        } else if syncStatus == .saved {
+                            Label("Saved", systemImage: "checkmark")
+                                .foregroundStyle(.green)
+                                .textCase(nil)
+                                .transition(.opacity)
+                        }
+                    }
+                }
+            } footer: {
+                if !visibleRules.isEmpty {
+                    Text("Redirects apply automatically in Safari using regular expressions and capture groups ($1, $2, …).")
                 }
             }
         }
