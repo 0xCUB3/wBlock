@@ -101,10 +101,17 @@ struct GenericIndex {
     excluded_by_key: FxHashMap<String, Box<[u32]>>,
 }
 
+fn runtime_regex_config() -> meta::Config {
+    // Intel Safari extensions crashed in hybrid::search::find_fwd during frame lookup.
+    meta::Config::new()
+        .utf8_empty(false)
+        .hybrid(!cfg!(all(target_os = "macos", target_arch = "x86_64")))
+}
+
 fn build_regex(pattern: &str, case_insensitive: bool) -> Result<meta::Regex, meta::BuildError> {
     let build = |unicode: bool| {
         meta::Builder::new()
-            .configure(meta::Config::new().utf8_empty(false))
+            .configure(runtime_regex_config())
             .syntax(
                 syntax::Config::new()
                     .utf8(false)
@@ -123,11 +130,7 @@ impl Scriptlets {
             .get_or_init(|| {
                 let build = |unicode: bool| {
                     meta::Builder::new()
-                        .configure(
-                            meta::Config::new()
-                                .match_kind(MatchKind::All)
-                                .utf8_empty(false),
-                        )
+                        .configure(runtime_regex_config().match_kind(MatchKind::All))
                         .syntax(syntax::Config::new().utf8(false).unicode(unicode))
                         .build_many(&self.patterns)
                 };
@@ -1299,6 +1302,27 @@ mod tests {
 
     fn lines(text: &str) -> Vec<String> {
         text.lines().map(str::to_owned).collect()
+    }
+
+    #[test]
+    fn frame_regexes_avoid_hybrid_search_on_intel_macs() {
+        let engine = Engine::deserialize(&Engine::build(&lines(
+            r"/^news[0-9]+\.example\.com$/##+js(set, a, 1)
+@@/article_[0-9]+/$generichide
+",
+        )).serialize()).unwrap();
+        for _ in 0..2 {
+            let hit = engine.lookup_frame("https://news2.example.com/article_12", None);
+            assert!(hit.generichide);
+            assert_eq!(hit.scriptlets.len(), 1);
+            let miss = engine.lookup_frame("https://news.example.com/article_x", None);
+            assert!(!miss.generichide && miss.scriptlets.is_empty());
+        }
+        if cfg!(all(target_os = "macos", target_arch = "x86_64")) {
+            assert!(!engine.scriptlets.regexes().unwrap().get_config().get_hybrid());
+            let pages = engine.page_regexes.borrow();
+            assert!(!pages.values().next().unwrap().as_ref().unwrap().regex.get_config().get_hybrid());
+        }
     }
 
     const RULES: &str = "\
