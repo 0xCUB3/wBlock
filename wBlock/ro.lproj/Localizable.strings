@@ -31,17 +31,11 @@
 "%d/%d" = "%d/%d";
 "(%@ rules)" = "(%@ reguli)";
 "%@ rules" = "%@ reguli";
-"(\\(sourceCount.formatted()) source rules)" = "(\\(sourceCount.formatted()) reguli sursă)";
 "(pending)" = "(în așteptare)";
 "1." = "1.";
 "1h" = "1h";
 "2." = "2.";
 "7d" = "7d";
-"\\(filteredEntries.count) entries" = "\\(filteredEntries.count) intrări";
-"\\(index + 1)." = "\\(index + 1).";
-"\\(Int(refreshProgress * 100))%" = "\\(Int(refreshProgress * 100))%";
-"\\(level.emoji) \\(level.localizedName)" = "\\(level.emoji) \\(level.localizedName)";
-"\\(progressPercentage)%" = "\\(progressPercentage)%";
 "A filter list for websites in Serbian, Montenegrin, Croatian, and Bosnian." = "O listă de filtre pentru site-urile web în limbile sârbă, muntenegreană, croată și bosniacă.";
 "A filter list with this name already exists." = "Există deja o listă de filtre cu acest nume.";
 "A filter list with this URL already exists in wBlock." = "O listă de filtre cu acest URL există deja în wBlock.";
@@ -340,7 +334,6 @@
 "Keep All" = "Păstrează tot";
 "Keeps the app in portrait even if the device is rotated." = "Păstrează aplicația în modul portret chiar dacă dispozitivul este rotit.";
 "Languages: %@" = "Limbi: %@";
-"Languages: \\(languageSummary)" = "Limbi: \\(languageSummary)";
 "last updated %@" = "actualizat ultima dată %@";
 "Latvian List" = "Latvian List";
 "Line %d isn’t a valid filter rule." = "Linia %d nu este o regulă de filtru validă.";
@@ -366,7 +359,6 @@
 "Next" = "Următorul";
 "next" = "următorul";
 "Next: %@" = "Următorul: %@";
-"Next: \\(compactStatusLine)" = "Următorul: \\(compactStatusLine)";
 "No advanced rules found, clearing filter engine" = "Nu s-au găsit reguli avansate, ștergerea motorului de filtre";
 "No background run recorded" = "Nicio rulare în fundal înregistrată";
 "No Content Available" = "Niciun conținut disponibil";
@@ -477,7 +469,6 @@
 "Settings → Apps → Safari → Extensions" = "Configurări → Aplicații → Safari → Extensii";
 "Setup Instructions" = "Instrucțiuni de configurare";
 "Show Enabled Only" = "Arată doar elementele activate";
-"Showing preview (\\(formatFileSize(previewLength)) of \\(formatFileSize(script.content.count)))" = "Se afișează previzualizarea (\\(formatFileSize(previewLength)) din \\(formatFileSize(script.content.count)))";
 "Site Settings" = "Setări site";
 "Size:" = "Dimensiune:";
 "Skipped overlapping apply request" = "Cerere de aplicare suprapusă omisă";
@@ -529,7 +520,6 @@
 "Auto-update: %@" = "Actualizare automată: %@";
 "That doesn't look like a filter list." = "Nu arată ca o listă de filtre.";
 "That name is already used by another filter list." = "Acest nume este deja folosit de altă listă de filtre.";
-"The \\(bypassScript.name) userscript requires the \\(filterName)" = "Scriptul de utilizator \\(bypassScript.name) necesită \\(filterName)";
 "The following filters were automatically disabled:
 
 %@
@@ -550,7 +540,6 @@ Pentru a le reactiva, dezactivează alte filtre mari și aplică din nou modific
 "Title is required." = "Numele este obligatoriu.";
 "Too many pending tasks" = "Prea multe sarcini în așteptare";
 "Trace" = "Urmărire";
-"Trust: \\(trust.capitalized)" = "Încredere: \\(trust.capitalized)";
 "Unable to access shared container" = "Nu se poate accesa containerul partajat";
 "Unapplied Filter Changes" = "Modificări neaplicate ale filtrelor";
 "Unavailable" = "Indisponibil";
@@ -570,7 +559,6 @@ Pentru a le reactiva, dezactivează alte filtre mari și aplică din nou modific
 "Updating disabled sites..." = "Se actualizează site-urile dezactivate...";
 "Updating…" = "Se actualizează…";
 "URL" = "URL";
-"URL Patterns (\\(script.matches.count))" = "Modele URL (\\(script.matches.count))";
 "URLs" = "URL-uri";
 "Use existing iCloud setup?" = "Folosești configurarea iCloud existentă?";
 "Use iCloud Setup" = "Folosește configurarea iCloud";
@@ -587,8 +575,6 @@ Pentru a le reactiva, dezactivează alte filtre mari și aplică din nou modific
 "Userstyles" = "Stiluri de utilizator";
 "v%@" = "v%@";
 "Version %@" = "Versiunea %@";
-"Version \\(filter.version)" = "Versiunea \\(filter.version)";
-"Version \\(script.version)" = "Versiunea \\(script.version)";
 "Vietnamese adblock filter list." = "Listă de filtre vietnameză pentru blocarea reclamelor.";
 "Delete Script" = "Șterge scriptul";
 "Delete Style" = "Șterge stilul";
@@ -602,7 +588,6 @@ Pentru a le reactiva, dezactivează alte filtre mari și aplică din nou modific
 "wBlock" = "wBlock";
 "wBlock filter update started." = "Actualizarea filtrelor wBlock a început.";
 "wBlock will fetch and enable the script automatically." = "wBlock va prelua și activa scriptul automat.";
-"We found an existing wBlock configuration in iCloud (\\(remoteConfigUpdatedAtText)). You can skip onboarding and use that instead." = "Am găsit o configurație wBlock existentă în iCloud (\\(remoteConfigUpdatedAtText)). Poți sări peste configurarea inițială și să o folosești pe aceea.";
 "Web extension %@" = "Extensie web %@";
 "Whitelist" = "Listă de permisiuni";
 "Whitelisted" = "Permis";

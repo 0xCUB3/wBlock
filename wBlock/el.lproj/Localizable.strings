@@ -31,17 +31,11 @@
 "%d/%d" = "%d/%d";
 "(%@ rules)" = "(%@ κανόνες)";
 "%@ rules" = "%@ κανόνες";
-"(\\(sourceCount.formatted()) source rules)" = "(\\(sourceCount.formatted()) κανόνες πηγής)";
 "(pending)" = "(σε εκκρεμότητα)";
 "1." = "1.";
 "1h" = "1 ώρα";
 "2." = "2.";
 "7d" = "7 ημέρες";
-"\\(filteredEntries.count) entries" = "\\(filteredEntries.count) καταχωρήσεις";
-"\\(index + 1)." = "\\(index + 1).";
-"\\(Int(refreshProgress * 100))%" = "\\(Int(refreshProgress * 100))%";
-"\\(level.emoji) \\(level.localizedName)" = "\\(level.emoji) \\(level.localizedName)";
-"\\(progressPercentage)%" = "\\(progressPercentage)%";
 "A filter list for websites in Serbian, Montenegrin, Croatian, and Bosnian." = "Μια λίστα φίλτρων για ιστότοπους στα σερβικά, μαυροβουνιακά, κροατικά και βοσνιακά.";
 "A filter list with this name already exists." = "Υπάρχει ήδη μια λίστα φίλτρων με αυτό το όνομα.";
 "A filter list with this URL already exists in wBlock." = "Υπάρχει ήδη μια λίστα φίλτρων με αυτήν τη διεύθυνση URL στο wBlock.";
@@ -340,7 +334,6 @@
 "Keep All" = "Διατήρηση όλων";
 "Keeps the app in portrait even if the device is rotated." = "Διατηρεί την εφαρμογή σε κατακόρυφο προσανατολισμό, ακόμα και αν η συσκευή περιστραφεί.";
 "Languages: %@" = "Γλώσσες: %@";
-"Languages: \\(languageSummary)" = "Γλώσσες: \\(languageSummary)";
 "last updated %@" = "τελευταία ενημέρωση %@";
 "Latvian List" = "Latvian List";
 "Line %d isn’t a valid filter rule." = "Η γραμμή %d δεν είναι έγκυρος κανόνας φίλτρου.";
@@ -366,7 +359,6 @@
 "Next" = "Επόμενο";
 "next" = "επόμενο";
 "Next: %@" = "Επόμενο: %@";
-"Next: \\(compactStatusLine)" = "Επόμενο: \\(compactStatusLine)";
 "No advanced rules found, clearing filter engine" = "Δεν βρέθηκαν προηγμένοι κανόνες, εκκαθάριση μηχανής φίλτρων";
 "No background run recorded" = "Δεν έχει καταγραφεί εκτέλεση παρασκηνίου";
 "No Content Available" = "Δεν υπάρχει διαθέσιμο περιεχόμενο";
@@ -477,7 +469,6 @@
 "Settings → Apps → Safari → Extensions" = "Ρυθμίσεις → Εφαρμογές → Safari → Επεκτάσεις";
 "Setup Instructions" = "Οδηγίες εγκατάστασης";
 "Show Enabled Only" = "Εμφάνιση μόνο ενεργών";
-"Showing preview (\\(formatFileSize(previewLength)) of \\(formatFileSize(script.content.count)))" = "Εμφάνιση προεπισκόπησης (\\(formatFileSize(previewLength)) από \\(formatFileSize(script.content.count)))";
 "Site Settings" = "Ρυθμίσεις ιστότοπου";
 "Size:" = "Μέγεθος:";
 "Skipped overlapping apply request" = "Παραλείφθηκε επικαλυπτόμενο αίτημα εφαρμογής";
@@ -529,7 +520,6 @@
 "Auto-update: %@" = "Αυτόματη ενημέρωση: %@";
 "That doesn't look like a filter list." = "Δεν μοιάζει με λίστα φίλτρων.";
 "That name is already used by another filter list." = "Αυτό το όνομα χρησιμοποιείται ήδη από μια άλλη λίστα φίλτρων.";
-"The \\(bypassScript.name) userscript requires the \\(filterName)" = "Ο κώδικας χρήστη \\(bypassScript.name) απαιτεί το \\(filterName)";
 "The following filters were automatically disabled:
 
 %@
@@ -550,7 +540,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Title is required." = "Απαιτείται όνομα.";
 "Too many pending tasks" = "Πάρα πολλές εκκρεμείς εργασίες";
 "Trace" = "Ιχνηλάτηση";
-"Trust: \\(trust.capitalized)" = "Εμπιστοσύνη: \\(trust.capitalized)";
 "Unable to access shared container" = "Δεν είναι δυνατή η πρόσβαση στο κοινόχρηστο κοντέινερ";
 "Unapplied Filter Changes" = "Μη εφαρμοσμένες αλλαγές φίλτρου";
 "Unavailable" = "Μη διαθέσιμο";
@@ -570,7 +559,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Updating disabled sites..." = "Ενημέρωση απενεργοποιημένων ιστότοπων...";
 "Updating…" = "Γίνεται ενημέρωση…";
 "URL" = "URL";
-"URL Patterns (\\(script.matches.count))" = "Μοτίβα URL (\\(script.matches.count))";
 "URLs" = "Διευθύνσεις URL";
 "Use existing iCloud setup?" = "Χρήση υπάρχουσας ρύθμισης iCloud;";
 "Use iCloud Setup" = "Χρήση ρύθμισης iCloud";
@@ -587,8 +575,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Userstyles" = "Στυλ χρήστη";
 "v%@" = "v%@";
 "Version %@" = "Έκδοση %@";
-"Version \\(filter.version)" = "Έκδοση \\(filter.version)";
-"Version \\(script.version)" = "Έκδοση \\(script.version)";
 "Vietnamese adblock filter list." = "Λίστα φίλτρων αποκλεισμού διαφημίσεων Βιετνάμ.";
 "Delete Script" = "Διαγραφή κώδικα";
 "Delete Style" = "Διαγραφή στυλ";
@@ -602,7 +588,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "wBlock" = "wBlock";
 "wBlock filter update started." = "Η ενημέρωση φίλτρων του wBlock ξεκίνησε.";
 "wBlock will fetch and enable the script automatically." = "Το wBlock θα ανακτήσει και θα ενεργοποιήσει αυτόματα τον κώδικα.";
-"We found an existing wBlock configuration in iCloud (\\(remoteConfigUpdatedAtText)). You can skip onboarding and use that instead." = "Βρήκαμε μια υπάρχουσα διαμόρφωση wBlock στο iCloud (\\(remoteConfigUpdatedAtText)). Μπορείτε να παραλείψετε την αρχική ρύθμιση και να χρησιμοποιήσετε αυτήν.";
 "Web extension %@" = "Επέκταση web %@";
 "Whitelist" = "Λίστα επιτρεπόμενων";
 "Whitelisted" = "Στη λίστα επιτρεπόμενων";

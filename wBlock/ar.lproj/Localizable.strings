@@ -31,17 +31,11 @@
 "%d/%d" = "%d/%d";
 "(%@ rules)" = "(%@ قواعد)";
 "%@ rules" = "%@ قواعد";
-"(\\(sourceCount.formatted()) source rules)" = "(\(sourceCount.formatted()) قواعد مصدر)";
 "(pending)" = "(قيد الانتظار)";
 "1." = "1.";
 "1h" = "1h";
 "2." = "2.";
 "7d" = "7d";
-"\\(filteredEntries.count) entries" = "\\(filteredEntries.count) إدخالات";
-"\\(index + 1)." = "\(index + 1).";
-"\\(Int(refreshProgress * 100))%" = "\(Int(refreshProgress * 100))%";
-"\\(level.emoji) \\(level.localizedName)" = "\\(level.emoji) \\(level.localizedName)";
-"\\(progressPercentage)%" = "\(progressPercentage)%";
 "A filter list for websites in Serbian, Montenegrin, Croatian, and Bosnian." = "قائمة فلاتر لمواقع الويب باللغات الصربية والمونتينيغرية والكرواتية والبوسنية.";
 "A filter list with this name already exists." = "توجد قائمة فلاتر بهذا الاسم بالفعل.";
 "A filter list with this URL already exists in wBlock." = "توجد بالفعل قائمة فلاتر بهذا الرابط في wBlock.";
@@ -340,7 +334,6 @@
 "Keep All" = "الاحتفاظ بالكل";
 "Keeps the app in portrait even if the device is rotated." = "يُبقي التطبيق في الوضع العمودي حتى إذا تم تدوير الجهاز.";
 "Languages: %@" = "اللغات: %@";
-"Languages: \\(languageSummary)" = "اللغات: \\(languageSummary)";
 "last updated %@" = "آخر تحديث %@";
 "Latvian List" = "Latvian List";
 "Line %d isn’t a valid filter rule." = "السطر %d ليس قاعدة فلتر صالحة.";
@@ -366,7 +359,6 @@
 "Next" = "التالي";
 "next" = "التالي";
 "Next: %@" = "التالي: %@";
-"Next: \\(compactStatusLine)" = "التالي: \\(compactStatusLine)";
 "No advanced rules found, clearing filter engine" = "لم يتم العثور على قواعد متقدمة، يتم مسح محرك الفلاتر";
 "No background run recorded" = "لم يتم تسجيل أي تشغيل في الخلفية";
 "No Content Available" = "لا يوجد محتوى متاح";
@@ -477,7 +469,6 @@
 "Settings → Apps → Safari → Extensions" = "الإعدادات → التطبيقات → Safari → الامتدادات";
 "Setup Instructions" = "تعليمات الإعداد";
 "Show Enabled Only" = "إظهار المفعّل فقط";
-"Showing preview (\\(formatFileSize(previewLength)) of \\(formatFileSize(script.content.count)))" = "عرض معاينة (\\(formatFileSize(previewLength)) من \\(formatFileSize(script.content.count)))";
 "Site Settings" = "إعدادات الموقع";
 "Size:" = "الحجم:";
 "Skipped overlapping apply request" = "تم تخطي طلب تطبيق متداخل";
@@ -529,7 +520,6 @@
 "Auto-update: %@" = "التحديث التلقائي: %@";
 "That doesn't look like a filter list." = "لا يبدو هذا قائمة فلاتر.";
 "That name is already used by another filter list." = "هذا الاسم مستخدم بالفعل بواسطة قائمة فلاتر أخرى.";
-"The \\(bypassScript.name) userscript requires the \\(filterName)" = "سكربت المستخدم \(bypassScript.name) يتطلب \(filterName)";
 "The following filters were automatically disabled:
 
 %@
@@ -550,7 +540,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Title is required." = "الاسم مطلوب.";
 "Too many pending tasks" = "هناك عدد كبير جدًا من المهام المعلّقة";
 "Trace" = "تتبّع";
-"Trust: \\(trust.capitalized)" = "الثقة: \\(trust.capitalized)";
 "Unable to access shared container" = "تعذّر الوصول إلى الحاوية المشتركة";
 "Unapplied Filter Changes" = "تغييرات الفلاتر غير المطبقة";
 "Unavailable" = "غير متاح";
@@ -570,7 +559,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Updating disabled sites..." = "جارٍ تحديث المواقع المعطلة...";
 "Updating…" = "جارٍ التحديث…";
 "URL" = "الرابط";
-"URL Patterns (\\(script.matches.count))" = "أنماط الرابط (\\(script.matches.count))";
 "URLs" = "عناوين URL";
 "Use existing iCloud setup?" = "استخدام إعداد iCloud الحالي؟";
 "Use iCloud Setup" = "استخدام إعداد iCloud";
@@ -587,8 +575,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Userstyles" = "أنماط المستخدم";
 "v%@" = "v%@";
 "Version %@" = "الإصدار %@";
-"Version \\(filter.version)" = "الإصدار \\(filter.version)";
-"Version \\(script.version)" = "الإصدار \\(script.version)";
 "Vietnamese adblock filter list." = "قائمة فلاتر فيتنامية لحظر الإعلانات.";
 "Delete Script" = "حذف السكربت";
 "Delete Style" = "حذف النمط";
@@ -602,7 +588,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "wBlock" = "wBlock";
 "wBlock filter update started." = "بدأ تحديث فلاتر wBlock.";
 "wBlock will fetch and enable the script automatically." = "سيقوم wBlock بجلب السكربت وتفعيله تلقائيًا.";
-"We found an existing wBlock configuration in iCloud (\\(remoteConfigUpdatedAtText)). You can skip onboarding and use that instead." = "وجدنا إعداد wBlock موجودًا في iCloud (\\(remoteConfigUpdatedAtText)). يمكنك تخطي الإعداد الأولي واستخدامه بدلًا من ذلك.";
 "Web extension %@" = "امتداد الويب %@";
 "Whitelist" = "قائمة السماح";
 "Whitelisted" = "في قائمة السماح";

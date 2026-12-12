@@ -31,17 +31,11 @@
 "%d/%d" = "%d/%d";
 "(%@ rules)" = "(%@ Regeln)";
 "%@ rules" = "%@ Regeln";
-"(\\(sourceCount.formatted()) source rules)" = "(\\(sourceCount.formatted()) Quellregeln)";
 "(pending)" = "(ausstehend)";
 "1." = "1.";
 "1h" = "1h";
 "2." = "2.";
 "7d" = "7d";
-"\\(filteredEntries.count) entries" = "\\(filteredEntries.count) Einträge";
-"\\(index + 1)." = "\\(index + 1).";
-"\\(Int(refreshProgress * 100))%" = "\\(Int(refreshProgress * 100))%";
-"\\(level.emoji) \\(level.localizedName)" = "\\(level.emoji) \\(level.localizedName)";
-"\\(progressPercentage)%" = "\\(progressPercentage)%";
 "A filter list for websites in Serbian, Montenegrin, Croatian, and Bosnian." = "Eine Filterliste für Websites auf Serbisch, Montenegrinisch, Kroatisch und Bosnisch.";
 "A filter list with this name already exists." = "Eine Filterliste mit diesem Namen existiert bereits.";
 "A filter list with this URL already exists in wBlock." = "Eine Filterliste mit dieser URL existiert bereits in wBlock.";
@@ -340,7 +334,6 @@
 "Keep All" = "Alle behalten";
 "Keeps the app in portrait even if the device is rotated." = "Hält die App im Hochformat, auch wenn das Gerät gedreht wird.";
 "Languages: %@" = "Sprachen: %@";
-"Languages: \\(languageSummary)" = "Sprachen: \\(languageSummary)";
 "last updated %@" = "zuletzt aktualisiert %@";
 "Latvian List" = "Latvian List";
 "Line %d isn’t a valid filter rule." = "Zeile %d ist keine gültige Filterregel.";
@@ -366,7 +359,6 @@
 "Next" = "Weiter";
 "next" = "nächste";
 "Next: %@" = "Als Nächstes: %@";
-"Next: \\(compactStatusLine)" = "Als Nächstes: \\(compactStatusLine)";
 "No advanced rules found, clearing filter engine" = "Keine erweiterten Regeln gefunden – Filter-Engine wird geleert";
 "No background run recorded" = "Kein Hintergrundlauf aufgezeichnet";
 "No Content Available" = "Kein Inhalt verfügbar";
@@ -477,7 +469,6 @@
 "Settings → Apps → Safari → Extensions" = "Einstellungen → Apps → Safari → Erweiterungen";
 "Setup Instructions" = "Einrichtungsanweisungen";
 "Show Enabled Only" = "Nur Aktivierte anzeigen";
-"Showing preview (\\(formatFileSize(previewLength)) of \\(formatFileSize(script.content.count)))" = "Vorschau (\\(formatFileSize(previewLength)) von \\(formatFileSize(script.content.count)))";
 "Site Settings" = "Website-Einstellungen";
 "Size:" = "Größe:";
 "Skipped overlapping apply request" = "Überlappende Anwenden-Anfrage übersprungen";
@@ -529,7 +520,6 @@
 "Auto-update: %@" = "Automatische Aktualisierung: %@";
 "That doesn't look like a filter list." = "Das sieht nicht nach einer Filterliste aus.";
 "That name is already used by another filter list." = "Dieser Name wird bereits von einer anderen Filterliste verwendet.";
-"The \\(bypassScript.name) userscript requires the \\(filterName)" = "Das Benutzerskript \\(bypassScript.name) erfordert \\(filterName)";
 "The following filters were automatically disabled:
 
 %@
@@ -550,7 +540,6 @@ Um diese Filter wieder zu aktivieren, deaktiviere andere große Filter und wende
 "Title is required." = "Ein Titel ist erforderlich.";
 "Too many pending tasks" = "Zu viele ausstehende Aufgaben";
 "Trace" = "Trace";
-"Trust: \\(trust.capitalized)" = "Vertrauensstufe: \\(trust.capitalized)";
 "Unable to access shared container" = "Auf den gemeinsamen Container kann nicht zugegriffen werden";
 "Unapplied Filter Changes" = "Nicht angewendete Filteränderungen";
 "Unavailable" = "Nicht verfügbar";
@@ -570,7 +559,6 @@ Um diese Filter wieder zu aktivieren, deaktiviere andere große Filter und wende
 "Updating disabled sites..." = "Deaktivierte Websites werden aktualisiert...";
 "Updating…" = "Wird aktualisiert…";
 "URL" = "URL";
-"URL Patterns (\\(script.matches.count))" = "URL-Muster (\\(script.matches.count))";
 "URLs" = "URLs";
 "Use existing iCloud setup?" = "Vorhandene iCloud-Konfiguration verwenden?";
 "Use iCloud Setup" = "iCloud-Konfiguration verwenden";
@@ -587,8 +575,6 @@ Um diese Filter wieder zu aktivieren, deaktiviere andere große Filter und wende
 "Userstyles" = "Benutzerstile";
 "v%@" = "v%@";
 "Version %@" = "Version %@";
-"Version \\(filter.version)" = "Version \\(filter.version)";
-"Version \\(script.version)" = "Version \\(script.version)";
 "Vietnamese adblock filter list." = "Vietnamesische Adblock-Filterliste.";
 "Delete Script" = "Skript löschen";
 "Delete Style" = "Stil löschen";
@@ -602,7 +588,6 @@ Um diese Filter wieder zu aktivieren, deaktiviere andere große Filter und wende
 "wBlock" = "wBlock";
 "wBlock filter update started." = "wBlock-Filteraktualisierung gestartet.";
 "wBlock will fetch and enable the script automatically." = "wBlock lädt das Skript automatisch herunter und aktiviert es.";
-"We found an existing wBlock configuration in iCloud (\\(remoteConfigUpdatedAtText)). You can skip onboarding and use that instead." = "Wir haben eine vorhandene wBlock-Konfiguration in iCloud (\\(remoteConfigUpdatedAtText)) gefunden. Du kannst die Einführung überspringen und stattdessen diese verwenden.";
 "Web extension %@" = "Web-Erweiterung %@";
 "Whitelist" = "Ausnahmeliste";
 "Whitelisted" = "Auf Ausnahmeliste";

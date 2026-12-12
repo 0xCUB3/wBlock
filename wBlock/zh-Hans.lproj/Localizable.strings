@@ -31,17 +31,11 @@
 "%d/%d" = "%d/%d";
 "(%@ rules)" = "（%@ 条规则）";
 "%@ rules" = "%@ 条规则";
-"(\\(sourceCount.formatted()) source rules)" = "(\\(sourceCount.formatted()) 条源规则)";
 "(pending)" = "(待处理)";
 "1." = "1.";
 "1h" = "1小时";
 "2." = "2.";
 "7d" = "7天";
-"\\(filteredEntries.count) entries" = "\\(filteredEntries.count) 个条目";
-"\\(index + 1)." = "\\(index + 1).";
-"\\(Int(refreshProgress * 100))%" = "\\(Int(refreshProgress * 100))%";
-"\\(level.emoji) \\(level.localizedName)" = "\\(level.emoji) \\(level.localizedName)";
-"\\(progressPercentage)%" = "\\(progressPercentage)%";
 "A filter list for websites in Serbian, Montenegrin, Croatian, and Bosnian." = "塞尔维亚语、黑山语、克罗地亚语和波斯尼亚语网站的过滤器列表。";
 "A filter list with this name already exists." = "具有该名称的过滤器列表已存在。";
 "A filter list with this URL already exists in wBlock." = "wBlock 中已存在使用此 URL 的过滤器列表。";
@@ -340,7 +334,6 @@
 "Keep All" = "全部保留";
 "Keeps the app in portrait even if the device is rotated." = "即使旋转设备，也保持应用为竖屏。";
 "Languages: %@" = "语言：%@";
-"Languages: \\(languageSummary)" = "语言：\\(languageSummary)";
 "last updated %@" = "上次更新 %@";
 "Latvian List" = "Latvian List";
 "Line %d isn’t a valid filter rule." = "第 %d 行不是有效的过滤规则。";
@@ -366,7 +359,6 @@
 "Next" = "下一步";
 "next" = "下一个";
 "Next: %@" = "下次：%@";
-"Next: \\(compactStatusLine)" = "下次：\\(compactStatusLine)";
 "No advanced rules found, clearing filter engine" = "未找到高级规则，正在清除过滤器引擎";
 "No background run recorded" = "没有记录到后台运行";
 "No Content Available" = "无可用内容";
@@ -477,7 +469,6 @@
 "Settings → Apps → Safari → Extensions" = "设置 → 应用 → Safari → 扩展";
 "Setup Instructions" = "设置说明";
 "Show Enabled Only" = "仅显示已启用项";
-"Showing preview (\\(formatFileSize(previewLength)) of \\(formatFileSize(script.content.count)))" = "显示预览 (\\(formatFileSize(previewLength)) / \\(formatFileSize(script.content.count)))";
 "Site Settings" = "网站设置";
 "Size:" = "大小：";
 "Skipped overlapping apply request" = "已跳过重叠的应用请求";
@@ -529,7 +520,6 @@
 "Auto-update: %@" = "自动更新：%@";
 "That doesn't look like a filter list." = "这看起来不像一个过滤器列表。";
 "That name is already used by another filter list." = "该名称已被其他过滤器列表使用。";
-"The \\(bypassScript.name) userscript requires the \\(filterName)" = "\\(bypassScript.name) 用户脚本需要 \\(filterName)";
 "The following filters were automatically disabled:
 
 %@
@@ -550,7 +540,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Title is required." = "必须填写名称。";
 "Too many pending tasks" = "待处理任务过多";
 "Trace" = "跟踪";
-"Trust: \\(trust.capitalized)" = "信任度：\\(trust.capitalized)";
 "Unable to access shared container" = "无法访问共享容器";
 "Unapplied Filter Changes" = "未应用的过滤器更改";
 "Unavailable" = "不可用";
@@ -570,7 +559,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Updating disabled sites..." = "正在更新已禁用的网站...";
 "Updating…" = "正在更新…";
 "URL" = "URL";
-"URL Patterns (\\(script.matches.count))" = "URL 模式 (\\(script.matches.count))";
 "URLs" = "URL";
 "Use existing iCloud setup?" = "使用现有的 iCloud 设置？";
 "Use iCloud Setup" = "使用 iCloud 设置";
@@ -587,8 +575,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Userstyles" = "用户样式";
 "v%@" = "v%@";
 "Version %@" = "版本 %@";
-"Version \\(filter.version)" = "版本 \\(filter.version)";
-"Version \\(script.version)" = "版本 \\(script.version)";
 "Vietnamese adblock filter list." = "越南广告拦截过滤器列表。";
 "Delete Script" = "删除脚本";
 "Delete Style" = "删除样式";
@@ -602,7 +588,6 @@ To re-enable these filters, disable other large filters and apply changes again.
 "wBlock" = "wBlock";
 "wBlock filter update started." = "wBlock 过滤器更新已开始。";
 "wBlock will fetch and enable the script automatically." = "wBlock 会自动获取并启用该脚本。";
-"We found an existing wBlock configuration in iCloud (\\(remoteConfigUpdatedAtText)). You can skip onboarding and use that instead." = "我们在 iCloud (\\(remoteConfigUpdatedAtText)) 中找到现有的 wBlock 配置。你可以跳过引导并直接使用它。";
 "Web extension %@" = "网页扩展 %@";
 "Whitelist" = "允许列表";
 "Whitelisted" = "已允许";
