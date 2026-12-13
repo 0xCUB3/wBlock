@@ -1434,7 +1434,7 @@ struct FilterRowView: View, Equatable {
     private var filterDetails: some View {
         HStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 4) {
-                filterTitleText
+                filterTitle
                     .font(.body.weight(.medium))
                     .foregroundStyle(.primary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -1471,17 +1471,24 @@ struct FilterRowView: View, Equatable {
         }
     }
 
-    private var filterTitleText: Text {
-        var result = Text(text.name)
-        if isRecommended {
-            result = result + RecommendedIndicator.inlineCheckmarkText
-        }
+    @ViewBuilder
+    private var filterTitle: some View {
         #if os(iOS)
-        result = result + Text(verbatim: " ") + Text(Image(systemName: "chevron.right"))
-            .font(.footnote.weight(.semibold))
-            .foregroundColor(Color.secondary.opacity(0.55))
+        HStack(alignment: .firstTextBaseline, spacing: 4) {
+            Text(text.name)
+                .multilineTextAlignment(.leading)
+            if isRecommended {
+                Image(systemName: "checkmark.circle")
+                    .font(.footnote.weight(.medium))
+                    .foregroundStyle(.secondary)
+                    .accessibilityLabel(Text("Recommended"))
+                    .accessibilityRemoveTraits(.isSelected)
+            }
+            RowDisclosureChevron()
+        }
+        #else
+        isRecommended ? Text(text.name) + RecommendedIndicator.inlineCheckmarkText : Text(text.name)
         #endif
-        return result
     }
 
 }

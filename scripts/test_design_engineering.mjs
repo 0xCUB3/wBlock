@@ -316,6 +316,12 @@ function check(name, cond, detail = '') {
 {
   const contentView = read('wBlock/ContentView.swift');
   const ruleCounts = read('wBlock/AppFilterManager+RuleCounts.swift');
+  const filterRow = contentView.match(/struct FilterRowView:.*?\n}/s)?.[0] ?? '';
+  check(
+    'Filter row keeps both icons on the first line when the name wraps',
+    /HStack\(alignment: \.firstTextBaseline.*Text\(text\.name\).*Image\(systemName: "checkmark.circle"\).*RowDisclosureChevron\(\)/s.test(filterRow),
+    'Lay out the recommendation and disclosure icons separately from the wrapping name',
+  );
   check(
     'Filters header uses single StatsCardsView row without total Filter Lists card or FiltersRuleCapacityCard',
     !contentView.includes('struct FiltersRuleCapacityCard')
