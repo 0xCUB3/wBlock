@@ -619,6 +619,101 @@ const emptyPayload = { payload: { css: [], procedural: [], scriptlets: [], engin
           && hCombo.getDynamicRulesCalls.filter((a) => a.length === 0).length === 0
           && hCombo.storageCalls.set === 0);
     });
+
+    // 3f. Dedicated disabled-site DNR slice fast swap, re-enable removal, quota fallback, and protection invariant
+    await withMockEnv(async (env) => {
+      const makeDisabledRules = (sites) => sites.flatMap((host, i) => [
+        { id: 1650000 + i * 2, priority: 20000, action: { type: "allow" }, condition: { requestDomains: [host], resourceTypes: ["main_frame", "sub_frame"] } },
+        { id: 1650001 + i * 2, priority: 20000, action: { type: "allow" }, condition: { domains: [host] } },
+      ]);
+      const rpRules = Array.from({ length: 300 }, (_, i) => makeRule(1500000 + i));
+      const bcRules = [makeCountRule(1660000), makeCountRule(1660001)];
+      const sliceCount = (h, lo, hi) => h.getInstalledRules().filter((r) => r.id >= lo && r.id < hi).length;
+      const page = (m, version, rules, extra) => m.offset === 0 && m.knownVersion === (extra.enabled ? `true:${version}` : version)
+        ? { ok: true, version, count: rules.length, rules: [], unchanged: true, ...extra }
+        : { ok: true, version, count: rules.length, rules: rules.slice(m.offset, m.offset + m.limit), ...extra };
+      let dsVer = "ds-v1", dsRules = makeDisabledRules(["one.example"]);
+      const sliceHandler = (m) => {
+        if (m.action === "getGlobalPrivacyControlState") return { enabled: false };
+        if (m.action === "getRemoveParamDNRRules") return page(m, "rp-v1", rpRules, { ruleIdBase: 1500000, ruleIdLimit: 1650000 });
+        if (m.action === "getDisabledSitesDNRRules") return page(m, dsVer, dsRules, { ruleIdBase: 1650000, ruleIdLimit: 1660000 });
+        if (m.action === "getBlockedCountDNRRules") return page(m, "bc-v1", bcRules, { enabled: true });
+        return fallbackDnrReply(m);
+      };
+      const hDS = makeBackgroundHarness({
+        source, passAllNative: true, permissions: { '{"origins":["*://*/*"]}': true }, isAllowedIncognito: true, nativeHandler: sliceHandler,
+      });
+      await settle(25);
+      check(`[${label}] initial install writes disabledVersion/disabledIDs and all 3 slices`,
+        hDS.storage.wblockRemoveParamDNRVersion?.disabledVersion === "ds-v1" && hDS.storage.wblockRemoveParamDNRVersion?.disabledCount === 2
+          && hDS.storage.wblockRemoveParamDNRVersion?.disabledIDs === "1650000,1650001"
+          && sliceCount(hDS, 1650000, 1660000) === 2 && sliceCount(hDS, 1500000, 1650000) === 300 && sliceCount(hDS, 1660000, 1700000) === 2);
+
+      // Toggle site: fast swap touches only [1650000, 1660000)
+      dsVer = "ds-v2"; dsRules = makeDisabledRules(["one.example", "two.example"]);
+      hDS.resetCounters(); env.advanceMs(61_000); await triggerMsg(hDS);
+      check(`[${label}] site-toggle fast swap updates only disabled-site slice with 0 unfiltered getDynamicRules`,
+        hDS.dnrUpdates.length === 1 && hDS.dnrUpdates[0].removeRuleIds?.length === 2 && hDS.dnrUpdates[0].addRules?.length === 4
+          && hDS.dnrUpdates[0].addRules.every((r) => r.id >= 1650000 && r.id < 1660000)
+          && hDS.getDynamicRulesCalls.filter((a) => a.length === 0).length === 0
+          && !hDS.nativeMessages.some((m) => m.action === "reportRedirectDNRStatus")
+          && sliceCount(hDS, 1650000, 1660000) === 4 && sliceCount(hDS, 1500000, 1650000) === 300 && sliceCount(hDS, 1660000, 1700000) === 2
+          && hDS.storage.wblockRemoveParamDNRVersion?.disabledIDs === "1650000,1650003");
+
+      // Re-enable all sites: removes previous disabled-site IDs without touching base/counters
+      dsVer = "ds-v3"; dsRules = [];
+      hDS.resetCounters(); env.advanceMs(61_000); await triggerMsg(hDS);
+      check(`[${label}] re-enabling last disabled site clears disabled slice without touching base or counters`,
+        hDS.dnrUpdates.length === 1 && hDS.dnrUpdates[0].removeRuleIds?.length === 4 && (hDS.dnrUpdates[0].addRules?.length ?? 0) === 0
+          && hDS.getDynamicRulesCalls.some((a) => a.length === 1 && a[0]?.ruleIds?.length === 4 && a[0].ruleIds.includes(1650000))
+          && hDS.getDynamicRulesCalls.filter((a) => a.length === 0).length === 0
+          && sliceCount(hDS, 1650000, 1660000) === 0 && sliceCount(hDS, 1500000, 1650000) === 300 && sliceCount(hDS, 1660000, 1700000) === 2
+          && hDS.storage.wblockRemoveParamDNRVersion?.disabledIDs === "");
+
+      // Fast swap error falls back cleanly to full reconcile; rejected allow clears rp & counter rules
+      dsVer = "ds-v4"; dsRules = makeDisabledRules(["fallback.example"]);
+      let failFastSwapOnce = true;
+      const hFallback = makeBackgroundHarness({
+        source, passAllNative: true, storage: hDS.storage, dynamicRules: hDS.getInstalledRules(), nativeHandler: sliceHandler,
+        dnrUpdateHandler: (u) => { if (failFastSwapOnce && u.addRules?.some((r) => r.id === 1650000)) { failFastSwapOnce = false; throw new Error("Quota exceeded"); } },
+      });
+      await settle(25);
+      check(`[${label}] fast swap failure falls back to full reconcile and installs disabled rules`,
+        hFallback.getDynamicRulesCalls.some((a) => a.length === 0) && sliceCount(hFallback, 1650000, 1660000) === 2
+          && hFallback.storage.wblockRemoveParamDNRVersion?.disabledVersion === "ds-v4");
+
+      const hRejectedDS = makeBackgroundHarness({
+        source, passAllNative: true, nativeHandler: sliceHandler,
+        dnrUpdateHandler: (u) => { if (u.addRules?.some((r) => r.id === 1650000)) throw new Error("Rule with id 1650000 is invalid."); },
+      });
+      await settle(25);
+      check(`[${label}] rejected disabled-site allow rule clears rp and counter rules`,
+        hRejectedDS.getInstalledRules().length === 0 && !hRejectedDS.storage.wblockRemoveParamDNRVersion);
+
+      // getExtensionStartupState with disabledSitesDNR collapses all 3 DNR slices into 1 IPC
+      const hStartupDS = makeBackgroundHarness({
+        source, passAllNative: true, dynamicRules: [...rpRules.slice(0, 1), ...makeDisabledRules(["startup.example"])],
+        storage: {
+          "wblock.zapperHasRules.v1": false,
+          wblockRemoveParamDNRVersion: { version: "rp-combo", count: 1, disabledVersion: "ds-combo", disabledCount: 2,
+            disabledIDs: "1650000,1650001", countVersion: "false:", countCount: 0, runtimeKey: "30000:18.4", installedRedirects: 0 },
+          wblockRedirectDNRStatusReportV2: { version: "rp-combo", installedRedirects: 0, hostAccess: true, privateAccess: false, at: Date.now() },
+        },
+        nativeHandler: (m) => m.action === "getExtensionStartupState" ? {
+          ok: true, dynamicScripts: { userScriptsActive: false, zapperActive: false, zapperHosts: [], zapperPaused: false, hasAnyZapperHostState: false },
+          noAutoplay: { active: false }, globalPrivacyControl: { enabled: false },
+          removeParamDNR: { ok: true, version: "rp-combo", count: 1, rules: [], unchanged: true, ruleIdBase: 1500000, ruleIdLimit: 1650000 },
+          disabledSitesDNR: { ok: true, version: "ds-combo", count: 2, rules: [], unchanged: true, ruleIdBase: 1650000, ruleIdLimit: 1660000 },
+          blockedCountDNR: { ok: true, enabled: false, version: "", count: 0, rules: [], unchanged: true },
+        } : fallbackDnrReply(m),
+      });
+      await settle(25);
+      const startupDSReq = hStartupDS.nativeMessages.find((m) => m.action === "getExtensionStartupState");
+      check(`[${label}] getExtensionStartupState passes knownDisabledSitesVersion with 0 split IPCs`,
+        startupDSReq?.knownDisabledSitesVersion === "ds-combo"
+          && !hStartupDS.nativeMessages.some((m) => m.action === "getDisabledSitesDNRRules")
+          && hStartupDS.getDynamicRulesCalls.filter((a) => a.length === 0).length === 0);
+    });
   }
 }
 

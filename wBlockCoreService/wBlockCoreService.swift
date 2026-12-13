@@ -2184,14 +2184,16 @@ www.youtube.com#%#//scriptlet('trusted-youtube-backoff-recovery')
         groupIdentifier: String,
         targetRulesFilename: String,
         disabledSites: [String],
-        containerURL: URL? = nil
+        containerURL: URL? = nil,
+        includeAdvancedRules: Bool = true
     ) throws -> (safariRulesCount: Int, advancedRulesText: String?) {
         let result = try fastUpdateDisabledSitesWithOutputChange(
             groupIdentifier: groupIdentifier,
             targetRulesFilename: targetRulesFilename,
             disabledSites: disabledSites,
             containerURL: containerURL,
-            allowTruncation: false
+            allowTruncation: false,
+            includeAdvancedRules: includeAdvancedRules
         )
         return (
             safariRulesCount: result.safariRulesCount,
@@ -2217,7 +2219,8 @@ www.youtube.com#%#//scriptlet('trusted-youtube-backoff-recovery')
         disabledSites: [String],
         cosmeticDisabledSites: [String]? = nil,
         containerURL explicitContainerURL: URL? = nil,
-        allowTruncation: Bool = false
+        allowTruncation: Bool = false,
+        includeAdvancedRules: Bool = true
     ) throws -> (safariRulesCount: Int, truncatedRuleCount: Int, advancedRulesText: String?, outputChanged: Bool) {
         let sitesToUse = disabledSites
         let cosmeticSitesToUse = cosmeticDisabledSites
@@ -2264,16 +2267,20 @@ www.youtube.com#%#//scriptlet('trusted-youtube-backoff-recovery')
            publishedState.disabledSitesDigest == sitesDigest,
            let currentOutputIdentity = FileStamp.capture(at: outputURL),
            publishedState.outputIdentity == currentOutputIdentity {
-            let advancedRulesText = try loadCachedAdvancedRulesText(
-                targetRulesFilename: targetRulesFilename,
-                containerURL: containerURL
-            )
-            return (
-                safariRulesCount: publishedState.finalRuleCount,
-                truncatedRuleCount: 0,
-                advancedRulesText: advancedRulesText,
-                outputChanged: false
-            )
+            let advancedRulesText = includeAdvancedRules
+                ? try loadCachedAdvancedRulesText(targetRulesFilename: targetRulesFilename, containerURL: containerURL)
+                : nil
+            return (publishedState.finalRuleCount, 0, advancedRulesText, false)
+        }
+
+        let advancedURL = containerURL.appendingPathComponent(ContentBlockerIncrementalCache.baseAdvancedRulesFilename(for: targetRulesFilename))
+        func resolveAdvancedRulesAndCount() throws -> (text: String?, runtimeRuleCount: Int) {
+            let cachedCount = (publishedState?.schema == publishedOutputStateSchema
+                && publishedState?.advancedIdentity == FileStamp.capture(at: advancedURL))
+                ? publishedState?.runtimeRuleCount : nil
+            if !includeAdvancedRules, let cachedCount { return (nil, cachedCount) }
+            let text = try loadCachedAdvancedRulesText(targetRulesFilename: targetRulesFilename, containerURL: containerURL)
+            return (includeAdvancedRules ? text : nil, cachedCount ?? RuleText.nonEmptyLineCount(in: text ?? ""))
         }
 
         // Preferred path: use cached base JSON (no ignore rules) + cheap string injection.
@@ -2291,87 +2298,48 @@ www.youtube.com#%#//scriptlet('trusted-youtube-backoff-recovery')
             }
         }
 
-        let inertBytes = Data(inertContentBlockerRulesJSON.utf8)
-        if baseCount == inertContentBlockerRuleCount && baseJSON.count == inertBytes.count && baseJSON == inertBytes {
-            let saved = try saveContentBlockerIfChangedWithIdentity(
-                jsonRules: inertBytes,
-                groupIdentifier: groupIdentifier,
-                targetRulesFilename: targetRulesFilename,
-                containerURL: containerURL,
-                knownRuleCount: inertContentBlockerRuleCount,
-                sharingBlocksWith: ContentBlockerIncrementalCache.baseRulesFilename(for: targetRulesFilename),
-                knownSharedPrefix: inertBytes.count,
-                expectedSiblingStamp: mappedBaseIdentity,
-                computeDigest: true
-            )
-            let advancedRulesText = try loadCachedAdvancedRulesText(
-                targetRulesFilename: targetRulesFilename,
-                containerURL: containerURL
-            )
-            if let outputDigest = saved.outputDigest {
-                savePublishedOutputState(
-                    targetRulesFilename: targetRulesFilename,
-                    containerURL: containerURL,
-                    baseURL: baseURL,
-                    outputURL: outputURL,
-                    expectedBaseIdentity: mappedBaseIdentity,
-                    expectedOutputIdentity: saved.outputIdentity,
-                    disabledSitesDigest: sitesDigest,
-                    baseRuleCount: baseCount,
-                    finalRuleCount: 0,
-                    outputDigest: outputDigest,
-                    elementHidingCount: 0,
-                    jsonBytes: inertBytes.count,
-                    runtimeRuleCount: RuleText.nonEmptyLineCount(in: advancedRulesText ?? "")
-                )
-            }
-            return (
-                safariRulesCount: 0,
-                truncatedRuleCount: 0,
-                advancedRulesText: advancedRulesText,
-                outputChanged: saved.result.outputChanged
+        func publishState(outputIdentity: FileStamp?, finalRuleCount: Int, outputDigest: String, elementHidingCount: Int, jsonBytes: Int, runtimeRuleCount: Int) {
+            savePublishedOutputState(
+                targetRulesFilename: targetRulesFilename, containerURL: containerURL, baseURL: baseURL, outputURL: outputURL,
+                expectedBaseIdentity: mappedBaseIdentity, expectedOutputIdentity: outputIdentity, disabledSitesDigest: sitesDigest,
+                baseRuleCount: baseCount, finalRuleCount: finalRuleCount, outputDigest: outputDigest,
+                elementHidingCount: elementHidingCount, jsonBytes: jsonBytes, runtimeRuleCount: runtimeRuleCount
             )
         }
 
+        let inertBytes = Data(inertContentBlockerRulesJSON.utf8)
+        if baseCount == inertContentBlockerRuleCount && baseJSON.count == inertBytes.count && baseJSON == inertBytes {
+            let saved = try saveContentBlockerIfChangedWithIdentity(
+                jsonRules: inertBytes, groupIdentifier: groupIdentifier, targetRulesFilename: targetRulesFilename,
+                containerURL: containerURL, knownRuleCount: inertContentBlockerRuleCount,
+                sharingBlocksWith: baseFilename, knownSharedPrefix: inertBytes.count,
+                expectedSiblingStamp: mappedBaseIdentity, computeDigest: true
+            )
+            let resolvedAdvanced = try resolveAdvancedRulesAndCount()
+            if let outputDigest = saved.outputDigest {
+                publishState(outputIdentity: saved.outputIdentity, finalRuleCount: 0, outputDigest: outputDigest,
+                             elementHidingCount: 0, jsonBytes: inertBytes.count, runtimeRuleCount: resolvedAdvanced.runtimeRuleCount)
+            }
+            return (0, 0, resolvedAdvanced.text, saved.result.outputChanged)
+        }
+
         let finalized = try finalizeAndSaveContentBlockerResult(
-            baseJSON: baseJSON,
-            disabledSites: sitesToUse,
-            cosmeticDisabledSites: cosmeticSitesToUse,
-            knownBaseCount: baseCount,
-            groupIdentifier: groupIdentifier,
-            targetRulesFilename: targetRulesFilename,
-            containerURL: containerURL,
-            expectedBaseStamp: mappedBaseIdentity,
-            computeDigest: true
+            baseJSON: baseJSON, disabledSites: sitesToUse, cosmeticDisabledSites: cosmeticSitesToUse,
+            knownBaseCount: baseCount, groupIdentifier: groupIdentifier, targetRulesFilename: targetRulesFilename,
+            containerURL: containerURL, expectedBaseStamp: mappedBaseIdentity, computeDigest: true
         )
         if finalized.truncatedRuleCount > 0 && !allowTruncation {
             throw CocoaError(.fileReadCorruptFile)
         }
 
-        let advancedRulesText = try loadCachedAdvancedRulesText(
-            targetRulesFilename: targetRulesFilename,
-            containerURL: containerURL
-        )
+        let resolvedAdvanced = try resolveAdvancedRulesAndCount()
         let finalRuleCount = finalized.ruleCount
         if finalized.truncatedRuleCount == 0, let outputDigest = finalized.outputDigest {
             let elementHidingCount = hasVerifiedBaseState
                 ? publishedState!.elementHidingCount
                 : RuleText.count(of: "\"css-display-none\"", in: baseJSON)
-            savePublishedOutputState(
-                targetRulesFilename: targetRulesFilename,
-                containerURL: containerURL,
-                baseURL: baseURL,
-                outputURL: outputURL,
-                expectedBaseIdentity: mappedBaseIdentity,
-                expectedOutputIdentity: finalized.outputIdentity,
-                disabledSitesDigest: sitesDigest,
-                baseRuleCount: baseCount,
-                finalRuleCount: finalRuleCount,
-                outputDigest: outputDigest,
-                elementHidingCount: elementHidingCount,
-                jsonBytes: finalized.jsonBytes,
-                runtimeRuleCount: RuleText.nonEmptyLineCount(in: advancedRulesText ?? "")
-            )
+            publishState(outputIdentity: finalized.outputIdentity, finalRuleCount: finalRuleCount, outputDigest: outputDigest,
+                         elementHidingCount: elementHidingCount, jsonBytes: finalized.jsonBytes, runtimeRuleCount: resolvedAdvanced.runtimeRuleCount)
         } else {
             try? FileManager.default.removeItem(
                 at: publishedOutputStateURL(targetRulesFilename: targetRulesFilename, containerURL: containerURL)
@@ -2379,12 +2347,7 @@ www.youtube.com#%#//scriptlet('trusted-youtube-backoff-recovery')
         }
 
         os_log(.info, "Fast updated %@ with %d rules for %d disabled sites", targetRulesFilename, finalRuleCount, sitesToUse.count)
-        return (
-            safariRulesCount: finalRuleCount,
-            truncatedRuleCount: finalized.truncatedRuleCount,
-            advancedRulesText: advancedRulesText,
-            outputChanged: finalized.outputChanged
-        )
+        return (finalRuleCount, finalized.truncatedRuleCount, resolvedAdvanced.text, finalized.outputChanged)
     }
 
     struct EnginePlanInputs {

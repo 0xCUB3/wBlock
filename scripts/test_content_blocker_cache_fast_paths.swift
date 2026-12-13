@@ -91,6 +91,36 @@ struct ContentBlockerCacheFastPathsTests {
         check(!updatedRepeat.outputChanged && updatedRepeat.safariRulesCount == updatedRun.safariRulesCount,
               "repeat with updated disabledSites hits fast path")
 
+        // 5b. includeAdvancedRules: false skips reading .advanced.txt on cache hits and site updates while preserving runtimeRuleCount.
+        let metricsBefore = ContentBlockerService.cachedAppliedMetrics(targetRulesFilename: target.rulesFilename, containerURL: container)
+        check((metricsBefore?.runtimeRuleCount ?? 0) > 0, "published metrics record runtimeRuleCount before skip check")
+        let fastUpdateOpt = { (sites: [String], includeAdv: Bool) in
+            try ContentBlockerService.fastUpdateDisabledSitesWithOutputChange(
+                groupIdentifier: group, targetRulesFilename: target.rulesFilename,
+                disabledSites: sites, containerURL: container, includeAdvancedRules: includeAdv)
+        }
+        let originalAdvancedData = try Data(contentsOf: advancedURL)
+        try Data([0xFF, 0xFE, 0xFD]).write(to: advancedURL, options: .atomic)
+        let fastSkipHit = try fastUpdateOpt(updatedDisabled, false)
+        check(!fastSkipHit.outputChanged && fastSkipHit.advancedRulesText == nil && fastSkipHit.safariRulesCount == updatedRun.safariRulesCount,
+              "cache hit with includeAdvancedRules:false must not read .advanced.txt")
+        check((try? fastUpdateOpt(updatedDisabled, true)) == nil, "cache hit with includeAdvancedRules:true reads .advanced.txt")
+        try originalAdvancedData.write(to: advancedURL, options: .atomic)
+        // Re-prime PublishedOutputState, then stamp its advancedIdentity to invalid UTF-8 to prove site updates skip reading .advanced.txt.
+        _ = try fastUpdateOpt(updatedDisabled + ["prime-adv.example"], true)
+        try Data([0xFF, 0xFE, 0xFD]).write(to: advancedURL, options: .atomic)
+        let publishedURL = container.appendingPathComponent("\(target.rulesFilename).published-state.json")
+        var publishedObj = try JSONSerialization.jsonObject(with: Data(contentsOf: publishedURL)) as! [String: Any]
+        publishedObj["advancedIdentity"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(FileStamp.capture(at: advancedURL)!))
+        try JSONSerialization.data(withJSONObject: publishedObj).write(to: publishedURL, options: .atomic)
+        let fastSkipSites = updatedDisabled + ["skip-adv.example"]
+        let fastSkipUpdate = try fastUpdateOpt(fastSkipSites, false)
+        let metricsAfter = ContentBlockerService.cachedAppliedMetrics(targetRulesFilename: target.rulesFilename, containerURL: container)
+        check(fastSkipUpdate.outputChanged && fastSkipUpdate.advancedRulesText == nil && metricsAfter?.runtimeRuleCount == metricsBefore?.runtimeRuleCount,
+              "disabled-sites update with includeAdvancedRules:false skips .advanced.txt and preserves runtimeRuleCount")
+        check((try? fastUpdateOpt(fastSkipSites + ["force-read.example"], true)) == nil, "disabled-sites update with includeAdvancedRules:true reads .advanced.txt")
+        try originalAdvancedData.write(to: advancedURL, options: .atomic)
+
         // 6. External base.json replacement invalidates fast path; verified 50k base toggles cleanly; tampered .count throws.
         let smallBase = Data(#"[{"trigger":{"url-filter":"ads"},"action":{"type":"block"}}]"#.utf8)
         try smallBase.write(to: baseURL, options: .atomic)

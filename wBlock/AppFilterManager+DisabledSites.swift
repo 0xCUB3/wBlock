@@ -312,7 +312,8 @@ extension AppFilterManager {
                 _ = try ContentBlockerService.fastUpdateDisabledSites(
                     groupIdentifier: GroupIdentifier.shared.value,
                     targetRulesFilename: targetInfo.rulesFilename,
-                    disabledSites: disabledSites
+                    disabledSites: disabledSites,
+                    includeAdvancedRules: false
                 )
                 return (index, Result<ContentBlockerTargetInfo, any Error>.success(targetInfo))
             } catch {

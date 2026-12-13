@@ -969,7 +969,9 @@ class AppFilterManager: ObservableObject {
                         "\(target.rulesFilename).published-state.json"]
             }
             generated = sources + baselines + rules + [
-                RemoveParamDNRRuleGenerator.rulesFilename, RemoveParamDNRRuleGenerator.blockedCountRulesFilename,
+                RemoveParamDNRRuleGenerator.rulesFilename,
+                RemoveParamDNRRuleGenerator.disabledSiteRulesFilename,
+                RemoveParamDNRRuleGenerator.blockedCountRulesFilename,
                 RemoveParamDNRRuleGenerator.pageRulesFilename, "dnr-generation-state.json",
                 "dnr-extraction-cache.json", "removeparam-extraction-cache.json"
             ]
