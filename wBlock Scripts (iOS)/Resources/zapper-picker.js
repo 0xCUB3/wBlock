@@ -45,7 +45,9 @@ tion: opacity var(--dur-fade) var(--ease), background-color var(--dur-fade) var(
       #${l} .wblock-rule-form input:focus-visible { outline: 2px solid AccentColor; outline-offset: -2px; }
       #${l} .wblock-rule-form button { width: 100%; justify-content: center; text-align: center; min-height: 36px; padding: 8px 10px; border-radius: 9px; background: var(--wb-fill); border: 0; font-weight: 600; }
       @media (pointer: coarse) {
-        #${l} { width: 158px; gap: 4px; }
+        #${l} { width: 138px; gap: 4px; }
+        /* Use the side padding for the three 44px tap targets. */
+        #${l} .wblock-footer { margin-inline: -6px; }
         #${l} button, #${l} .wblock-rule-form button { min-height: 44px; }
         #${l} .wblock-step { flex-basis: 44px; width: 44px; min-height: 44px; }
       }

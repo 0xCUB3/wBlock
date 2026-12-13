@@ -267,7 +267,9 @@
       #${UI_ROOT_ID} .wblock-rule-form input:focus-visible { outline: 2px solid AccentColor; outline-offset: -2px; }
       #${UI_ROOT_ID} .wblock-rule-form button { width: 100%; justify-content: center; text-align: center; min-height: 36px; padding: 8px 10px; border-radius: 9px; background: var(--wb-fill); border: 0; font-weight: 600; }
       @media (pointer: coarse) {
-        #${UI_ROOT_ID} { width: 158px; gap: 4px; }
+        #${UI_ROOT_ID} { width: 138px; gap: 4px; }
+        /* Use the side padding for the three 44px tap targets. */
+        #${UI_ROOT_ID} .wblock-footer { margin-inline: -6px; }
         #${UI_ROOT_ID} button, #${UI_ROOT_ID} .wblock-rule-form button { min-height: 44px; }
         #${UI_ROOT_ID} .wblock-step { flex-basis: 44px; width: 44px; min-height: 44px; }
       }
