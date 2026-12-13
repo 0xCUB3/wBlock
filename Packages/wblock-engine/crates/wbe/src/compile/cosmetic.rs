@@ -63,8 +63,8 @@ pub(super) fn compile(
             }
         })
         .collect();
-    // Each key's hides, then its exceptions, both in rule order.
-    entries.sort_by(|a, b| (a.key, a.rule.exception).cmp(&(b.key, b.rule.exception)));
+    // Each key's hides, then its exceptions, order within each group does not affect resolution.
+    entries.sort_unstable_by(|a, b| (a.key, a.rule.exception).cmp(&(b.key, b.rule.exception)));
     let keys: Vec<&[Entry]> = entries.chunk_by(|a, b| a.key == b.key).collect();
     let resolved_all = super::parallel_indices(keys.len(), |i| {
         let (hs, es) = keys[i].split_at(keys[i].partition_point(|e| !e.rule.exception));
@@ -80,10 +80,11 @@ pub(super) fn compile(
 
     // A specific copy of a generic hide is kept: `$generichide` cancels only
     // the generic one.
-    let mut groups: FxHashMap<(Tier, &Trigger), Vec<&str>> = FxHashMap::default();
-    for (selector, triggers) in &resolved {
-        for (tier, trigger) in triggers {
-            groups.entry((*tier, trigger)).or_default().push(selector);
+    drop(entries);
+    let mut groups: FxHashMap<(Tier, Trigger), Vec<&str>> = FxHashMap::default();
+    for (selector, triggers) in resolved {
+        for trigger in triggers {
+            groups.entry(trigger).or_default().push(selector);
         }
     }
     // Domain-scoped groups with the same selectors are one rule over the
@@ -96,10 +97,10 @@ pub(super) fn compile(
             selectors.dedup();
             match trigger {
                 Trigger::IfDomain(d) => {
-                    domain_groups.entry((tier, selectors)).or_default().extend_from_slice(d);
+                    domain_groups.entry((tier, selectors)).or_default().extend(d);
                     None
                 }
-                _ => Some(((tier, trigger.clone()), selectors)),
+                _ => Some(((tier, trigger), selectors)),
             }
         })
         .collect();
@@ -107,7 +108,7 @@ pub(super) fn compile(
         dedup_star_domains(&mut d);
         ((tier, Trigger::IfDomain(d)), selectors)
     }));
-    flat_groups.sort();
+    flat_groups.sort_unstable();
     for ((tier, trigger), selectors) in &flat_groups {
         let wk_trigger = trigger.to_trigger();
         let mut selector_buf = String::new();
@@ -212,10 +213,27 @@ fn resolve(hides: &[Entry], exceptions: &[Entry]) -> Option<Vec<(Tier, Trigger)>
     let mut global = false;
     for exception in exceptions {
         let scope = exception.scope.as_ref()?;
-        if !scope.entities.is_empty() || !scope.excludes.is_empty() {
+        if !scope.excludes.is_empty() {
             return None;
         }
-        if scope.hosts.is_empty() {
+        // A wildcard exception only needs Scripts if it can affect a hide.
+        // Compare the registrable label, including for multi-label suffixes.
+        // Keep unknown, generic and potentially overlapping scopes together.
+        if !scope.entities.is_empty() {
+            for hide in hides {
+                let target = hide.scope.as_ref()?;
+                if target.hosts.is_empty() || !target.entities.is_empty() {
+                    return None;
+                }
+                for host in &target.hosts {
+                    let (label, _) = crate::registrable_domain(host)?.split_once('.')?;
+                    if scope.entities.iter().any(|entity| within(entity, label)) {
+                        return None;
+                    }
+                }
+            }
+        }
+        if scope.is_generic() {
             global = true;
         }
         excepted_hosts.extend(&scope.hosts);
@@ -1155,6 +1173,30 @@ mod tests {
             &[hide(".a"), exc(".a").off("x.com")],
             &["##.a", "~x.com#@#.a"],
         );
+    }
+
+    #[test]
+    fn unrelated_entity_exception_keeps_specific_hides_native() {
+        let site = hide(".ad-banner").on("example.com").on("news.example.co.uk");
+        let expected = json(&[hide(".ad-banner").on("example.com").on("news.example.co.uk")]);
+        let (native, runtime) = run(&[site, exc(".ad-banner").on("other.*")]);
+        assert_eq!(native, expected);
+        assert!(runtime.is_empty());
+    }
+
+    #[test]
+    fn entity_exceptions_preserve_overlapping_scopes() {
+        for domain in ["www.example.co.uk", "example.github.io", "co.uk", "example.*"] {
+            let (native, runtime) = run(&[hide(".ad").on(domain), exc(".ad").on("news.example.*")]);
+            assert_eq!(native, "[]", "{domain}");
+            assert_eq!(runtime.len(), 2);
+        }
+        let (native, runtime) = run(&[hide(".ad"), exc(".ad").on("other.*")]);
+        assert_eq!(native, "[]");
+        assert_eq!(runtime.len(), 2);
+        let (native, runtime) = run(&[hide(".ad").on("example.com"), exc(".ad").on("other.*").on("example.com")]);
+        assert_eq!(native, "[]");
+        assert!(runtime.is_empty());
     }
 
     #[test]

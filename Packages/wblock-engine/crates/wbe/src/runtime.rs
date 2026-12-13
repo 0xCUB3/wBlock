@@ -210,7 +210,7 @@ impl ScriptletRules {
 
     fn finish(self) -> Scriptlets {
         let ancestors = self.rules.keys().chain(self.exceptions.keys()).any(|k| k.ends_with(">>"));
-        let rules = Table::encode(self.rules.iter().map(|(k, rules)| {
+        let rules = Table::encode(true, self.rules.iter().map(|(k, rules)| {
             let mut value = Vec::new();
             put_varint(&mut value, rules.len());
             for (id, exclude) in rules {
@@ -225,13 +225,13 @@ impl ScriptletRules {
             patterns: self.regexes.into_iter().collect(),
             regexes: OnceLock::new(),
             regex_cache: RefCell::new(None),
-            calls: Table::encode(self.calls.iter().map(|call| {
+            calls: Table::encode(false, self.calls.iter().map(|call| {
                 let mut value = Vec::new();
                 put_strs(&mut value, call);
                 ("", value)
             })),
             rules,
-            exceptions: Table::encode(self.exceptions.iter().map(|(k, ids)| {
+            exceptions: Table::encode(true, self.exceptions.iter().map(|(k, ids)| {
                 let mut value = Vec::new();
                 put_varint(&mut value, ids.len());
                 for id in ids {
@@ -316,28 +316,47 @@ impl std::ops::Deref for Blob {
 }
 
 /// Read-only map from byte keys to byte values, in sorted key order.
-/// Layout: u32 LE `n`, `n + 1` u32 LE entry ends, then the entries, each a
+/// Layout: u32 LE `n`, `n + 1` u32 LE offsets, optional filter, then entries, each a
 /// varint key length, the key, and the value. Lookups binary-search in place.
 struct Table {
     blob: Arc<Blob>,
     range: Range<usize>,
+    filter_len: usize,
 }
 
 impl Table {
-    fn encode<'a>(entries: impl Iterator<Item = (&'a str, Vec<u8>)>) -> Self {
-        let (mut ends, mut data) = (vec![0u32], Vec::new());
+    // The first entry offset is zero in legacy tables. Large keyed tables
+    // store an 8-bit-per-key membership filter before the entries, so a miss
+    // usually costs one mapped read. Hits still require exact comparison.
+    fn bucket(key: &str, len: usize) -> (usize, u8) {
+        // FNV-1a must be identical across engine builds and architectures.
+        let h = key.bytes().fold(2166136261u32, |h, b| (h ^ u32::from(b)).wrapping_mul(16777619));
+        ((h >> 3) as usize % len, 1 << (h & 7))
+    }
+
+    fn encode<'a>(keyed: bool, entries: impl ExactSizeIterator<Item = (&'a str, Vec<u8>)>) -> Self {
+        let n = entries.len();
+        let filter_len = if keyed && n >= 32 { n } else { 0 };
+        let mut ends = Vec::with_capacity(n + 1);
+        ends.push(filter_len as u32);
+        let mut data = vec![0; filter_len];
         for (key, value) in entries {
+            if filter_len != 0 {
+                let (byte, mask) = Self::bucket(key, filter_len);
+                data[byte] |= mask;
+            }
             put_varint(&mut data, key.len());
             data.extend(key.as_bytes());
             data.extend(value);
             ends.push(data.len() as u32);
         }
-        let mut bytes = (ends.len() as u32 - 1).to_le_bytes().to_vec();
+        let mut bytes = Vec::with_capacity(4 + 4 * ends.len() + data.len());
+        bytes.extend((n as u32).to_le_bytes());
         for end in &ends {
             bytes.extend(end.to_le_bytes());
         }
         bytes.extend(data);
-        Self { range: 0..bytes.len(), blob: Arc::new(Blob::Owned(bytes)) }
+        Self { filter_len, range: 0..bytes.len(), blob: Arc::new(Blob::Owned(bytes)) }
     }
 
     fn parse(blob: &Arc<Blob>, range: Range<usize>) -> Result<Self, String> {
@@ -354,10 +373,11 @@ impl Table {
             return Err(malformed());
         }
         let end = |i: usize| word(4 + 4 * i).expect("header checked");
-        if end(0) != 0 || !(1..=n).all(|i| end(i - 1) <= end(i)) || header + end(n) != bytes.len() {
+        let filter_len = end(0);
+        if (filter_len != 0 && filter_len != n) || !(1..=n).all(|i| end(i - 1) <= end(i)) || header + end(n) != bytes.len() {
             return Err(malformed());
         }
-        Ok(Self { blob: blob.clone(), range })
+        Ok(Self { blob: blob.clone(), range, filter_len })
     }
 
     fn bytes(&self) -> &[u8] {
@@ -385,6 +405,12 @@ impl Table {
     /// A reader at the value for `key`.
     fn get(&self, key: &str) -> Option<Reader<'_>> {
         let (mut lo, mut hi) = (0, self.len());
+        if self.filter_len != 0 {
+            let (byte, mask) = Self::bucket(key, self.filter_len);
+            if self.bytes()[4 + 4 * (hi + 1) + byte] & mask == 0 {
+                return None;
+            }
+        }
         while lo < hi {
             let mid = (lo + hi) / 2;
             let (k, value) = self.key_value(mid);
@@ -601,7 +627,8 @@ fn key(m: &DomainMatcher) -> String {
 /// `""`, the host and each parent, and the entity form (`label.*`) of each of
 /// those that ends in the host's public suffix.
 fn host_keys(host: &str) -> Vec<String> {
-    let mut keys = vec![String::new()];
+    let mut keys = Vec::with_capacity(8);
+    keys.push(String::new());
     let suffix = crate::registrable_domain(host)
         .and_then(|r| r.split_once('.'))
         .map(|(_, s)| s);
@@ -784,7 +811,7 @@ impl Engine {
     fn page_scope(&self, url: &str, host: &str, keys: &mut Vec<String>) -> (ExceptionScope, bool) {
         self.pages.extend_regex_keys(host, keys);
         keys.extend(host.split('.').map(|label| format!("|{label}")));
-        let lowered = url.to_ascii_lowercase();
+        let mut lowered = None;
         let mut regexes = self.page_regexes.borrow_mut();
         let mut scope = ExceptionScope::empty();
         let mut url_scoped = false;
@@ -799,6 +826,7 @@ impl Engine {
             if pattern != ".*" {
                 // Even a miss can match another URL on this host, including a URL in its query.
                 url_scoped |= bits != ExceptionScope::GENERICBLOCK;
+                let lowered = lowered.get_or_insert_with(|| url.to_ascii_lowercase());
                 if !needle.split_first().is_none_or(|(first, rest)| memchr::memchr_iter(*first, lowered.as_bytes()).any(|i| lowered.as_bytes()[i + 1..].starts_with(rest))) { continue; }
                 let regex = regexes.entry(id).or_insert_with(|| CachedRegex::new(pattern, case != b"1").ok());
                 if !regex.as_mut().is_some_and(|r| r.is_match(url.as_bytes())) { continue; }
@@ -1304,6 +1332,18 @@ fn targets_placeholder_pseudo(selector: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mapped_membership_filter_preserves_hits_and_rejects_collisions() {
+        let keys: Vec<_> = (0..512).map(|i| format!("host{i:04}.org")).collect();
+        let table = Table::encode(true, keys.iter().map(|key| (key.as_str(), key.as_bytes().to_vec())));
+        let parsed = Table::parse(&table.blob, table.range.clone()).unwrap();
+        assert_eq!(parsed.filter_len, keys.len());
+        for key in keys {
+            assert_eq!(parsed.get(&key).unwrap().0, key.as_bytes());
+            assert!(parsed.get(&format!("{key}.other")).is_none());
+        }
+    }
 
     fn lines(text: &str) -> Vec<String> {
         text.lines().map(str::to_owned).collect()
