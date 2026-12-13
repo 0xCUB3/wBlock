@@ -23,7 +23,7 @@ extension RemoveParamDNRRuleGenerator {
     /// Removeparam, redirects, GPC and the CSP rule must stay above this.
     public static let blockedCountPriority = 1
     /// Bump when `extractBlockedCountLines` changes, so cached lists rescan.
-    static let blockedCountExtractionFormat = 2
+    static let blockedCountExtractionFormat = 3
 
     /// Exception options that lift every block on the page, not just one host.
     private static let pageWideExceptionOptions: Set<String> = ["document", "doc", "urlblock", "genericblock", "all"]

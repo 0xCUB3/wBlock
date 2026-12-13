@@ -17,7 +17,7 @@ _Last checked December 11, 2026, against [wBlock 4.0.1](https://skula.me/project
 | License | GPL-3.0 | GPL-3.0 | Closed | Mini source-available, iOS GPL-3.0 |
 | Platforms | macOS, iOS, iPadOS, visionOS | macOS, iOS, iPadOS, visionOS | macOS, iOS, iPadOS, visionOS | Mini on Mac, iOS app elsewhere |
 | Rule capacity | 750,000 + 30,000 DNR | Set by browser (MV3) | Not published | 900,000 |
-| Custom lists | Yes | Yes, within MV3 limits | No | Yes |
+| Custom lists | Yes | No on Safari | No | Mini on Mac: free / iOS: Premium |
 | Userscripts | Yes | No | No | No |
 | Regex redirects | Yes (Safari DNR) | No | No | No |
 | Element picker | Yes | Cosmetic only | No | Yes |
@@ -56,7 +56,7 @@ uBlock Origin Lite is a separate Manifest V3 project, rather than classic uBO in
 
 Classic uBO gets its power from deciding at runtime what to do on every request, and MV3 strips most of that away. Dynamic filtering, response-body rewrites, some `removeparam` cases, and many regex rules do not carry over, and generic cosmetic filtering stays off unless you switch to Complete.
 
-In June 2026 the FAQ began noting that custom filters and external list subscriptions work within the declarative model. That gives you a little more room to tweak things, though the goal is still an install-once blocker you mostly leave alone.
+The [Safari version of uBlock Origin Lite](https://github.com/gorhill/uBlock/blob/master/platform/mv3/safari/ext-offscreen.js) doesn't let you subscribe to a filter list by URL like the Chromium and Firefox versions do, but you can hide elements with the picker or paste a custom filter.
 
 Sources: [uBOL on GitHub](https://github.com/uBlockOrigin/uBOL-home), [README](https://github.com/uBlockOrigin/uBOL-home/blob/main/README.md), [FAQ](https://github.com/uBlockOrigin/uBOL-home/wiki/Frequently-asked-questions-(FAQ)), [App Store](https://apps.apple.com/us/app/ublock-origin-lite/id6745342698)
 
@@ -88,9 +88,9 @@ Sources: [Wipr 2 on the App Store](https://apps.apple.com/us/app/wipr-2/id166221
 
 AdGuard splits Safari protection across two apps: AdGuard Mini (formerly AdGuard for Safari) on the Mac, and AdGuard for iOS on iPhone, iPad, and Vision. The full standalone AdGuard for Mac is a separate paid system-wide blocker, so I am leaving it out here.
 
-Mini uses six content blockers (General, Privacy, Social, Security, Other, Custom) for up to 900,000 rules, with filter categories, custom lists, user rules, element blocking, and issue reporting all free. Starting in v3.0, Mini moved to WKWebView to cut memory use and added an experimental system-wide protection option for macOS 26 and later (using Apple's URL Filters API with Private Information Retrieval, with an AdGuard license). Pro unlocks real-time filter updates, AdGuard Extra, and extra advanced filtering features.
+Mini uses six content blockers (General, Privacy, Social, Security, Other, Custom) for up to 900,000 rules, with filter categories, [custom lists](https://adguard.com/support/adguard-mini-mac/subscription/need_subscription.html), user rules, element blocking, and issue reporting all free. Starting in v3.0, Mini moved to WKWebView to cut memory use and added an experimental system-wide protection option for macOS 26 and later (using Apple's URL Filters API with Private Information Retrieval, with an AdGuard license). Pro unlocks real-time filter updates, AdGuard Extra, and extra advanced filtering features.
 
-AdGuard for iOS uses the same six content blockers plus a Web Extension for per-site toggles and element blocking, with Premium adding advanced rules and scriptlets. It also includes DNS protection to catch ad and tracker domains in other apps, though DNS only sees hostnames and cannot hide elements on a page. AdGuard and AdGuard Pro on the iOS App Store unlock the same features now, so you only need one.
+AdGuard for iOS uses the same six content blockers plus a Web Extension for per-site toggles and element blocking, with Premium adding [custom filter lists](https://adguard.com/kb/adguard-for-ios/features/free-vs-full/), advanced rules, and scriptlets. It also includes DNS protection to catch ad and tracker domains in other apps, though DNS only sees hostnames and cannot hide elements on a page. AdGuard and AdGuard Pro on the iOS App Store unlock the same features now, so you only need one.
 
 AdGuard maintains a deep filter ecosystem that nobody else in this group really matches, and plenty of Safari blockers still borrow from its syntax. What gets in the way is the Mac/iOS app split and paying to unlock the strongest pieces.
 
@@ -117,7 +117,7 @@ Sources: [AdGuard Mini](https://adguard.com/en/adguard-mini-mac/overview.html), 
 | Capability | wBlock 4.0 | uBlock Origin Lite | Wipr 2 | AdGuard Mini / iOS |
 |---|---|---|---|---|
 | Modes | Standard + Show All Lists | Basic / Optimal / Complete | Single mode | Single mode |
-| Custom lists | URL, paste, file, or subscribe link | Yes, within MV3 limits | No | Yes |
+| Custom lists | URL, paste, file, or subscribe link | No on Safari | No | Mini on Mac: free / iOS: Premium |
 | User rules | Yes | Custom filters | No | Yes |
 | Userscripts | Yes (`.tld` + `GM_*`/`GM.*`) | No | No | No |
 | Userstyles | Yes (CSS, USO, Less, Stylus) | No | No | No |

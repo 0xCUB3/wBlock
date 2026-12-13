@@ -34,7 +34,7 @@ public enum RemoveParamDNRRuleGenerator {
         "removeparam", "domain", "to", "denyallow", "method", "third-party", "~third-party",
         "match-case", "important", "badfilter",
         "doc", "document", "main_frame", "subdocument", "sub_frame",
-        "stylesheet", "script", "image", "font", "object",
+        "stylesheet", "script", "image", "font",
         "xmlhttprequest", "xhr", "ping", "media", "websocket", "other", "frame",
     ]
 
@@ -47,6 +47,7 @@ public enum RemoveParamDNRRuleGenerator {
         "utm_marketing_tactic", "utm_source_platform"
     ]
 
+    // WebKit rejects the entire DNR batch for unsupported types such as object.
     static let resourceTypeMap: [String: [String]] = [
         "doc": ["main_frame"],
         "document": ["main_frame"],
@@ -58,7 +59,6 @@ public enum RemoveParamDNRRuleGenerator {
         "script": ["script"],
         "image": ["image"],
         "font": ["font"],
-        "object": ["object"],
         "xmlhttprequest": ["xmlhttprequest"],
         "xhr": ["xmlhttprequest"],
         "ping": ["ping"],
@@ -519,7 +519,7 @@ public enum RemoveParamDNRRuleGenerator {
     }
 
     /// Bump when the generator's output changes for the same inputs.
-    private static let generationSchema = 12
+    private static let generationSchema = 13
     private static let generationStateFilename = "dnr-generation-state.json"
 
     private final class BuildMarker {}

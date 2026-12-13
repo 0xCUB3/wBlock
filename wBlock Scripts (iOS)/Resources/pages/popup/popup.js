@@ -958,18 +958,10 @@ function setDisclosureOpen(panel, open, toggle) {
     if (open) {
         setDisclosureInert(panel, false);
         panel.hidden = false;
-        if (disclosureDurationMs(panel) === 0) {
-            panel.classList.add('is-open');
-            return;
-        }
-        panel.classList.remove('is-open');
-        requestAnimationFrame(() => {
-            if (Number(panel.dataset.disclosureToken) !== token) return;
-            requestAnimationFrame(() => {
-                if (Number(panel.dataset.disclosureToken) !== token) return;
-                panel.classList.add('is-open');
-            });
-        });
+        // Resolve the collapsed style before changing grid tracks. Waiting for
+        // two frames here stalls the first resize of Safari's toolbar popup.
+        void getComputedStyle(panel).gridTemplateRows;
+        panel.classList.add('is-open');
         return;
     }
 
@@ -2936,6 +2928,10 @@ function followActiveTab() {
 }
 
 document.addEventListener('DOMContentLoaded', () => {
+    // Safari can autofocus the first toolbar button even on a mouse open.
+    document.addEventListener('keydown', () => {
+        document.documentElement.classList.add('keyboard-used');
+    }, { once: true });
     localizeStaticPopupText();
     setupListeners();
     followActiveTab();
