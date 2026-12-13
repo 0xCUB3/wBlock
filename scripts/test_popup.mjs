@@ -119,6 +119,7 @@ async function createPopup({
     innerWidth: os === "ios" ? 390 : 400,
     innerHeight: 640,
     matchMedia: () => ({ matches: os !== "ios", addEventListener() {}, removeEventListener() {} }),
+    getComputedStyle: () => ({ transitionDuration: "0s" }),
     requestAnimationFrame: (fn) => fn(),
     location: { search, href: search ? `safari-web-extension://test/pages/popup/popup.html${search}` : "" },
     close() {},
@@ -396,6 +397,11 @@ async function createPopup({
   });
   const { sandbox, elements, storage, docListeners, tabListeners, reloads, advance, refresh } = ctx;
 
+  const rootClasses = sandbox.document.documentElement.classList;
+  assert.ok(!rootClasses.contains("keyboard-used"));
+  for (const fn of docListeners.get("keydown") || []) fn({ key: "Tab" });
+  assert.ok(rootClasses.contains("keyboard-used"), "show toolbar focus for keyboard navigation");
+
   // Initial render & userscript per-site controls
   const rows = elements.get("userscripts-list").children;
   const inputs = rows.map((r) => r.children[1].children[0]);
@@ -543,9 +549,16 @@ async function createPopup({
   cosmeticGlobalEnabled = true; cosmeticSiteEnabled = true;
   elements.get("filter-lists-panel").hidden = true;
   await refresh();
+  // Safari may defer animation frames while resizing the popover.
+  const originalFrame = sandbox.requestAnimationFrame;
+  sandbox.requestAnimationFrame = () => {};
+  sandbox.getComputedStyle = () => ({ transitionDuration: "0.25s" });
   const collapsedOk = elements.get("filter-lists-panel").hidden === true && elements.get("filter-lists-count").textContent === "1/2";
   elements.get("filter-lists-toggle").dispatchEvent({ type: "click" });
   await advance();
+  assert.ok(elements.get("filter-lists-panel").classList.contains("is-open"), "start expanding without waiting for two popup frames");
+  sandbox.requestAnimationFrame = originalFrame;
+  sandbox.getComputedStyle = () => ({ transitionDuration: "0s" });
   const expandedOk = elements.get("filter-lists-panel").hidden === false
     && elements.get("filter-lists-toggle").getAttribute("aria-expanded") === "true"
     && elements.get("cosmetic-site-toggle").checked === true && !elements.get("cosmetic-site-toggle").disabled

@@ -778,6 +778,10 @@ body {
   cursor: default;
 }
 
+html:not(.keyboard-used) .icon-button:focus-visible {
+  outline: none;
+}
+
 button:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;

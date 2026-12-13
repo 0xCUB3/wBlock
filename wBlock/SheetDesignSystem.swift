@@ -74,6 +74,7 @@ struct SheetDoneButton: View {
             }
             .buttonStyle(.glass)
             .buttonBorderShape(.circle)
+            .noFocusRingCompat()
             .accessibilityLabel("Close")
             .keyboardShortcut(.cancelAction)
         } else {
