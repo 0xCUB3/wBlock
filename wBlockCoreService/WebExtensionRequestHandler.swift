@@ -1189,7 +1189,7 @@ public enum WebExtensionRequestHandler {
                 installedRedirects: message["installedRedirects"] as? Int ?? 0,
                 hostAccess: message["hostAccess"] as? Bool ?? false,
                 privateAccess: message["privateAccess"] as? Bool,
-                reportedAt: Date()
+                reportedAt: Date(), version: message["version"] as? String
             )
             ok = (try? RemoveParamDNRRuleGenerator.saveRedirectStatus(status, containerURL: containerURL)) != nil
             os_log(.info, "Redirect DNR status: %d installed, host access %d, saved %d",

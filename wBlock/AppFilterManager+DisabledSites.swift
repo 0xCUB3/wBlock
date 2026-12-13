@@ -58,6 +58,18 @@ extension AppFilterManager {
         )
     }
 
+    nonisolated static func notifyDNRRulesChanged() {
+        #if os(macOS)
+        if SafariProcessAvailability.isSafariOrTechnologyPreviewRunning {
+            SFSafariApplication.dispatchMessage(
+                withName: "wblock:dnrRulesChanged",
+                toExtensionWithIdentifier: "skula.wBlock.wBlock-Scripts",
+                userInfo: ["action": "wblock:dnrRulesChanged"]
+            ) { _ in }
+        }
+        #endif
+    }
+
     /// Rewrites the DNR rule files from the lists already on disk, so a
     /// blocked-request count, disabled-site, or regex redirect change applies before the next apply.
     @discardableResult
@@ -94,15 +106,7 @@ extension AppFilterManager {
                         groupIdentifier: GroupIdentifier.shared.value
                     )) != nil
                 }.value
-                #if os(macOS)
-                if lastSaved, SafariProcessAvailability.isSafariOrTechnologyPreviewRunning {
-                    SFSafariApplication.dispatchMessage(
-                        withName: "wblock:dnrRulesChanged",
-                        toExtensionWithIdentifier: "skula.wBlock.wBlock-Scripts",
-                        userInfo: ["action": "wblock:dnrRulesChanged"]
-                    ) { _ in }
-                }
-                #endif
+                if lastSaved { Self.notifyDNRRulesChanged() }
                 if !dnrRefreshNeedsRerun { break }
                 nextOverride = dnrRefreshPendingDisabledSites
                 dnrRefreshPendingDisabledSites = nil

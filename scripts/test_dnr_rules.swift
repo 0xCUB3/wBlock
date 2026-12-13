@@ -229,6 +229,9 @@ struct DNRRulesSuite {
         expect(hasAllow("||global-ex.example/allowed.js", on: nil) && hasAllow("||scoped-ex.example/x.js", on: ["shop.example", "store.example"]) && hasAllow("/js/ads.js|", on: nil), "allow scoping")
         expect(!allows.contains { $0.condition.urlFilter?.contains("cosmetic-ex") == true || $0.condition.urlFilter?.contains("popup-ex") == true || $0.condition.urlFilter?.contains("transform-ex") == true }
                && !allows.contains { ["*", "|http"].contains($0.condition.urlFilter ?? "") && $0.condition.domains == nil }, "non-blocking & catch-all ignored")
+        let mixed = G.extractBlockedCountLines(from: "@@*$document,domain=news.example|~sub.news.example\n@@*$to=cdn.example\n||malformed..example^")
+        expect(mixed.contains("S\tnews.example") && mixed.contains("E\tcdn.example") && !mixed.contains("malformed"), "mixed domain and destination exceptions")
+        expect(G.generateRules(from: "||plugin.example^$removeparam=x,~object", disabledSites: []).rules.count == 1, "negative object type")
         let pageWide = Set(allows.filter { $0.condition.urlFilter == nil && $0.condition.requestDomains == nil }.flatMap { $0.condition.domains ?? [] })
         expectEqual(pageWide, ["disabled.example", "pagewide.example", "good.example"], "page-wide allows")
         expect(rules.allSatisfy { $0.priority == G.blockedCountPriority && $0.condition.excludedDomains == nil }
@@ -299,6 +302,10 @@ struct DNRRulesSuite {
         let pageURL = "https://example.com/?utm_source=x&keep=1"
         expectEqual(G.cleanSavedPageURL(pageURL, containerURL: dir), "https://example.com/?keep=1", "page clean")
         filter.excludedSites = ["example.com"]; _ = try save(); expectEqual(G.cleanSavedPageURL(pageURL, containerURL: dir), pageURL, "excluded site")
+        try "||scoped.example^\n||example.com^$removeparam=utm_source\n".write(to: src, atomically: true, encoding: .utf8)
+        _ = try G.saveRules(for: [filter], disabledSites: [], blockedCount: true, groupIdentifier: "unused", containerURL: dir)
+        let counters = try String(contentsOf: dir.appendingPathComponent(G.blockedCountRulesFilename), encoding: .utf8)
+        expect(!counters.contains("scoped.example"), "scoped blocks cannot become global counters")
         filter.excludedSites = []; filter.onlySelectedSites = true; filter.selectedSites = ["other.example"]; _ = try save()
         expectEqual(G.cleanSavedPageURL(pageURL, containerURL: dir), pageURL, "onlySelectedSites")
         filter.onlySelectedSites = false; filter.isSelected = false
@@ -365,6 +372,10 @@ struct DNRRulesSuite {
         let lines = G.extractRedirectLines(from: list + "\n||unrelated.example^\n")
         expect(!lines.contains("unrelated.example") && lines.contains("||blocked.example^"), "redirect extraction")
         let gen = G.generateRules(from: "", redirectSources: [lines], disabledSites: ["off.example"])
+        for types in ["script,object", "~object", "script,object-subrequest"] {
+            let source = G.extractRedirectLines(from: "||cdn.example/a.js$script,redirect=noopjs\n@@||cdn.example^$\(types)")
+            expect(G.generateRules(from: "", redirectSources: [source], disabledSites: []).rules.isEmpty, "object exception retains scripts")
+        }
         let byFilter = Dictionary(gen.rules.filter { $0.action.redirect?.extensionPath != nil }.map { ($0.condition.urlFilter ?? "", $0) }, uniquingKeysWith: { a, _ in a })
         expectEqual(Set(byFilter.keys), ["||ads.example/tag.js", "||cdn.example/a.js", "||api.example/x", "||blocked.example/sdk.js", "||gpt.example/gpt.js", "||scoped.example/s.js"], "supported redirects")
         expectEqual(gen.summary.resourceRedirectRules, 6, "redirect count")
@@ -382,13 +393,14 @@ struct DNRRulesSuite {
                && gen.rules.contains { $0.priority == 20_000 && $0.condition.domains == ["off.example"] && $0.condition.resourceTypes == nil }, "redirect fields & carve-outs")
 
         let now = Date()
-        let good = G.RedirectStatus(installedRedirects: 4, hostAccess: true, privateAccess: true, reportedAt: now)
-        expect(G.carveOutsAllowed(status: good, redirectCount: 4, now: now), "healthy status")
-        var bad = good; bad.hostAccess = false; expect(!G.carveOutsAllowed(status: bad, redirectCount: 4, now: now), "no hostAccess")
-        bad = good; bad.privateAccess = nil; expect(!G.carveOutsAllowed(status: bad, redirectCount: 4, now: now), "unknown privateAccess")
-        bad = good; bad.installedRedirects = 3; expect(!G.carveOutsAllowed(status: bad, redirectCount: 4, now: now), "fewer installed")
-        expect(!G.carveOutsAllowed(status: good, redirectCount: 4, now: now.addingTimeInterval(4 * 86_400))
-               && !G.carveOutsAllowed(status: nil, redirectCount: 4, now: now), "stale/nil status")
+        let good = G.RedirectStatus(installedRedirects: 4, hostAccess: true, privateAccess: true, reportedAt: now, version: "current")
+        expect(G.carveOutsAllowed(status: good, version: "current", redirectCount: 4, now: now), "healthy status")
+        expect(!G.carveOutsAllowed(status: good, version: "different", redirectCount: 4, now: now), "same count, wrong version")
+        var bad = good; bad.hostAccess = false; expect(!G.carveOutsAllowed(status: bad, version: "current", redirectCount: 4, now: now), "no hostAccess")
+        bad = good; bad.privateAccess = nil; expect(!G.carveOutsAllowed(status: bad, version: "current", redirectCount: 4, now: now), "unknown privateAccess")
+        bad = good; bad.installedRedirects = 3; expect(!G.carveOutsAllowed(status: bad, version: "current", redirectCount: 4, now: now), "fewer installed")
+        expect(!G.carveOutsAllowed(status: good, version: "current", redirectCount: 4, now: now.addingTimeInterval(4 * 86_400))
+               && !G.carveOutsAllowed(status: nil, version: "current", redirectCount: 4, now: now), "stale/nil status")
 
         // Plain exceptions & narrower DNR allow rules
         let directives = """
@@ -455,9 +467,16 @@ struct DNRRulesSuite {
             ("||cdn.example/a.js$script,redirect=noopjs,domain=example.com", "@@||cdn.example^$script,domain=sub.example.com"),
         ] { expectEqual(redirects(dir, ex), redirects(dir), "non-covering exception \(ex)") }
 
+        let many = (0..<150).map { "@@||video\($0).example^$media" }.joined(separator: "\n")
+        let broad = "*$media,redirect=noopmp3-0.1s,domain=imdb.com\n" + many
+        expect(G.generateRules(from: "", redirectSources: [G.extractRedirectLines(from: broad)]).rules.isEmpty,
+               "an oversized redirect and its exceptions are skipped together")
         let imdbList = """
         *$media,redirect=noopmp3-0.1s,domain=imdb.com,3p
         @@||media-imdb.com^$media,domain=imdb.com
+        @@||video.example^$media
+        /widget.js$script,redirect=noopjs,domain=~excluded.example
+        @@||cdn.example/widget.js$script
         @@||d28julafmv4ekl.cloudfront.net/*.mp3?$media,domain=imdb.com
         ||wide.example^$script,redirect=noopjs
         @@||wide.example/keep.js$script
@@ -468,6 +487,9 @@ struct DNRRulesSuite {
         """
         let imdbAllows = Dictionary(G.generateRules(from: "", redirectSources: [G.extractRedirectLines(from: imdbList)]).rules
             .filter { $0.action.type == "allow" }.map { ($0.condition.urlFilter ?? "", $0) }, uniquingKeysWith: { a, _ in a })
+        expect(imdbAllows["||video.example^"]?.condition.domains == ["imdb.com"]
+               && imdbAllows["||cdn.example/widget.js"]?.condition.excludedDomains == ["excluded.example"],
+               "hostless redirects intersect unscoped exceptions and retain exclusions")
         let imdbAllow = imdbAllows["||media-imdb.com^"]
         expect(imdbAllow?.priority == 15_050 && imdbAllow?.condition.domains == ["imdb.com"] && imdbAllow?.condition.resourceTypes == ["media"]
                && imdbAllow?.condition.domainType == "thirdParty" && imdbAllows["||d28julafmv4ekl.cloudfront.net/*.mp3?"] != nil

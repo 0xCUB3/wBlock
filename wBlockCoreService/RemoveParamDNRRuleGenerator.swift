@@ -414,7 +414,7 @@ public enum RemoveParamDNRRuleGenerator {
                     else { return nil }
                     // The rules are unchanged. Carve-outs also depend on the redirect status
                     // file, which changes without any input here, so they are rechecked.
-                    let carveOuts = saveRedirectCarveOutLines(current.carveOutLines, containerURL: containerURL)
+                    let carveOuts = saveRedirectCarveOutLines(current.carveOutLines, version: current.summary.version, containerURL: containerURL)
                     return current.summary.withRedirectCarveOuts(carveOuts)
                 }
             ) {
@@ -464,14 +464,14 @@ public enum RemoveParamDNRRuleGenerator {
             if let current = savedGeneration(containerURL: containerURL),
                current.inputKey == inputKey,
                rulesFilesExist(containerURL: containerURL) {
-                let carveOuts = saveRedirectCarveOutLines(current.carveOutLines, containerURL: containerURL)
+                let carveOuts = saveRedirectCarveOutLines(current.carveOutLines, version: current.summary.version, containerURL: containerURL)
                 return (current.summary.withRedirectCarveOuts(carveOuts), false)
             }
             try? FileManager.default.removeItem(at: containerURL.appendingPathComponent(generationStateFilename))
             try FilterArtifactStorage.write(pageRulesData, to: containerURL.appendingPathComponent(pageRulesFilename))
             try FilterArtifactStorage.write(rulesData, to: containerURL.appendingPathComponent(rulesFilename))
             try FilterArtifactStorage.write(blockedCountData, to: containerURL.appendingPathComponent(blockedCountRulesFilename))
-            let carveOuts = saveRedirectCarveOutLines(carveOutLines, containerURL: containerURL)
+            let carveOuts = saveRedirectCarveOutLines(carveOutLines, version: generated.summary.version, containerURL: containerURL)
             let summary = Summary(
                 generatedRules: generated.summary.generatedRules,
                 removeParamRules: generated.summary.removeParamRules,
@@ -519,7 +519,7 @@ public enum RemoveParamDNRRuleGenerator {
     }
 
     /// Bump when the generator's output changes for the same inputs.
-    private static let generationSchema = 13
+    private static let generationSchema = 14
     private static let generationStateFilename = "dnr-generation-state.json"
 
     private final class BuildMarker {}
@@ -670,7 +670,20 @@ public enum RemoveParamDNRRuleGenerator {
                 page.includedSites = source.filter.appliedSelectedSites
                 pageRules.append(page)
             }
-            if includeBlockedCount { blockedCount.append(entry.blockedCountLines ?? "") }
+            if includeBlockedCount, let lines = entry.blockedCountLines {
+                // Counting copies are real blocks. Retain exceptions from scoped
+                // sources but never apply their blocks outside the selected sites.
+                if scoped {
+                    RuleText.forEachLine(lines) { line in
+                        if !line.isEmpty && line.first != "H" && line.first != "P" {
+                            blockedCount.append(contentsOf: line)
+                            blockedCount.append("\n")
+                        }
+                    }
+                } else {
+                    blockedCount.append(lines)
+                }
+            }
             if !entry.redirectLines.isEmpty {
                 if scoped { scopedRedirectSources.insert(redirectSources.count) }
                 redirectSources.append(entry.redirectLines)
@@ -735,7 +748,7 @@ public enum RemoveParamDNRRuleGenerator {
         try FileLock.withLock(at: lockURL, timeout: saveLockTimeoutSeconds) {
             try saveRules(rules, containerURL: containerURL)
             try FilterArtifactStorage.write(Data("[]".utf8), to: containerURL.appendingPathComponent(pageRulesFilename))
-            _ = saveRedirectCarveOutLines([], containerURL: containerURL)
+            _ = saveRedirectCarveOutLines([], version: "", containerURL: containerURL)
             try saveBlockedCountRules([], containerURL: containerURL)
             try? FileManager.default.removeItem(at: containerURL.appendingPathComponent(generationStateFilename))
         }
@@ -1201,6 +1214,7 @@ public enum RemoveParamDNRRuleGenerator {
         condition.urlFilter = urlFilter
         if isURLRegex { condition.regexFilter = String(parsed.pattern.dropFirst().dropLast()) }
         condition.resourceTypes = resourceTypes(from: optionPairs)
+        if condition.resourceTypes == [] { return nil }
         if condition.resourceTypes == nil {
             condition.resourceTypes = ["main_frame", "sub_frame", "image", "xmlhttprequest"]
         }
@@ -1240,6 +1254,9 @@ public enum RemoveParamDNRRuleGenerator {
 
     static func containsUnsupportedCriticalOptions(_ options: [(name: String, value: String?)]) -> Bool {
         for option in options {
+            if ["~object", "~object-subrequest"].contains(option.name) { continue }
+            if ["object", "object-subrequest"].contains(option.name),
+               options.contains(where: { resourceTypeMap[$0.name] != nil }) { continue }
             if option.name.hasPrefix("~"), resourceTypeMap[String(option.name.dropFirst())] != nil {
                 continue
             }

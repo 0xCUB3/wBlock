@@ -23,7 +23,7 @@ extension RemoveParamDNRRuleGenerator {
     /// Removeparam, redirects, GPC and the CSP rule must stay above this.
     public static let blockedCountPriority = 1
     /// Bump when `extractBlockedCountLines` changes, so cached lists rescan.
-    static let blockedCountExtractionFormat = 3
+    static let blockedCountExtractionFormat = 4
 
     /// Exception options that lift every block on the page, not just one host.
     private static let pageWideExceptionOptions: Set<String> = ["document", "doc", "urlblock", "genericblock", "all"]
@@ -108,13 +108,18 @@ extension RemoveParamDNRRuleGenerator {
         let scopedSites = sites != nil && includedSites.count == sites?.count ? includedSites : []
 
         if !names.isDisjoint(with: pageWideExceptionOptions) {
-            if !scopedSites.isEmpty { return scopedSites.map { ["S", $0] } }
+            if !includedSites.isEmpty { return includedSites.map { ["S", $0] } }
             return anchoredHost(pattern).flatMap { isCountableHost($0) ? [["S", $0]] : nil } ?? []
         }
         if !names.isDisjoint(with: nonBlockingExceptionOptions) { return [] }
 
         let host = isRegex ? nil : anchoredHost(pattern).flatMap { isCountableHost($0) ? $0 : nil }
         let urlFilter = !isRegex && isCountableURLFilter(pattern) ? pattern : ""
+        if host == nil, isCatchAll(pattern) || isRegex,
+           let targets = options.first(where: { $0.name == "to" })?.value {
+            let hosts = targets.split(separator: "|").map { $0.lowercased() }.filter(isCountableHost)
+            if !hosts.isEmpty { return hosts.map { ["E", $0, "", scopedSites.joined(separator: "|")] } }
+        }
         // Widened to everywhere, a catch-all like `*` or `|http` would
         // cancel every count, so keep it to the sites DNR can express.
         if host == nil, isCatchAll(pattern), scopedSites.isEmpty {
@@ -151,7 +156,9 @@ extension RemoveParamDNRRuleGenerator {
 
     private static func isCountableHost(_ host: String) -> Bool {
         host.contains(".") && host.allSatisfy(\.isASCII) && isSupportedDomain(host)
-            && !host.hasPrefix(".") && !host.hasSuffix(".") && !host.hasPrefix("-")
+            && host.split(separator: ".", omittingEmptySubsequences: false).allSatisfy {
+                !$0.isEmpty && $0.count <= 63 && $0.first != "-" && $0.last != "-"
+            }
     }
 
     private static func isCatchAll(_ pattern: String) -> Bool {
@@ -162,7 +169,7 @@ extension RemoveParamDNRRuleGenerator {
 
     /// Plain ASCII in filter syntax, which DNR's `urlFilter` shares.
     private static func isCountableURLFilter(_ pattern: String) -> Bool {
-        !pattern.isEmpty && pattern.count <= 512 && !pattern.hasPrefix("||*")
+        !pattern.isEmpty && pattern != "|" && pattern != "||" && pattern.count <= 512 && !pattern.hasPrefix("||*")
             && pattern.unicodeScalars.allSatisfy { $0.value > 0x20 && $0.value < 0x7F }
     }
 
@@ -300,6 +307,7 @@ extension RemoveParamDNRRuleGenerator {
             append("allow", condition)
         }
 
+        guard rules.count < blockedCountMaxRules else { return [] }
         // Path rules next: they cost one rule each and cover the busiest
         // trackers, which lists usually block by path rather than whole host.
         for path in paths {
@@ -375,7 +383,13 @@ extension RemoveParamDNRRuleGenerator {
             "ruleIdBase": blockedCountRuleIDBase,
             "ruleIdLimit": blockedCountRuleIDLimit
         ]
-        if !enabled {
+        // A first launch can precede the initial apply. Preserve installed
+        // rules on a later read error or an unavailable app group.
+        let firstLaunch = safeOffset == 0 && knownVersion == nil && containerURL.map {
+            !FileManager.default.fileExists(atPath: $0.appendingPathComponent(blockedCountRulesFilename).path)
+                && !FileManager.default.fileExists(atPath: $0.appendingPathComponent(rulesFilename).path)
+        } == true
+        if !enabled || firstLaunch {
             payload["version"] = ""
             payload["count"] = 0
             payload["rules"] = [] as [[String: Any]]

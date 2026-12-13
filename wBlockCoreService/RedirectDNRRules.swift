@@ -15,7 +15,7 @@ internal import WBEngine
 // redirect of the requests it covers, as it stops the block they stand in for.
 extension RemoveParamDNRRuleGenerator {
     /// Bump when `extractRedirectLines` changes, so cached lists rescan.
-    static let redirectExtractionFormat = 4
+    static let redirectExtractionFormat = 5
     /// The built-in compatibility rules reach every content blocker, so their
     /// exceptions are weighed against every list's redirects too.
     static let compatibilityRedirectLines = extractRedirectLines(
@@ -74,7 +74,9 @@ extension RemoveParamDNRRuleGenerator {
 
     /// DNR type of a resource-type option, including types no stand-in serves.
     private static func requestType(_ option: String) -> String? {
-        redirectTypeMap[option] ?? resourceTypeMap[option]?.first
+        // Keep unsupported types for comparing exception scopes only.
+        if option == "object" || option == "object-subrequest" { return option }
+        return redirectTypeMap[option] ?? resourceTypeMap[option]?.first
     }
 
     private static func domainType(_ option: String) -> String? {
@@ -280,7 +282,7 @@ extension RemoveParamDNRRuleGenerator {
                 if line == nil {
                     let plain = RuleText.trimmed(rawLine)
                     blocks.add(plain)
-                    if line == nil, plain.hasPrefix("@@"), !scopedSources.contains(sourceIndex) {
+                    if plain.hasPrefix("@@"), !scopedSources.contains(sourceIndex) {
                         plainExceptions.append(plain)
                     }
                 }
@@ -296,56 +298,22 @@ extension RemoveParamDNRRuleGenerator {
             parsedSources.append(parsed)
             hostBlocks.append(blocks)
         }
-        // Plain exceptions run to thousands. Keep those that can cover a
-        // directive's host, narrow a host-anchored directive's host/path, or
-        // overlap a host-less directive's `domain=` scope (such as
-        // `*$media,redirect=noopmp3-0.1s,domain=imdb.com,3p` with
-        // `@@||media-imdb.com^$media,domain=imdb.com`).
-        let allDirectives = Array(parsedSources.joined())
-        let exactDirectiveHosts = Set(allDirectives.compactMap { anchoredHost($0.pattern) })
-        let directiveHosts = Set(exactDirectiveHosts.flatMap { selfAndParents(of: $0).map(String.init) })
-        var hostlessDirectiveExactDomains = Set<String>()
-        var hostlessDirectiveParentDomains = Set<String>()
-        for directive in allDirectives where anchoredHost(directive.pattern) == nil {
-            for option in directive.options where option.name == "domain" || option.name == "from" {
-                guard let scope = option.value.flatMap(redirectDomainScope), let included = scope.included else { continue }
-                for domain in included {
-                    hostlessDirectiveExactDomains.insert(domain)
-                    hostlessDirectiveParentDomains.formUnion(selfAndParents(of: domain).map(String.init))
-                }
-            }
-        }
+        // A hostless directive can overlap a plain exception on any host,
+        // including one with no domain option. Filter by host only when safe.
+        let hosts = Set(parsedSources.joined().map { anchoredHost($0.pattern) })
+        let parents = Set(hosts.compactMap { $0 }.flatMap { selfAndParents(of: $0).map(String.init) })
         for plain in plainExceptions {
-            if let host = anchoredHost(plain.dropFirst(2)) {
-                let touchesDirectiveHost = directiveHosts.contains(host)
-                    || selfAndParents(of: host).contains { exactDirectiveHosts.contains(String($0)) }
-                let touchesHostlessDomain = !hostlessDirectiveExactDomains.isEmpty
-                    && plainMentionsDomain(
-                        plain,
-                        exactDirectiveDomains: hostlessDirectiveExactDomains,
-                        parentDirectiveDomains: hostlessDirectiveParentDomains
-                    )
-                guard touchesDirectiveHost || touchesHostlessDomain else { continue }
-            }
+            if !hosts.contains(nil), let host = anchoredHost(plain.dropFirst(2)),
+               !parents.contains(host), !selfAndParents(of: host).contains(where: { hosts.contains(String($0)) }) { continue }
             guard let line = RedirectLine(plain) else { continue }
-            if line.isBadfilter {
-                badfilters.insert(line.identity)
-            } else {
-                exceptions.append(line)
-            }
+            if line.isBadfilter { badfilters.insert(line.identity) }
+            else { exceptions.append(line) }
         }
 
-        // Redirect exceptions are few, and each is weighed against every
-        // directive. A directive looks up covering plain exceptions by its
-        // pattern/host/parents, and narrower plain exceptions by host or domain.
-        // Separate exact and strict-parent domain maps prevent unrelated sites
-        // from colliding on a shared bare TLD (like `com`).
         var redirectExceptions: [RedirectException] = []
         var plainAt: [String: [RedirectException]] = [:]
-        var narrowPlainExceptions: [RedirectException] = []
-        var narrowPlainByHost: [String: [Int]] = [:]
-        var narrowPlainByExactDomain: [String: [Int]] = [:]
-        var narrowPlainByStrictParentDomain: [String: [Int]] = [:]
+        var narrowByHost: [String: [RedirectException]] = [:]
+        var narrow: [RedirectException] = []
         for line in exceptions where !badfilters.contains(line.identity) {
             guard let exception = RedirectException(line) else { continue }
             guard exception.isPlain else {
@@ -353,21 +321,11 @@ extension RemoveParamDNRRuleGenerator {
                 continue
             }
             plainAt[exception.pattern.host ?? exception.pattern.text, default: []].append(exception)
-            if !exception.pattern.text.isEmpty {
-                let narrowIndex = narrowPlainExceptions.count
-                narrowPlainExceptions.append(exception)
-                if let host = exception.pattern.host {
-                    for parent in selfAndParents(of: host) {
-                        narrowPlainByHost[String(parent), default: []].append(narrowIndex)
-                    }
-                }
-                if let domains = exception.excepted {
-                    for domain in domains {
-                        narrowPlainByExactDomain[domain, default: []].append(narrowIndex)
-                        for parent in selfAndParents(of: domain).dropFirst() {
-                            narrowPlainByStrictParentDomain[String(parent), default: []].append(narrowIndex)
-                        }
-                    }
+            guard !exception.pattern.text.isEmpty else { continue }
+            if hosts.contains(nil) { narrow.append(exception) }
+            if let host = exception.pattern.host {
+                for parent in selfAndParents(of: host) where hosts.contains(String(parent)) {
+                    narrowByHost[String(parent), default: []].append(exception)
                 }
             }
         }
@@ -409,43 +367,19 @@ extension RemoveParamDNRRuleGenerator {
                     action: RuleAction(type: "redirect", redirect: Redirect(extensionPath: path)),
                     condition: condition
                 )
-                if let key = try? encoder.encode(rule), seen.insert(key).inserted {
-                    rules.append(rule)
-                }
-
-                // Narrower plain exceptions (e.g. `@@||media-imdb.com^$media,domain=imdb.com`
-                // against `*$media,redirect=noopmp3-0.1s,domain=imdb.com,3p`, or
-                // `@@||wide.example/keep.js$script` against `||wide.example^$script,redirect=noopjs`)
-                // cannot be subtracted from the redirect condition, so emit a higher-priority
-                // DNR `allow` rule for the overlapping subset.
-                var narrowIndices: [Int] = []
-                if let host = pattern.host {
-                    narrowIndices = narrowPlainByHost[host] ?? []
-                } else if let domains = condition.domains {
-                    var seenIndices = Set<Int>()
-                    for domain in domains {
-                        if let subdomainMatches = narrowPlainByStrictParentDomain[domain] {
-                            for idx in subdomainMatches where seenIndices.insert(idx).inserted {
-                                narrowIndices.append(idx)
-                            }
-                        }
-                        for parent in selfAndParents(of: domain) {
-                            if let exactMatches = narrowPlainByExactDomain[String(parent)] {
-                                for idx in exactMatches where seenIndices.insert(idx).inserted {
-                                    narrowIndices.append(idx)
-                                }
-                            }
-                        }
-                    }
-                }
-                for idx in narrowIndices {
-                    let exception = narrowPlainExceptions[idx]
-                    guard let allowRule = redirectAllowRule(
-                        for: exception, against: pattern, important: important, condition: condition
-                    ) else { continue }
-                    if let key = try? encoder.encode(allowRule), seen.insert(key).inserted {
-                        rules.append(allowRule)
-                        exceptionCount += 1
+                // A single hostless redirect can need thousands of exceptions.
+                // Skip the replacement as a unit instead of exhausting Safari's
+                // quota or installing a redirect without all its exceptions.
+                let candidates = pattern.host.map { narrowByHost[$0] ?? [] } ?? narrow
+                let limit = pattern.host == nil ? 128 : candidates.count
+                let allows = Array(candidates.lazy.compactMap {
+                    redirectAllowRule(for: $0, against: pattern, important: important, condition: rule.condition)
+                }.prefix(limit + 1))
+                guard allows.count <= limit else { skipped += 1; continue }
+                for item in [rule] + allows {
+                    if let key = try? encoder.encode(item), seen.insert(key).inserted {
+                        rules.append(item)
+                        if item.action.type == "allow" { exceptionCount += 1 }
                     }
                 }
             }
@@ -649,36 +583,6 @@ extension RemoveParamDNRRuleGenerator {
         return true
     }
 
-    /// Cheap prefilter: whether a plain `@@` line's `domain=`/`from=` option
-    /// overlaps any domain in `domains`.
-    private static func plainMentionsDomain(
-        _ plain: Substring,
-        exactDirectiveDomains: Set<String>,
-        parentDirectiveDomains: Set<String>
-    ) -> Bool {
-        guard let dollar = plain.lastIndex(of: "$") else { return false }
-        let options = plain[plain.index(after: dollar)...]
-        guard RuleText.contains(options, "domain=") || RuleText.contains(options, "from=") else { return false }
-        for part in options.split(separator: ",") {
-            let trimmed = RuleText.trimmed(part)
-            guard let eq = trimmed.firstIndex(of: "=") else { continue }
-            let name = RuleText.lowercased(trimmed[..<eq])
-            guard name == "domain" || name == "from" else { continue }
-            for rawDomain in trimmed[trimmed.index(after: eq)...].split(separator: "|") {
-                let token = RuleText.lowercased(RuleText.trimmed(rawDomain))
-                if token.hasPrefix("~") { continue }
-                if parentDirectiveDomains.contains(token)
-                    || selfAndParents(of: token).contains(where: { exactDirectiveDomains.contains(String($0)) }) {
-                    return true
-                }
-            }
-        }
-        return false
-    }
-
-    /// Builds a higher-priority DNR `allow` rule for a narrower plain blocking
-    /// exception that overlaps an emitted `$redirect` rule, scoped to their
-    /// exact intersection of URL pattern, resource types, party, and domains.
     private static func redirectAllowRule(
         for exception: RedirectException,
         against directive: HostPattern,
@@ -693,6 +597,9 @@ extension RemoveParamDNRRuleGenerator {
                   isSameOrParent(directiveHost, of: exceptionHost),
                   pathCovers(directive.tail, exception.pattern.tail)
             else { return nil }
+        } else if !directive.text.isEmpty {
+            // A path-only redirect must not create allows for unrelated URLs.
+            guard pathCovers(Array(("*" + directive.text).utf8), Array(exception.pattern.text.utf8)) else { return nil }
         }
         let raw = exception.rawPattern
         guard !(raw.hasPrefix("/") && raw.hasSuffix("/") && raw.count > 1),
@@ -861,7 +768,8 @@ extension RemoveParamDNRRuleGenerator {
         if !domains.isEmpty { options.append("domain=" + domains.joined(separator: "|")) }
         if condition.domainType == "thirdParty" { options.append("third-party") }
         if condition.domainType == "firstParty" { options.append("~third-party") }
-        if condition.isUrlFilterCaseSensitive == true { options.append("match-case") }
+        // Native $match-case is only valid on regexes.
+        guard condition.isUrlFilterCaseSensitive != true else { return nil }
         options.append("important")
         return "@@" + (condition.urlFilter ?? "*") + "$" + options.joined(separator: ",")
     }
@@ -873,9 +781,11 @@ extension RemoveParamDNRRuleGenerator {
         public var installedRedirects: Int
         public var hostAccess: Bool
         public var privateAccess: Bool?
+        public var version: String?
         public var reportedAt: Date
 
-        public init(installedRedirects: Int, hostAccess: Bool, privateAccess: Bool?, reportedAt: Date) {
+        public init(installedRedirects: Int, hostAccess: Bool, privateAccess: Bool?, reportedAt: Date, version: String? = nil) {
+            self.version = version
             self.installedRedirects = installedRedirects
             self.hostAccess = hostAccess
             self.privateAccess = privateAccess
@@ -889,6 +799,12 @@ extension RemoveParamDNRRuleGenerator {
         try encoder.encode(status).write(
             to: containerURL.appendingPathComponent(redirectStatusFilename), options: .atomic
         )
+        let url = containerURL.appendingPathComponent(redirectCarveOutsFilename)
+        if let text = try? String(contentsOf: url, encoding: .utf8), !text.isEmpty,
+           !carveOutsAllowed(status: status, version: String(text.prefix(while: { !$0.isNewline }).dropFirst(2)),
+                             redirectCount: text.split(separator: "\n").count - 1) {
+            try "".write(to: url, atomically: true, encoding: .utf8)
+        }
     }
 
     static func loadRedirectStatus(containerURL: URL) -> RedirectStatus? {
@@ -903,8 +819,8 @@ extension RemoveParamDNRRuleGenerator {
     /// Lifting a native block is only safe while wBlock Scripts serves the
     /// replacement: it must have reported recently, with access to every site
     /// and private windows, and at least as many redirects as are planned.
-    public static func carveOutsAllowed(status: RedirectStatus?, redirectCount: Int, now: Date = Date()) -> Bool {
-        guard let status, redirectCount > 0 else { return false }
+    public static func carveOutsAllowed(status: RedirectStatus?, version: String, redirectCount: Int, now: Date = Date()) -> Bool {
+        guard let status, !version.isEmpty, status.version == version, redirectCount > 0 else { return false }
         return status.hostAccess
             && status.privateAccess == true
             && status.installedRedirects >= redirectCount
@@ -913,12 +829,12 @@ extension RemoveParamDNRRuleGenerator {
 
     /// Writes the carve-outs the next content-blocker conversion appends, or
     /// an empty file when they are not safe. Returns the number written.
-    static func saveRedirectCarveOutLines(_ lines: [String], containerURL: URL) -> Int {
+    static func saveRedirectCarveOutLines(_ lines: [String], version: String, containerURL: URL) -> Int {
         let allowed = carveOutsAllowed(
-            status: loadRedirectStatus(containerURL: containerURL), redirectCount: lines.count
+            status: loadRedirectStatus(containerURL: containerURL), version: version, redirectCount: lines.count
         )
         let text = allowed
-            ? "! wBlock: requests wBlock Scripts replaces with stand-ins\n" + lines.joined(separator: "\n")
+            ? "! \(version)\n" + lines.joined(separator: "\n")
             : ""
         let url = containerURL.appendingPathComponent(redirectCarveOutsFilename)
         if (try? String(contentsOf: url, encoding: .utf8)) != text {

@@ -762,6 +762,7 @@ extension AppFilterManager {
         }.value
         var removeParamTruncatedRules = 0
         if case .success(let removeParamDNRSummary) = removeParamDNRResult {
+            Self.notifyDNRRulesChanged()
             removeParamTruncatedRules = removeParamDNRSummary.truncatedRules
             await ConcurrentLogManager.shared.info(
                 .filterApply,
