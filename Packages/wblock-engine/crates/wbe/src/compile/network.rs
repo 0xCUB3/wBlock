@@ -242,8 +242,9 @@ fn compile_rule(
     }
     // A dropped restriction on a catch-all exception can disable filtering
     // on every page. Preserve intentionally global exceptions (e.g. @@*$image).
-    if r.exception && r.pattern.is_match_all() && r.from.is_empty()
-        && (!r.runtime_only_options.is_empty() || !r.method.include.is_empty() || !r.method.exclude.is_empty())
+    if r.exception && r.pattern.is_match_all() && r.from.include.is_empty()
+        && (r.party == Party::StrictThird || !r.scope.is_empty() && r.party != Party::Any
+            || !r.runtime_only_options.is_empty() || !r.method.include.is_empty() || !r.method.exclude.is_empty())
     {
         return Err("dnr:unscoped-exception".into());
     }
@@ -2680,6 +2681,8 @@ mod tests {
             NetworkRule { to: DomainList { include: vec![], exclude: hosts(&["except.org"]) }, ..exc("@@*") },
             NetworkRule { from: DomainList { include: vec![DomainMatcher::Regex("(?=a)b".into())], exclude: vec![] }, ..exc("@@*") },
             NetworkRule { scope: ExceptionScope::DOC, ..exc("@@/(?=a)b/") },
+            NetworkRule { party: Party::StrictThird, ..exc("@@*") },
+            NetworkRule { party: Party::Third, scope: ExceptionScope::DOC, ..exc("@@*") },
         ] {
             assert_eq!(drop_reason(&[rule], V15), ["dnr:unscoped-exception"]);
         }
