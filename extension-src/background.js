@@ -486,13 +486,8 @@
       persistConfigCacheTimer = null;
       if (generation !== configurationGeneration) return;
       try {
-        const entries = [];
-        for (const [key, configuration] of cache) {
-          // Top-frame cache keys have no topUrl component.
-          if (key.endsWith("#")) {
-            entries.push([key, configuration]);
-          }
-        }
+        // Only top frames have an empty top URL component.
+        const entries = [...cache].filter(([key]) => key.endsWith("#"));
         await browser.storage.local.set({
           [PERSISTED_CONFIG_CACHE_KEY]: {
             schemaVersion: PERSISTED_CONFIG_CACHE_SCHEMA_VERSION,
@@ -764,22 +759,15 @@
     }
   };
   connectNativeStatePort();
-  /**
-   * Returns a cache key for the given URL and top-level URL.
-   *
-   * @param url - Page URL for which the rules are requested.
-   * @param topUrl - Top-level page URL (to distinguish between frames)
-   * @returns The cache key.
-   */
-  const normalizeTopHost = topUrl => {
-    if (typeof topUrl !== "string" || !topUrl) return "";
-    try {
-      return new URL(topUrl).hostname.toLowerCase();
-    } catch (_) {
-      return topUrl;
-    }
+  const hostOf = url => {
+    try { return new URL(url).hostname; } catch { return ""; }
   };
-  const cacheKey = (url, topUrl) => `${url}#${normalizeTopHost(topUrl)}`;
+  // Pending lookups and URL-sensitive rules retain the entire URL, including fragments.
+  const cacheKey = (url, topUrl) => `${url}#${topUrl ? hostOf(topUrl) || topUrl : ""}`;
+  const hostKey = (url, topUrl) => {
+    const host = /^https?:\/\//i.test(url) && hostOf(url);
+    return host && cacheKey(host, topUrl);
+  };
   // Native lookup also refreshes the bounded configuration cache.
   const requestConfiguration = async (request, url, topUrl) => {
     if (typeof url === "string" && url !== NATIVE_WARMUP_URL && /^https?:\/\//i.test(url)) {
@@ -787,33 +775,23 @@
     }
     const generation = configurationGeneration;
     const epoch = nativeStateEpoch;
-    // Prepare the request payload.
-    request.payload = {
-      url,
-      topUrl
-    };
+    request.payload = { url, topUrl };
     // Page rules must not wait behind maintenance downloads. Same-page
     // requests are still coalesced by requestConfigurationCoalesced.
-    const response = await (request.includeUserScripts
+    const message = await (request.includeUserScripts
       ? readNativeRecently(request, sendUserScriptRequest,
           reply => Array.isArray(reply.userScripts) && reply.userScripts.length === 0 && !reply.userScriptsError)
       : sendPriorityNativeMessage(request));
-    const message = response;
     if (request.includeUserScripts && message) {
       request.userScripts = message.userScripts;
       request.userScriptsError = message.userScriptsError;
       request.zapper = message.zapper;
     }
-    if (message && message.state === "error") {
-      throw new Error(message.error || "Native configuration unavailable");
-    }
-    if (!message || !message.payload) {
-      const error = message && message.error ? message.error : "Native configuration unavailable";
-      throw new Error(error);
+    if (message?.state === "error" || !message?.payload) {
+      throw new Error(message?.error || "Native configuration unavailable");
     }
     // Inert responses must not replace a usable configuration in the cache.
     const configuration = message.payload;
-    const key = cacheKey(url, topUrl);
     const fresh = epoch === nativeStateEpoch;
     if (configuration.disabled === true || configuration.paused === true) {
       // Pause and site state must not populate the persistent rule cache or
@@ -838,7 +816,9 @@
     if (currentTimestamp > 0 && incomingTimestamp > 0 && incomingTimestamp < currentTimestamp) {
       return configuration;
     }
+    let persist = topUrl === undefined;
     if (incomingTimestamp > currentTimestamp || (currentTimestamp === 0 && configuration.engineTimestamp !== engineTimestamp)) {
+      persist ||= cache.size > 0;
       cache.clear();
       forgetRecentNativeState();
       void clearWarmScriptlets();
@@ -846,21 +826,20 @@
       engineTimestamp = configuration.engineTimestamp;
     }
     if (url === NATIVE_WARMUP_URL || url.startsWith("wbe-popup-")) return configuration;
+    const key = (configuration.urlScoped === false && hostKey(url, topUrl)) || cacheKey(url, topUrl);
     if (fresh) {
       configValidatedAt.set(key, Date.now());
       if (topUrl === undefined) recordHostBlockingState(url, configuration.disabled, configuration.paused);
     }
-    // Save the new message in the cache for the given URL. Delete the key
-    // first so Map insertion order doubles as LRU order for the persisted
-    // slice.
     cache.delete(key);
     cache.set(key, configuration);
     if (cache.size > CONFIG_CACHE_LIMIT) {
       const evicted = cache.keys().next().value;
+      persist ||= evicted.endsWith("#");
       cache.delete(evicted);
       configValidatedAt.delete(evicted);
     }
-    persistConfigCache();
+    if (persist) persistConfigCache();
     return configuration;
   };
   // Safari lacks onCreatedNavigationTarget. As in uBO, a newly created tab
@@ -918,28 +897,44 @@
     return requestPromise;
   };
   const getConfiguration = async (message, url, topUrl, authoritative = false) => {
-    // Userscript replies need a native answer even when rules are cached. Carry
-    // both in one native request; cache only the configuration. A bfcache restore
-    // takes the same path, so a page cached before a settings change does not
-    // bring back rules the change has already retired.
-    if (message.includeUserScripts || authoritative) {
-      return { configuration: await requestConfiguration(message, url, topUrl), fromCache: false };
-    }
+    // Userscripts and bfcache restores always need a current native answer.
+    if (message.includeUserScripts || authoritative) return requestConfiguration(message, url, topUrl);
     await configCacheHydration;
-    const key = cacheKey(url, topUrl);
-    if (cache.has(key) && isConfigFresh(key)) {
-      return { configuration: cache.get(key), fromCache: true, fresh: true };
+    const exact = cacheKey(url, topUrl);
+    const key = cache.has(exact) ? exact : hostKey(url, topUrl);
+    const cached = key && cache.get(key);
+    if (!cached) return requestConfigurationCoalesced(message, url, topUrl);
+    cache.delete(key);
+    cache.set(key, cached);
+    if (!isConfigFresh(key)) {
+      const epoch = nativeStateEpoch;
+      const state = await requestBlockingState(hostOf(topUrl ?? url));
+      if (typeof state?.disabled !== "boolean" || typeof state.paused !== "boolean") {
+        throw new Error("Invalid blocking state from native host");
+      }
+      if (state.disabled || state.paused) {
+        forgetRecentNativeState();
+        void clearWarmScriptlets();
+        void clearWarmProcedural();
+        return state;
+      }
+      if (epoch !== nativeStateEpoch || cache.get(key) !== cached) {
+        return requestConfigurationCoalesced(message, url, topUrl);
+      }
+      if (state.engineTimestamp === undefined) {
+        // Older native hosts cannot validate a cached payload.
+        void requestConfigurationCoalesced(message, url, topUrl).catch(error =>
+          console.warn("[wBlock] Background configuration refresh failed:", error));
+      } else {
+        if (!(state.engineTimestamp > 0 && state.engineTimestamp === cached.engineTimestamp
+          && typeof state.cosmeticFiltering === "boolean" && state.cosmeticFiltering === cached.cosmeticFiltering)) {
+          return requestConfigurationCoalesced(message, url, topUrl);
+        }
+        configValidatedAt.set(key, Date.now());
+        if (topUrl === undefined) recordHostBlockingState(url, false, false);
+      }
     }
-    if (cache.has(key)) {
-      // Revalidate without making the cached path wait for the full rules lookup.
-      void requestConfigurationCoalesced(message, url, topUrl).catch(error => {
-        console.warn("[wBlock] Background configuration refresh failed:", error);
-      });
-      const configuration = cache.get(key);
-      if (configuration) return { configuration, fromCache: true };
-    }
-    const configuration = await requestConfigurationCoalesced(message, url, topUrl);
-    return { configuration, fromCache: false };
+    return { ...cached, disabled: false, paused: false };
   };
   const emptyConfigurationForState = (disabled, paused) => ({
     css: [],
@@ -966,75 +961,23 @@
   // Native configuration and site state for one frame. Page loads and bfcache
   // restores both read through here so the state checks cannot drift apart.
   const resolveFrameConfiguration = async (message, url, topUrl, authoritative = false) => {
-    let configurationResult;
     try {
-      configurationResult = await getConfiguration(message, url, topUrl, authoritative);
+      const configuration = await getConfiguration(message, url, topUrl, authoritative);
+      const { disabled, paused } = configuration;
+      const response = { type: MessageType.InitContentScript };
+      if (message.includeUserScripts) {
+        response.userScripts = message.userScripts;
+        response.userScriptsError = message.userScriptsError;
+        response.zapper = message.zapper;
+      }
+      if (typeof disabled === "boolean" && typeof paused === "boolean") Object.assign(response, { disabled, paused });
+      const applies = disabled !== true && paused !== true;
+      return { configuration: applies ? configuration : emptyConfigurationForState(disabled, paused), response, applies };
     } catch (error) {
-      const errorMessage = String(error && error.message ? error.message : error);
+      const errorMessage = String(error?.message ?? error);
       logError('[wBlock] Native configuration lookup failed for ', url, errorMessage);
       return { error: errorMessage };
     }
-    if (!configurationResult || !configurationResult.configuration) {
-      const errorMessage = "Native configuration unavailable";
-      logError('[wBlock]', errorMessage, url);
-      return { error: errorMessage };
-    }
-    const { configuration: cachedConfiguration, fromCache, fresh } = configurationResult;
-    let configuration = cachedConfiguration;
-    let cachedBlockingState = null;
-    if (fresh) {
-      cachedBlockingState = { disabled: false, paused: false };
-      configuration = { ...cachedConfiguration, disabled: false, paused: false };
-    } else if (fromCache) {
-      // Site state covers the whole tab, as native if-domain rules do.
-      let host = "";
-      try {
-        host = new URL(topUrl ?? url).hostname;
-      } catch {}
-      try {
-        const state = await requestBlockingState(host);
-        if (!state || typeof state.disabled !== "boolean" || typeof state.paused !== "boolean") {
-          throw new Error("Invalid blocking state from native host");
-        }
-        cachedBlockingState = state;
-      } catch (error) {
-        const errorMessage = String(error && error.message ? error.message : error);
-        logError('[wBlock] Cached configuration state lookup failed for ', url, errorMessage);
-        return { error: errorMessage };
-      }
-      if (cachedBlockingState.disabled || cachedBlockingState.paused) {
-        forgetRecentNativeState();
-        void clearWarmScriptlets();
-        void clearWarmProcedural();
-        configuration = emptyConfigurationForState(
-          cachedBlockingState.disabled,
-          cachedBlockingState.paused
-        );
-      } else {
-        configuration = {
-          ...cachedConfiguration,
-          disabled: false,
-          paused: false
-        };
-      }
-    } else if (configuration.disabled === true || configuration.paused === true) {
-      configuration = emptyConfigurationForState(configuration.disabled === true, configuration.paused === true);
-    }
-    // Preserve native state on both response paths. Cached state is never used;
-    // it is replaced with the result of the priority state lookup above.
-    const response = {
-      type: MessageType.InitContentScript,
-      ...(message.includeUserScripts ? { userScripts: message.userScripts, userScriptsError: message.userScriptsError, zapper: message.zapper } : {}),
-      ...(fromCache
-        ? cachedBlockingState
-        : typeof configuration.disabled === "boolean"
-          && typeof configuration.paused === "boolean"
-          ? { disabled: configuration.disabled, paused: configuration.paused }
-          : {})
-    };
-    // Rules served from cache under an inert state are not applied.
-    const applies = !fromCache || !(cachedBlockingState.disabled || cachedBlockingState.paused);
-    return { configuration, response, applies };
   };
   // Re-applies only the page's styles and hides to a restored bfcache page. No
   // scriptlets, procedural filters, userscripts or no-autoplay: those are still live
@@ -1063,13 +1006,6 @@
     const { state, error } = await insertFrameStyles({ tabId, frameIds: [frameId] }, configuration);
     return { restored: state === "applied", state, error };
   };
-  /**
-   * Message listener that intercepts messages sent to the background script.
-   *
-   * @param request Message from the content script.
-   * @param sender The sender of the message.
-   * @returns The response message from the native host.
-   */
   const gmConnectAllows = (entries, target, pageURL) => {
     try {
       const url = new URL(target);
@@ -1869,7 +1805,6 @@
   }
 
   const handleMessages = async (request, sender) => {
-    // Cast the incoming request to `Message`.
     let message = request;
     if (message && message.action === "wblock:popup:nativeMessage") {
       const nativeRequest = message.message;

@@ -62,6 +62,8 @@ pub struct PagePayload {
     pub scriptlets: Vec<Vec<String>>,
     /// True when a `$generichide` exception applies to the page.
     pub generichide: bool,
+    #[serde(rename = "urlScoped")]
+    pub url_scoped: bool,
     /// Present only for a popup-target lookup on the opener URL.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub popup_blocked: Option<bool>,
@@ -779,12 +781,13 @@ impl Engine {
     /// The scopes of the page exceptions that apply to the page at `url`.
     /// `keys` must hold `host_keys(host)` on entry; this method may append
     /// regex and label keys to it.
-    fn page_scope(&self, url: &str, host: &str, keys: &mut Vec<String>) -> ExceptionScope {
+    fn page_scope(&self, url: &str, host: &str, keys: &mut Vec<String>) -> (ExceptionScope, bool) {
         self.pages.extend_regex_keys(host, keys);
         keys.extend(host.split('.').map(|label| format!("|{label}")));
         let lowered = url.to_ascii_lowercase();
         let mut regexes = self.page_regexes.borrow_mut();
         let mut scope = ExceptionScope::empty();
+        let mut url_scoped = false;
         for id in self.pages.ids_for(keys, true, true).0 {
             let mut call = self.pages.reader(id);
             let (Some(7), Some(_), Some(bits), Some(case), Some(needle), Some(pattern), Some(to), Some(not_to)) =
@@ -794,13 +797,15 @@ impl Engine {
             let has = |k: &str| keys.iter().any(|key| key == k);
             if !to.is_empty() && !to.split('\n').any(has) || !not_to.is_empty() && not_to.split('\n').any(has) { continue; }
             if pattern != ".*" {
+                // Even a miss can match another URL on this host, including a URL in its query.
+                url_scoped |= bits != ExceptionScope::GENERICBLOCK;
                 if !needle.split_first().is_none_or(|(first, rest)| memchr::memchr_iter(*first, lowered.as_bytes()).any(|i| lowered.as_bytes()[i + 1..].starts_with(rest))) { continue; }
                 let regex = regexes.entry(id).or_insert_with(|| CachedRegex::new(pattern, case != b"1").ok());
                 if !regex.as_mut().is_some_and(|r| r.is_match(url.as_bytes())) { continue; }
             }
             scope |= bits;
         }
-        scope
+        (scope, url_scoped)
     }
 
     /// Normal page URLs return cosmetics and scriptlets. Internal
@@ -818,16 +823,16 @@ impl Engine {
             let host = host_of(source).to_ascii_lowercase();
             let mut keys = host_keys(&host);
             let base_len = keys.len();
-            let scope = self.page_scope(source, &host, &mut keys);
+            let (scope, _) = self.page_scope(source, &host, &mut keys);
             keys.truncate(base_len);
             let blocked = !scope.contains(ExceptionScope::DOC)
                 && self.blocks_popup(&host, &mut keys, target, scope.contains(ExceptionScope::GENERICBLOCK));
-            return PagePayload { hide: vec![], styles: vec![], procedural: vec![], scriptlets: vec![], generichide: false, popup_blocked: Some(blocked) };
+            return PagePayload { hide: vec![], styles: vec![], procedural: vec![], scriptlets: vec![], generichide: false, url_scoped: true, popup_blocked: Some(blocked) };
         }
         let host = host_of(url).to_ascii_lowercase();
         let mut keys = host_keys(&host);
         let base_len = keys.len();
-        let scope = self.page_scope(url, &host, &mut keys);
+        let (scope, url_scoped) = self.page_scope(url, &host, &mut keys);
         let specific_off = scope.contains(ExceptionScope::SHIDE);
         let generic_off = scope.contains(ExceptionScope::GHIDE);
         let document = scope.contains(ExceptionScope::DOC);
@@ -851,7 +856,7 @@ impl Engine {
             if !elemhide { list.push(call[1].to_owned()); }
         }
         hide.sort_unstable();
-        PagePayload { hide, styles, procedural, scriptlets, generichide: elemhide || generic_off, popup_blocked: None }
+        PagePayload { hide, styles, procedural, scriptlets, generichide: elemhide || generic_off, url_scoped, popup_blocked: None }
     }
     fn blocks_popup(&self, host: &str, keys: &mut Vec<String>, target: &str, genericblock: bool) -> bool {
         // As uBO, data: and blob: targets are tested too; about:blank is where
@@ -1302,6 +1307,14 @@ mod tests {
 
     fn lines(text: &str) -> Vec<String> {
         text.lines().map(str::to_owned).collect()
+    }
+
+    #[test]
+    fn embedded_url_can_change_page_scope_on_the_same_host() {
+        let engine = Engine::build(&lines("@@://localhost/$generichide"));
+        let plain = engine.lookup("https://example.com/");
+        let embedded = engine.lookup("https://example.com/?next=http://localhost/");
+        assert!(plain.url_scoped && embedded.url_scoped && !plain.generichide && embedded.generichide);
     }
 
     #[test]

@@ -441,11 +441,13 @@ public enum WebExtensionRequestHandler {
                                 message?["error"] = errorMessage
                             } else if var payload = lookup.payload {
                                 // Honor per-site cosmetic filtering immediately without stripping scriptlets.
-                                if !CosmeticFilteringPreference.isEnabled(onHost: site.host ?? "") {
+                                let cosmeticFiltering = CosmeticFilteringPreference.isEnabled(onHost: site.host ?? "")
+                                if !cosmeticFiltering {
                                     payload["css"] = []
                                     payload["styles"] = []
                                     payload["procedural"] = []
                                 }
+                                payload["cosmeticFiltering"] = cosmeticFiltering
                                 message?["payload"] = payload
                             } else {
                                 message?["payload"] = nil
@@ -1118,7 +1120,11 @@ public enum WebExtensionRequestHandler {
             // here so cached configurations are not replayed on them.
             let disabledSites = await currentFilterDisabledSites()
             let disabled = !host.isEmpty && HostMatcher.isHostDisabled(host: host, disabledSites: disabledSites)
-            reply(context, ["disabled": disabled, "paused": paused])
+            reply(context, [
+                "disabled": disabled, "paused": paused,
+                "engineTimestamp": FilterEngineStore.currentTimestamp(groupIdentifier: GroupIdentifier.shared.value),
+                "cosmeticFiltering": CosmeticFilteringPreference.isEnabled(onHost: host)
+            ])
         }
     }
 

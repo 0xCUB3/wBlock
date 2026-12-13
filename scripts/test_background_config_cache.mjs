@@ -905,6 +905,32 @@ const loadBg = (opts = {}) => makeBackgroundHarness({ source: bundleSource, tabs
     cosSt.nativeMessages.filter((m) => m?.type === "InitContentScript").length === cosBefore + 1);
 }
 
+for (const [label, filePath] of BACKGROUND_FILES) {
+  let lookups = 0, validations = 0;
+  const state = { disabled: false, paused: false, engineTimestamp: 42, cosmeticFiltering: true };
+  const bg = loadBg({ source: readFileSync(filePath, "utf8"), fakeTimers: true, nativeHandler(m) {
+    if (m.action === "getBlockingState") { validations++; return { ...state }; }
+    if (m.payload?.url) lookups++;
+    return { payload: makeConfig([], state.engineTimestamp, [], [], { ...state, urlScoped: state.engineTimestamp > 42 }) };
+  } });
+  const visit = path => bg.onMessage({ type: "InitContentScript" }, topFrameSender("https://cache.example/" + path));
+  await visit("a");
+  await visit("b");
+  await bg.timers.advance(6000);
+  await visit("c");
+  await visit("d");
+  check(label + " shares host rules and renews freshness with one state check", lookups === 1 && validations === 1);
+  await bg.timers.advance(6000);
+  state.engineTimestamp++;
+  await visit("e#one");
+  check(label + " reloads changed engine", lookups === 2);
+  await bg.timers.advance(6000);
+  state.cosmeticFiltering = false;
+  await visit("e#one");
+  await visit("e#two");
+  check(label + " reloads changed cosmetics and keeps URL fragments distinct", lookups === 4);
+}
+
 // 12. Bounded configuration retention (both extension-src & minified bundle).
 for (const [label, filePath] of BACKGROUND_FILES) {
   const maps = [];

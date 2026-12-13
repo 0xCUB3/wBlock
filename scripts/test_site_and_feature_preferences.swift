@@ -507,6 +507,8 @@ struct SiteAndFeaturePreferencesTests {
             let batched = await send(["action": "getPopupState", "host": host, "url": url])
             check(batched["ok"] as? Bool == true, "getPopupState ok")
 
+            let state = await send(["action": "getBlockingState", "host": host])
+            check(state["engineTimestamp"] is Int64 && state["cosmeticFiltering"] is Bool, "cache validation metadata")
             let indPause = await send(["action": "getBlockingPausedState"])
             let indSite = await send(["action": "getSiteFilterDisabledState", "host": host])
             let indLists = await send(["action": "getSiteFilterLists", "host": host])

@@ -571,7 +571,7 @@ mod tests {
     #[test]
     fn engine_round_trip_through_c_abi() {
         unsafe {
-            let (path, offset) = build_file("round-trip", b"header", "example.com##.ad\nexample.com##+js(set-constant, a, true)");
+            let (path, offset) = build_file("round-trip", b"header", "example.com##.ad\nexample.com##+js(set-constant, a, true)\n@@||scoped.example/app/$document");
             let engine = wbe_engine_open(path.as_ptr(), offset);
             assert!(!engine.is_null(), "{}", last_error());
             // A publish replaces the file; the open engine keeps its mapping.
@@ -583,6 +583,10 @@ mod tests {
                 json.contains(r#""scriptlets":[["set-constant","a","true"]]"#),
                 "{json}"
             );
+            assert!(json.contains(r#""urlScoped":false"#), "{json}");
+            let scoped_url = c("https://scoped.example/other");
+            let scoped_json = take(wbe_engine_lookup(engine, scoped_url.as_ptr(), ptr::null()));
+            assert!(scoped_json.contains(r#""urlScoped":true"#), "{scoped_json}");
             wbe_engine_free(engine);
         }
     }

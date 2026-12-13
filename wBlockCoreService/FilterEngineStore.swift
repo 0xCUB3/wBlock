@@ -79,13 +79,12 @@ enum FilterEngineStore {
         os_log(.info, published ? "Published filter engine: %d bytes" : "Abandoned filter engine (%d bytes) for a newer publish", engine.count)
     }
 
-    /// Whether an engine has been published, so the Scripts extension has one.
-    static func hasPublishedEngine(groupIdentifier: String) -> Bool {
+    static func currentTimestamp(groupIdentifier: String) -> Int64 {
         guard let containerURL = FileManager.default.containerURL(
             forSecurityApplicationGroupIdentifier: groupIdentifier
-        ) else { return false }
+        ) else { return 0 }
         let directory = containerURL.appendingPathComponent(directoryName, isDirectory: true)
-        return readSnapshot(in: directory) != nil
+        return readSnapshot(in: directory)?.timestamp ?? 0
     }
 
     /// The per-page payload for `url` (see Packages/wblock-engine/docs/BRIEF.md),
