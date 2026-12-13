@@ -234,7 +234,7 @@ public enum RemoveParamDNRRuleGenerator {
         let generated = generateRulesEncoded(
             from: rulesText, redirectSources: redirectSources, scopedRedirectSources: scopedRedirectSources,
             regexRedirects: regexRedirects, disabledSites: disabledSites
-        )
+        ) { (try? encodeRules($0)) ?? emptyRulesData }
         return (generated.rules, generated.summary)
     }
 
@@ -243,8 +243,9 @@ public enum RemoveParamDNRRuleGenerator {
         redirectSources: [String],
         scopedRedirectSources: Set<Int>,
         regexRedirects: [RegexRedirectPreference.Rule],
-        disabledSites: [String]
-    ) -> (rules: [DeclarativeRule], data: Data, summary: Summary) {
+        disabledSites: [String],
+        encode: ([DeclarativeRule]) throws -> Data
+    ) rethrows -> (rules: [DeclarativeRule], data: Data, summary: Summary) {
         let resolvedRedirects = resourceRedirectRules(fromSources: redirectSources, scopedSources: scopedRedirectSources)
         let customRegexRedirectRules: [DeclarativeRule] = {
             guard !regexRedirects.isEmpty else { return [] }
@@ -348,7 +349,7 @@ public enum RemoveParamDNRRuleGenerator {
         let resourceRedirectRules = rules.reduce(into: 0) { count, rule in
             if rule.action.redirect?.extensionPath != nil || rule.action.redirect?.regexSubstitution != nil { count += 1 }
         }
-        let data = (try? encodeRules(rules)) ?? emptyRulesData
+        let data = try encode(rules)
         return (rules, data, Summary(
             generatedRules: rules.count, removeParamRules: removeParamRules, exceptionRules: exceptionRules,
             skippedRules: skippedRules, truncatedRules: truncatedRules, disabledSiteAllowRules: disabledAllowRulesCount,
@@ -441,9 +442,10 @@ public enum RemoveParamDNRRuleGenerator {
             containerURL: containerURL,
             includeBlockedCount: blockedCount
         )
-        let generated = generateRulesEncoded(
+        let generated = try generateRulesEncoded(
             from: extracted.removeParam, redirectSources: extracted.redirectSources,
-            scopedRedirectSources: extracted.scopedRedirectSources, regexRedirects: resolvedRegexRedirects, disabledSites: []
+            scopedRedirectSources: extracted.scopedRedirectSources, regexRedirects: resolvedRegexRedirects,
+            disabledSites: [], encode: encodeRules
         )
         let blockedCountRules = blockedCount ? generateBlockedCountRules(from: extracted.blockedCount) : []
         let carveOutLines = generated.rules.compactMap(carveOutLine)
@@ -519,7 +521,12 @@ public enum RemoveParamDNRRuleGenerator {
         }
         let disabledRules = generateDisabledSiteRules(disabledSites)
         let disabledRulesData = try encodeRules(disabledRules)
-        return try FileLock.withLock(at: containerURL.appendingPathComponent(saveLockFilename, isDirectory: false), timeout: saveLockTimeoutSeconds, suspension: suspension) {
+        let lockURL = containerURL.appendingPathComponent(saveLockFilename, isDirectory: false)
+        return try FileLock.withLock(
+            at: lockURL,
+            timeout: saveLockTimeoutSeconds,
+            suspension: suspension
+        ) {
             try writeDisabledSiteRulesIfChanged(disabledRulesData, containerURL: containerURL)
             let needsBaseMigration = savedGeneration(containerURL: containerURL) == nil
                 && [rulesFilename, blockedCountRulesFilename].contains { hasNonEmptyRuleFile(at: containerURL.appendingPathComponent($0)) }

@@ -353,10 +353,14 @@ struct DNRRulesSuite {
         try FileManager.default.createDirectory(at: corruptDSDir, withIntermediateDirectories: true)
         try FileManager.default.createDirectory(at: freshDSDir, withIntermediateDirectories: true)
         try FilterArtifactStorage.write(Data("{not-json".utf8), to: corruptDSDir.appendingPathComponent(G.disabledSiteRulesFilename))
-        expect(try (G.loadDisabledSiteRulesPayload(containerURL: corruptDSDir, offset: 0, limit: 250)["ok"] as? Bool) == false
-               && (G.loadDisabledSiteRulesPayload(containerURL: nil, offset: 0, limit: 250)["ok"] as? Bool) == false
-               && (G.loadDisabledSiteRulesPayload(containerURL: freshDSDir, offset: 0, limit: 250)["ok"] as? Bool) == true
-               && !saveDS(["fresh.example"], freshDSDir).needsBaseMigration, "disabled-site corrupt/unavailable/fresh handling")
+        expect((G.loadDisabledSiteRulesPayload(containerURL: corruptDSDir, offset: 0, limit: 250)["ok"] as? Bool) == false,
+               "corrupt disabled-site JSON returns error")
+        expect((G.loadDisabledSiteRulesPayload(containerURL: nil, offset: 0, limit: 250)["ok"] as? Bool) == false,
+               "unavailable container must not clear disabled-site protection")
+        expect((G.loadDisabledSiteRulesPayload(containerURL: freshDSDir, offset: 0, limit: 250)["ok"] as? Bool) == true,
+               "fresh container without disabled-site file returns empty")
+        expect(try !saveDS(["fresh.example"], freshDSDir).needsBaseMigration,
+               "fresh container does not request base migration")
 
         let pageURL = "https://example.com/?utm_source=x&keep=1"
         expectEqual(G.cleanSavedPageURL(pageURL, containerURL: dir), "https://example.com/?keep=1", "page clean")

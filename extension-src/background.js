@@ -3444,9 +3444,10 @@
       }
       return ranges.join(",");
     };
-    if (!forceReconcile && dsHeader && !dsHeader.unchanged && baseMatchesHeaders && rpHeader.unchanged
-      && (!bcHeader || bcHeader.unchanged) && typeof saved.installedRedirects === "number"
-      && typeof saved.disabledIDs === "string") {
+    const canFastSwapDisabledOnly = !forceReconcile && dsHeader && !dsHeader.unchanged
+      && baseMatchesHeaders && rpHeader.unchanged && (!bcHeader || bcHeader.unchanged)
+      && typeof saved.installedRedirects === "number" && typeof saved.disabledIDs === "string";
+    if (canFastSwapDisabledOnly) {
       try {
         const loadedDisabled = await loadDNRRules(dsHeader);
         const { prepared: preparedDisabled } = await prepareRemoveParamRulesForRuntime(loadedDisabled.rules);
@@ -3455,6 +3456,8 @@
           const verifyIDs = Array.from(new Set([...prevIDs, ...preparedDisabled.map(r => r.id)]));
           if (verifyIDs.length) {
             verifiedDNRInstall = null;
+            // A suspended worker must not leave stale disabledIDs for a partial swap.
+            await browser.storage.local.remove(REMOVE_PARAM_DNR_STORAGE_KEY);
             await dnr.updateDynamicRules({ ...(prevIDs.length && { removeRuleIds: prevIDs }), addRules: preparedDisabled });
             if (Number(dnr.MAX_NUMBER_OF_DYNAMIC_AND_SESSION_RULES) > 0 && typeof dnr.getDynamicRules === "function") {
               const actualDisabled = await dnr.getDynamicRules({ ruleIds: verifyIDs }).catch(() => null);
@@ -3641,7 +3644,7 @@
       }
       return rules;
     };
-    if (dsHeader && (!disabledCurrent || (disabledProtectionFailed && trackedDisabledRules.length > 0))) {
+    if (dsHeader && !disabledCurrent) {
       const removeDisabledIDs = trackedDisabledRules.length ? trackedDisabledRules.map(r => r.id) : undefined;
       if (installDisabledRules.length || removeDisabledIDs) {
         installDisabledRules = await installBatch(installDisabledRules, removeDisabledIDs);
