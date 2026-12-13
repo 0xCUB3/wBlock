@@ -1120,15 +1120,10 @@ public enum WebExtensionRequestHandler {
             // here so cached configurations are not replayed on them.
             let disabledSites = await currentFilterDisabledSites()
             let disabled = !host.isEmpty && HostMatcher.isHostDisabled(host: host, disabledSites: disabledSites)
-            let cosmeticFiltering = host.isEmpty
-                ? CosmeticFilteringPreference.isEnabled()
-                : CosmeticFilteringPreference.isEnabled(onHost: host)
-            let engineTimestamp = FilterEngineStore.currentTimestamp(groupIdentifier: GroupIdentifier.shared.value)
             reply(context, [
-                "disabled": disabled,
-                "paused": paused,
-                "engineTimestamp": engineTimestamp,
-                "cosmeticFiltering": cosmeticFiltering,
+                "disabled": disabled, "paused": paused,
+                "engineTimestamp": FilterEngineStore.currentTimestamp(groupIdentifier: GroupIdentifier.shared.value),
+                "cosmeticFiltering": CosmeticFilteringPreference.isEnabled(onHost: host)
             ])
         }
     }

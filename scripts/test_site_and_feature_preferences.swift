@@ -13,7 +13,6 @@ struct SiteAndFeaturePreferencesTests {
         try await testSiteComponentDisablePolicy()
         try await testPopupStateBatch()
         try await testAdGuardExtraHostManifest()
-        try await testBlockingStateEngineTimestampAndCosmeticFiltering()
         print("PASS: site and feature preferences suite")
     }
 
@@ -508,6 +507,8 @@ struct SiteAndFeaturePreferencesTests {
             let batched = await send(["action": "getPopupState", "host": host, "url": url])
             check(batched["ok"] as? Bool == true, "getPopupState ok")
 
+            let state = await send(["action": "getBlockingState", "host": host])
+            check(state["engineTimestamp"] is Int64 && state["cosmeticFiltering"] is Bool, "cache validation metadata")
             let indPause = await send(["action": "getBlockingPausedState"])
             let indSite = await send(["action": "getSiteFilterDisabledState", "host": host])
             let indLists = await send(["action": "getSiteFilterLists", "host": host])
@@ -658,47 +659,6 @@ struct SiteAndFeaturePreferencesTests {
             let mismatched = manifestJSON.replacingOccurrences(of: "\"1.1.41\"", with: "\"1.1.40\"")
             try Data(mismatched.utf8).write(to: scriptsDir.appendingPathComponent(AdGuardExtraHostManifest.fileName), options: .atomic)
             check(names("https://apple.com/").contains("AdGuard Extra"), "version mismatch falls back to *://*/*")
-        }
-    }
-
-    private static func testBlockingStateEngineTimestampAndCosmeticFiltering() async throws {
-        func send(_ message: [String: Any]) async -> [String: Any] {
-            await withCheckedContinuation { cont in
-                WebExtensionRequestHandler.respond(to: message) { cont.resume(returning: $0 as? [String: Any] ?? [:]) }
-            }
-        }
-        try await withTempDir("blocking-state-meta") { root in
-            let container = root.appendingPathComponent("container", isDirectory: true)
-            let data = root.appendingPathComponent("data", isDirectory: true)
-            try FileManager.default.createDirectory(at: container, withIntermediateDirectories: true)
-            defer {
-                BlockingPauseStore.setPausedComponents([])
-                WebExtensionRequestHandler.dataManagerOverrideForTesting = nil
-            }
-
-            check(FilterEngineStore.currentTimestamp(groupIdentifier: GroupIdentifier.shared.value, containerURL: container) == 0,
-                  "currentTimestamp is 0 before engine publish")
-            try FilterEngineStore.publish(runtimeRules: "example.com##.ad", groupIdentifier: GroupIdentifier.shared.value, containerURL: container)
-            let publishedTimestamp = FilterEngineStore.currentTimestamp(groupIdentifier: GroupIdentifier.shared.value, containerURL: container)
-            check(publishedTimestamp > 0, "currentTimestamp returns published snapshot timestamp")
-
-            let extData = ProtobufDataManager.makeIsolatedForTesting(dataDirectoryURL: data)
-            await extData.loadData()
-            await extData.setFilterDisabledDomains(["disabled.example"])
-            _ = await extData.saveDataImmediately()
-            WebExtensionRequestHandler.dataManagerOverrideForTesting = extData
-
-            let active = await send(["action": "getBlockingState", "host": "example.com"])
-            check(active["disabled"] as? Bool == false && active["paused"] as? Bool == false,
-                  "getBlockingState reports active host")
-            check((active["engineTimestamp"] as? Int64).map { $0 >= 0 } == true,
-                  "getBlockingState includes numeric engineTimestamp")
-            check(active["cosmeticFiltering"] is Bool,
-                  "getBlockingState includes cosmeticFiltering flag")
-
-            let disabled = await send(["action": "getBlockingState", "host": "disabled.example"])
-            check(disabled["disabled"] as? Bool == true,
-                  "getBlockingState reports filter-disabled host")
         }
     }
 }

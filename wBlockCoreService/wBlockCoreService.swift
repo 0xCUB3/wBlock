@@ -3019,7 +3019,7 @@ www.youtube.com#%#//scriptlet('trusted-youtube-backoff-recovery')
     /// Whether the Scripts extension has a per-page engine to read. An upgrade
     /// from before wBlock 4 has none until its first apply.
     public static func hasPublishedFilterEngine(groupIdentifier: String) -> Bool {
-        FilterEngineStore.hasPublishedEngine(groupIdentifier: groupIdentifier)
+        FilterEngineStore.currentTimestamp(groupIdentifier: groupIdentifier) > 0
     }
 
     /// Publishes the per-page engine built from the advanced (runtime) rules of
