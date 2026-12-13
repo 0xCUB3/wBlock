@@ -784,11 +784,7 @@ struct SettingsView: View {
             }
 
             if isAutoUpdateScheduleActive {
-                Picker("Update Interval", selection: autoUpdateIntervalBinding) {
-                    ForEach(Self.autoUpdateIntervalPresets, id: \.self) { hours in
-                        Text(intervalDescription(hours: hours)).tag(hours)
-                    }
-                }
+                autoUpdateIntervalPicker
 
                 #if os(macOS)
                 Toggle(isOn: backgroundAgentEnabledBinding) {
@@ -806,6 +802,31 @@ struct SettingsView: View {
             // The Filters and Userscripts toolbars already check for updates.
             if isAutoUpdateScheduleActive {
                 nextScheduleSubtitle
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var autoUpdateIntervalPicker: some View {
+        if #available(macOS 13.0, iOS 15.0, *) {
+            Picker("Update Interval", selection: autoUpdateIntervalBinding) {
+                ForEach(Self.autoUpdateIntervalPresets, id: \.self) { hours in
+                    Text(intervalDescription(hours: hours)).tag(hours)
+                }
+            }
+        } else {
+            // Monterey disables Picker items inside the inset Settings list (#1259).
+            HStack {
+                Text("Update Interval")
+                Spacer()
+                Menu(intervalDescription(hours: autoUpdateIntervalBinding.wrappedValue)) {
+                    ForEach(Self.autoUpdateIntervalPresets, id: \.self) { hours in
+                        Button(intervalDescription(hours: hours)) {
+                            autoUpdateIntervalBinding.wrappedValue = hours
+                        }
+                    }
+                }
+                .fixedSize()
             }
         }
     }
