@@ -266,6 +266,17 @@
       #${UI_ROOT_ID} .wblock-rule-form input { all: initial; box-sizing: border-box; width: calc(100% / 0.8125); height: calc(34px / 0.8125); margin: 0 calc(-100% * 0.1875 / 0.8125) calc(34px - 34px / 0.8125) 0; padding: 0 11px; border-radius: 11px; background: var(--wb-fill); color: var(--wb-text); font: 16px -apple-system, system-ui, sans-serif; transform: scale(0.8125); transform-origin: 0 0; cursor: text; -webkit-user-select: text; user-select: text; }
       #${UI_ROOT_ID} .wblock-rule-form input:focus-visible { outline: 2px solid AccentColor; outline-offset: -2px; }
       #${UI_ROOT_ID} .wblock-rule-form button { width: 100%; justify-content: center; text-align: center; min-height: 36px; padding: 8px 10px; border-radius: 9px; background: var(--wb-fill); border: 0; font-weight: 600; }
+      @media (pointer: coarse) {
+        #${UI_ROOT_ID} { width: 158px; gap: 4px; }
+        #${UI_ROOT_ID} button, #${UI_ROOT_ID} .wblock-rule-form button { min-height: 44px; }
+        #${UI_ROOT_ID} .wblock-step { flex-basis: 44px; width: 44px; min-height: 44px; }
+      }
+      @media (pointer: coarse) and (min-height: 420px) {
+        #${UI_ROOT_ID} { width: 114px; gap: 8px; }
+        #${UI_ROOT_ID} .wblock-footer { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+        #${UI_ROOT_ID} .wblock-footer > .wblock-custom-rule { grid-column: 1 / -1; grid-row: 2; width: 100%; }
+        #${UI_ROOT_ID} .wblock-history { justify-content: space-between; }
+      }
       #${HIGHLIGHT_ID} { position: fixed; pointer-events: none; z-index: 2147483646; border: 2px solid var(--wb-danger); border-radius: 8px; background: var(--wb-highlight-fill); transform: translate3d(0,0,0); }
       #${TOAST_ID} { position: absolute; right: 0; bottom: calc(100% + 8px); display: none; pointer-events: none; }
       #${TOAST_ID} .wblock-toast-inner { width: max-content; max-width: 200px; padding: 8px 10px; border-radius: 12px; background: var(--wb-menu); color: var(--wb-text); font-size: 12px; line-height: 1.3; text-align: center; box-shadow: 0 8px 24px var(--wb-shadow); }
@@ -346,6 +357,7 @@
     const customRuleButton = iconButton('M5.5 4.5 L2.5 8 L5.5 11.5 M10.5 4.5 L13.5 8 L10.5 11.5', t('zapper_button_add_custom_rule', undefined, 'Add Custom CSS Rule…'), () => {
       setOverflowOpen(!overflowMenu.classList.contains('wblock-open'));
     });
+    customRuleButton.classList.add('wblock-custom-rule');
     const parentButton = iconButton('M3 10 L8 5 L13 10', t('zapper_button_select_parent', undefined, 'Select parent element'), () => navigateParent());
     const childButton = iconButton('M3 6 L8 11 L13 6', t('zapper_button_select_child', undefined, 'Select child element'), () => navigateChild());
     parentButton.disabled = true;
