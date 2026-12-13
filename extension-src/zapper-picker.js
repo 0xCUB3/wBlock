@@ -43,6 +43,7 @@
   const UI_ROOT_ID = 'wblock-zapper-root';
   const HIGHLIGHT_ID = 'wblock-zapper-highlight';
   const TOAST_ID = 'wblock-zapper-toast';
+  const CURSOR_STYLE_ID = 'wblock-zapper-cursor';
 
   const picker = {
     active: false,
@@ -188,7 +189,7 @@
 
   function shouldIgnoreTarget(target) {
     if (!(target instanceof Element)) return false;
-    if (target.id === STYLE_ID) return true;
+    if (target.id === STYLE_ID || target.id === CURSOR_STYLE_ID) return true;
     return Boolean(target.closest && target.closest(`#${UI_ROOT_ID}`));
   }
 
@@ -485,20 +486,20 @@
     root.addEventListener('touchstart', onPanelTouchStart, { passive: true });
     document.addEventListener('pointermove', onDocPointerMove, { passive: false });
     document.addEventListener('touchmove', onDocTouchMove, { passive: false });
-    document.addEventListener('pointerup', onDocPointerEnd);
-    document.addEventListener('pointercancel', onDocPointerEnd);
-    document.addEventListener('touchend', onDocPointerEnd);
-    document.addEventListener('touchcancel', onDocPointerEnd);
+    document.addEventListener('pointerup', onDocPointerEnd, true);
+    document.addEventListener('pointercancel', onDocPointerEnd, true);
+    document.addEventListener('touchend', onDocPointerEnd, true);
+    document.addEventListener('touchcancel', onDocPointerEnd, true);
 
     picker.cleanupFns.push(
       () => root.removeEventListener('pointerdown', onPanelPointerDown),
       () => root.removeEventListener('touchstart', onPanelTouchStart),
       () => document.removeEventListener('pointermove', onDocPointerMove, { passive: false }),
       () => document.removeEventListener('touchmove', onDocTouchMove, { passive: false }),
-      () => document.removeEventListener('pointerup', onDocPointerEnd),
-      () => document.removeEventListener('pointercancel', onDocPointerEnd),
-      () => document.removeEventListener('touchend', onDocPointerEnd),
-      () => document.removeEventListener('touchcancel', onDocPointerEnd),
+      () => document.removeEventListener('pointerup', onDocPointerEnd, true),
+      () => document.removeEventListener('pointercancel', onDocPointerEnd, true),
+      () => document.removeEventListener('touchend', onDocPointerEnd, true),
+      () => document.removeEventListener('touchcancel', onDocPointerEnd, true),
     );
 
     shadow.append(uiStyle, highlight, root);
@@ -523,7 +524,7 @@
     ensureUi();
     const highlight = picker.ui.highlight;
     if (!highlight) return;
-    if (!(element instanceof Element) || shouldIgnoreTarget(element)) {
+    if (!(element instanceof Element) || !element.isConnected || shouldIgnoreTarget(element)) {
       highlight.style.display = 'none';
       return;
     }
@@ -532,16 +533,19 @@
       highlight.style.display = 'none';
       return;
     }
-    if (rect.bottom <= 0 || rect.top >= window.innerHeight ||
-        rect.right <= 0 || rect.left >= window.innerWidth) {
+    const top = Math.max(0, rect.top);
+    const left = Math.max(0, rect.left);
+    const right = Math.min(window.innerWidth, rect.right);
+    const bottom = Math.min(window.innerHeight, rect.bottom);
+    if (bottom <= top || right <= left) {
       highlight.style.display = 'none';
       return;
     }
     highlight.style.display = 'block';
-    highlight.style.top = `${Math.max(0, rect.top)}px`;
-    highlight.style.left = `${Math.max(0, rect.left)}px`;
-    highlight.style.width = `${Math.max(0, rect.width)}px`;
-    highlight.style.height = `${Math.max(0, rect.height)}px`;
+    highlight.style.top = `${top}px`;
+    highlight.style.left = `${left}px`;
+    highlight.style.width = `${right - left}px`;
+    highlight.style.height = `${bottom - top}px`;
   }
 
   function clearHighlight() {
@@ -838,6 +842,17 @@
       return false;
     }
     ensureUi();
+    const cursorStyle = document.createElement('style');
+    cursorStyle.id = CURSOR_STYLE_ID;
+    cursorStyle.textContent = '*, *::before, *::after { cursor: crosshair !important; }';
+    (document.head || document.documentElement || document).appendChild(cursorStyle);
+    addCleanup(() => {
+      try {
+        cursorStyle.remove();
+        const stale = document.getElementById(CURSOR_STYLE_ID);
+        if (stale) stale.remove();
+      } catch {}
+    });
     picker.active = true;
     startRuleSyncLoop();
     picker.undoStack = [];
@@ -889,11 +904,11 @@
       if (!picker.active) return;
       if (picker.isScrolling) return;
       if (shouldIgnoreTarget(event && event.target)) return;
+      interceptEvent(event);
       const now = Date.now();
       if (now - picker.lastPickAt < 120) return;
       const el = elementFromEvent(event);
       if (!el || shouldIgnoreTarget(el)) return;
-      interceptEvent(event);
       focusZapperRoot();
       picker.lastPickAt = now;
       // The click that ends this press must not count as a second tap.
@@ -904,6 +919,16 @@
       } else {
         enterRefineMode(el);
       }
+    };
+
+    // Swallow secondary pointer/mouse/double-click events on page elements so
+    // media players (e.g. YouTube fullscreen on dblclick, YouTube Music play on
+    // mousedown/pointerup) cannot react while picking.
+    const swallowPageEvent = (event) => {
+      if (!picker.active) return;
+      if (picker.isScrolling) return;
+      if (shouldIgnoreTarget(event && event.target)) return;
+      interceptEvent(event);
     };
 
     // Prevent navigation/actions that fire on click (e.g. <a href=...>) while
@@ -948,7 +973,7 @@
       }
       if (event.key === 'Enter' && picker.candidateElement) {
         interceptEvent(event);
-        confirmHide();
+        confirmHide({ temporary: event.shiftKey });
         return;
       }
       if ((event.ctrlKey || event.metaKey) && (event.key === 'z' || event.key === 'Z')) {
@@ -960,12 +985,17 @@
     const moveEvent = 'PointerEvent' in window ? 'pointermove' : 'mousemove';
     const downEvent = 'PointerEvent' in window ? 'pointerdown' : 'mousedown';
     const touchOptions = { capture: true, passive: false };
+    const swallowEvents = ['mouseup', 'pointerup', 'dblclick', 'auxclick', 'touchend'];
+    if (downEvent !== 'mousedown') swallowEvents.unshift('mousedown');
 
     document.addEventListener(moveEvent, onMove, true);
     document.addEventListener(downEvent, pickFromEvent, true);
     document.addEventListener('click', onClick, true);
     // Ensure preventDefault works for touch-driven clicks.
     document.addEventListener('touchstart', pickFromEvent, touchOptions);
+    for (const type of swallowEvents) {
+      document.addEventListener(type, swallowPageEvent, type === 'touchend' ? touchOptions : true);
+    }
     document.addEventListener('keydown', onKeyDown, true);
     window.addEventListener('keydown', onKeyDown, true);
 
@@ -973,30 +1003,55 @@
     addCleanup(() => document.removeEventListener(downEvent, pickFromEvent, true));
     addCleanup(() => document.removeEventListener('click', onClick, true));
     addCleanup(() => document.removeEventListener('touchstart', pickFromEvent, touchOptions));
+    for (const type of swallowEvents) {
+      addCleanup(() => document.removeEventListener(type, swallowPageEvent, type === 'touchend' ? touchOptions : true));
+    }
     addCleanup(() => document.removeEventListener('keydown', onKeyDown, true));
     addCleanup(() => window.removeEventListener('keydown', onKeyDown, true));
 
     let scrollTimer = 0;
+    const syncHighlightOnViewportChange = () => {
+      if (!picker.active) return;
+      if (picker.candidateElement) {
+        if (!picker.candidateElement.isConnected) clearSelection();
+        else setHighlightForElement(picker.candidateElement);
+      } else if (picker.lastPointerX >= 0 && picker.lastPointerY >= 0) {
+        try {
+          const el = document.elementFromPoint(picker.lastPointerX, picker.lastPointerY);
+          if (el && !shouldIgnoreTarget(el)) setHighlightForElement(el);
+          else clearHighlight();
+        } catch {
+          clearHighlight();
+        }
+      } else {
+        clearHighlight();
+      }
+    };
     const onScroll = () => {
       if (!picker.active) return;
       picker.isScrolling = true;
       clearTimeout(scrollTimer);
-      scrollTimer = setTimeout(() => { picker.isScrolling = false; }, 150);
-      if (picker.candidateElement) {
-        setHighlightForElement(picker.candidateElement);
-      } else if (picker.lastPointerX >= 0 && picker.lastPointerY >= 0) {
-        try {
-          const el = document.elementFromPoint(picker.lastPointerX, picker.lastPointerY);
-          if (el && !shouldIgnoreTarget(el)) {
-            setHighlightForElement(el);
-          }
-        } catch {}
-      }
+      scrollTimer = setTimeout(() => {
+        picker.isScrolling = false;
+        syncHighlightOnViewportChange();
+      }, 150);
+      syncHighlightOnViewportChange();
     };
 
     window.addEventListener('scroll', onScroll, { capture: true, passive: true });
+    window.addEventListener('resize', syncHighlightOnViewportChange, { passive: true });
+    const vv = window.visualViewport;
+    if (vv && typeof vv.addEventListener === 'function') {
+      vv.addEventListener('scroll', onScroll, { passive: true });
+      vv.addEventListener('resize', syncHighlightOnViewportChange, { passive: true });
+    }
     addCleanup(() => {
       window.removeEventListener('scroll', onScroll, true);
+      window.removeEventListener('resize', syncHighlightOnViewportChange);
+      if (vv && typeof vv.removeEventListener === 'function') {
+        vv.removeEventListener('scroll', onScroll);
+        vv.removeEventListener('resize', syncHighlightOnViewportChange);
+      }
       clearTimeout(scrollTimer);
       picker.isScrolling = false;
     });

@@ -207,6 +207,7 @@ private struct DoneBanner<Action: View>: View {
                 Image(systemName: "xmark")
             }
             .buttonStyle(.borderless)
+            .noFocusRingCompat()
             .accessibilityLabel("Close")
         }
         .frame(maxWidth: .infinity, alignment: .leading)

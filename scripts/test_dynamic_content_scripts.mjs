@@ -401,23 +401,34 @@ for (const [label, contentPath] of CONTENT_FILES) {
 // 7. Split zapper-content.js + zapper-picker.js activation, deactivation, and asleep-background fallback (#1041)
 for (const [label, dir] of [["extension-src", path.join(repoRoot, "extension-src")], ["minified bundle", resDir]]) {
   const listeners = [];
+  const docListeners = new Map();
+  const winListeners = new Map();
+  const syncCalls = [];
+  const addTo = (map) => (type, fn) => {
+    if (!map.has(type)) map.set(type, new Set());
+    map.get(type).add(fn);
+  };
+  const removeFrom = (map) => (type, fn) => { map.get(type)?.delete(fn); };
   const elementsById = new Map();
   const trackEl = (tag) => {
     const el = makeFakeElement(tag);
     const origAppend = el.appendChild.bind(el);
     el.appendChild = (c) => { origAppend(c); if (c.id) elementsById.set(c.id, c); return c; };
     el.remove = () => { elementsById.delete(el.id); };
+    el.getBoundingClientRect = () => ({ top: 10, left: 10, right: 110, bottom: 60, width: 100, height: 50 });
     return el;
   };
   const rootEl = trackEl("HTML");
   const pickedEl = trackEl("DIV");
   pickedEl.id = "ad-slot";
+  pickedEl.isConnected = true;
   rootEl.appendChild(pickedEl);
 
   const sandbox = {
     console, setTimeout, clearTimeout, setInterval: () => 1, clearInterval() {},
     Promise, Date, Math, Number, Array, Set, Map, String, Boolean, Object, JSON,
     Element: Object,
+    PointerEvent: function PointerEvent() {},
     location: { hostname: "example.com", protocol: "https:", pathname: "/" },
     innerWidth: 1000, innerHeight: 800,
     document: {
@@ -426,10 +437,11 @@ for (const [label, dir] of [["extension-src", path.join(repoRoot, "extension-src
       createElement: (tag) => trackEl(tag),
       createElementNS: (_ns, tag) => trackEl(tag),
       createDocumentFragment: () => trackEl("FRAGMENT"),
+      elementFromPoint: () => pickedEl,
       querySelectorAll: (sel) => (sel === "#ad-slot" ? [pickedEl] : []),
-      addEventListener() {}, removeEventListener() {},
+      addEventListener: addTo(docListeners), removeEventListener: removeFrom(docListeners),
     },
-    addEventListener() {}, removeEventListener() {},
+    addEventListener: addTo(winListeners), removeEventListener: removeFrom(winListeners),
     __wblockLastContextMenuTarget: pickedEl,
     browser: {
       i18n: { getMessage: () => "" },
@@ -438,6 +450,10 @@ for (const [label, dir] of [["extension-src", path.join(repoRoot, "extension-src
         sendMessage: async (msg) => {
           if (msg.action === "wblock:getSiteDisabledState") return { ok: true, disabled: false };
           if (msg.action === "wblock:zapper:getRules") return { ok: true, rules: [], inheritedRules: [], disabled: false, paused: false };
+          if (msg.action === "wblock:zapper:syncRules") {
+            syncCalls.push(msg);
+            return { ok: true, rules: msg.rules ?? [] };
+          }
           return { ok: true };
         },
         onMessage: { addListener: (fn) => listeners.push(fn), removeListener() {} },
@@ -467,14 +483,64 @@ for (const [label, dir] of [["extension-src", path.join(repoRoot, "extension-src
     if (!settled) resolve({ ret: undefined, payload: undefined });
   });
 
+  const dispatchDocEvent = (type, extra = {}) => {
+    const ev = {
+      type, target: pickedEl, clientX: 20, clientY: 20,
+      defaultPrevented: false, stopped: false, immediateStopped: false,
+      preventDefault() { this.defaultPrevented = true; },
+      stopPropagation() { this.stopped = true; },
+      stopImmediatePropagation() { this.immediateStopped = true; },
+      ...extra,
+    };
+    for (const fn of [...(docListeners.get(type) ?? [])]) fn(ev);
+    return ev;
+  };
+
   const act = await dispatchCallback({ type: "wblock:zapper:activate", fromContextMenu: true });
   const mounted = elementsById.has("wblock-zapper-root");
+  const cursorMounted = elementsById.has("wblock-zapper-cursor")
+    && (elementsById.get("wblock-zapper-cursor").textContent || "").includes("crosshair");
+
+  // Rapid clicks and secondary mouse/pointer/dblclick events on page elements must be intercepted.
+  const down1 = dispatchDocEvent("pointerdown");
+  const down2 = dispatchDocEvent("pointerdown");
+  const mousedown = dispatchDocEvent("mousedown");
+  const mouseup = dispatchDocEvent("mouseup");
+  const pointerup = dispatchDocEvent("pointerup");
+  const dblclick = dispatchDocEvent("dblclick");
+  const allSwallowed = [down1, down2, mousedown, mouseup, pointerup, dblclick]
+    .every((e) => e.defaultPrevented && e.stopped && e.immediateStopped);
+
+  // Shift+Enter hides temporarily without saving a persistent rule; Enter saves persistently.
+  const shiftEnter = dispatchDocEvent("keydown", { key: "Enter", shiftKey: true });
+  await settle();
+  const tempHidden = shiftEnter.defaultPrevented
+    && syncCalls.length === 0
+    && (elementsById.get("wblock-zapper-temp-style")?.textContent || "").includes("#ad-slot")
+    && !(elementsById.get("wblock-zapper-style")?.textContent || "").includes("#ad-slot");
+
+  // Pick a second element and confirm permanent hide with Enter.
+  const secondEl = trackEl("DIV");
+  secondEl.id = "promo-slot";
+  secondEl.isConnected = true;
+  rootEl.appendChild(secondEl);
+  sandbox.document.elementFromPoint = () => secondEl;
+  sandbox.document.querySelectorAll = (sel) => (sel === "#ad-slot" ? [pickedEl] : sel === "#promo-slot" ? [secondEl] : []);
+  await new Promise((r) => setTimeout(r, 130));
+  dispatchDocEvent("pointerdown", { target: secondEl });
+  const plainEnter = dispatchDocEvent("keydown", { key: "Enter", shiftKey: false });
+  await settle();
+  const permSaved = plainEnter.defaultPrevented
+    && syncCalls.length === 1
+    && JSON.stringify(syncCalls[0].added) === '["#promo-slot"]';
+
   const deact = await dispatchCallback({ type: "wblock:zapper:deactivate" });
-  const unmounted = !elementsById.has("wblock-zapper-root");
+  const unmounted = !elementsById.has("wblock-zapper-root") && !elementsById.has("wblock-zapper-cursor");
   sandbox.browser.runtime.sendMessage = async () => undefined;
   const asleep = await dispatchCallback({ type: "wblock:zapper:activate", verifiedSiteActive: true });
   check(`[${label}] split zapper-picker activates, deactivates, and handles asleep background (#1041)`,
-    act.ret === true && act.payload?.ok === true && act.payload.handledBy === "zapper-content" && mounted
+    act.ret === true && act.payload?.ok === true && act.payload.handledBy === "zapper-content" && mounted && cursorMounted
+      && allSwallowed && tempHidden && permSaved
       && deact.ret === true && deact.payload?.ok === true && unmounted
       && asleep.ret === true && asleep.payload?.ok === true && asleep.payload.handledBy === "zapper-content" && elementsById.has("wblock-zapper-root"));
 }
