@@ -188,6 +188,7 @@ struct DNRRulesSuite {
         ||tracker.example^
         ||third.example^$third-party
         ||scripted.example^$script
+        ||plugin.example^$object
         ||sited.example^$domain=a.example
         ||path.example/pixel.gif
         ||parent.example^
@@ -221,6 +222,10 @@ struct DNRRulesSuite {
         expect(filters.contains("||path.example/pixel.gif")
                && blocks.contains { $0.condition.urlFilter == "||scripted.example^" && $0.condition.resourceTypes == ["script"] }
                && blocks.contains { $0.condition.requestDomains?.contains("third.example") == true && $0.condition.domainType == "thirdParty" }, "path/type/party blocks")
+        expect(!blocks.contains { $0.condition.urlFilter == "||plugin.example^" || $0.condition.requestDomains?.contains("plugin.example") == true },
+               "Safari rejects object resources, and dropping the type would widen the block")
+        expect(G.generateRules(from: "||plugin.example^$removeparam=x,object", disabledSites: []).rules.isEmpty,
+               "object-only parameter rules must not become unrestricted")
         expect(hasAllow("||global-ex.example/allowed.js", on: nil) && hasAllow("||scoped-ex.example/x.js", on: ["shop.example", "store.example"]) && hasAllow("/js/ads.js|", on: nil), "allow scoping")
         expect(!allows.contains { $0.condition.urlFilter?.contains("cosmetic-ex") == true || $0.condition.urlFilter?.contains("popup-ex") == true || $0.condition.urlFilter?.contains("transform-ex") == true }
                && !allows.contains { ["*", "|http"].contains($0.condition.urlFilter ?? "") && $0.condition.domains == nil }, "non-blocking & catch-all ignored")
@@ -477,6 +482,7 @@ struct DNRRulesSuite {
         /^https:\\/\\/popup\\.example\\/(.*)/$popup,uritransform=//https:\\/\\/kittygr.am\\/$1/
         /^https:\\/\\/ehide\\.example\\/(.*)/$ehide,uritransform=//https:\\/\\/kittygr.am\\/$1/
         /^https:\\/\\/ping\\.example\\/(.*)/$ping,uritransform=//https:\\/\\/kittygr.am\\/$1/
+        /^https:\\/\\/object\\.example\\/(.*)/$object,uritransform=//https:\\/\\/kittygr.am\\/$1/
         /^https:\\/\\/mixed\\.example\\/(.*)/$doc,domain=a.example|~b.example,uritransform=//https:\\/\\/kittygr.am\\/$1/
         /^https:\\/\\/unknown\\.example\\/(.*)/$doc,bogusopt,uritransform=//https:\\/\\/kittygr.am\\/$1/
         /^https:\\/\\/missingval\\.example\\/(.*)/$doc,uritransform
@@ -498,7 +504,7 @@ struct DNRRulesSuite {
                && multi.condition.isUrlFilterCaseSensitive == true && igAllow.condition.resourceTypes == ["main_frame"] && multiAllow.condition.domains == ["caller.example"]
                && rpRule.priority < rpAllow.priority && rpAllow.priority < ig.priority && ig.priority < igAllow.priority
                && igAllow.priority < multi.priority && multi.priority < standIn.priority && standIn.priority < disAllow.priority
-               && uriGen.summary.resourceRedirectRules == 3 && uriGen.summary.skippedRules == 10, "uritransform priorities & semantics")
+               && uriGen.summary.resourceRedirectRules == 3 && uriGen.summary.skippedRules == 11, "uritransform priorities & semantics")
 
         // User-defined RegexRedirectPreference rules (#1176, #1187)
         let medRule = RegexRedirectPreference.Rule(pattern: #"/^https?:\/\/(?:www\.)?(?:[a-z0-9]+\.)?medium\.com\/(.*)$/"#, replacement: "https://scribe.rawbit.ninja/$1", isEnabled: true, isDocumentOnly: true)

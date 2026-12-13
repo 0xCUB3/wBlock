@@ -938,15 +938,14 @@ extension RemoveParamDNRRuleGenerator {
         "subdocument": "sub_frame", "sub_frame": "sub_frame", "frame": "sub_frame",
         "stylesheet": "stylesheet", "css": "stylesheet",
         "script": "script", "image": "image", "font": "font",
-        "object": "object", "object-subrequest": "object",
         "xmlhttprequest": "xmlhttprequest", "xhr": "xmlhttprequest",
         "media": "media", "other": "other",
     ]
     private static let uriTransformNegatableOnlyTypes: Set<String> = [
-        "ping", "beacon", "websocket", "popup", "popunder",
+        "ping", "beacon", "websocket", "popup", "popunder", "object", "object-subrequest",
     ]
     private static let uriTransformDefaultResourceTypes: [String] = [
-        "sub_frame", "stylesheet", "script", "image", "font", "object",
+        "sub_frame", "stylesheet", "script", "image", "font",
         "xmlhttprequest", "media", "other",
     ]
 
