@@ -16,8 +16,8 @@ use crate::ast::{
     DomainList, DomainMatcher, NetworkAction, NetworkRule, Party, ResourceTypes, Rule, SourceRef,
 };
 use crate::compile::{
-    compile_blocker, parallel_indices, parse_list, parse_one, CompileOptions, CompileOutput,
-    surviving, NetworkContext, Others, Stats,
+    compile_blocker, parallel_indices, parallel_indices_capped, parse_list, parse_one,
+    CompileOptions, CompileOutput, surviving, NetworkContext, Others, Stats,
 };
 use crate::compile::prune::Seen;
 use crate::compile::regex::domain_top_url;
@@ -78,6 +78,10 @@ pub struct TargetSpec {
     /// wBlock's blocker slot (1...5), which decides its affinity types.
     pub slot: u8,
     pub lists: Vec<TargetList>,
+    /// Per-target extras used in place of `PlanRequest::extras` during packing
+    /// when non-empty (e.g. Slot 5 zapper rules).
+    #[serde(default)]
+    pub extras: Vec<Extra>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -119,6 +123,15 @@ pub struct PlanRequest {
     /// 0 keeps none.
     #[serde(default)]
     pub cache_pack_outputs_max_bytes: usize,
+    /// Caps concurrent target compiles inside `Plan::sizes()` (0 = process ceiling).
+    #[serde(default)]
+    pub pack_max_concurrency: usize,
+    /// When true, `PARSE_CACHE` keeps previously cached lists.
+    #[serde(default)]
+    pub retain_parse_cache: bool,
+    /// When true, skips `pack()` (for no-compile fingerprint scans).
+    #[serde(default)]
+    pub skip_pack: bool,
 }
 
 /// A blocker's fingerprint and measured size, as a plan's previous apply
@@ -293,6 +306,7 @@ struct PackDecision {
     key: u64,
     wide: Option<Wide>,
     duplicates: Vec<Vec<FxHashSet<u64>>>,
+    measured_slots: Vec<Slot>,
     capacity: Option<Capacity>,
 }
 
@@ -417,6 +431,10 @@ pub struct Plan {
     known_targets: Vec<Option<KnownTarget>>,
     /// `PlanRequest::cache_pack_outputs_max_bytes`.
     pack_output_budget: usize,
+    /// `PlanRequest::pack_max_concurrency`.
+    pack_max_concurrency: usize,
+    /// Measured slot sizes from `pack`, in target order.
+    measured_slots: Vec<Slot>,
     /// Per target, the blocker `pack` compiled last, with its fingerprint, for
     /// `compile_unless` to take. Empty unless `pack_output_budget` is set.
     pack_outputs: Mutex<Vec<Option<(u64, TargetOutput)>>>,
@@ -657,7 +675,9 @@ impl Plan {
             .into_iter()
             .collect::<Result<Vec<Loaded>, String>>()?;
         let keys: Vec<ParseKey> = loaded.iter().map(|(key, ..)| *key).collect();
-        cache.keep(&keys);
+        if !request.retain_parse_cache {
+            cache.keep(&keys);
+        }
         // The cache and the plan hold the text now; the request's copies go.
         for list in &mut request.lists {
             list.text = String::new();
@@ -679,34 +699,59 @@ impl Plan {
             capacity: None,
             known_targets: request.known_targets,
             pack_output_budget: request.cache_pack_outputs_max_bytes,
+            pack_max_concurrency: request.pack_max_concurrency,
+            measured_slots: Vec::new(),
             pack_outputs: Mutex::new(Vec::new()),
             replicated_cache: (0..target_count).map(|_| OnceLock::new()).collect(),
         };
-        plan.decide(&keys);
+        plan.decide(&keys, request.skip_pack);
         Ok(plan)
+    }
+
+    fn pack_extras(&self, target: usize) -> &[Extra] {
+        let own = &self.targets[target].extras;
+        if own.is_empty() { &self.extras } else { own }
     }
 
     /// Sets the wide blocker, the #681 duplicates, and the capacity: from the
     /// packing kept for these inputs when it is the same, else by packing.
-    fn decide(&mut self, keys: &[ParseKey]) {
+    fn decide(&mut self, keys: &[ParseKey], skip_pack: bool) {
         let key = hash(&(keys, format!("{:?}{:?}{:?}{:?}{:?}", self.opts, self.targets, self.cosmetics, self.limits, self.extras)));
         let kept = PACK_CACHE.lock().unwrap_or_else(PoisonError::into_inner).as_ref().filter(|d| d.key == key).cloned();
         if let Some(decision) = kept {
             self.wide = decision.wide;
             self.duplicates = decision.duplicates;
+            self.measured_slots = decision.measured_slots;
             self.capacity = decision.capacity;
             return;
         }
         self.wide = self.wide();
         self.duplicates = self.duplicate_rules();
+        if skip_pack {
+            if self.limits.rules > 0 && (0..self.targets.len()).any(|t| {
+                let fp = self.fingerprint(t, self.pack_extras(t));
+                self.known_targets.get(t).and_then(Option::as_ref).is_some_and(|k|
+                    k.fingerprint == format!("{fp:016x}")
+                        && !(Size { rules: k.rules as f64, bytes: k.bytes as f64 }).within(&self.limits))
+            }) {
+                self.capacity = Some(Capacity { rules: self.limits.rules, bytes: self.limits.bytes, slots: Vec::new() });
+            }
+            return;
+        }
         self.capacity = self.pack().err();
         let decision = PackDecision {
             key,
             wide: self.wide.clone(),
             duplicates: self.duplicates.clone(),
+            measured_slots: self.measured_slots.clone(),
             capacity: self.capacity.clone(),
         };
         *PACK_CACHE.lock().unwrap_or_else(PoisonError::into_inner) = Some(decision);
+    }
+
+    /// Measured slot sizes from `pack`, in target order. Empty when `limits.rules == 0`.
+    pub fn measured_slots(&self) -> &[Slot] {
+        &self.measured_slots
     }
 
     /// The measured packing when it exceeds the limits, else None. The plan is
@@ -739,39 +784,34 @@ impl Plan {
     /// Each blocker's size under the current packing. A target whose
     /// fingerprint `known_targets` gives is measured from those numbers and not
     /// compiled. The blockers compiled here are kept, within
-    /// `pack_output_budget`, for `compile_unless`; this pass replaces the last.
-    fn sizes(&self) -> Vec<Size> {
-        let results: Vec<(Size, Option<(u64, TargetOutput)>)> =
-            parallel_indices(self.targets.len(), |t| {
-                let (fingerprint, replicated) = self.fingerprinted(t, &self.extras);
-                if let Some(known) = self.known_targets.get(t).and_then(Option::as_ref) {
-                    if known.fingerprint == format!("{fingerprint:016x}") {
-                        return (
-                            Size { rules: known.rules as f64, bytes: known.bytes as f64 },
-                            None,
-                        );
-                    }
-                }
-                let output = self.compile_with(t, &self.extras, fingerprint, replicated);
-                let size = Size::of(&output.output);
-                (size, Some((fingerprint, output)))
-            });
-        let mut kept: Vec<Option<(u64, TargetOutput)>> = Vec::with_capacity(results.len());
-        let mut sizes = Vec::with_capacity(results.len());
-        let mut kept_bytes = 0;
-        for (size, compiled) in results {
-            sizes.push(size);
-            if let Some((fingerprint, output)) = compiled {
-                let bytes = output.output.webkit.as_str().len();
-                if self.pack_output_budget > 0 && kept_bytes + bytes <= self.pack_output_budget {
-                    kept_bytes += bytes;
-                    kept.push(Some((fingerprint, output)));
-                    continue;
+    /// `pack_output_budget`, for `compile_unless`; non-kept outputs drop
+    /// immediately after measuring, and this pass replaces the last.
+    fn sizes(&mut self) -> Vec<Size> {
+        self.pack_outputs.lock().unwrap_or_else(PoisonError::into_inner).clear();
+        let kept = Mutex::new(((0..self.targets.len()).map(|_| None).collect::<Vec<_>>(), 0usize));
+        let sizes = parallel_indices_capped(self.targets.len(), self.pack_max_concurrency, |t| {
+            let extras = self.pack_extras(t);
+            let (fingerprint, replicated) = self.fingerprinted(t, extras);
+            if let Some(known) = self.known_targets.get(t).and_then(Option::as_ref) {
+                if known.fingerprint == format!("{fingerprint:016x}") {
+                    return Size { rules: known.rules as f64, bytes: known.bytes as f64 };
                 }
             }
-            kept.push(None);
-        }
-        *self.pack_outputs.lock().unwrap_or_else(PoisonError::into_inner) = kept;
+            let output = self.compile_with(t, extras, fingerprint, replicated);
+            let (size, bytes) = (Size::of(&output.output), output.output.webkit.as_str().len());
+            if self.pack_output_budget > 0 && bytes <= self.pack_output_budget {
+                let mut guard = kept.lock().unwrap_or_else(PoisonError::into_inner);
+                if guard.1 + bytes <= self.pack_output_budget {
+                    guard.1 += bytes;
+                    guard.0[t] = Some((fingerprint, output));
+                    return size;
+                }
+            }
+            size
+        });
+        *self.pack_outputs.lock().unwrap_or_else(PoisonError::into_inner) =
+            kept.into_inner().unwrap_or_else(PoisonError::into_inner).0;
+        self.measured_slots = sizes.iter().map(|s| Slot { rules: s.rules as usize, bytes: s.bytes as usize }).collect();
         sizes
     }
 
@@ -4116,7 +4156,7 @@ mod tests {
         let targets: Vec<TargetSpec> = blockers
             .into_iter()
             .enumerate()
-            .map(|(slot, lists)| TargetSpec { slot: slot as u8 + 1, lists })
+            .map(|(slot, lists)| TargetSpec { slot: slot as u8 + 1, lists, extras: Vec::new() })
             .collect();
         let cosmetics = CosmeticScope {
             sites: SiteScope {
@@ -4134,6 +4174,9 @@ mod tests {
             extras: Vec::new(),
             known_targets: Vec::new(),
             cache_pack_outputs_max_bytes: 0,
+            pack_max_concurrency: 0,
+            retain_parse_cache: false,
+            skip_pack: false,
         })
     }
 
@@ -4233,14 +4276,17 @@ mod tests {
                 },
             ],
             targets: vec![
-                TargetSpec { slot: 1, lists: vec![TargetList { list: 0, shard: None }] },
-                TargetSpec { slot: 2, lists: vec![TargetList { list: 1, shard: None }] },
+                TargetSpec { slot: 1, lists: vec![TargetList { list: 0, shard: None }], extras: Vec::new() },
+                TargetSpec { slot: 2, lists: vec![TargetList { list: 1, shard: None }], extras: Vec::new() },
             ],
             cosmetics: CosmeticScope::default(),
             limits: Limits { rules: 0, bytes: 0 },
             extras: Vec::new(),
             known_targets: Vec::new(),
             cache_pack_outputs_max_bytes: 0,
+            pack_max_concurrency: 0,
+            retain_parse_cache: false,
+            skip_pack: false,
         });
         assert!(uncached_limits.replicated_cache.iter().all(|slot| slot.get().is_none()));
         let fp0 = uncached_limits.fingerprint(0, &[]);
@@ -4296,6 +4342,54 @@ mod tests {
         let too_small = Plan::with_cache(request, &ParseCache::default());
         let err = too_small.check_capacity().expect_err("rule limit must still reject overflow");
         assert!(!err.contains("0 bytes"), "rule-only capacity error should omit zero byte budget: {err}");
+    }
+
+    #[test]
+    fn pack_concurrency_target_extras_skip_pack_and_retain_cache() {
+        let mut req = one_list_request(&format!("||capped-pack.example^\n{}", wide_text(0)));
+        req.limits.rules = share_of_rules(&req, 0.45);
+        req.cache_pack_outputs_max_bytes = 1 << 30;
+        clear_pack_cache();
+        let ref_plan = Plan::with_cache(req.clone(), &ParseCache::default());
+        let budget = ref_plan.measured_slots().iter().map(|s| s.bytes).sum::<usize>() / 2;
+        req.pack_max_concurrency = 1;
+        req.cache_pack_outputs_max_bytes = budget;
+        clear_pack_cache();
+        let capped = Plan::with_cache(req, &ParseCache::default());
+        assert_eq!(capped.measured_slots(), ref_plan.measured_slots());
+        let kept_bytes: usize = capped.pack_outputs.lock().unwrap().iter().flatten().map(|(_, o)| o.output.webkit.as_str().len()).sum();
+        assert!(kept_bytes > 0 && kept_bytes <= budget);
+
+        let compat = Extra { text: "||compat-slot.example^\n".into(), trusted: true, every_blocker: true };
+        let own = Extra { text: "zapped.example##.banner\n||zapped-extra.example^\n".into(), trusted: true, every_blocker: false };
+        let mut req = one_list_request("||slot-own-extras.example^\n");
+        req.limits = Limits::default();
+        req.cache_pack_outputs_max_bytes = 1 << 25;
+        req.extras = vec![compat.clone()];
+        req.targets[4].extras = vec![compat.clone(), own.clone()];
+        req.skip_pack = true;
+        clear_pack_cache();
+        let scan = Plan::with_cache(req.clone(), &ParseCache::default());
+        assert!(PACK_CACHE.lock().unwrap().is_none() && scan.capacity().is_none());
+        req.skip_pack = false;
+        let plan = Plan::with_cache(req.clone(), &ParseCache::default());
+        let slot5_extras = vec![compat, own];
+        let slot5_fp = plan.fingerprint(4, &slot5_extras);
+        assert!(plan.measured_slots()[4].rules >= 2 && scan.fingerprint(4, &slot5_extras) == slot5_fp);
+        let taken = plan.compile_unless(4, &slot5_extras, None).expect("takes cached output");
+        assert!(taken.fingerprint == slot5_fp && taken.output.webkit.as_str().contains("zapped.example"));
+        clear_pack_cache();
+        req.skip_pack = true;
+        req.known_targets = vec![Some(KnownTarget { fingerprint: format!("{:016x}", plan.fingerprint(0, &req.extras)), rules: 150_001, bytes: 1000 })];
+        assert!(Plan::with_cache(req, &ParseCache::default()).capacity().is_some());
+
+        let cache = ParseCache::default();
+        for (a, b, retain) in [("||ka.example^", "||kb.example^", true), ("||kc.example^", "||kd.example^", false), ("||ke.example^", "||kf.example^", true)] {
+            let mut req = two_list_request(a, b, json!({}));
+            req.retain_parse_cache = retain;
+            let _ = Plan::with_cache(req, &cache);
+        }
+        assert_eq!(cache.entries().len(), 4);
     }
 }
 

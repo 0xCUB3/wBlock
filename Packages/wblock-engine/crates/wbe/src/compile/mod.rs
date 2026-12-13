@@ -573,12 +573,17 @@ impl Drop for Permits {
 /// results in order. Indices are handed out one at a time, so uneven items still
 /// balance, and nested calls degrade inline without blocking.
 pub(crate) fn parallel_indices<R: Send>(count: usize, body: impl Fn(usize) -> R + Sync) -> Vec<R> {
+    parallel_indices_capped(count, 0, body)
+}
+
+pub(crate) fn parallel_indices_capped<R: Send>(count: usize, max_workers: usize, body: impl Fn(usize) -> R + Sync) -> Vec<R> {
     if count == 0 {
         return Vec::new();
     }
     crate::cancel::check();
 
-    let permits = Permits::take(count.saturating_sub(1));
+    let cap = if max_workers == 0 { count } else { max_workers.min(count) };
+    let permits = Permits::take(cap.saturating_sub(1));
     if permits.0 == 0 {
         let mut out = Vec::with_capacity(count);
         for i in 0..count {
@@ -927,5 +932,20 @@ mod thread_budget_tests {
         });
         assert!(panicked.is_err());
         assert!(HELPERS.load(Ordering::Relaxed) <= helper_limit());
+    }
+
+    #[test]
+    fn parallel_indices_capped_enforces_worker_ceiling() {
+        for cap in [1, 2] {
+            let (active, peak) = (AtomicUsize::new(0), AtomicUsize::new(0));
+            let res = parallel_indices_capped(8, cap, |i| {
+                peak.fetch_max(active.fetch_add(1, Ordering::SeqCst) + 1, Ordering::SeqCst);
+                std::thread::sleep(std::time::Duration::from_millis(5));
+                active.fetch_sub(1, Ordering::SeqCst);
+                i * 3
+            });
+            assert_eq!(res, (0..8).map(|i| i * 3).collect::<Vec<_>>());
+            assert!(peak.load(Ordering::SeqCst) <= cap);
+        }
     }
 }

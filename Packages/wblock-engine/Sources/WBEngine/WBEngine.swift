@@ -91,31 +91,29 @@ public enum WBEngine {
         public let capacity: Capacity?
         /// The engine's message for `capacity`, nil when the plan fits.
         public let capacityMessage: String?
+        /// Measured slot sizes from packing in target order, or empty when unpacked.
+        public let measuredSlots: [Capacity.Slot]
 
         public init(requestJSON: String, hasFileKeys: Bool = false, cancellation: Cancellation? = nil) throws {
             let payload = hasFileKeys ? requestJSON : Self.withFileKeys(requestJSON)
-            guard let raw = wbe_plan_new(payload, cancellation?.handle) else {
-                throw WBEngine.lastError()
-            }
+            guard let raw = wbe_plan_new(payload, cancellation?.handle) else { throw WBEngine.lastError() }
             // `raw` has no owner until `handle` is set, and a throw here skips
             // `deinit`, so it is freed on that path.
-            let capacity: Capacity?
-            let capacityMessage: String?
             do {
                 if let json = wbe_plan_capacity_json(raw) {
-                    capacity = try JSONDecoder().decode(Capacity.self, from: Data(String(cString: json).utf8))
-                    capacityMessage = wbe_plan_capacity_message(raw).map { String(cString: $0) }
+                    let decoded = try JSONDecoder().decode(Capacity.self, from: Data(String(cString: json).utf8))
+                    (capacity, capacityMessage, measuredSlots) = (decoded, wbe_plan_capacity_message(raw).map { String(cString: $0) }, decoded.slots)
                 } else {
-                    capacity = nil
-                    capacityMessage = nil
+                    let slots = try wbe_plan_measured_slots_json(raw).map {
+                        try JSONDecoder().decode([Capacity.Slot].self, from: Data(String(cString: $0).utf8))
+                    } ?? []
+                    (capacity, capacityMessage, measuredSlots) = (nil, nil, slots)
                 }
             } catch {
                 wbe_plan_free(raw)
                 throw error
             }
             handle = raw
-            self.capacity = capacity
-            self.capacityMessage = capacityMessage
         }
 
         deinit { wbe_plan_free(handle) }

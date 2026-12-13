@@ -51,6 +51,8 @@ uint32_t wbe_output_version(void);
  * Each list may provide text or a UTF-8 file path. The plan owns its inputs.
  * cancel may be NULL. */
 WbePlan *wbe_plan_new(const char *request_json, const WbeCancel *cancel);
+/* Measured slot sizes [{"rules":r,"bytes":b},..] in target order, or NULL. Owned by the plan. */
+const char *wbe_plan_measured_slots_json(const WbePlan *plan);
 /* When the packing exceeds the limits, these return the capacity JSON
  * {"rules":L,"bytes":B,"slots":[{"rules":r,"bytes":b},..]} (slots in target
  * order) and the message for it; otherwise NULL. An over-capacity plan still

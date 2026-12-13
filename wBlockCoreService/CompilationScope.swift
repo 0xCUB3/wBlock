@@ -7,6 +7,13 @@ internal import WBEngine
 final class CompilationScope: @unchecked Sendable {
     @TaskLocal static var current: CompilationScope?
     let cancellation = WBEngine.Cancellation()
+    let targetCapacity: Int
+    let extraRulesBySlot: [Int: String]
+
+    init(interactive: Bool = false, extraRulesBySlot: [Int: String] = [:]) {
+        self.targetCapacity = Self.targetCapacity(interactive: interactive)
+        self.extraRulesBySlot = extraRulesBySlot
+    }
 
     func cancel() {
         cancellation.cancel()
