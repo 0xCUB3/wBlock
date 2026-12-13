@@ -320,54 +320,43 @@ struct DNRRulesSuite {
         expect(try save(["example.org"]) == withSite && text().contains("fbclid"), "apply after clear restores")
 
         // Fast-path saveDisabledSiteRules, migration detection, and loadDisabledSiteRulesPayload
-        let rulesIDBeforeFast = fileIdentity(rulesURL), blockedIDBeforeFast = fileIdentity(blockedFile), pageIDBeforeFast = fileIdentity(pageFile)
-        let fastAdd = try G.saveDisabledSiteRules(["b.example", "a.example", " A.EXAMPLE "], groupIdentifier: "unused", containerURL: dir, suspension: nil)
+        let saveDS = { (sites: [String], at: URL) in try G.saveDisabledSiteRules(sites, groupIdentifier: "unused", containerURL: at, suspension: nil) }
+        let baseIDs = [fileIdentity(rulesURL), fileIdentity(blockedFile), fileIdentity(pageFile)]
+        let fastAdd = try saveDS(["b.example", "a.example", " A.EXAMPLE "], dir)
         expect(fastAdd.ruleCount == 4 && !fastAdd.needsBaseMigration
-               && fileIdentity(rulesURL) == rulesIDBeforeFast
-               && fileIdentity(blockedFile) == blockedIDBeforeFast
-               && fileIdentity(pageFile) == pageIDBeforeFast, "fast disabled-site save leaves base files untouched")
+               && [fileIdentity(rulesURL), fileIdentity(blockedFile), fileIdentity(pageFile)] == baseIDs, "fast disabled-site save leaves base files untouched")
         let decodedDS = try JSONDecoder().decode([Rule].self, from: Data(contentsOf: disabledFile))
         expect(decodedDS.map(\.id) == Array(G.disabledSiteRuleIDBase..<G.disabledSiteRuleIDBase + 4)
                && decodedDS.allSatisfy { $0.priority == 20_000 && $0.action.type == "allow" }
-               && decodedDS[0].condition.requestDomains == ["a.example"] && decodedDS[2].condition.requestDomains == ["b.example"],
-               "disabled site rules deterministic IDs and priorities")
+               && decodedDS[0].condition.requestDomains == ["a.example"] && decodedDS[2].condition.requestDomains == ["b.example"], "disabled site rules deterministic")
 
         let ds0 = G.loadDisabledSiteRulesPayload(containerURL: dir, offset: 0, limit: 250, knownVersion: nil)
         let dsVer = ds0["version"] as? String ?? ""
-        expect((ds0["ok"] as? Bool) == true && (ds0["count"] as? Int) == 4
-               && (ds0["ruleIdBase"] as? Int) == G.disabledSiteRuleIDBase
-               && (ds0["ruleIdLimit"] as? Int) == G.disabledSiteRuleIDLimit
-               && (ds0["rules"] as? [[String: Any]])?.count == 4, "initial disabled site payload")
-        let dsUnch = G.loadDisabledSiteRulesPayload(containerURL: dir, offset: 0, limit: 250, knownVersion: dsVer)
-        expect((dsUnch["unchanged"] as? Bool) == true && !G.hasCachedParsedDisabledSiteRules, "disabled site knownVersion skips parse")
-        let dsPg0 = G.loadDisabledSiteRulesPayload(containerURL: dir, offset: 0, limit: 2, knownVersion: nil)
-        expect((dsPg0["rules"] as? [[String: Any]])?.count == 2 && G.hasCachedParsedDisabledSiteRules, "disabled site non-final page caches")
-        let dsPg1 = G.loadDisabledSiteRulesPayload(containerURL: dir, offset: 2, limit: 250, knownVersion: nil)
-        expect((dsPg1["rules"] as? [[String: Any]])?.count == 2 && !G.hasCachedParsedDisabledSiteRules, "disabled site final page clears")
+        expect((ds0["ok"] as? Bool) == true && (ds0["count"] as? Int) == 4 && (ds0["ruleIdBase"] as? Int) == G.disabledSiteRuleIDBase
+               && (ds0["ruleIdLimit"] as? Int) == G.disabledSiteRuleIDLimit && (ds0["rules"] as? [[String: Any]])?.count == 4, "initial disabled site payload")
+        expect((G.loadDisabledSiteRulesPayload(containerURL: dir, offset: 0, limit: 250, knownVersion: dsVer)["unchanged"] as? Bool) == true
+               && !G.hasCachedParsedDisabledSiteRules, "disabled site knownVersion skips parse")
+        expect((G.loadDisabledSiteRulesPayload(containerURL: dir, offset: 0, limit: 2, knownVersion: nil)["rules"] as? [[String: Any]])?.count == 2
+               && G.hasCachedParsedDisabledSiteRules, "disabled site non-final page caches")
+        expect((G.loadDisabledSiteRulesPayload(containerURL: dir, offset: 2, limit: 250, knownVersion: nil)["rules"] as? [[String: Any]])?.count == 2
+               && !G.hasCachedParsedDisabledSiteRules, "disabled site final page clears")
 
         // Old schema or missing state with non-empty base triggers one-time migration flag
         let stateFile = dir.appendingPathComponent("dnr-generation-state.json")
         var oldState = try JSONSerialization.jsonObject(with: Data(contentsOf: stateFile)) as! [String: Any]; oldState["schema"] = 14
         try JSONSerialization.data(withJSONObject: oldState).write(to: stateFile)
-        let migratedCheck = try G.saveDisabledSiteRules(["a.example"], groupIdentifier: "unused", containerURL: dir, suspension: nil)
-        expect(migratedCheck.needsBaseMigration, "old generation schema requests one-time base migration")
+        expect(try saveDS(["a.example"], dir).needsBaseMigration, "old generation schema requests one-time base migration")
         _ = try save(["a.example"])
-        expect(!(try G.saveDisabledSiteRules(["a.example"], groupIdentifier: "unused", containerURL: dir, suspension: nil)).needsBaseMigration,
-               "schema 15 clears migration flag")
+        expect(!(try saveDS(["a.example"], dir)).needsBaseMigration, "schema 15 clears migration flag")
 
-        let corruptDSDir = dir.appendingPathComponent("corrupt-ds", isDirectory: true)
+        let corruptDSDir = dir.appendingPathComponent("corrupt-ds", isDirectory: true), freshDSDir = dir.appendingPathComponent("fresh-ds", isDirectory: true)
         try FileManager.default.createDirectory(at: corruptDSDir, withIntermediateDirectories: true)
-        try FilterArtifactStorage.write(Data("{not-json".utf8), to: corruptDSDir.appendingPathComponent(G.disabledSiteRulesFilename))
-        expect((G.loadDisabledSiteRulesPayload(containerURL: corruptDSDir, offset: 0, limit: 250)["ok"] as? Bool) == false,
-               "corrupt disabled-site JSON returns error")
-        let freshDSDir = dir.appendingPathComponent("fresh-ds", isDirectory: true)
         try FileManager.default.createDirectory(at: freshDSDir, withIntermediateDirectories: true)
-        expect((G.loadDisabledSiteRulesPayload(containerURL: nil, offset: 0, limit: 250)["ok"] as? Bool) == false,
-               "unavailable container must not clear disabled-site protection")
-        expect((G.loadDisabledSiteRulesPayload(containerURL: freshDSDir, offset: 0, limit: 250)["ok"] as? Bool) == true,
-               "fresh container without disabled-site file returns empty")
-        expect(!(try G.saveDisabledSiteRules(["fresh.example"], groupIdentifier: "unused", containerURL: freshDSDir, suspension: nil)).needsBaseMigration,
-               "fresh container does not request base migration")
+        try FilterArtifactStorage.write(Data("{not-json".utf8), to: corruptDSDir.appendingPathComponent(G.disabledSiteRulesFilename))
+        expect(try (G.loadDisabledSiteRulesPayload(containerURL: corruptDSDir, offset: 0, limit: 250)["ok"] as? Bool) == false
+               && (G.loadDisabledSiteRulesPayload(containerURL: nil, offset: 0, limit: 250)["ok"] as? Bool) == false
+               && (G.loadDisabledSiteRulesPayload(containerURL: freshDSDir, offset: 0, limit: 250)["ok"] as? Bool) == true
+               && !saveDS(["fresh.example"], freshDSDir).needsBaseMigration, "disabled-site corrupt/unavailable/fresh handling")
 
         let pageURL = "https://example.com/?utm_source=x&keep=1"
         expectEqual(G.cleanSavedPageURL(pageURL, containerURL: dir), "https://example.com/?keep=1", "page clean")

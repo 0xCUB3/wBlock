@@ -345,11 +345,8 @@ public enum WebExtensionRequestHandler {
                     reply(context, ["ok": true, "cleanUrl": clean])
                 }
                 return
-            case "getRemoveParamDNRRules":
-                handleGetRemoveParamDNRRules(message: message!, context: context)
-                return
-            case "getDisabledSitesDNRRules":
-                handleGetDisabledSitesDNRRules(message: message!, context: context)
+            case "getRemoveParamDNRRules", "getDisabledSitesDNRRules":
+                handleGetDNRRules(message: message!, context: context, disabledSites: action == "getDisabledSitesDNRRules")
                 return
             case "getBlockedCountDNRRules":
                 handleGetBlockedCountDNRRules(message: message!, context: context)
@@ -678,15 +675,10 @@ public enum WebExtensionRequestHandler {
         let effectiveDisabledSites = filterDisabledSites(from: manager)
         let groupID = GroupIdentifier.shared.value
         // Write only the disabled-site DNR slice concurrently with the content blocker
-        // reload so popup cache-clear and tab reload see the updated file without
-        // regenerating base rules; migrate pre-schema-15 base files once if needed.
+        // reload; migrate pre-schema-15 base files once if needed.
         let dnrTask = Task.detached(priority: .userInitiated) { () -> Bool in
             do {
-                let result = try RemoveParamDNRRuleGenerator.saveDisabledSiteRules(
-                    effectiveDisabledSites,
-                    groupIdentifier: groupID
-                )
-                return result.needsBaseMigration
+                return try RemoveParamDNRRuleGenerator.saveDisabledSiteRules(effectiveDisabledSites, groupIdentifier: groupID).needsBaseMigration
             } catch {
                 os_log(.error, "Failed to save disabled-site DNR rules: %@", error.localizedDescription)
                 return false
@@ -697,17 +689,13 @@ public enum WebExtensionRequestHandler {
         let summary = await Task.detached(priority: .userInitiated) {
             await applyDisabledSitesFastPath(disabledSites: effectiveDisabledSites, platform: platform)
         }.value
-        let needsBaseMigration = await dnrTask.value
-        if needsBaseMigration {
+        if await dnrTask.value {
             let selectedFilters = manager.getFilterLists().filter { $0.isSelected }
             let blockedCount = manager.isBlockedRequestCountEnabled
             await Task.detached(priority: .userInitiated) {
                 do {
                     _ = try RemoveParamDNRRuleGenerator.saveRules(
-                        for: selectedFilters,
-                        disabledSites: effectiveDisabledSites,
-                        blockedCount: blockedCount,
-                        groupIdentifier: groupID
+                        for: selectedFilters, disabledSites: effectiveDisabledSites, blockedCount: blockedCount, groupIdentifier: groupID
                     )
                 } catch {
                     os_log(.error, "Failed to migrate base DNR rules for site change: %@", error.localizedDescription)
@@ -1149,54 +1137,32 @@ public enum WebExtensionRequestHandler {
         }
     }
 
-    private static func handleGetDisabledSitesDNRRules(message: [String: Any?], context: NSExtensionContext) {
-        let offset = message["offset"] as? Int ?? 0
-        let limit = message["limit"] as? Int ?? 250
-        let knownVersion = message["knownVersion"] as? String
-        let groupIdentifier = GroupIdentifier.shared.value
-        Task.detached(priority: .userInitiated) {
-            let payload = BlockingPauseStore.isPaused(.filters)
-                ? RemoveParamDNRRuleGenerator.emptyDisabledSiteRulesPayload(
-                    offset: offset,
-                    limit: limit,
-                    knownVersion: knownVersion
-                )
-                : RemoveParamDNRRuleGenerator.loadDisabledSiteRulesPayload(
-                    groupIdentifier: groupIdentifier,
-                    offset: offset,
-                    limit: limit,
-                    knownVersion: knownVersion
-                )
-            reply(context, payload.mapValues { Optional($0) })
+    private static func dnrSlicePayload(
+        disabledSites: Bool, paused: Bool, groupIdentifier: String, offset: Int, limit: Int, knownVersion: String?
+    ) -> [String: Any] {
+        if paused {
+            return disabledSites
+                ? RemoveParamDNRRuleGenerator.emptyDisabledSiteRulesPayload(offset: offset, limit: limit, knownVersion: knownVersion)
+                : RemoveParamDNRRuleGenerator.emptyRulesPayload(offset: offset, limit: limit, knownVersion: knownVersion)
         }
+        return disabledSites
+            ? RemoveParamDNRRuleGenerator.loadDisabledSiteRulesPayload(groupIdentifier: groupIdentifier, offset: offset, limit: limit, knownVersion: knownVersion)
+            : RemoveParamDNRRuleGenerator.loadRulesPayload(groupIdentifier: groupIdentifier, offset: offset, limit: limit, knownVersion: knownVersion)
     }
 
-    private static func handleGetRemoveParamDNRRules(message: [String: Any?], context: NSExtensionContext) {
+    private static func handleGetDNRRules(message: [String: Any?], context: NSExtensionContext, disabledSites: Bool) {
         let offset = message["offset"] as? Int ?? 0
         let limit = message["limit"] as? Int ?? 250
         let knownVersion = message["knownVersion"] as? String
         let groupIdentifier = GroupIdentifier.shared.value
         Task.detached(priority: .userInitiated) {
-            var payload: [String: Any]
             let paused = BlockingPauseStore.isPaused(.filters)
-            if paused {
-                payload = RemoveParamDNRRuleGenerator.emptyRulesPayload(
-                    offset: offset,
-                    limit: limit,
-                    knownVersion: knownVersion
-                )
-            } else {
-                payload = RemoveParamDNRRuleGenerator.loadRulesPayload(
-                    groupIdentifier: groupIdentifier,
-                    offset: offset,
-                    limit: limit,
-                    knownVersion: knownVersion
-                )
-            }
-            if offset == 0 {
-                payload["searchRedirects"] = paused
-                    ? []
-                    : RegexRedirectPreference.safariAddressBarRedirectEntries(groupIdentifier: groupIdentifier)
+            var payload = dnrSlicePayload(
+                disabledSites: disabledSites, paused: paused, groupIdentifier: groupIdentifier,
+                offset: offset, limit: limit, knownVersion: knownVersion
+            )
+            if !disabledSites && offset == 0 {
+                payload["searchRedirects"] = paused ? [] : RegexRedirectPreference.safariAddressBarRedirectEntries(groupIdentifier: groupIdentifier)
             }
             reply(context, payload.mapValues { Optional($0) })
         }
@@ -2527,40 +2493,11 @@ public enum WebExtensionRequestHandler {
             let bcEnabled = manager.isBlockedRequestCountEnabled && !filtersPaused
 
             let dnrTask = Task.detached(priority: .userInitiated) { () -> (removeParam: [String: Any], disabledSites: [String: Any], blockedCount: [String: Any]?) in
-                let rpPayload: [String: Any]
-                let dsPayload: [String: Any]
-                if filtersPaused {
-                    rpPayload = RemoveParamDNRRuleGenerator.emptyRulesPayload(
-                        offset: 0,
-                        limit: rpLimit,
-                        knownVersion: knownRPVersion
-                    )
-                    dsPayload = RemoveParamDNRRuleGenerator.emptyDisabledSiteRulesPayload(
-                        offset: 0,
-                        limit: dsLimit,
-                        knownVersion: knownDSVersion
-                    )
-                } else {
-                    rpPayload = RemoveParamDNRRuleGenerator.loadRulesPayload(
-                        groupIdentifier: groupIdentifier,
-                        offset: 0,
-                        limit: rpLimit,
-                        knownVersion: knownRPVersion
-                    )
-                    dsPayload = RemoveParamDNRRuleGenerator.loadDisabledSiteRulesPayload(
-                        groupIdentifier: groupIdentifier,
-                        offset: 0,
-                        limit: dsLimit,
-                        knownVersion: knownDSVersion
-                    )
-                }
+                let rpPayload = dnrSlicePayload(disabledSites: false, paused: filtersPaused, groupIdentifier: groupIdentifier, offset: 0, limit: rpLimit, knownVersion: knownRPVersion)
+                let dsPayload = dnrSlicePayload(disabledSites: true, paused: filtersPaused, groupIdentifier: groupIdentifier, offset: 0, limit: dsLimit, knownVersion: knownDSVersion)
                 let bcPayload = includeBlockedCount
                     ? RemoveParamDNRRuleGenerator.loadBlockedCountRulesPayload(
-                        groupIdentifier: groupIdentifier,
-                        enabled: bcEnabled,
-                        offset: 0,
-                        limit: bcLimit,
-                        knownVersion: knownBCVersion
+                        groupIdentifier: groupIdentifier, enabled: bcEnabled, offset: 0, limit: bcLimit, knownVersion: knownBCVersion
                     )
                     : nil
                 return (rpPayload, dsPayload, bcPayload)

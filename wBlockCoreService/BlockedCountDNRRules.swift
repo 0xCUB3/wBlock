@@ -348,40 +348,18 @@ extension RemoveParamDNRRuleGenerator {
     /// Pages hold up to `limit` rules but stop at about 20,000 domains, since
     /// one host rule can carry a thousand.
     public static func loadBlockedCountRulesPayload(
-        groupIdentifier: String,
-        enabled: Bool,
-        offset: Int,
-        limit: Int,
-        knownVersion: String? = nil
+        groupIdentifier: String, enabled: Bool, offset: Int, limit: Int, knownVersion: String? = nil
     ) -> [String: Any] {
-        let containerURL = FileManager.default.containerURL(
-            forSecurityApplicationGroupIdentifier: groupIdentifier
-        )
-        return loadBlockedCountRulesPayload(
-            containerURL: containerURL,
-            enabled: enabled,
-            offset: offset,
-            limit: limit,
-            knownVersion: knownVersion
+        loadBlockedCountRulesPayload(
+            containerURL: FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: groupIdentifier),
+            enabled: enabled, offset: offset, limit: limit, knownVersion: knownVersion
         )
     }
 
     static func loadBlockedCountRulesPayload(
-        containerURL: URL?,
-        enabled: Bool,
-        offset: Int,
-        limit: Int,
-        knownVersion: String? = nil
+        containerURL: URL?, enabled: Bool, offset: Int, limit: Int, knownVersion: String? = nil
     ) -> [String: Any] {
         let safeOffset = max(0, offset)
-        let safeLimit = max(1, min(limit, 1_000))
-        var payload: [String: Any] = [
-            "ok": true,
-            "enabled": enabled,
-            "offset": safeOffset,
-            "ruleIdBase": blockedCountRuleIDBase,
-            "ruleIdLimit": blockedCountRuleIDLimit
-        ]
         // A first launch can precede the initial apply. Preserve installed
         // rules on a later read error or an unavailable app group.
         let firstLaunch = safeOffset == 0 && knownVersion == nil && containerURL.map {
@@ -389,51 +367,17 @@ extension RemoveParamDNRRuleGenerator {
                 && !FileManager.default.fileExists(atPath: $0.appendingPathComponent(rulesFilename).path)
         } == true
         if !enabled || firstLaunch {
-            payload["version"] = ""
-            payload["count"] = 0
-            payload["rules"] = [] as [[String: Any]]
-            if safeOffset == 0, knownVersion == "\(enabled):" {
-                payload["unchanged"] = true
-            }
-            return payload
+            return emptyPagedRulesPayload(
+                offset: safeOffset, limit: limit, ruleIDBase: blockedCountRuleIDBase, ruleIDLimit: blockedCountRuleIDLimit,
+                knownVersion: knownVersion, version: "", enabled: enabled, maxLimit: 1_000
+            )
         }
         // Only an explicit disable or a valid empty file should clear Safari's rules.
-        guard let url = containerURL?.appendingPathComponent(blockedCountRulesFilename),
-              let (header, rawData) = blockedCountCache.loadHeader(at: url) else {
-            return ["ok": false, "error": "Failed to read saved blocked-count DNR rules"]
-        }
-        if safeOffset == 0, let count = header.count, knownVersion == "true:\(header.version)" {
-            payload["version"] = header.version
-            payload["count"] = count
-            payload["rules"] = [] as [[String: Any]]
-            payload["unchanged"] = true
-            return payload
-        }
-        if header.count == 0 {
-            payload["version"] = header.version
-            payload["count"] = 0
-            payload["rules"] = [] as [[String: Any]]
-            return payload
-        }
-        guard let (resolvedHeader, rules) = blockedCountCache.parsedRules(at: url, header: header, rawData: rawData) else {
-            return ["ok": false, "error": "Failed to decode saved blocked-count DNR rules"]
-        }
-        var page: [[String: Any]] = []
-        var domains = 0
-        var index = safeOffset
-        while index < rules.count, page.count < safeLimit {
-            let ruleDomains = ((rules[index]["condition"] as? [String: Any])?["requestDomains"] as? [Any])?.count ?? 1
-            if !page.isEmpty, domains + ruleDomains > 20_000 { break }
-            page.append(rules[index])
-            domains += ruleDomains
-            index += 1
-        }
-        payload["version"] = resolvedHeader.version
-        payload["count"] = rules.count
-        payload["rules"] = page
-        if index >= rules.count {
-            blockedCountCache.clearParsed(matching: resolvedHeader)
-        }
-        return payload
+        return loadPagedRulesPayload(
+            url: containerURL?.appendingPathComponent(blockedCountRulesFilename), cache: blockedCountCache,
+            ruleIDBase: blockedCountRuleIDBase, ruleIDLimit: blockedCountRuleIDLimit, label: "blocked-count",
+            failOnHeaderMiss: true, enabled: enabled, maxLimit: 1_000, domainBudget: 20_000,
+            offset: safeOffset, limit: limit, knownVersion: knownVersion
+        )
     }
 }

@@ -3189,17 +3189,15 @@
   const countExtensionPathRedirects = rules => rules.filter(rule =>
     rule && rule.action && rule.action.redirect && typeof rule.action.redirect.extensionPath === "string"
   ).length;
-  // Disabled-site allow rules sit in their own slice so site toggles never reload base DNR rules.
-  const DISABLED_SITES_DNR_ID_BASE = 1650000;
-  const DISABLED_SITES_DNR_ID_LIMIT = 1660000;
   // Copies of whole-host filter-list blocks. Safari counts them on the
   // toolbar badge even when a content blocker blocked the same request.
   const BLOCKED_COUNT_DNR_CHUNK_SIZE = 1000;
   const BLOCKED_COUNT_DNR_ID_BASE = 1660000;
   const BLOCKED_COUNT_DNR_ID_LIMIT = 1700000;
+  // Disabled-site allow rules sit in [1650000, 1660000) so site toggles never reload base DNR rules.
   const DNR_SLICES = {
     removeParam: { action: "getRemoveParamDNRRules", limit: REMOVE_PARAM_DNR_CHUNK_SIZE, base: 1500000, end: 1650000 },
-    disabledSites: { action: "getDisabledSitesDNRRules", limit: REMOVE_PARAM_DNR_CHUNK_SIZE, base: DISABLED_SITES_DNR_ID_BASE, end: DISABLED_SITES_DNR_ID_LIMIT },
+    disabledSites: { action: "getDisabledSitesDNRRules", limit: REMOVE_PARAM_DNR_CHUNK_SIZE, base: 1650000, end: 1660000 },
     blockedCount: { action: "getBlockedCountDNRRules", limit: BLOCKED_COUNT_DNR_CHUNK_SIZE, base: BLOCKED_COUNT_DNR_ID_BASE, end: BLOCKED_COUNT_DNR_ID_LIMIT }
   };
   // WebKit compiles every DNR rule into one content rule list capped at
@@ -3207,40 +3205,32 @@
   // request domain or excluded request domain, so budget by that.
   const DNR_TRANSLATED_RULE_BUDGET = 120000;
   const translatedRuleCost = rule => {
-    const condition = (rule && rule.condition) || {};
+    const condition = rule?.condition || {};
     const domains = Array.isArray(condition.requestDomains) ? condition.requestDomains.length : 0;
     const excluded = Array.isArray(condition.excludedRequestDomains) ? condition.excludedRequestDomains.length : 0;
     return Math.max(1, domains) + excluded;
   };
-  const expandIDRanges = rangesStr => {
-    if (!rangesStr) return [];
-    const parts = String(rangesStr).split(",");
-    const ids = [];
+  const expandIDRanges = str => {
+    const parts = str ? String(str).split(",").map(Number) : [], ids = [];
     for (let i = 0; i + 1 < parts.length; i += 2) {
-      const start = Number(parts[i]), end = Number(parts[i + 1]);
-      if (Number.isSafeInteger(start) && Number.isSafeInteger(end) && end >= start) {
-        for (let id = start; id <= end; id += 1) ids.push(id);
-      }
+      if (Number.isSafeInteger(parts[i]) && Number.isSafeInteger(parts[i + 1]))
+        for (let id = parts[i]; id <= parts[i + 1]; id += 1) ids.push(id);
     }
     return ids;
   };
+  const inSlice = (rules, base, limit) => rules.filter(r => r && r.id >= base && r.id < limit);
   // All three slices use the same native paging protocol. A version-only response
   // saves a round trip on the fast path, but cannot seed a replacement.
   const dnrHeader = async (kind, knownVersion, preloaded) => {
-    const slice = DNR_SLICES[kind];
-    const isDisabled = kind === "disabledSites";
+    const slice = DNR_SLICES[kind], isDisabled = kind === "disabledSites", isCounter = kind === "blockedCount";
     if (isDisabled && preloaded === null) return null;
     const chunk = preloaded?.ok === true ? preloaded : await sendQueuedNativeMessage({
       action: slice.action, offset: 0, limit: slice.limit, ...(knownVersion && { knownVersion })
     });
-    if (isDisabled && (!chunk || chunk.ok === undefined || (chunk.ok === true && chunk.count === undefined))) {
-      return null;
-    }
+    if (isDisabled && (!chunk || chunk.ok === undefined || (chunk.ok === true && chunk.count === undefined))) return null;
     if (chunk?.ok !== true) throw new Error(chunk?.error || `Failed to load ${slice.action}`);
     if (kind === "removeParam" && Array.isArray(chunk.searchRedirects)) updateSearchRedirects(chunk.searchRedirects);
-    const isCounter = kind === "blockedCount";
-    const enabled = chunk.enabled === true;
-    const version = String(chunk.version || "");
+    const enabled = chunk.enabled === true, version = String(chunk.version || "");
     const count = isCounter && !enabled ? 0 : Number(chunk.count);
     if (!Number.isSafeInteger(count) || count < 0) throw new Error(`Invalid rule count for ${slice.action}`);
     return {
@@ -3422,28 +3412,21 @@
       await reportRedirectDNRStatus(verifiedDNRInstall.installedRedirects, rpHeader.version);
       return;
     }
-    const setActionCountDisplay = enabled => browser.declarativeNetRequest.setExtensionActionOptions({
+    const dnr = browser.declarativeNetRequest;
+    const setActionCountDisplay = enabled => dnr.setExtensionActionOptions({
       displayActionCountAsBadgeText: enabled
     }).catch(error => console.warn("[wBlock] Failed to set action count display:", error));
-    const storedMatchesHeaders = saved
-      && saved.version === rpHeader.version
-      && typeof saved.count === "number"
-      && saved.runtimeKey === runtimeKey
-      && (!dsHeader || (saved.disabledVersion === dsHeader.version && typeof saved.disabledCount === "number"))
+    const baseMatchesHeaders = saved && saved.runtimeKey === runtimeKey
+      && saved.version === rpHeader.version && typeof saved.count === "number"
       && (!bcHeader || (saved.countVersion === bcHeader.countVersion && typeof saved.countCount === "number"));
-    if (!forceReconcile
-      && storedMatchesHeaders
-      && rpHeader.unchanged
-      && (!dsHeader || dsHeader.unchanged)
-      && (!bcHeader || bcHeader.unchanged)
+    const storedMatchesHeaders = baseMatchesHeaders
+      && (!dsHeader || (saved.disabledVersion === dsHeader.version && typeof saved.disabledCount === "number"));
+    if (!forceReconcile && storedMatchesHeaders && rpHeader.unchanged
+      && (!dsHeader || dsHeader.unchanged) && (!bcHeader || bcHeader.unchanged)
       && typeof saved.installedRedirects === "number") {
       if (bcHeader) await setActionCountDisplay(bcHeader.enabled);
-      await finishVerified(
-        rpHeader.version,
-        bcHeader ? bcHeader.countVersion : saved.countVersion,
-        saved.installedRedirects,
-        dsHeader ? dsHeader.version : saved.disabledVersion
-      );
+      await finishVerified(rpHeader.version, bcHeader ? bcHeader.countVersion : saved.countVersion,
+        saved.installedRedirects, dsHeader ? dsHeader.version : saved.disabledVersion);
       return;
     }
     const sameIDs = (actual, expected) => {
@@ -3461,36 +3444,20 @@
       }
       return ranges.join(",");
     };
-    const canFastSwapDisabledOnly = !forceReconcile
-      && dsHeader && !dsHeader.unchanged
-      && saved && saved.runtimeKey === runtimeKey
-      && saved.version === rpHeader.version
-      && typeof saved.count === "number"
-      && rpHeader.unchanged
-      && (!bcHeader || (saved.countVersion === bcHeader.countVersion && typeof saved.countCount === "number" && bcHeader.unchanged))
-      && typeof saved.installedRedirects === "number"
-      && typeof saved.disabledIDs === "string";
-    if (canFastSwapDisabledOnly) {
+    if (!forceReconcile && dsHeader && !dsHeader.unchanged && baseMatchesHeaders && rpHeader.unchanged
+      && (!bcHeader || bcHeader.unchanged) && typeof saved.installedRedirects === "number"
+      && typeof saved.disabledIDs === "string") {
       try {
         const loadedDisabled = await loadDNRRules(dsHeader);
         const { prepared: preparedDisabled } = await prepareRemoveParamRulesForRuntime(loadedDisabled.rules);
         if (preparedDisabled.length === loadedDisabled.rules.length) {
           const prevIDs = expandIDRanges(saved.disabledIDs);
-          const verifyIDs = Array.from(new Set([...prevIDs, ...preparedDisabled.map(rule => rule.id)]));
+          const verifyIDs = Array.from(new Set([...prevIDs, ...preparedDisabled.map(r => r.id)]));
           if (verifyIDs.length) {
             verifiedDNRInstall = null;
-            await browser.declarativeNetRequest.updateDynamicRules({
-              ...(prevIDs.length ? { removeRuleIds: prevIDs } : {}),
-              addRules: preparedDisabled
-            });
-            if (Number(browser.declarativeNetRequest.MAX_NUMBER_OF_DYNAMIC_AND_SESSION_RULES) > 0
-              && typeof browser.declarativeNetRequest.getDynamicRules === "function") {
-              let actualDisabled = null;
-              try {
-                actualDisabled = await browser.declarativeNetRequest.getDynamicRules({ ruleIds: verifyIDs });
-              } catch {
-                actualDisabled = null;
-              }
+            await dnr.updateDynamicRules({ ...(prevIDs.length && { removeRuleIds: prevIDs }), addRules: preparedDisabled });
+            if (Number(dnr.MAX_NUMBER_OF_DYNAMIC_AND_SESSION_RULES) > 0 && typeof dnr.getDynamicRules === "function") {
+              const actualDisabled = await dnr.getDynamicRules({ ruleIds: verifyIDs }).catch(() => null);
               if (Array.isArray(actualDisabled) && !sameIDs(actualDisabled, preparedDisabled)) {
                 throw new Error("Disabled-site DNR verification mismatch");
               }
@@ -3498,19 +3465,13 @@
           }
           await browser.storage.local.set({
             [REMOVE_PARAM_DNR_STORAGE_KEY]: {
-              ...saved,
-              disabledVersion: loadedDisabled.version,
-              disabledCount: preparedDisabled.length,
-              disabledIDs: idRanges(preparedDisabled)
+              ...saved, disabledVersion: loadedDisabled.version,
+              disabledCount: preparedDisabled.length, disabledIDs: idRanges(preparedDisabled)
             }
           });
           if (bcHeader) await setActionCountDisplay(bcHeader.enabled);
-          await finishVerified(
-            rpHeader.version,
-            bcHeader ? bcHeader.countVersion : saved.countVersion,
-            saved.installedRedirects,
-            loadedDisabled.version
-          );
+          await finishVerified(rpHeader.version, bcHeader ? bcHeader.countVersion : saved.countVersion,
+            saved.installedRedirects, loadedDisabled.version);
           return;
         }
       } catch (error) {
@@ -3518,36 +3479,23 @@
         console.warn("[wBlock] Disabled-site DNR fast swap fell back to full reconcile:", error);
       }
     }
-    const dynamicRules = typeof browser.declarativeNetRequest.getDynamicRules === "function"
-      ? await browser.declarativeNetRequest.getDynamicRules()
-      : [];
-    const trackedRules = dynamicRules.filter(rule => rule && rule.id >= rpHeader.ruleIdBase && rule.id < rpHeader.ruleIdLimit);
-    const trackedDisabledRules = dsHeader
-      ? dynamicRules.filter(rule => rule && rule.id >= dsHeader.ruleIdBase && rule.id < dsHeader.ruleIdLimit)
-      : [];
-    const trackedCountRules = dynamicRules.filter(rule => rule && rule.id >= BLOCKED_COUNT_DNR_ID_BASE && rule.id < BLOCKED_COUNT_DNR_ID_LIMIT);
+    const dynamicRules = typeof dnr.getDynamicRules === "function" ? await dnr.getDynamicRules() : [];
+    const trackedRules = inSlice(dynamicRules, rpHeader.ruleIdBase, rpHeader.ruleIdLimit);
+    const trackedDisabledRules = dsHeader ? inSlice(dynamicRules, dsHeader.ruleIdBase, dsHeader.ruleIdLimit) : [];
+    const trackedCountRules = inSlice(dynamicRules, BLOCKED_COUNT_DNR_ID_BASE, BLOCKED_COUNT_DNR_ID_LIMIT);
     if (storedMatchesHeaders && saved.ruleIDs === idRanges(trackedRules)
       && (!dsHeader || saved.disabledIDs === idRanges(trackedDisabledRules))
       && saved.countIDs === idRanges(trackedCountRules)) {
       if (bcHeader) await setActionCountDisplay(bcHeader.enabled);
-      await finishVerified(
-        rpHeader.version,
-        saved.countVersion,
-        countExtensionPathRedirects(trackedRules),
-        dsHeader ? dsHeader.version : saved.disabledVersion
-      );
+      await finishVerified(rpHeader.version, saved.countVersion, countExtensionPathRedirects(trackedRules),
+        dsHeader ? dsHeader.version : saved.disabledVersion);
       return;
     }
     const loaded = await loadDNRRules(rpHeader);
     const { version, ruleIdBase, ruleIdLimit, rules } = loaded;
     const loadedDisabled = dsHeader ? await loadDNRRules(dsHeader) : null;
-    const unrelatedDynamicCount = Math.max(
-      0,
-      dynamicRules.length - trackedRules.length - trackedDisabledRules.length - trackedCountRules.length
-    );
-    const sessionRules = typeof browser.declarativeNetRequest.getSessionRules === "function"
-      ? await browser.declarativeNetRequest.getSessionRules()
-      : [];
+    const unrelatedDynamicCount = Math.max(0, dynamicRules.length - trackedRules.length - trackedDisabledRules.length - trackedCountRules.length);
+    const sessionRules = typeof dnr.getSessionRules === "function" ? await dnr.getSessionRules() : [];
     let translatedBudget = DNR_TRANSLATED_RULE_BUDGET - sessionRules.reduce((n, r) => n + translatedRuleCost(r), 0);
     let byteBudget = 8 * 1024 * 1024; // Our memory budget, not a Safari per-rule limit.
     const utf8Encoder = new TextEncoder();
@@ -3559,37 +3507,26 @@
           if (rule.action?.type === "allow") return { admitted: [], allowOverflow: true };
           continue;
         }
-        admitted.push(rule);
-        translatedBudget -= cost;
-        byteBudget -= bytes;
+        admitted.push(rule); translatedBudget -= cost; byteBudget -= bytes;
       }
       return { admitted, allowOverflow: false };
     };
-
     const prepDisabled = await prepareRemoveParamRulesForRuntime(loadedDisabled?.rules || []);
     let reportedLimit = prepDisabled.reportedLimit;
     const disabledCapacity = loadedDisabled
-      ? Math.max(0, Math.min(
-          loadedDisabled.ruleIdLimit - loadedDisabled.ruleIdBase,
-          reportedLimit - unrelatedDynamicCount - sessionRules.length
-        ))
+      ? Math.max(0, Math.min(loadedDisabled.ruleIdLimit - loadedDisabled.ruleIdBase, reportedLimit - unrelatedDynamicCount - sessionRules.length))
       : 0;
     const disabledAdmit = admitRules(prepDisabled.prepared, disabledCapacity);
-    let disabledProtectionFailed = Boolean(
-      loadedDisabled && (prepDisabled.prepared.length < loadedDisabled.rules.length || disabledAdmit.allowOverflow)
-    );
+    let disabledProtectionFailed = Boolean(loadedDisabled && (prepDisabled.prepared.length < loadedDisabled.rules.length || disabledAdmit.allowOverflow));
     let installDisabledRules = disabledProtectionFailed ? [] : disabledAdmit.admitted;
-
     let installRules = [];
     if (!disabledProtectionFailed) {
       const { prepared, reportedLimit: rpReportedLimit } = await prepareRemoveParamRulesForRuntime(rules);
       reportedLimit = rpReportedLimit;
-      const availableCapacity = Math.max(0, Math.min(
-        ruleIdLimit - ruleIdBase,
-        reportedLimit - unrelatedDynamicCount - sessionRules.length - installDisabledRules.length
-      ));
-      const protectiveRules = prepared.filter(rule => rule && rule.action && rule.action.type === "allow");
-      const redirectRules = prepared.filter(rule => !rule || !rule.action || rule.action.type !== "allow");
+      const availableCapacity = Math.max(0, Math.min(ruleIdLimit - ruleIdBase,
+        reportedLimit - unrelatedDynamicCount - sessionRules.length - installDisabledRules.length));
+      const protectiveRules = prepared.filter(rule => rule?.action?.type === "allow");
+      const redirectRules = prepared.filter(rule => rule?.action?.type !== "allow");
       // Resource replacements, URL transforms, and generic cleaning survive before
       // narrowly scoped rules. Keep every exception, and budget WebKit's expanded content rules too.
       const rank = rule => (rule.action?.redirect?.extensionPath || typeof rule.action?.redirect?.regexSubstitution === "string") ? 2 :
@@ -3643,44 +3580,26 @@
       }
     }
     const countVersion = blockedCount?.countVersion ?? null;
-    const disabledCurrent = !dsHeader || (!disabledProtectionFailed
-      && saved && saved.runtimeKey === runtimeKey
-      && saved.disabledVersion === loadedDisabled.version
-      && saved.disabledCount === installDisabledRules.length
-      && sameIDs(trackedDisabledRules, installDisabledRules));
-    const removeParamCurrent = !disabledProtectionFailed
-      && saved && saved.runtimeKey === runtimeKey
-      && saved.version === version
-      && saved.count === installRules.length
-      && sameIDs(trackedRules, installRules);
+    const sameRuntime = !disabledProtectionFailed && saved?.runtimeKey === runtimeKey;
+    const disabledCurrent = !dsHeader || (sameRuntime && saved.disabledVersion === loadedDisabled.version
+      && saved.disabledCount === installDisabledRules.length && sameIDs(trackedDisabledRules, installDisabledRules));
+    const removeParamCurrent = sameRuntime && saved.version === version
+      && saved.count === installRules.length && sameIDs(trackedRules, installRules);
     const countCurrent = !disabledProtectionFailed && (blockedCount
-      ? saved?.runtimeKey === runtimeKey && saved.countVersion === countVersion
-        && sameIDs(trackedCountRules, installCountRules)
-      : removeParamCurrent && (!bcHeader || saved.countVersion === bcHeader.countVersion)
-        && saved.countIDs === idRanges(trackedCountRules));
+      ? sameRuntime && saved.countVersion === countVersion && sameIDs(trackedCountRules, installCountRules)
+      : removeParamCurrent && (!bcHeader || saved.countVersion === bcHeader.countVersion) && saved.countIDs === idRanges(trackedCountRules));
     if (blockedCount) await setActionCountDisplay(blockedCount.enabled);
     if (disabledCurrent && removeParamCurrent && countCurrent) {
       const installedRedirects = countExtensionPathRedirects(trackedRules);
-      if (saved.ruleIDs == null
-        || (dsHeader && saved.disabledIDs == null)
-        || saved.installedRedirects !== installedRedirects) {
+      if (saved.ruleIDs == null || (dsHeader && saved.disabledIDs == null) || saved.installedRedirects !== installedRedirects) {
         await browser.storage.local.set({
           [REMOVE_PARAM_DNR_STORAGE_KEY]: {
-            ...saved,
-            runtimeKey,
-            installedRedirects,
-            ruleIDs: idRanges(trackedRules),
-            ...(dsHeader ? { disabledIDs: idRanges(trackedDisabledRules) } : {}),
-            countIDs: idRanges(trackedCountRules)
+            ...saved, runtimeKey, installedRedirects, ruleIDs: idRanges(trackedRules),
+            ...(dsHeader && { disabledIDs: idRanges(trackedDisabledRules) }), countIDs: idRanges(trackedCountRules)
           }
         });
       }
-      await finishVerified(
-        version,
-        saved.countVersion,
-        installedRedirects,
-        dsHeader ? loadedDisabled.version : saved.disabledVersion
-      );
+      await finishVerified(version, saved.countVersion, installedRedirects, dsHeader ? loadedDisabled.version : saved.disabledVersion);
       return;
     }
     verifiedDNRInstall = null;
@@ -3723,15 +3642,13 @@
       return rules;
     };
     if (dsHeader && (!disabledCurrent || (disabledProtectionFailed && trackedDisabledRules.length > 0))) {
-      const removeDisabledIDs = trackedDisabledRules.length ? trackedDisabledRules.map(rule => rule.id) : undefined;
-      if (installDisabledRules.length > 0 || removeDisabledIDs) {
+      const removeDisabledIDs = trackedDisabledRules.length ? trackedDisabledRules.map(r => r.id) : undefined;
+      if (installDisabledRules.length || removeDisabledIDs) {
         installDisabledRules = await installBatch(installDisabledRules, removeDisabledIDs);
       }
       if (loadedDisabled.rules.length > 0 && installDisabledRules.length < loadedDisabled.rules.length) {
         disabledProtectionFailed = true;
-        installDisabledRules = [];
-        installRules = [];
-        installCountRules = [];
+        installDisabledRules = []; installRules = []; installCountRules = [];
       }
     }
     if (!removeParamCurrent || (disabledProtectionFailed && trackedRules.length > 0)) {
@@ -3756,45 +3673,29 @@
         logSupportDiagnostic({ event: "dnr_counter_install_failed", error: String(error) });
       }
     }
-    const actual = await browser.declarativeNetRequest.getDynamicRules();
-    if (dsHeader) {
-      const actualDisabled = actual.filter(rule => rule && rule.id >= dsHeader.ruleIdBase && rule.id < dsHeader.ruleIdLimit);
-      if (!sameIDs(actualDisabled, installDisabledRules)) {
-        await reportRedirectDNRStatus(0, version);
-        throw new Error("Safari installed a different set of disabled-site dynamic rules than requested");
-      }
+    const actual = await dnr.getDynamicRules();
+    if (dsHeader && !sameIDs(inSlice(actual, dsHeader.ruleIdBase, dsHeader.ruleIdLimit), installDisabledRules)) {
+      await reportRedirectDNRStatus(0, version);
+      throw new Error("Safari installed a different set of disabled-site dynamic rules than requested");
     }
-    if (!sameIDs(actual.filter(rule => rule.id >= ruleIdBase && rule.id < ruleIdLimit), installRules)) {
+    if (!sameIDs(inSlice(actual, ruleIdBase, ruleIdLimit), installRules)) {
       await reportRedirectDNRStatus(0, version);
       throw new Error("Safari installed a different set of dynamic rules than requested");
     }
-    if (disabledProtectionFailed) {
-      await reportRedirectDNRStatus(0, version);
-      return;
-    }
-    const counters = actual.filter(rule => rule.id >= BLOCKED_COUNT_DNR_ID_BASE && rule.id < BLOCKED_COUNT_DNR_ID_LIMIT);
+    if (disabledProtectionFailed) { await reportRedirectDNRStatus(0, version); return; }
+    const counters = inSlice(actual, BLOCKED_COUNT_DNR_ID_BASE, BLOCKED_COUNT_DNR_ID_LIMIT);
     if (!sameIDs(counters, installCountRules)) {
       // A partial set could lack an allow. Remove it, then retry just the counters.
       persistedCountVersion = null;
-      if (counters.length) await browser.declarativeNetRequest.updateDynamicRules({ removeRuleIds: counters.map(r => r.id) });
+      if (counters.length) await dnr.updateDynamicRules({ removeRuleIds: counters.map(r => r.id) });
       installCountRules = [];
     }
     const installedRedirects = countExtensionPathRedirects(installRules);
     await browser.storage.local.set({
       [REMOVE_PARAM_DNR_STORAGE_KEY]: {
-        version,
-        count: installRules.length,
-        countVersion: persistedCountVersion,
-        countCount: installCountRules.length,
-        ruleIDs: idRanges(installRules),
-        ...(dsHeader ? {
-          disabledVersion: loadedDisabled.version,
-          disabledCount: installDisabledRules.length,
-          disabledIDs: idRanges(installDisabledRules)
-        } : {}),
-        countIDs: idRanges(installCountRules),
-        runtimeKey,
-        installedRedirects
+        version, count: installRules.length, countVersion: persistedCountVersion, countCount: installCountRules.length,
+        ruleIDs: idRanges(installRules), countIDs: idRanges(installCountRules), runtimeKey, installedRedirects,
+        ...(dsHeader && { disabledVersion: loadedDisabled.version, disabledCount: installDisabledRules.length, disabledIDs: idRanges(installDisabledRules) })
       }
     });
     await finishVerified(version, persistedCountVersion, installedRedirects, dsHeader ? loadedDisabled.version : undefined);
@@ -3930,19 +3831,10 @@
         compiledSearchRedirects = compileSearchRedirects(storage[SEARCH_REDIRECTS_STORAGE_KEY]);
       }
       const storedDNRState = storage?.[REMOVE_PARAM_DNR_STORAGE_KEY];
-      const knownRPVersion = storedDNRState && typeof storedDNRState === "object"
-        && typeof storedDNRState.version === "string"
-        ? storedDNRState.version
-        : null;
-      const knownDSVersion = storedDNRState && typeof storedDNRState === "object"
-        && typeof storedDNRState.disabledVersion === "string"
-        ? storedDNRState.disabledVersion
-        : null;
-      const knownBCVersion = includeBlockedCount
-        && storedDNRState && typeof storedDNRState === "object"
-        && typeof storedDNRState.countVersion === "string"
-        ? storedDNRState.countVersion
-        : null;
+      const str = v => (typeof v === "string" ? v : null);
+      const knownRPVersion = str(storedDNRState?.version);
+      const knownDSVersion = str(storedDNRState?.disabledVersion);
+      const knownBCVersion = includeBlockedCount ? str(storedDNRState?.countVersion) : null;
       const raw = await sendPriorityNativeMessage({
         action: "getExtensionStartupState",
         includeBlockedCount,
