@@ -808,12 +808,9 @@ struct SettingsView: View {
 
     @ViewBuilder
     private var autoUpdateIntervalPicker: some View {
-        if #available(macOS 13.0, iOS 15.0, *) {
-            Picker("Update Interval", selection: autoUpdateIntervalBinding) {
-                ForEach(Self.autoUpdateIntervalPresets, id: \.self) { hours in
-                    Text(intervalDescription(hours: hours)).tag(hours)
-                }
-            }
+        #if os(macOS)
+        if #available(macOS 13.0, *) {
+            intervalPicker
         } else {
             // Monterey disables Picker items inside the inset Settings list (#1259).
             HStack {
@@ -827,6 +824,17 @@ struct SettingsView: View {
                     }
                 }
                 .fixedSize()
+            }
+        }
+        #else
+        intervalPicker
+        #endif
+    }
+
+    private var intervalPicker: some View {
+        Picker("Update Interval", selection: autoUpdateIntervalBinding) {
+            ForEach(Self.autoUpdateIntervalPresets, id: \.self) { hours in
+                Text(intervalDescription(hours: hours)).tag(hours)
             }
         }
     }
