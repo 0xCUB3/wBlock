@@ -272,10 +272,7 @@
         #${UI_ROOT_ID} .wblock-step { flex-basis: 44px; width: 44px; min-height: 44px; }
       }
       @media (pointer: coarse) and (min-height: 420px) {
-        #${UI_ROOT_ID} { width: 114px; gap: 8px; }
-        #${UI_ROOT_ID} .wblock-footer { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-        #${UI_ROOT_ID} .wblock-footer > .wblock-custom-rule { grid-column: 1 / -1; grid-row: 2; width: 100%; }
-        #${UI_ROOT_ID} .wblock-history { justify-content: space-between; }
+        #${UI_ROOT_ID} { gap: 8px; }
       }
       #${HIGHLIGHT_ID} { position: fixed; pointer-events: none; z-index: 2147483646; border: 2px solid var(--wb-danger); border-radius: 8px; background: var(--wb-highlight-fill); transform: translate3d(0,0,0); }
       #${TOAST_ID} { position: absolute; right: 0; bottom: calc(100% + 8px); display: none; pointer-events: none; }
@@ -357,7 +354,6 @@
     const customRuleButton = iconButton('M5.5 4.5 L2.5 8 L5.5 11.5 M10.5 4.5 L13.5 8 L10.5 11.5', t('zapper_button_add_custom_rule', undefined, 'Add Custom CSS Rule…'), () => {
       setOverflowOpen(!overflowMenu.classList.contains('wblock-open'));
     });
-    customRuleButton.classList.add('wblock-custom-rule');
     const parentButton = iconButton('M3 10 L8 5 L13 10', t('zapper_button_select_parent', undefined, 'Select parent element'), () => navigateParent());
     const childButton = iconButton('M3 6 L8 11 L13 6', t('zapper_button_select_child', undefined, 'Select child element'), () => navigateChild());
     parentButton.disabled = true;
