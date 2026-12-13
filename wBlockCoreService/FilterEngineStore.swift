@@ -88,6 +88,45 @@ enum FilterEngineStore {
         return readSnapshot(in: directory) != nil
     }
 
+    private static func clearCachedTimestamp(for groupIdentifier: String) {
+        timestampLock.lock()
+        if cachedTimestamp?.groupIdentifier == groupIdentifier {
+            cachedTimestamp = nil
+        }
+        timestampLock.unlock()
+    }
+
+    /// Returns the published engine's timestamp without loading the engine or
+    /// contending with active lookups, or 0 when no snapshot is published.
+    static func currentTimestamp(groupIdentifier: String, containerURL explicitContainerURL: URL? = nil) -> Int64 {
+        if let explicitContainerURL {
+            let directory = explicitContainerURL.appendingPathComponent(directoryName, isDirectory: true)
+            return readSnapshot(in: directory)?.timestamp ?? 0
+        }
+        guard let paths = try? containerPaths(for: groupIdentifier) else {
+            return 0
+        }
+        guard let stamp = FileStamp.capture(atPath: paths.engineFilePath) else {
+            clearCachedTimestamp(for: groupIdentifier)
+            return 0
+        }
+        timestampLock.lock()
+        if let entry = cachedTimestamp, entry.groupIdentifier == groupIdentifier, entry.stamp == stamp {
+            let timestamp = entry.timestamp
+            timestampLock.unlock()
+            return timestamp
+        }
+        timestampLock.unlock()
+        guard let snapshot = readSnapshot(in: paths.directory) else {
+            clearCachedTimestamp(for: groupIdentifier)
+            return 0
+        }
+        timestampLock.lock()
+        cachedTimestamp = (groupIdentifier, stamp, snapshot.timestamp)
+        timestampLock.unlock()
+        return snapshot.timestamp
+    }
+
     /// The per-page payload for `url` (see Packages/wblock-engine/docs/BRIEF.md),
     /// or nil when no engine has been published. `topURL` is the page embedding
     /// a subframe, nil for a top frame.
@@ -98,11 +137,13 @@ enum FilterEngineStore {
             // the snapshot is read and mapped only then.
             guard let stamp = FileStamp.capture(atPath: paths.engineFilePath) else {
                 cached = nil
+                clearCachedTimestamp(for: groupIdentifier)
                 return nil
             }
             if cached?.groupIdentifier != groupIdentifier || cached?.stamp != stamp {
                 guard let snapshot = readSnapshot(in: paths.directory) else {
                     cached = nil
+                    clearCachedTimestamp(for: groupIdentifier)
                     return nil
                 }
                 cached = (
@@ -111,6 +152,9 @@ enum FilterEngineStore {
                     snapshot.timestamp,
                     try WBEngine.Engine(path: paths.engineFilePath, offset: headerLength)
                 )
+                timestampLock.lock()
+                cachedTimestamp = (groupIdentifier, stamp, snapshot.timestamp)
+                timestampLock.unlock()
             }
             guard let (_, _, timestamp, engine) = cached,
                   var payload = try JSONSerialization.jsonObject(with: engine.lookup(url: url.absoluteString, topUrl: topURL?.absoluteString)) as? [String: Any]
@@ -122,9 +166,12 @@ enum FilterEngineStore {
     }
 
     private static func containerPaths(for groupIdentifier: String) throws -> ContainerPaths {
+        timestampLock.lock()
         if let paths = cachedPathsByGroup[groupIdentifier] {
+            timestampLock.unlock()
             return paths
         }
+        timestampLock.unlock()
         guard let containerURL = FileManager.default.containerURL(
             forSecurityApplicationGroupIdentifier: groupIdentifier
         ) else { throw PublishError.containerNotFound }
@@ -133,12 +180,16 @@ enum FilterEngineStore {
             directory: directory,
             engineFilePath: directory.appendingPathComponent(engineFileName).path
         )
+        timestampLock.lock()
         cachedPathsByGroup[groupIdentifier] = paths
+        timestampLock.unlock()
         return paths
     }
 
-    /// Cached container paths and last-loaded engine. Guarded by WebExtensionGate.
+    private static let timestampLock = NSLock()
     nonisolated(unsafe) private static var cachedPathsByGroup: [String: ContainerPaths] = [:]
+    nonisolated(unsafe) private static var cachedTimestamp: (groupIdentifier: String, stamp: FileStamp, timestamp: Int64)?
+    /// Last-loaded engine. Guarded by WebExtensionGate.
     nonisolated(unsafe) private static var cached: (groupIdentifier: String, stamp: FileStamp, timestamp: Int64, engine: WBEngine.Engine)?
 
     /// Maps the file, so a header read touches one page. Publishes replace the

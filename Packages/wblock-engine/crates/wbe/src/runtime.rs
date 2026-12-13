@@ -62,6 +62,9 @@ pub struct PagePayload {
     pub scriptlets: Vec<Vec<String>>,
     /// True when a `$generichide` exception applies to the page.
     pub generichide: bool,
+    /// True when a URL-scoped page exception can vary this host's payload by URL.
+    #[serde(rename = "urlScoped")]
+    pub url_scoped: bool,
     /// Present only for a popup-target lookup on the opener URL.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub popup_blocked: Option<bool>,
@@ -776,31 +779,72 @@ impl Engine {
         })
     }
 
-    /// The scopes of the page exceptions that apply to the page at `url`.
+    /// The scopes of the page exceptions that apply to the page at `url`, plus
+    /// whether any URL-scoped exception could vary `host`'s frame payload by URL.
     /// `keys` must hold `host_keys(host)` on entry; this method may append
     /// regex and label keys to it.
-    fn page_scope(&self, url: &str, host: &str, keys: &mut Vec<String>) -> ExceptionScope {
+    fn page_scope(&self, url: &str, host: &str, keys: &mut Vec<String>) -> (ExceptionScope, bool) {
+        const PAGE_SCOPE: ExceptionScope = ExceptionScope::DOC
+            .union(ExceptionScope::EHIDE)
+            .union(ExceptionScope::SHIDE)
+            .union(ExceptionScope::GHIDE);
+        // `DOC` suppresses all cosmetics and scriptlets; `EHIDE` suppresses all
+        // cosmetics and forces `generichide: true`, leaving only `DOC` able to
+        // change a frame's payload.
+        let covered = |s: ExceptionScope| {
+            if s.contains(ExceptionScope::DOC) {
+                PAGE_SCOPE
+            } else if s.contains(ExceptionScope::EHIDE) {
+                ExceptionScope::EHIDE | ExceptionScope::SHIDE | ExceptionScope::GHIDE
+            } else {
+                s & PAGE_SCOPE
+            }
+        };
         self.pages.extend_regex_keys(host, keys);
         keys.extend(host.split('.').map(|label| format!("|{label}")));
         let lowered = url.to_ascii_lowercase();
         let mut regexes = self.page_regexes.borrow_mut();
         let mut scope = ExceptionScope::empty();
+        let mut host_scope = ExceptionScope::empty();
+        let mut url_scoped_bits = ExceptionScope::empty();
         for id in self.pages.ids_for(keys, true, true).0 {
             let mut call = self.pages.reader(id);
             let (Some(7), Some(_), Some(bits), Some(case), Some(needle), Some(pattern), Some(to), Some(not_to)) =
                 (call.varint(), call.bytes(), call.str(), call.bytes(), call.bytes(), call.str(), call.str(), call.str()) else { continue };
             let bits = ExceptionScope::from_bits_truncate(bits.parse().unwrap_or(0));
-            if scope.contains(bits) { continue; }
+            let need_scope = !scope.contains(bits);
+            let page_bits = bits & PAGE_SCOPE;
+            let need_url_scoped = !page_bits.is_empty() && !covered(host_scope).contains(page_bits);
+            if !need_scope && !need_url_scoped { continue; }
             let has = |k: &str| keys.iter().any(|key| key == k);
             if !to.is_empty() && !to.split('\n').any(has) || !not_to.is_empty() && not_to.split('\n').any(has) { continue; }
-            if pattern != ".*" {
-                if !needle.split_first().is_none_or(|(first, rest)| memchr::memchr_iter(*first, lowered.as_bytes()).any(|i| lowered.as_bytes()[i + 1..].starts_with(rest))) { continue; }
-                let regex = regexes.entry(id).or_insert_with(|| CachedRegex::new(pattern, case != b"1").ok());
-                if !regex.as_mut().is_some_and(|r| r.is_match(url.as_bytes())) { continue; }
+            if pattern == ".*" {
+                host_scope |= bits;
+                scope |= bits;
+                continue;
             }
-            scope |= bits;
+            if need_scope || !url_scoped_bits.contains(page_bits) {
+                let literal_ok = needle.split_first().is_none_or(|(first, rest)| {
+                    memchr::memchr_iter(*first, lowered.as_bytes()).any(|i| lowered.as_bytes()[i + 1..].starts_with(rest))
+                });
+                let matched = literal_ok && {
+                    let regex = regexes.entry(id).or_insert_with(|| CachedRegex::new(pattern, case != b"1").ok());
+                    regex.as_mut().is_some_and(|r| r.is_match(url.as_bytes()))
+                };
+                if matched {
+                    scope |= bits;
+                    url_scoped_bits |= page_bits;
+                    continue;
+                }
+            }
+            if need_url_scoped
+                && !url_scoped_bits.contains(page_bits)
+                && top_level_branches(pattern).into_iter().any(|b| branch_may_match_host(b, host))
+            {
+                url_scoped_bits |= page_bits;
+            }
         }
-        scope
+        (scope, !covered(host_scope).contains(url_scoped_bits))
     }
 
     /// Normal page URLs return cosmetics and scriptlets. Internal
@@ -818,16 +862,16 @@ impl Engine {
             let host = host_of(source).to_ascii_lowercase();
             let mut keys = host_keys(&host);
             let base_len = keys.len();
-            let scope = self.page_scope(source, &host, &mut keys);
+            let (scope, _) = self.page_scope(source, &host, &mut keys);
             keys.truncate(base_len);
             let blocked = !scope.contains(ExceptionScope::DOC)
                 && self.blocks_popup(&host, &mut keys, target, scope.contains(ExceptionScope::GENERICBLOCK));
-            return PagePayload { hide: vec![], styles: vec![], procedural: vec![], scriptlets: vec![], generichide: false, popup_blocked: Some(blocked) };
+            return PagePayload { hide: vec![], styles: vec![], procedural: vec![], scriptlets: vec![], generichide: false, url_scoped: true, popup_blocked: Some(blocked) };
         }
         let host = host_of(url).to_ascii_lowercase();
         let mut keys = host_keys(&host);
         let base_len = keys.len();
-        let scope = self.page_scope(url, &host, &mut keys);
+        let (scope, url_scoped) = self.page_scope(url, &host, &mut keys);
         let specific_off = scope.contains(ExceptionScope::SHIDE);
         let generic_off = scope.contains(ExceptionScope::GHIDE);
         let document = scope.contains(ExceptionScope::DOC);
@@ -851,7 +895,7 @@ impl Engine {
             if !elemhide { list.push(call[1].to_owned()); }
         }
         hide.sort_unstable();
-        PagePayload { hide, styles, procedural, scriptlets, generichide: elemhide || generic_off, popup_blocked: None }
+        PagePayload { hide, styles, procedural, scriptlets, generichide: elemhide || generic_off, url_scoped, popup_blocked: None }
     }
     fn blocks_popup(&self, host: &str, keys: &mut Vec<String>, target: &str, genericblock: bool) -> bool {
         // As uBO, data: and blob: targets are tested too; about:blank is where
@@ -1013,6 +1057,84 @@ fn branch_literal(pattern: &str) -> String {
         }
     }
     if run.len() > best.len() { run } else { best }
+}
+
+/// Extracts the leading literal host prefix of a compiled URL regex fragment
+/// and reports whether an explicit authority delimiter immediately follows it.
+fn leading_host_literal(regex: &str) -> (String, bool) {
+    let mut out = String::new();
+    let bytes = regex.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        let rest = &regex[i..];
+        if rest.starts_with("[/:?#]") || rest.starts_with(crate::compile::regex::SEPARATOR) {
+            return (out, true);
+        }
+        let (ch, next) = match bytes[i] {
+            b'\\' => {
+                let Some(&e) = bytes.get(i + 1) else { break };
+                if matches!(e, b':' | b'/' | b'?' | b'#') {
+                    return (out, !matches!(bytes.get(i + 2), Some(b'*' | b'?' | b'{')));
+                }
+                if !e.is_ascii_punctuation() {
+                    break;
+                }
+                (e as char, i + 2)
+            }
+            b':' | b'/' | b'#' => return (out, !matches!(bytes.get(i + 1), Some(b'*' | b'?' | b'{'))),
+            b'$' => return (out, true),
+            b'[' | b']' | b'(' | b')' | b'|' | b'.' | b'+' | b'*' | b'?' | b'{' => break,
+            b if b.is_ascii() => (b as char, i + 1),
+            _ => break,
+        };
+        if matches!(bytes.get(next), Some(b'*' | b'?' | b'{')) {
+            break;
+        }
+        out.push(ch.to_ascii_lowercase());
+        i = next;
+    }
+    (out, false)
+}
+
+/// Returns whether a compiled URL regex branch can match some URL on `host`.
+fn branch_may_match_host(branch: &str, host: &str) -> bool {
+    if let Some(rest) = branch.strip_prefix(crate::compile::regex::HOST_START) {
+        let (lit, delimited) = leading_host_literal(rest);
+        if lit.is_empty() {
+            return true;
+        }
+        return if delimited {
+            crate::host_within(host, &lit)
+        } else {
+            host.starts_with(&lit)
+                || host.match_indices(&lit).any(|(i, _)| i > 0 && host.as_bytes()[i - 1] == b'.')
+        };
+    }
+    let after_scheme = branch
+        .strip_prefix('^')
+        .and_then(|s| s.split_once("://"))
+        .filter(|(scheme, _)| !scheme.contains(['/', '#', '|', '(', ')']))
+        .map(|(_, rest)| rest)
+        .or_else(|| branch.strip_prefix("://"))
+        .or_else(|| {
+            branch
+                .split_once("://")
+                .filter(|(scheme, _)| {
+                    !scheme.is_empty()
+                        && scheme
+                            .bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'+' | b'.'))
+                })
+                .map(|(_, rest)| rest)
+        });
+    if let Some(rest) = after_scheme {
+        let (lit, delimited) = leading_host_literal(rest);
+        if lit.is_empty() {
+            return true;
+        }
+        return if delimited { host == lit } else { host.starts_with(&lit) };
+    }
+    true
 }
 
 /// Popup matching uses the same URL compiler and source-domain index as the
@@ -2141,6 +2263,86 @@ safe.example#@#textarea::placeholder
         assert!(!mixed.lookup("https://example.com/nope").generichide);
         assert!(mixed.lookup("https://example.com/complex_x9_b").generichide);
         assert!(mixed.lookup("https://example.com/bar1").generichide);
+    }
+
+    #[test]
+    fn url_scoped_flag_reflects_only_effective_url_exceptions() {
+        let build = |text: &str| {
+            let out = crate::compile(
+                &[crate::ListInput { text, trusted: false }],
+                &crate::CompileOptions { safari: crate::webkit::SafariVersion::new(18, 0) },
+            );
+            Engine::deserialize(&Engine::build(&out.runtime).serialize()).unwrap()
+        };
+
+        // Plain host rules, host-wide page exceptions, and `:matches-path(...)` stay host-keyable.
+        let host_only = build("\
+            youtube.com##.ad\n\
+            youtube.com##:matches-path(/watch) .watch-ad\n\
+            @@||host-only.example^$generichide\n\
+            @@||genericblock.example/path$genericblock\n\
+        ");
+        assert!(!host_only.lookup("https://www.youtube.com/watch?v=1").url_scoped);
+        assert!(!host_only.lookup("https://host-only.example/page").url_scoped);
+        assert!(!host_only.lookup("https://genericblock.example/path").url_scoped);
+        assert!(!host_only.lookup("https://unrelated.example/").url_scoped);
+
+        // Path/query/port/scheme-scoped page exceptions mark the whole target host URL-scoped.
+        let scoped = build("\
+            @@||site.com/app/$document\n\
+            @@||site.com:8443/*/x?$document\n\
+            @@https://scheme.example^$document\n\
+            @@/^https://escaped\\.example\\/app/$document\n\
+            @@||ehide-only.example^$elemhide\n\
+            @@||ehide-only.example/sub/$document\n\
+            @@||covered-doc.example^$document\n\
+            @@||covered-doc.example/app/$generichide\n\
+        ");
+        assert!(scoped.lookup("https://www.site.com/app/1").url_scoped);
+        assert!(scoped.lookup("https://www.site.com/other").url_scoped);
+        assert!(scoped.lookup("https://site.com:8443/a/x?q").url_scoped);
+        assert!(scoped.lookup("https://site.com:443/other").url_scoped);
+        assert!(scoped.lookup("https://scheme.example/page").url_scoped);
+        assert!(scoped.lookup("https://escaped.example/other").url_scoped);
+        assert!(!scoped.lookup("https://other-site.com/app/1").url_scoped);
+        assert!(scoped.lookup("https://ehide-only.example/other").url_scoped);
+        assert!(!scoped.lookup("https://covered-doc.example/app/").url_scoped);
+        assert!(!scoped.lookup("https://covered-doc.example/other").url_scoped);
+
+        // Host-wide $generichide subsumes path-scoped $generichide regardless of rule order.
+        for rules in [
+            "@@||bing.com^$generichide\n@@||bing.com/search?$generichide\n",
+            "@@||bing.com/search?$generichide\n@@||bing.com^$generichide\n",
+        ] {
+            let engine = build(rules);
+            assert!(!engine.lookup("https://www.bing.com/search?q=test").url_scoped, "{rules}");
+            assert!(!engine.lookup("https://www.bing.com/images").url_scoped, "{rules}");
+        }
+
+        // EasyList/uBO global and label-indexed authority exceptions must not poison unrelated hosts.
+        let global_host_rules = build("\
+            @@://10.0.0.$generichide\n\
+            @@://127.0.0.1$generichide\n\
+            @@://localhost/$generichide\n\
+            @@://localhost:$generichide\n\
+            @@||www.google.*/search?$generichide\n\
+            @@||anime-update*.*^$ghide\n\
+            @@https://www.google.*/adsense$document,domain=google.com\n\
+        ");
+        assert!(!global_host_rules.lookup("https://www.reddit.com/r/all").url_scoped);
+        assert!(!global_host_rules.lookup("https://www.youtube.com/watch?v=1").url_scoped);
+        assert!(!global_host_rules.lookup("https://mail.google.com/mail/u/0/").url_scoped);
+        assert!(global_host_rules.lookup("https://www.google.com/").url_scoped);
+        assert!(global_host_rules.lookup("https://www.google.com/search?q=1").url_scoped);
+        assert!(global_host_rules.lookup("http://localhost:3000/").url_scoped);
+        assert!(global_host_rules.lookup("http://10.0.0.1/").url_scoped);
+        assert!(global_host_rules.lookup("https://anime-update.org/").url_scoped);
+        assert!(global_host_rules.lookup("https://www.reddit.com/?next=http://localhost/").url_scoped);
+
+        // Global path/regex page exceptions mark every host URL-scoped.
+        let global_path = build("@@/article_[0-9]+/$generichide\n");
+        assert!(global_path.lookup("https://example.com/article_12").url_scoped);
+        assert!(global_path.lookup("https://example.com/home").url_scoped);
     }
 
 }

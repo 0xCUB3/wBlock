@@ -779,7 +779,41 @@
       return topUrl;
     }
   };
-  const cacheKey = (url, topUrl) => `${url}#${normalizeTopHost(topUrl)}`;
+  const stripUrlHash = url => {
+    if (typeof url !== "string") return "";
+    const hash = url.indexOf("#");
+    return hash === -1 ? url : url.slice(0, hash);
+  };
+  const normalizeHost = url => {
+    if (typeof url !== "string" || !url) return "";
+    try {
+      const parsed = new URL(url);
+      return parsed.protocol === "http:" || parsed.protocol === "https:"
+        ? parsed.hostname.toLowerCase()
+        : "";
+    } catch (_) {
+      return "";
+    }
+  };
+  const urlCacheKey = (url, topUrl) => `${stripUrlHash(url)}#${normalizeTopHost(topUrl)}`;
+  const hostCacheKey = (url, topUrl) => {
+    const host = normalizeHost(url);
+    return host ? `${host}#${normalizeTopHost(topUrl)}` : null;
+  };
+  const findCachedEntry = (url, topUrl) => {
+    const urlKey = urlCacheKey(url, topUrl);
+    if (cache.has(urlKey)) {
+      return { key: urlKey, configuration: cache.get(urlKey) };
+    }
+    const hostKey = hostCacheKey(url, topUrl);
+    if (hostKey && cache.has(hostKey)) {
+      const configuration = cache.get(hostKey);
+      if (configuration && configuration.urlScoped === false) {
+        return { key: hostKey, configuration };
+      }
+    }
+    return null;
+  };
   // Native lookup also refreshes the bounded configuration cache.
   const requestConfiguration = async (request, url, topUrl) => {
     if (typeof url === "string" && url !== NATIVE_WARMUP_URL && /^https?:\/\//i.test(url)) {
@@ -813,7 +847,9 @@
     }
     // Inert responses must not replace a usable configuration in the cache.
     const configuration = message.payload;
-    const key = cacheKey(url, topUrl);
+    const urlKey = urlCacheKey(url, topUrl);
+    const altHostKey = hostCacheKey(url, topUrl);
+    const key = configuration.urlScoped === false && altHostKey ? altHostKey : urlKey;
     const fresh = epoch === nativeStateEpoch;
     if (configuration.disabled === true || configuration.paused === true) {
       // Pause and site state must not populate the persistent rule cache or
@@ -850,17 +886,26 @@
       configValidatedAt.set(key, Date.now());
       if (topUrl === undefined) recordHostBlockingState(url, configuration.disabled, configuration.paused);
     }
-    // Save the new message in the cache for the given URL. Delete the key
-    // first so Map insertion order doubles as LRU order for the persisted
-    // slice.
+    const supersededKey = key === altHostKey ? urlKey : altHostKey;
+    if (supersededKey) {
+      cache.delete(supersededKey);
+      configValidatedAt.delete(supersededKey);
+    }
+    // Save the new message in the cache for the given host (or URL when URL-scoped).
+    // Delete the key first so Map insertion order doubles as LRU order for the
+    // persisted slice.
     cache.delete(key);
     cache.set(key, configuration);
+    let evictedTopFrame = false;
     if (cache.size > CONFIG_CACHE_LIMIT) {
       const evicted = cache.keys().next().value;
+      evictedTopFrame = typeof evicted === "string" && evicted.endsWith("#");
       cache.delete(evicted);
       configValidatedAt.delete(evicted);
     }
-    persistConfigCache();
+    if (key.endsWith("#") || evictedTopFrame) {
+      persistConfigCache();
+    }
     return configuration;
   };
   // Safari lacks onCreatedNavigationTarget. As in uBO, a newly created tab
@@ -904,7 +949,7 @@
 
   const pendingConfigurationRequests = new Map();
   const requestConfigurationCoalesced = (request, url, topUrl) => {
-    const key = cacheKey(url, topUrl);
+    const key = urlCacheKey(url, topUrl);
     const pending = pendingConfigurationRequests.get(key);
     if (pending) {
       return pending;
@@ -926,17 +971,11 @@
       return { configuration: await requestConfiguration(message, url, topUrl), fromCache: false };
     }
     await configCacheHydration;
-    const key = cacheKey(url, topUrl);
-    if (cache.has(key) && isConfigFresh(key)) {
-      return { configuration: cache.get(key), fromCache: true, fresh: true };
-    }
-    if (cache.has(key)) {
-      // Revalidate without making the cached path wait for the full rules lookup.
-      void requestConfigurationCoalesced(message, url, topUrl).catch(error => {
-        console.warn("[wBlock] Background configuration refresh failed:", error);
-      });
-      const configuration = cache.get(key);
-      if (configuration) return { configuration, fromCache: true };
+    const hit = findCachedEntry(url, topUrl);
+    if (hit) {
+      cache.delete(hit.key);
+      cache.set(hit.key, hit.configuration);
+      return { configuration: hit.configuration, cacheKey: hit.key, fromCache: true, fresh: isConfigFresh(hit.key) };
     }
     const configuration = await requestConfigurationCoalesced(message, url, topUrl);
     return { configuration, fromCache: false };
@@ -979,7 +1018,7 @@
       logError('[wBlock]', errorMessage, url);
       return { error: errorMessage };
     }
-    const { configuration: cachedConfiguration, fromCache, fresh } = configurationResult;
+    const { configuration: cachedConfiguration, cacheKey: hitKey, fromCache, fresh } = configurationResult;
     let configuration = cachedConfiguration;
     let cachedBlockingState = null;
     if (fresh) {
@@ -991,6 +1030,8 @@
       try {
         host = new URL(topUrl ?? url).hostname;
       } catch {}
+      const epoch = nativeStateEpoch;
+      const generation = configurationGeneration;
       try {
         const state = await requestBlockingState(host);
         if (!state || typeof state.disabled !== "boolean" || typeof state.paused !== "boolean") {
@@ -1011,11 +1052,59 @@
           cachedBlockingState.paused
         );
       } else {
+        const stateTimestamp = typeof cachedBlockingState.engineTimestamp === "number"
+          ? cachedBlockingState.engineTimestamp
+          : null;
+        const cachedTimestamp = typeof cachedConfiguration.engineTimestamp === "number"
+          ? cachedConfiguration.engineTimestamp
+          : 0;
+        const cosmeticMismatch = typeof cachedBlockingState.cosmeticFiltering === "boolean"
+          && (cachedConfiguration.cosmeticFiltering === undefined
+            ? cachedBlockingState.cosmeticFiltering === false
+            : cachedConfiguration.cosmeticFiltering !== cachedBlockingState.cosmeticFiltering);
+        const engineMatches = stateTimestamp !== null
+          && stateTimestamp > 0
+          && cachedTimestamp > 0
+          && stateTimestamp === cachedTimestamp
+          && !cosmeticMismatch;
         configuration = {
           ...cachedConfiguration,
           disabled: false,
           paused: false
         };
+        if (engineMatches) {
+          if (epoch === nativeStateEpoch
+            && generation === configurationGeneration
+            && hitKey
+            && cache.get(hitKey) === cachedConfiguration) {
+            configValidatedAt.set(hitKey, Date.now());
+            if (topUrl === undefined) recordHostBlockingState(url, false, false);
+          }
+        } else if (stateTimestamp !== null && (stateTimestamp !== cachedTimestamp || cosmeticMismatch)) {
+          try {
+            const refreshed = await requestConfigurationCoalesced(message, url, topUrl);
+            if (refreshed.disabled === true || refreshed.paused === true) {
+              cachedBlockingState = {
+                disabled: refreshed.disabled === true,
+                paused: refreshed.paused === true
+              };
+              configuration = emptyConfigurationForState(
+                cachedBlockingState.disabled,
+                cachedBlockingState.paused
+              );
+            } else {
+              cachedBlockingState = { disabled: false, paused: false };
+              configuration = refreshed;
+            }
+          } catch (error) {
+            console.warn("[wBlock] Stale configuration refresh failed:", error);
+          }
+        } else {
+          // Legacy native hosts without engineTimestamp revalidate in the background.
+          void requestConfigurationCoalesced(message, url, topUrl).catch(error => {
+            console.warn("[wBlock] Background configuration refresh failed:", error);
+          });
+        }
       }
     } else if (configuration.disabled === true || configuration.paused === true) {
       configuration = emptyConfigurationForState(configuration.disabled === true, configuration.paused === true);
@@ -1026,7 +1115,7 @@
       type: MessageType.InitContentScript,
       ...(message.includeUserScripts ? { userScripts: message.userScripts, userScriptsError: message.userScriptsError, zapper: message.zapper } : {}),
       ...(fromCache
-        ? cachedBlockingState
+        ? { disabled: cachedBlockingState.disabled, paused: cachedBlockingState.paused }
         : typeof configuration.disabled === "boolean"
           && typeof configuration.paused === "boolean"
           ? { disabled: configuration.disabled, paused: configuration.paused }
@@ -2829,7 +2918,7 @@
       if (recent && Date.now() - recent.at < CONFIG_REVALIDATE_INTERVAL_MS) {
         return { paused: recent.paused, disabled: !recent.paused && recent.disabled };
       }
-      const pending = tabUrl ? pendingConfigurationRequests.get(cacheKey(tabUrl, undefined)) : null;
+      const pending = tabUrl ? pendingConfigurationRequests.get(urlCacheKey(tabUrl, undefined)) : null;
       if (pending) {
         const configuration = await pending.catch(() => null);
         if (configuration && typeof configuration.disabled === "boolean" && typeof configuration.paused === "boolean") {
@@ -3159,7 +3248,7 @@
             void scheduleInstallRemoveParamDNRRules(false);
             // Warm the top-frame lookup while the HTML response is still in flight
             // so InitContentScript hits memory with zero native hops.
-            void getConfiguration(
+            void resolveFrameConfiguration(
               frameLookupMessage({ url: changeInfo.url, frameId: 0 }, false),
               changeInfo.url,
               undefined

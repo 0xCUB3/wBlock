@@ -1042,4 +1042,203 @@ for (const [label, filePath] of BACKGROUND_FILES) {
   }
 }
 
+// 14. Host-keyed rule cache & single-XPC stale hit revalidation (both extension-src & minified bundle).
+const hostCfg = (css, engineTimestamp, extra = {}) => makeConfig(css, engineTimestamp, [], [], {
+  urlScoped: false, cosmeticFiltering: true, disabled: false, paused: false, ...extra,
+});
+for (const [label, filePath] of BACKGROUND_FILES) {
+  const source = readFileSync(filePath, "utf8");
+
+  // 14a. Top-frame host-keyed hit across paths/queries/hashes -> 0 native calls while fresh, single persisted key.
+  {
+    let fullLookups = 0;
+    const h = makeBackgroundHarness({
+      source,
+      fakeTimers: true,
+      nativeHandler: (m) => {
+        if (m?.payload?.url && m.payload.url !== WARMUP_URL) {
+          fullLookups += 1;
+          return { payload: hostCfg(["#yt-ad"], 101) };
+        }
+        return { payload: hostCfg([], 101) };
+      },
+    });
+    await settle();
+    await h.onMessage({ type: "InitContentScript" }, topFrameSender("https://www.youtube.com/watch?v=first"));
+    await h.timers.advance(1100);
+    const storageSetsAfterFirst = h.storageCalls.set;
+    await h.onMessage({ type: "InitContentScript" }, topFrameSender("https://www.youtube.com/watch?v=second#t=42"));
+    await h.onMessage({ type: "InitContentScript" }, topFrameSender("https://www.youtube.com/results?search_query=music"));
+    await h.timers.advance(1100);
+    const persisted = h.storage[CACHE_KEY];
+    check(`[${label}] host-keyed top-frame reuses single entry across paths/queries with 0 extra XPC or storage writes`,
+      fullLookups === 1
+        && h.storageCalls.set === storageSetsAfterFirst
+        && persisted?.entries?.length === 1
+        && persisted.entries[0][0] === "www.youtube.com#");
+  }
+
+  // 14b. Subframe host-keyed hit across frame paths/queries & top paths; isolated across distinct topHost; never persisted.
+  {
+    let frameLookups = 0;
+    const h = makeBackgroundHarness({
+      source,
+      fakeTimers: true,
+      nativeHandler: (m) => {
+        if (m?.payload?.url && m.payload.url !== WARMUP_URL) {
+          frameLookups += 1;
+          const topHost = m.payload.topUrl ? new URL(m.payload.topUrl).hostname : "";
+          return { payload: hostCfg([`#embed-${topHost}`], 102) };
+        }
+        return { payload: hostCfg([], 102) };
+      },
+    });
+    await settle();
+    const setsBefore = h.storageCalls.set;
+    await h.onMessage({ type: "InitContentScript" }, frameSender("https://www.youtube.com/embed/vid1?autoplay=1", "https://news.example/article/1"));
+    await h.onMessage({ type: "InitContentScript" }, frameSender("https://www.youtube.com/embed/vid2?rel=0#part", "https://news.example/article/2"));
+    const sameTopCss = h.cssInserted.at(-1)?.css || "";
+    await h.onMessage({ type: "InitContentScript" }, frameSender("https://www.youtube.com/embed/vid3", "https://blog.example/post/9"));
+    const otherTopCss = h.cssInserted.at(-1)?.css || "";
+    await h.timers.advance(1100);
+    check(`[${label}] subframe host-key shares across frame/top paths, isolates across topHost, and skips storage persist`,
+      frameLookups === 2
+        && sameTopCss.includes("#embed-news.example")
+        && otherTopCss.includes("#embed-blog.example")
+        && h.storageCalls.set === setsBefore);
+  }
+
+  // 14c. urlScoped: true stays URL-keyed across paths/queries while #hash shares one stripped key & coalesces.
+  {
+    let scopedLookups = 0;
+    const hold = deferred();
+    const h = makeBackgroundHarness({
+      source,
+      nativeHandler: async (m) => {
+        if (m?.payload?.url && m.payload.url !== WARMUP_URL) {
+          scopedLookups += 1;
+          if (m.payload.url.startsWith("https://www.google.com/search?q=one")) await hold.promise;
+          return { payload: hostCfg([`/*${m.payload.url}*/ .ad`], 103, { urlScoped: true }) };
+        }
+        return { payload: hostCfg([], 103) };
+      },
+    });
+    await settle();
+    const hashBoth = Promise.all([
+      h.onMessage({ type: "InitContentScript" }, topFrameSender("https://www.google.com/search?q=one#fragA")),
+      h.onMessage({ type: "InitContentScript" }, topFrameSender("https://www.google.com/search?q=one#fragB")),
+    ]);
+    await settle();
+    hold.resolve();
+    await hashBoth;
+    await h.onMessage({ type: "InitContentScript" }, topFrameSender("https://www.google.com/search?q=two"));
+    check(`[${label}] urlScoped keeps distinct query URLs separate while stripping #hash`,
+      scopedLookups === 2 && h.cssInserted.at(-1)?.css.includes("q=two"));
+  }
+
+  // 14d. Stale hit revalidation: matching engineTimestamp uses 1 getBlockingState XPC and 0 full lookups, renewing freshness.
+  {
+    let fullLookups = 0;
+    let blockingStateCalls = 0;
+    let stateEngineTs = 200;
+    let stateCosmetic = true;
+    let stateDisabled = false;
+    const h = makeBackgroundHarness({
+      source,
+      fakeTimers: true,
+      nativeHandler: (m) => {
+        if (m?.action === "getBlockingState") {
+          blockingStateCalls += 1;
+          return { disabled: stateDisabled, paused: false, engineTimestamp: stateEngineTs, cosmeticFiltering: stateCosmetic };
+        }
+        if (m?.payload?.url && m.payload.url !== WARMUP_URL) {
+          fullLookups += 1;
+          return { payload: hostCfg(stateCosmetic ? [`#ad-${stateEngineTs}`] : [], stateEngineTs, { cosmeticFiltering: stateCosmetic }) };
+        }
+        return { payload: hostCfg([], stateEngineTs) };
+      },
+    });
+    await settle();
+    await h.onMessage({ type: "InitContentScript" }, topFrameSender("https://example.com/a"));
+    await h.timers.advance(1100);
+    const setsBeforeStale = h.storageCalls.set;
+
+    // Advance past CONFIG_REVALIDATE_INTERVAL_MS (5000ms) -> stale hit with matching timestamp.
+    await h.timers.advance(6000);
+    const staleResp = await h.onMessage({ type: "InitContentScript" }, topFrameSender("https://example.com/b"));
+    const callsAfterStaleHit = blockingStateCalls;
+    // Subsequent hit within 5s should now be fresh -> 0 native calls at all.
+    await h.onMessage({ type: "InitContentScript" }, topFrameSender("https://example.com/c"));
+    await h.timers.advance(1100);
+    check(`[${label}] stale hit revalidates in 1 getBlockingState XPC, 0 full lookups, 0 storage writes, and renews freshness`,
+      fullLookups === 1 && callsAfterStaleHit === 1 && blockingStateCalls === 1
+        && h.storageCalls.set === setsBeforeStale
+        && !Object.hasOwn(staleResp, "engineTimestamp") && !Object.hasOwn(staleResp, "cosmeticFiltering")
+        && h.cssInserted.at(-1)?.css.includes("#ad-200"));
+
+    // tabs.onUpdated pre-warms a stale hit via 1 getBlockingState XPC so InitContentScript takes 0 XPCs.
+    await h.timers.advance(6000);
+    h.events.onTabUpdated.emit(7, { url: "https://example.com/prewarm" }, { id: 7, url: "https://example.com/prewarm" });
+    await settle();
+    const callsAfterPrewarm = blockingStateCalls;
+    await h.onMessage({ type: "InitContentScript" }, topFrameSender("https://example.com/prewarm"));
+    check(`[${label}] tabs.onUpdated pre-warms stale hit in 1 getBlockingState XPC for 0-XPC InitContentScript`,
+      fullLookups === 1 && callsAfterPrewarm === 2 && blockingStateCalls === 2);
+
+    // Engine timestamp mismatch triggers synchronous refresh and applies fresh CSS immediately.
+    await h.timers.advance(6000);
+    stateEngineTs = 201;
+    await h.onMessage({ type: "InitContentScript" }, topFrameSender("https://example.com/d"));
+    check(`[${label}] stale hit with newer engineTimestamp refreshes and applies fresh CSS`,
+      fullLookups === 2 && h.cssInserted.at(-1)?.css.includes("#ad-201"));
+
+    // Cosmetic filtering preference flip triggers refresh and updates payload.
+    await h.timers.advance(6000);
+    stateCosmetic = false;
+    const cssBeforeCosmeticOff = h.cssInserted.length;
+    await h.onMessage({ type: "InitContentScript" }, topFrameSender("https://example.com/e"));
+    check(`[${label}] stale hit with changed cosmeticFiltering refreshes payload`,
+      fullLookups === 3 && h.cssInserted.length === cssBeforeCosmeticOff);
+
+    // Disabled stale hit suppresses rules in 1 getBlockingState XPC and 0 full lookups.
+    await h.timers.advance(6000);
+    stateCosmetic = true;
+    stateDisabled = true;
+    const cssBeforeDisabled = h.cssInserted.length;
+    const disabledResp = await h.onMessage({ type: "InitContentScript" }, topFrameSender("https://example.com/f"));
+    check(`[${label}] stale hit when site disabled skips full lookup and suppresses rules`,
+      fullLookups === 3 && disabledResp?.disabled === true && h.cssInserted.length === cssBeforeDisabled);
+  }
+
+  // 14e. Cold-start hydration of host-keyed persisted entry serves new path in 1 lightweight XPC.
+  {
+    let fullLookups = 0;
+    let blockingStateCalls = 0;
+    const h = makeBackgroundHarness({
+      source,
+      storage: {
+        [CACHE_KEY]: {
+          schemaVersion: 2,
+          engineTimestamp: 500,
+          entries: [["www.youtube.com#", hostCfg(["#hydrated-yt"], 500)]],
+        },
+      },
+      nativeHandler: (m) => {
+        if (m?.action === "getBlockingState") {
+          blockingStateCalls += 1;
+          return { disabled: false, paused: false, engineTimestamp: 500, cosmeticFiltering: true };
+        }
+        if (m?.payload?.url && m.payload.url !== WARMUP_URL) fullLookups += 1;
+        return { payload: hostCfg([], 500) };
+      },
+    });
+    await settle();
+    const resp = await h.onMessage({ type: "InitContentScript" }, topFrameSender("https://www.youtube.com/watch?v=brandnew"));
+    check(`[${label}] hydrated host-keyed entry answers brand-new path with 1 getBlockingState XPC and 0 full lookups`,
+      resp?.disabled === false && blockingStateCalls === 1 && fullLookups === 0
+        && !Object.hasOwn(resp, "engineTimestamp") && !Object.hasOwn(resp, "cosmeticFiltering")
+        && h.cssInserted.some((i) => String(i.css).includes("#hydrated-yt")));
+  }
+}
+
 suite.finish();
