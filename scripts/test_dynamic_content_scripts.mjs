@@ -142,6 +142,7 @@ for (const [label, bgPath] of BACKGROUND_FILES) {
             installedRedirects: 0,
           },
           wblockRedirectDNRStatusReportV2: {
+            version: "test",
             installedRedirects: 0,
             hostAccess: true,
             privateAccess: true,

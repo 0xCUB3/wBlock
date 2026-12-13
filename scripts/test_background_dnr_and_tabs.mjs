@@ -215,10 +215,10 @@ const emptyPayload = { payload: { css: [], procedural: [], scriptlets: [], engin
   await settle(20);
   const rpt1 = first.nativeMessages.find((m) => m?.action === "reportRedirectDNRStatus");
   check("first install sends and persists redirect DNR status report",
-    rpt1?.installedRedirects === 2 && rpt1.hostAccess === true && rpt1.privateAccess === false
+    rpt1?.version === "test" && rpt1.installedRedirects === 2 && rpt1.hostAccess === true && rpt1.privateAccess === false
       && first.storage.wblockRedirectDNRStatusReportV2?.installedRedirects === 2);
 
-  const prev = { installedRedirects: 2, hostAccess: true, privateAccess: false, at: Date.now() - 5 * 3600 * 1000 };
+  const prev = { version: "test", installedRedirects: 2, hostAccess: true, privateAccess: false, at: Date.now() - 5 * 3600 * 1000 };
   const throttled = makeBackgroundHarness({
     source: canonicalSource, permissions: allOrigins(true), isAllowedIncognito: false, dynamicRules: twoRedirects,
     storage: { wblockRemoveParamDNRVersion: { version: "test", count: 2 }, wblockRedirectDNRStatusReportV2: prev },
@@ -372,7 +372,7 @@ const emptyPayload = { payload: { css: [], procedural: [], scriptlets: [], engin
           const cv = `${bcEnabled}:${bcVer}`;
           if (m.offset === 0 && m.knownVersion === cv) return { ok: true, enabled: bcEnabled, version: bcVer, count: bcEnabled ? bcRules.length : 0, rules: [], unchanged: true };
           const active = bcEnabled ? bcRules : [];
-          return { ok: true, enabled: bcEnabled, version: bcVer, count: active.length, rules: active.slice(m.offset, m.offset + m.limit) };
+          return { ok: true, enabled: bcEnabled, version: bcVer, count: active.length, rules: active.slice(m.offset, m.offset + 1) };
         }
         return fallbackDnrReply(m);
       };
@@ -463,7 +463,30 @@ const emptyPayload = { payload: { css: [], procedural: [], scriptlets: [], engin
       });
       await settle(25);
       check(`[${label}] partial counter install is never marked verified`,
-        !missing.storage.wblockRemoveParamDNRVersion);
+        missing.storage.wblockRemoveParamDNRVersion?.version === rpVer
+          && missing.storage.wblockRemoveParamDNRVersion.countVersion === null
+          && missing.getInstalledRules().length === rpRules.length);
+
+      const stale = makeBackgroundHarness({
+        source, passAllNative: true, dynamicRules: [makeRule(1500999), ...bcRules],
+        storage: { wblockRemoveParamDNRVersion: { ...p, version: "older" } },
+        nativeHandler: m => m.action === "getBlockedCountDNRRules" ? { ok: false } : nativeHandler(m)
+      });
+      await settle(25);
+      check(`[${label}] a new primary never inherits unavailable counters`,
+        stale.getInstalledRules().length === rpRules.length && stale.storage.wblockRemoveParamDNRVersion?.countVersion === null);
+
+      const outage = makeBackgroundHarness({
+        source, passAllNative: true, nativeHandler,
+        dnrUpdateHandler: u => {
+          if (u.addRules?.some(r => r.id === 1660000)) throw new Error("counters unavailable");
+        }
+      });
+      await settle(25);
+      check(`[${label}] failed counter install preserves primary receipt and redirect status`,
+        outage.storage.wblockRemoveParamDNRVersion?.version === rpVer
+          && outage.storage.wblockRemoveParamDNRVersion.countVersion === null
+          && outage.nativeMessages.some(m => m.action === "reportRedirectDNRStatus" && m.version === rpVer));
 
       const hLost = makeBackgroundHarness({ source, passAllNative: true, storage: h.storage, dynamicRules: [], nativeHandler });
       await settle(25);
@@ -569,6 +592,7 @@ const emptyPayload = { payload: { css: [], procedural: [], scriptlets: [], engin
             installedRedirects: 0,
           },
           wblockRedirectDNRStatusReportV2: {
+            version: "rp-combo",
             installedRedirects: 0,
             hostAccess: true,
             privateAccess: false,

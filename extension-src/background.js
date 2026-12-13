@@ -3168,8 +3168,6 @@
   let removeParamDNRInstallPromise = null;
   let removeParamDNRInstallRerun = false;
   let removeParamDNRInstallReconcile = false;
-  let removeParamDNRRulesCache = null;
-  let removeParamDNRVersion = "";
   let lastRemoveParamDNRCheck = 0;
   let verifiedDNRInstall = null;
   // Prevents an in-flight startup verification from caching over an onInstalled/onStartup reset.
@@ -3206,155 +3204,44 @@
     const excluded = Array.isArray(condition.excludedRequestDomains) ? condition.excludedRequestDomains.length : 0;
     return Math.max(1, domains) + excluded;
   };
-  let blockedCountDNRRulesCache = null;
-  const parseBlockedCountDNRHeader = chunk => {
-    if (!chunk || chunk.ok !== true) {
-      throw new Error(chunk && chunk.error ? chunk.error : "Failed to load blocked-count DNR rules at 0");
-    }
+  // Both files use the same native paging protocol. A version-only response
+  // saves a round trip on the fast path, but cannot seed a replacement.
+  const dnrHeader = async (counter, knownVersion, preloaded) => {
+    const action = counter ? "getBlockedCountDNRRules" : "getRemoveParamDNRRules";
+    const limit = counter ? BLOCKED_COUNT_DNR_CHUNK_SIZE : REMOVE_PARAM_DNR_CHUNK_SIZE;
+    const chunk = preloaded?.ok === true ? preloaded : await sendQueuedNativeMessage({
+      action, offset: 0, limit, ...(knownVersion && { knownVersion })
+    });
+    if (chunk?.ok !== true) throw new Error(chunk?.error || `Failed to load ${action}`);
+    if (!counter && Array.isArray(chunk.searchRedirects)) updateSearchRedirects(chunk.searchRedirects);
     const enabled = chunk.enabled === true;
     const version = String(chunk.version || "");
-    const count = Math.max(0, Number(chunk.count) || 0);
+    const count = counter && !enabled ? 0 : Number(chunk.count);
+    if (!Number.isSafeInteger(count) || count < 0) throw new Error(`Invalid rule count for ${action}`);
     return {
-      enabled,
-      version,
-      countVersion: `${enabled}:${version}`,
-      count,
+      action, limit, counter, version, count, enabled,
+      countVersion: counter ? `${enabled}:${version}` : null,
       unchanged: chunk.unchanged === true,
-      firstChunkRules: Array.isArray(chunk.rules) ? chunk.rules : []
+      ruleIdBase: Number(chunk.ruleIdBase) || 1500000,
+      ruleIdLimit: Number(chunk.ruleIdLimit) || 1650000,
+      rules: Array.isArray(chunk.rules) ? chunk.rules.slice() : []
     };
   };
-  const probeBlockedCountDNRHeader = async (knownCountVersion = null) => {
-    const request = {
-      action: "getBlockedCountDNRRules",
-      offset: 0,
-      limit: BLOCKED_COUNT_DNR_CHUNK_SIZE
-    };
-    if (knownCountVersion) request.knownVersion = knownCountVersion;
-    return parseBlockedCountDNRHeader(await sendQueuedNativeMessage(request));
-  };
-  const loadBlockedCountDNRRules = async (initialHeader = null) => {
-    const isCached = h => blockedCountDNRRulesCache
-      && blockedCountDNRRulesCache.enabled === h.enabled
-      && blockedCountDNRRulesCache.version === h.version
-      && blockedCountDNRRulesCache.rules.length === h.count;
-    let header = initialHeader || await probeBlockedCountDNRHeader(null);
-    if (header.unchanged && header.enabled && header.count > 0 && !isCached(header)) {
-      header = await probeBlockedCountDNRHeader(null);
-    }
-    if (isCached(header)) return blockedCountDNRRulesCache;
-    if (!header.enabled || header.count === 0) {
-      blockedCountDNRRulesCache = { enabled: header.enabled, version: header.version, count: 0, rules: [] };
-      return blockedCountDNRRulesCache;
-    }
-    if (header.firstChunkRules.length === 0) {
-      throw new Error("Blocked-count DNR rules ended early at 0");
-    }
-    const rules = header.firstChunkRules.slice();
-    for (let offset = rules.length; offset < header.count; offset = rules.length) {
-      const chunk = await sendQueuedNativeMessage({
-        action: "getBlockedCountDNRRules",
-        offset,
-        limit: BLOCKED_COUNT_DNR_CHUNK_SIZE
-      });
-      if (!chunk || chunk.ok !== true) {
-        throw new Error(chunk && chunk.error ? chunk.error : `Failed to load blocked-count DNR rules at ${offset}`);
-      }
-      if (String(chunk.version || "") !== header.version) {
-        throw new Error(`Blocked-count DNR rules changed while loading at ${offset}`);
-      }
-      if (!Array.isArray(chunk.rules) || chunk.rules.length === 0) {
-        throw new Error(`Blocked-count DNR rules ended early at ${offset}`);
+  const loadDNRRules = async header => {
+    if (header.unchanged && header.count) header = await dnrHeader(header.counter);
+    const { action, limit, count, version, rules } = header;
+    while (rules.length < count) {
+      const offset = rules.length;
+      if (!offset || (!header.counter && offset % limit)) throw new Error(`${action} returned a short page at ${offset}`);
+      const chunk = await sendQueuedNativeMessage({ action, offset, limit });
+      if (chunk?.ok !== true || String(chunk.version || "") !== version
+        || !Array.isArray(chunk.rules) || !chunk.rules.length) {
+        throw new Error(chunk?.error || `Missing or inconsistent ${action} chunk at ${offset}`);
       }
       rules.push(...chunk.rules);
     }
-    if (rules.length !== header.count) {
-      throw new Error(`Blocked-count DNR rule count mismatch: expected ${header.count}, got ${rules.length}`);
-    }
-    blockedCountDNRRulesCache = { enabled: header.enabled, version: header.version, count: header.count, rules };
-    return blockedCountDNRRulesCache;
-  };
-  const parseRemoveParamDNRHeader = firstChunk => {
-    if (!firstChunk || firstChunk.ok !== true) {
-      throw new Error(firstChunk && firstChunk.error ? firstChunk.error : "Failed to load removeparam DNR rules");
-    }
-    if (Array.isArray(firstChunk.searchRedirects)) {
-      updateSearchRedirects(firstChunk.searchRedirects);
-    }
-    return {
-      version: String(firstChunk.version || ""),
-      count: Math.max(0, Number(firstChunk.count) || 0),
-      ruleIdBase: Number(firstChunk.ruleIdBase) || 1500000,
-      ruleIdLimit: Number(firstChunk.ruleIdLimit) || 1650000,
-      unchanged: firstChunk.unchanged === true,
-      firstChunkRules: Array.isArray(firstChunk.rules) ? firstChunk.rules : []
-    };
-  };
-  const probeRemoveParamDNRHeader = async (knownVersion = null) => {
-    const request = {
-      action: "getRemoveParamDNRRules",
-      offset: 0,
-      limit: REMOVE_PARAM_DNR_CHUNK_SIZE
-    };
-    if (knownVersion) request.knownVersion = knownVersion;
-    return parseRemoveParamDNRHeader(await sendQueuedNativeMessage(request));
-  };
-  const loadRemoveParamDNRRules = async (initialHeader = null) => {
-    const isCached = h => removeParamDNRRulesCache
-      && removeParamDNRVersion === h.version
-      && removeParamDNRRulesCache.length === h.count;
-    let header = initialHeader || await probeRemoveParamDNRHeader(null);
-    if (header.unchanged && header.count > 0 && !isCached(header)) {
-      header = await probeRemoveParamDNRHeader(null);
-    }
-    if (isCached(header)) {
-      return {
-        version: header.version,
-        count: header.count,
-        ruleIdBase: header.ruleIdBase,
-        ruleIdLimit: header.ruleIdLimit,
-        rules: removeParamDNRRulesCache
-      };
-    }
-    if (header.count === 0) {
-      removeParamDNRRulesCache = [];
-      removeParamDNRVersion = header.version;
-      return {
-        version: header.version,
-        count: 0,
-        ruleIdBase: header.ruleIdBase,
-        ruleIdLimit: header.ruleIdLimit,
-        rules: []
-      };
-    }
-    const rules = header.firstChunkRules.slice();
-    for (let offset = REMOVE_PARAM_DNR_CHUNK_SIZE; offset < header.count; offset += REMOVE_PARAM_DNR_CHUNK_SIZE) {
-      const chunk = await sendQueuedNativeMessage({
-        action: "getRemoveParamDNRRules",
-        offset,
-        limit: REMOVE_PARAM_DNR_CHUNK_SIZE
-      });
-      if (!chunk || chunk.ok !== true) {
-        throw new Error(chunk && chunk.error ? chunk.error : `Failed to load removeparam DNR rules at ${offset}`);
-      }
-      if (String(chunk.version || "") !== header.version) {
-        throw new Error(`Removeparam DNR rules changed while loading at ${offset}`);
-      }
-      if (Array.isArray(chunk.rules)) {
-        rules.push(...chunk.rules);
-      }
-    }
-    if (rules.length !== header.count) {
-      throw new Error(`Removeparam DNR rule count mismatch: expected ${header.count}, got ${rules.length}`);
-    }
-    removeParamDNRRulesCache = rules;
-    removeParamDNRVersion = header.version;
-    return {
-      version: header.version,
-      count: header.count,
-      ruleIdBase: header.ruleIdBase,
-      ruleIdLimit: header.ruleIdLimit,
-      rules
-    };
+    if (rules.length !== count) throw new Error(`${action} expected ${count} rules, got ${rules.length}`);
+    return header;
   };
   const legacySafariRemoveParamRule = rule => {
     if (!rule || !rule.condition) return rule;
@@ -3383,7 +3270,7 @@
     }
     return { ...rule, condition };
   };
-  const reportRedirectDNRStatus = async (installedRulesOrCount) => {
+  const reportRedirectDNRStatus = async (installedRedirects, version) => {
     try {
       let hostAccess = false;
       try {
@@ -3400,13 +3287,11 @@
       } catch {
         privateAccess = null;
       }
-      const installedRedirects = typeof installedRulesOrCount === "number"
-        ? installedRulesOrCount
-        : countExtensionPathRedirects(installedRulesOrCount);
-      const status = { installedRedirects, hostAccess, privateAccess, at: Date.now() };
+      const status = { installedRedirects, version, hostAccess, privateAccess, at: Date.now() };
       const stored = await browser.storage.local.get(REDIRECT_DNR_STATUS_REPORT_KEY);
       const lastReport = stored && stored[REDIRECT_DNR_STATUS_REPORT_KEY];
       const shouldReport = !lastReport
+        || lastReport.version !== version
         || lastReport.installedRedirects !== installedRedirects
         || lastReport.hostAccess !== hostAccess
         || lastReport.privateAccess !== privateAccess
@@ -3416,6 +3301,7 @@
         // two minutes) must not hold this report until the page suspends.
         const response = await sendPriorityNativeMessage({
           action: "reportRedirectDNRStatus",
+          version,
           installedRedirects,
           hostAccess,
           privateAccess
@@ -3485,10 +3371,7 @@
       if (epoch === dnrVerifyEpoch) {
         verifiedDNRInstall = { version: ver, countVersion: countVer, installedRedirects, runtimeKey };
       }
-      removeParamDNRRulesCache = null;
-      removeParamDNRVersion = "";
-      blockedCountDNRRulesCache = null;
-      await reportRedirectDNRStatus(installedRedirects);
+      await reportRedirectDNRStatus(installedRedirects, ver);
     };
     let storedState;
     if (preloaded && Object.hasOwn(preloaded, "storedState")) {
@@ -3497,34 +3380,11 @@
       const stored = await browser.storage.local.get(REMOVE_PARAM_DNR_STORAGE_KEY);
       storedState = stored && stored[REMOVE_PARAM_DNR_STORAGE_KEY];
     }
-    const knownRPVersion = (verifiedDNRInstall && verifiedDNRInstall.version)
-      || (storedState && typeof storedState === "object" && typeof storedState.version === "string" ? storedState.version : null);
-    let rpHeader = null;
-    if (preloaded && preloaded.rpResponse) {
-      try {
-        rpHeader = parseRemoveParamDNRHeader(preloaded.rpResponse);
-      } catch {
-        rpHeader = null;
-      }
-    }
-    if (!rpHeader) rpHeader = await probeRemoveParamDNRHeader(knownRPVersion);
+    const rpHeader = await dnrHeader(false, verifiedDNRInstall?.version || storedState?.version, preloaded?.rpResponse);
     let bcHeader = null;
     if (canDisplayActionCount && Number(browser.declarativeNetRequest.MAX_NUMBER_OF_DYNAMIC_AND_SESSION_RULES) > 0) {
-      const knownCountVersion = (verifiedDNRInstall && verifiedDNRInstall.countVersion)
-        || (storedState && typeof storedState === "object" && typeof storedState.countVersion === "string" ? storedState.countVersion : null);
-      if (preloaded && preloaded.bcResponse) {
-        try {
-          bcHeader = parseBlockedCountDNRHeader(preloaded.bcResponse);
-        } catch {
-          bcHeader = null;
-        }
-      }
-      if (!bcHeader) {
-        bcHeader = await probeBlockedCountDNRHeader(knownCountVersion).catch(error => {
-          console.warn("[wBlock] Failed to load blocked-count DNR rules:", error);
-          return null;
-        });
-      }
+      bcHeader = await dnrHeader(true, verifiedDNRInstall?.countVersion || storedState?.countVersion, preloaded?.bcResponse)
+        .catch(error => console.warn("[wBlock] Failed to load blocked-count DNR rules:", error));
     }
     if (!forceReconcile
       && verifiedDNRInstall
@@ -3532,7 +3392,7 @@
       && verifiedDNRInstall.version === rpHeader.version
       && storedState && typeof storedState === "object" && storedState.version === rpHeader.version
       && (!bcHeader || verifiedDNRInstall.countVersion === bcHeader.countVersion)) {
-      await reportRedirectDNRStatus(verifiedDNRInstall.installedRedirects);
+      await reportRedirectDNRStatus(verifiedDNRInstall.installedRedirects, rpHeader.version);
       return;
     }
     const setActionCountDisplay = enabled => browser.declarativeNetRequest.setExtensionActionOptions({
@@ -3566,7 +3426,23 @@
       const ids = new Set(expected.map(rule => rule.id));
       return actual.every(rule => ids.delete(rule.id));
     };
-    const loaded = await loadRemoveParamDNRRules(rpHeader);
+    // Persist the exact accepted subset as ID ranges. On startup Safari can
+    // lose rules, but we need not fetch every chunk again to check for that.
+    const idRanges = rules => {
+      const ranges = [];
+      for (const id of rules.map(r => r.id).sort((a, b) => a - b)) {
+        if (ranges[ranges.length - 1] === id - 1) ranges[ranges.length - 1] = id;
+        else ranges.push(id, id);
+      }
+      return ranges.join(",");
+    };
+    if (storedMatchesHeaders && storedState.ruleIDs === idRanges(trackedRules)
+      && storedState.countIDs === idRanges(trackedCountRules)) {
+      if (bcHeader) await setActionCountDisplay(bcHeader.enabled);
+      await finishVerified(rpHeader.version, storedState.countVersion, countExtensionPathRedirects(trackedRules));
+      return;
+    }
+    const loaded = await loadDNRRules(rpHeader);
     const { version, ruleIdBase, ruleIdLimit, rules } = loaded;
     const unrelatedDynamicCount = Math.max(0, dynamicRules.length - trackedRules.length - trackedCountRules.length);
     const sessionRules = typeof browser.declarativeNetRequest.getSessionRules === "function"
@@ -3598,10 +3474,10 @@
       installRules.push(rule); translatedBudget -= cost; byteBudget -= bytes;
     }
     // The count needs Safari 16.4's action count and modern rule conditions.
-    // A failed load keeps whatever counting rules are already installed.
+    // Only retain counters on read failure if their primary generation is unchanged.
     let blockedCount = null;
     if (bcHeader) {
-      blockedCount = await loadBlockedCountDNRRules(bcHeader).catch(error => {
+      blockedCount = await loadDNRRules(bcHeader).catch(error => {
         console.warn("[wBlock] Failed to load blocked-count DNR rules:", error);
         return null;
       });
@@ -3617,7 +3493,7 @@
       - installRules.concat(sessionRules, dynamicRules.filter(rule => rule && !(rule.id >= ruleIdBase && rule.id < ruleIdLimit)
         && !(rule.id >= BLOCKED_COUNT_DNR_ID_BASE && rule.id < BLOCKED_COUNT_DNR_ID_LIMIT)))
         .reduce((sum, rule) => sum + translatedRuleCost(rule), 0);
-    let installCountRules = !blockedCount ? trackedCountRules : [];
+    let installCountRules = [];
     if (blockedCount && blockedCount.enabled) {
       // Allows carry the filter-list exceptions. Without all of them a copy
       // could block what the content blockers allow, so then copy nothing.
@@ -3636,26 +3512,26 @@
         }
       }
     }
-    const countVersion = blockedCount ? `${blockedCount.enabled}:${blockedCount.version}` : null;
+    const countVersion = blockedCount?.countVersion ?? null;
     const removeParamCurrent = storedState && typeof storedState === "object"
       && storedState.runtimeKey === runtimeKey
       && storedState.version === version
       && storedState.count === installRules.length
       && sameIDs(trackedRules, installRules);
-    const countCurrent = !blockedCount || (storedState && typeof storedState === "object"
-      && storedState.runtimeKey === runtimeKey
-      && storedState.countVersion === countVersion
-      && storedState.countCount === installCountRules.length
-      && sameIDs(trackedCountRules, installCountRules));
+    const countCurrent = blockedCount
+      ? storedState?.runtimeKey === runtimeKey && storedState.countVersion === countVersion
+        && sameIDs(trackedCountRules, installCountRules)
+      : removeParamCurrent && (!bcHeader || storedState.countVersion === bcHeader.countVersion)
+        && storedState.countIDs === idRanges(trackedCountRules);
     if (blockedCount) await setActionCountDisplay(blockedCount.enabled);
     if (removeParamCurrent && countCurrent) {
       const installedRedirects = countExtensionPathRedirects(trackedRules);
-      if (storedState && (storedState.runtimeKey !== runtimeKey || storedState.installedRedirects !== installedRedirects)) {
+      if (storedState.ruleIDs == null || storedState.installedRedirects !== installedRedirects) {
         await browser.storage.local.set({
-          [REMOVE_PARAM_DNR_STORAGE_KEY]: { ...storedState, runtimeKey, installedRedirects }
+          [REMOVE_PARAM_DNR_STORAGE_KEY]: { ...storedState, runtimeKey, installedRedirects, ruleIDs: idRanges(trackedRules), countIDs: idRanges(trackedCountRules) }
         });
       }
-      await finishVerified(version, blockedCount ? countVersion : storedState && storedState.countVersion, installedRedirects);
+      await finishVerified(version, storedState.countVersion, installedRedirects);
       return;
     }
     verifiedDNRInstall = null;
@@ -3701,22 +3577,36 @@
       try {
         installRules = await installBatch(installRules, trackedRules.map(rule => rule.id));
       } catch (error) {
-        // The primary swap was atomic. Restore its matching counters unless disabled.
-        if (trackedCountRules.length && bcHeader?.enabled !== false) {
-          await browser.declarativeNetRequest.updateDynamicRules({ addRules: trackedCountRules });
+        // Never restore counters from another generation, or mask the original failure.
+        if (trackedCountRules.length && bcHeader?.enabled && storedState?.countVersion === bcHeader.countVersion
+          && storedState.countIDs === idRanges(trackedCountRules)) {
+          await browser.declarativeNetRequest.updateDynamicRules({ addRules: trackedCountRules })
+            .catch(e => console.warn("[wBlock] Could not restore counters:", e));
         }
         throw error;
       }
     }
+    let persistedCountVersion = countVersion;
     if (replaceCountRules && installCountRules.length > 0) {
-      installCountRules = await installBatch(installCountRules);
+      try {
+        installCountRules = await installBatch(installCountRules);
+      } catch (error) {
+        persistedCountVersion = null;
+        logSupportDiagnostic({ event: "dnr_counter_install_failed", error: String(error) });
+      }
     }
     const actual = await browser.declarativeNetRequest.getDynamicRules();
-    if (!sameIDs(actual.filter(rule => rule.id >= ruleIdBase && rule.id < ruleIdLimit), installRules)
-      || !sameIDs(actual.filter(rule => rule.id >= BLOCKED_COUNT_DNR_ID_BASE && rule.id < BLOCKED_COUNT_DNR_ID_LIMIT), installCountRules)) {
+    if (!sameIDs(actual.filter(rule => rule.id >= ruleIdBase && rule.id < ruleIdLimit), installRules)) {
+      await reportRedirectDNRStatus(0, version);
       throw new Error("Safari installed a different set of dynamic rules than requested");
     }
-    const persistedCountVersion = countVersion !== null ? countVersion : storedState && storedState.countVersion;
+    const counters = actual.filter(rule => rule.id >= BLOCKED_COUNT_DNR_ID_BASE && rule.id < BLOCKED_COUNT_DNR_ID_LIMIT);
+    if (!sameIDs(counters, installCountRules)) {
+      // A partial set could lack an allow. Remove it, then retry just the counters.
+      persistedCountVersion = null;
+      if (counters.length) await browser.declarativeNetRequest.updateDynamicRules({ removeRuleIds: counters.map(r => r.id) });
+      installCountRules = [];
+    }
     const installedRedirects = countExtensionPathRedirects(installRules);
     await browser.storage.local.set({
       [REMOVE_PARAM_DNR_STORAGE_KEY]: {
@@ -3724,6 +3614,8 @@
         count: installRules.length,
         countVersion: persistedCountVersion,
         countCount: installCountRules.length,
+        ruleIDs: idRanges(installRules),
+        countIDs: idRanges(installCountRules),
         runtimeKey,
         installedRedirects
       }
@@ -3734,10 +3626,6 @@
     const errorMessage = String(error && error.message || error);
     console.error(`[wBlock] Failed to install removeparam DNR rules: ${errorMessage}`, error);
     logSupportDiagnostic({ event: "dnr_install_failed", error: errorMessage });
-  }).finally(() => {
-    removeParamDNRRulesCache = null;
-    removeParamDNRVersion = "";
-    blockedCountDNRRulesCache = null;
   });
   const scheduleInstallRemoveParamDNRRules = (force = false, { reconcile = false, preloaded = null } = {}) => {
     const now = Date.now();
