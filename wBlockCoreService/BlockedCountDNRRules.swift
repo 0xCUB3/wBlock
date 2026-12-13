@@ -375,8 +375,7 @@ extension RemoveParamDNRRuleGenerator {
             "ruleIdBase": blockedCountRuleIDBase,
             "ruleIdLimit": blockedCountRuleIDLimit
         ]
-        let url = enabled ? containerURL?.appendingPathComponent(blockedCountRulesFilename) : nil
-        guard let url, let (header, rawData) = blockedCountCache.loadHeader(at: url) else {
+        if !enabled {
             payload["version"] = ""
             payload["count"] = 0
             payload["rules"] = [] as [[String: Any]]
@@ -384,6 +383,11 @@ extension RemoveParamDNRRuleGenerator {
                 payload["unchanged"] = true
             }
             return payload
+        }
+        // Only an explicit disable or a valid empty file should clear Safari's rules.
+        guard let url = containerURL?.appendingPathComponent(blockedCountRulesFilename),
+              let (header, rawData) = blockedCountCache.loadHeader(at: url) else {
+            return ["ok": false, "error": "Failed to read saved blocked-count DNR rules"]
         }
         if safeOffset == 0, let count = header.count, knownVersion == "true:\(header.version)" {
             payload["version"] = header.version
@@ -399,10 +403,7 @@ extension RemoveParamDNRRuleGenerator {
             return payload
         }
         guard let (resolvedHeader, rules) = blockedCountCache.parsedRules(at: url, header: header, rawData: rawData) else {
-            payload["version"] = ""
-            payload["count"] = 0
-            payload["rules"] = [] as [[String: Any]]
-            return payload
+            return ["ok": false, "error": "Failed to decode saved blocked-count DNR rules"]
         }
         var page: [[String: Any]] = []
         var domains = 0

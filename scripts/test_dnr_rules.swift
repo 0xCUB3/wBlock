@@ -264,6 +264,12 @@ struct DNRRulesSuite {
         expect((pg0["rules"] as? [[String: Any]])?.count == 1 && G.hasCachedParsedBlockedCountRules, "page 0 caches")
         let pg1 = G.loadBlockedCountRulesPayload(containerURL: coldDir, enabled: true, offset: 1, limit: rules.count, knownVersion: nil)
         expect((pg1["rules"] as? [[String: Any]])?.count == rules.count - 1 && !G.hasCachedParsedBlockedCountRules, "final page clears")
+        try FilterArtifactStorage.write(Data("{not-json".utf8), to: coldDir.appendingPathComponent(G.blockedCountRulesFilename))
+        let corrupt = G.loadBlockedCountRulesPayload(containerURL: coldDir, enabled: true, offset: 0, limit: 1_000)
+        expect(corrupt["ok"] as? Bool == false, "corrupt counters must not clear the installed rules")
+        let unavailable = G.loadBlockedCountRulesPayload(containerURL: nil, enabled: true, offset: 0, limit: 1_000)
+        expect(unavailable["ok"] as? Bool == false, "unavailable counters must not look disabled")
+
     }
 
     // MARK: - 3. DNR Generation State & Suspension-Safe Commit
