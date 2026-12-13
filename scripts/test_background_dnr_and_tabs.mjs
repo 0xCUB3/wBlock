@@ -377,6 +377,25 @@ const emptyPayload = { payload: { css: [], procedural: [], scriptlets: [], engin
         return fallbackDnrReply(m);
       };
 
+      for (const type of ["block", "allow"]) {
+        bcRules[0].action.type = type;
+        const rejected = makeBackgroundHarness({
+          source, passAllNative: true, nativeHandler,
+          dnrUpdateHandler: ({ addRules }) => {
+            if (addRules?.some(r => r.id === 1660000)) {
+              throw new Error("Rule with id 1660000 is invalid. The value in the resourceTypes array is invalid.");
+            }
+          }
+        });
+        await settle(25);
+        const expected = type === "allow" ? 0 : 1;
+        check(`[${label}] rejected count ${type} preserves exceptions and the main install`,
+          rejected.storage.wblockRemoveParamDNRVersion?.countCount === expected
+            && rejected.getInstalledRules().length === rpRules.length + expected
+            && rejected.getInstalledRules().some(r => r.id === 1660001) === !!expected);
+      }
+      bcRules[0].action.type = "block";
+
       const h = makeBackgroundHarness({ source, passAllNative: true, nativeHandler });
       await settle(25);
       const p = h.storage.wblockRemoveParamDNRVersion;

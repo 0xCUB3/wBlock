@@ -3673,34 +3673,38 @@
         removeRuleIds: trackedCountRules.map(rule => rule.id)
       });
     }
-    if (!removeParamCurrent) {
+    const installBatch = async (rules, removeRuleIds) => {
       // One API call is one atomic ruleset replacement: validation/quota failure
       // leaves the previous complete set installed instead of a partial prefix.
-      for (;;) {
+      while (rules.length || removeRuleIds) {
         try {
           await browser.declarativeNetRequest.updateDynamicRules({
-            removeRuleIds: trackedRules.map(rule => rule.id), addRules: installRules
+            ...(removeRuleIds && { removeRuleIds }), addRules: rules
           });
           break;
         } catch (error) {
           const message = String(error?.message || error);
           const id = Number(message.match(/rule with id (\d+)/i)?.[1]);
-          const rejected = installRules.find(rule => rule.id === id);
+          const rejected = rules.find(rule => rule.id === id);
           if (rejected) {
             logSupportDiagnostic({ event: "dnr_rule_rejected", id, error: message });
-            // Removing a protection would widen every redirect beneath it.
-            installRules = rejected.action?.type === "allow" ? [] : installRules.filter(rule => rule.id !== id);
-          } else if (/quota|limit|maximum|too many|compiled rule/i.test(message) && installRules.length) {
-            const allows = installRules.filter(rule => rule.action?.type === "allow");
-            const redirects = installRules.filter(rule => rule.action?.type !== "allow");
-            installRules = redirects.length ? allows.concat(redirects.slice(0, Math.floor(redirects.length / 2))) : [];
-            logSupportDiagnostic({ event: "dnr_budget_reduced", count: installRules.length, error: message });
+            // Without an exception, actions or counting copies could affect allowed sites.
+            rules = rejected.action?.type === "allow" ? [] : rules.filter(rule => rule.id !== id);
+          } else if (/quota|limit|maximum|too many|compiled rule/i.test(message) && rules.length) {
+            const allows = rules.filter(rule => rule.action?.type === "allow");
+            const actions = rules.filter(rule => rule.action?.type !== "allow");
+            rules = actions.length ? allows.concat(actions.slice(0, Math.floor(actions.length / 2))) : [];
+            logSupportDiagnostic({ event: "dnr_budget_reduced", count: rules.length, error: message });
           } else { throw error; }
         }
       }
+      return rules;
+    };
+    if (!removeParamCurrent) {
+      installRules = await installBatch(installRules, trackedRules.map(rule => rule.id));
     }
     if (replaceCountRules && installCountRules.length > 0) {
-      await browser.declarativeNetRequest.updateDynamicRules({ addRules: installCountRules });
+      installCountRules = await installBatch(installCountRules);
     }
     const actual = (await browser.declarativeNetRequest.getDynamicRules())
       .filter(rule => rule.id >= ruleIdBase && rule.id < ruleIdLimit);
