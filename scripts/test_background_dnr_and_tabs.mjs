@@ -419,6 +419,52 @@ const emptyPayload = { payload: { css: [], procedural: [], scriptlets: [], engin
       hCold.resetCounters(); env.advanceMs(61_000); await triggerMsg(hCold);
       check(`[${label}] Warm 60s tick after cold wake hits Fast Path 1`, hCold.getDynamicRulesCalls.length === 0 && hCold.isRegexSupportedCalls === 0);
 
+      const wrong = makeBackgroundHarness({
+        source, passAllNative: true, storage: h.storage, nativeHandler,
+        dynamicRules: [...rpRules.slice(1), makeRule(1500999), bcRules[0], makeCountRule(1660999)]
+      });
+      await settle(25);
+      wrong.events.onStartup.emit();
+      await settle(25);
+      check(`[${label}] startup repairs equal-sized sets with wrong IDs`,
+        wrong.getInstalledRules().some(r => r.id === 1500000)
+          && wrong.getInstalledRules().some(r => r.id === 1660001));
+
+      const interrupted = makeBackgroundHarness({
+        source, passAllNative: true, nativeHandler, dynamicRules: [makeRule(1500999), ...bcRules],
+        storage: { wblockRemoveParamDNRVersion: { ...p, version: "older" } },
+        dnrUpdateHandler: u => {
+          if (u.addRules?.some(r => r.id === 1500000)) throw new Error("replacement failed");
+        }
+      });
+      await settle(25);
+      check(`[${label}] failed primary replacement restores counters and invalidates the stale marker`,
+        interrupted.getInstalledRules().length === 3 && !interrupted.storage.wblockRemoveParamDNRVersion);
+
+      const unsupported = makeBackgroundHarness({
+        source, passAllNative: true,
+        nativeHandler: m => m.action === "getRemoveParamDNRRules"
+          ? { ok: true, version: "unsupported", count: 1, rules: [
+              { id: 1500000, action: { type: "allow" }, condition: { requestMethods: ["get"] } }
+            ] }
+          : nativeHandler(m)
+      });
+      await settle(25);
+      check(`[${label}] unsupported redirect protection does not consume the counter quota`,
+        unsupported.storage.wblockRemoveParamDNRVersion?.countCount === 2);
+
+      const missing = makeBackgroundHarness({
+        source, passAllNative: true, nativeHandler,
+        onGetDynamicRules: () => {
+          if (missing.getInstalledRules().some(r => r.id === 1660001)) {
+            missing.setInstalledRules(missing.getInstalledRules().filter(r => r.id !== 1660001));
+          }
+        }
+      });
+      await settle(25);
+      check(`[${label}] partial counter install is never marked verified`,
+        !missing.storage.wblockRemoveParamDNRVersion);
+
       const hLost = makeBackgroundHarness({ source, passAllNative: true, storage: h.storage, dynamicRules: [], nativeHandler });
       await settle(25);
       hLost.events.onStartup.emit();

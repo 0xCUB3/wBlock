@@ -3468,7 +3468,8 @@
             : !initiatorSupported ? "Safari initiatorDomains unavailable"
             : "Safari regex compiler";
           logSupportDiagnostic({ event: "dnr_rule_unsupported", id: rule.id, reason });
-          return { prepared: [], reportedLimit: 0 };
+          checked.length = 0;
+          break;
         }
       } else { checked.push(rule); }
     }
@@ -3560,19 +3561,11 @@
       : [];
     const trackedRules = dynamicRules.filter(rule => rule && rule.id >= rpHeader.ruleIdBase && rule.id < rpHeader.ruleIdLimit);
     const trackedCountRules = dynamicRules.filter(rule => rule && rule.id >= BLOCKED_COUNT_DNR_ID_BASE && rule.id < BLOCKED_COUNT_DNR_ID_LIMIT);
-    if (storedMatchesHeaders
-      && trackedRules.length === storedState.count
-      && (!bcHeader || trackedCountRules.length === storedState.countCount)) {
-      if (bcHeader) await setActionCountDisplay(bcHeader.enabled);
-      const installedRedirects = countExtensionPathRedirects(trackedRules);
-      if (storedState.installedRedirects !== installedRedirects) {
-        await browser.storage.local.set({
-          [REMOVE_PARAM_DNR_STORAGE_KEY]: { ...storedState, installedRedirects }
-        }).catch(() => {});
-      }
-      await finishVerified(rpHeader.version, bcHeader ? bcHeader.countVersion : storedState.countVersion, installedRedirects);
-      return;
-    }
+    const sameIDs = (actual, expected) => {
+      if (actual.length !== expected.length) return false;
+      const ids = new Set(expected.map(rule => rule.id));
+      return actual.every(rule => ids.delete(rule.id));
+    };
     const loaded = await loadRemoveParamDNRRules(rpHeader);
     const { version, ruleIdBase, ruleIdLimit, rules } = loaded;
     const unrelatedDynamicCount = Math.max(0, dynamicRules.length - trackedRules.length - trackedCountRules.length);
@@ -3645,13 +3638,15 @@
     }
     const countVersion = blockedCount ? `${blockedCount.enabled}:${blockedCount.version}` : null;
     const removeParamCurrent = storedState && typeof storedState === "object"
+      && storedState.runtimeKey === runtimeKey
       && storedState.version === version
       && storedState.count === installRules.length
-      && trackedRules.length === installRules.length;
+      && sameIDs(trackedRules, installRules);
     const countCurrent = !blockedCount || (storedState && typeof storedState === "object"
+      && storedState.runtimeKey === runtimeKey
       && storedState.countVersion === countVersion
       && storedState.countCount === installCountRules.length
-      && trackedCountRules.length === installCountRules.length);
+      && sameIDs(trackedCountRules, installCountRules));
     if (blockedCount) await setActionCountDisplay(blockedCount.enabled);
     if (removeParamCurrent && countCurrent) {
       const installedRedirects = countExtensionPathRedirects(trackedRules);
@@ -3664,6 +3659,8 @@
       return;
     }
     verifiedDNRInstall = null;
+    // A suspended worker must not leave a trusted marker for a partial swap.
+    if (storedState) await browser.storage.local.remove(REMOVE_PARAM_DNR_STORAGE_KEY);
     // Counting rules come off first and go back on last: with them
     // installed, WebKit's doubled quota check would reject the removeparam
     // swap. Only the count is briefly missing in between.
@@ -3701,16 +3698,23 @@
       return rules;
     };
     if (!removeParamCurrent) {
-      installRules = await installBatch(installRules, trackedRules.map(rule => rule.id));
+      try {
+        installRules = await installBatch(installRules, trackedRules.map(rule => rule.id));
+      } catch (error) {
+        // The primary swap was atomic. Restore its matching counters unless disabled.
+        if (trackedCountRules.length && bcHeader?.enabled !== false) {
+          await browser.declarativeNetRequest.updateDynamicRules({ addRules: trackedCountRules });
+        }
+        throw error;
+      }
     }
     if (replaceCountRules && installCountRules.length > 0) {
       installCountRules = await installBatch(installCountRules);
     }
-    const actual = (await browser.declarativeNetRequest.getDynamicRules())
-      .filter(rule => rule.id >= ruleIdBase && rule.id < ruleIdLimit);
-    const expectedIDs = new Set(installRules.map(rule => rule.id));
-    if (actual.length !== expectedIDs.size || actual.some(rule => !expectedIDs.has(rule.id))) {
-      throw new Error(`Safari installed ${actual.length} removeparam rules; expected ${expectedIDs.size}`);
+    const actual = await browser.declarativeNetRequest.getDynamicRules();
+    if (!sameIDs(actual.filter(rule => rule.id >= ruleIdBase && rule.id < ruleIdLimit), installRules)
+      || !sameIDs(actual.filter(rule => rule.id >= BLOCKED_COUNT_DNR_ID_BASE && rule.id < BLOCKED_COUNT_DNR_ID_LIMIT), installCountRules)) {
+      throw new Error("Safari installed a different set of dynamic rules than requested");
     }
     const persistedCountVersion = countVersion !== null ? countVersion : storedState && storedState.countVersion;
     const installedRedirects = countExtensionPathRedirects(installRules);
