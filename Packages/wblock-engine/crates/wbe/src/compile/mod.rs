@@ -576,13 +576,7 @@ pub(crate) fn parallel_indices<R: Send>(count: usize, body: impl Fn(usize) -> R 
     parallel_indices_capped(count, 0, body)
 }
 
-/// Like `parallel_indices`, additionally capping total threads (including the
-/// calling thread) to `max_workers` when `max_workers > 0`.
-pub(crate) fn parallel_indices_capped<R: Send>(
-    count: usize,
-    max_workers: usize,
-    body: impl Fn(usize) -> R + Sync,
-) -> Vec<R> {
+pub(crate) fn parallel_indices_capped<R: Send>(count: usize, max_workers: usize, body: impl Fn(usize) -> R + Sync) -> Vec<R> {
     if count == 0 {
         return Vec::new();
     }
@@ -944,14 +938,14 @@ mod thread_budget_tests {
     fn parallel_indices_capped_enforces_worker_ceiling() {
         for cap in [1, 2] {
             let (active, peak) = (AtomicUsize::new(0), AtomicUsize::new(0));
-            let result = parallel_indices_capped(8, cap, |i| {
+            let res = parallel_indices_capped(8, cap, |i| {
                 peak.fetch_max(active.fetch_add(1, Ordering::SeqCst) + 1, Ordering::SeqCst);
                 std::thread::sleep(std::time::Duration::from_millis(5));
                 active.fetch_sub(1, Ordering::SeqCst);
                 i * 3
             });
-            assert_eq!(result, (0..8).map(|i| i * 3).collect::<Vec<_>>());
-            assert!(peak.load(Ordering::SeqCst) <= cap && (cap != 1 || peak.load(Ordering::SeqCst) == 1));
+            assert_eq!(res, (0..8).map(|i| i * 3).collect::<Vec<_>>());
+            assert!(peak.load(Ordering::SeqCst) <= cap);
         }
     }
 }

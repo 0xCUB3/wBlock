@@ -280,28 +280,23 @@ struct ZapperTests {
             let scopedIDs = try CompilationScope.$current.withValue(scoped) {
                 try targets.map { t -> ObjectIdentifier in
                     let input = try planInputs(t)
-                    check(t.slot != 5 || input.planExtrasJSON == nil, "slot 5 skips fallback planExtrasJSON when scoped")
-                    check(!(try compile(t).outcome).reusedCachedBase, "scoped initial compile builds fresh output")
+                    check(try (t.slot != 5 || input.planExtrasJSON == nil) && !compile(t).outcome.reusedCachedBase, "scoped compile packs slot 5 fresh")
                     return ObjectIdentifier(input.plan)
                 }
             }
             let scopedSaved = ContentBlockerService.savedTargetBase(rulesFilename: zapperTarget.rulesFilename, containerURL: container)
             check(scoped.entryCount == 1 && Set(scopedIDs).count == 1 && scopedSaved?.packFingerprint == scopedSaved?.fingerprint
-                  && scopedSaved?.includesOwnRules == false && !FileManager.default.fileExists(atPath: packFPURL.path),
-                  "scoped compile shares one plan without separate pack fingerprint")
-            check(try CompilationScope.$current.withValue(CompilationScope(extraRulesBySlot: [5: zapperRules])) { try scan() }.dirtyIndices.isEmpty,
-                  "clean scoped scan marks nothing dirty")
-            check(try CompilationScope.$current.withValue(CompilationScope(extraRulesBySlot: [5: updatedZapper])) { try scan(zapper: updatedZapper) }.dirtyIndices == [zapperIndex],
-                  "scoped zapper edit dirties only slot 5")
+                  && scopedSaved?.includesOwnRules == false && !FileManager.default.fileExists(atPath: packFPURL.path), "scoped compile shares one plan")
+            check(try CompilationScope.$current.withValue(CompilationScope(extraRulesBySlot: [5: zapperRules])) { try scan() }.dirtyIndices.isEmpty
+                  && (try CompilationScope.$current.withValue(CompilationScope(extraRulesBySlot: [5: updatedZapper])) { try scan(zapper: updatedZapper) }.dirtyIndices == [zapperIndex]),
+                  "scoped scan tracks slot 5 edits")
             let scopedEdits = try CompilationScope.$current.withValue(CompilationScope(interactive: true, extraRulesBySlot: [5: updatedZapper])) {
                 try targets.map { try compile($0, zapper: updatedZapper).outcome }
             }
             check(zip(targets, scopedEdits).allSatisfy { $1.reusedCachedBase == ($0.slot != 5) }, "scoped zapper edit reuses non-zapper slots")
-
             for sites in [[], ["allowed.example", "wildcard.*"]] {
                 let measured = try CompilationScope.$current.withValue(CompilationScope()) {
-                    try ContentBlockerService.measureBlockers(
-                        selectedFilters: selection, targets: targets, disabledSites: sites,
+                    try ContentBlockerService.measureBlockers(selectedFilters: selection, targets: targets, disabledSites: sites,
                         extraRulesText: { ownRules($0) }, groupIdentifier: group, containerURL: container, isCancelled: { false })
                 }
                 let inert = ContentBlockerService.finalizeContentBlockerJSON(
@@ -310,13 +305,11 @@ struct ZapperTests {
                 var nonEmpty = 0
                 try CompilationScope.$current.withValue(CompilationScope(extraRulesBySlot: [5: zapperRules])) {
                     for (i, t) in targets.enumerated() {
-                        let out = try ContentBlockerService.compileTargetRules(
-                            filters: assigned(t), orderedSelectedFilters: selection, targetInfo: t, allTargets: targets,
+                        let out = try ContentBlockerService.compileTargetRules(filters: assigned(t), orderedSelectedFilters: selection, targetInfo: t, allTargets: targets,
                             disabledSites: sites, extraRulesText: ownRules(t), groupIdentifier: group, containerURL: container)
                         let bytes = try Data(contentsOf: container.appendingPathComponent(t.rulesFilename)).count
                         if out.safariRulesCount > 0 { nonEmpty += 1 }
-                        let expected = out.safariRulesCount > 0 ? (bytes, out.safariRulesCount) : (inert.json.count, inert.ruleCount)
-                        check(measured[i] == expected, "measured \(measured[i]) != expected \(expected) for slot \(t.slot)")
+                        check(measured[i] == (out.safariRulesCount > 0 ? (bytes, out.safariRulesCount) : (inert.json.count, inert.ruleCount)), "measured mismatch slot \(t.slot)")
                     }
                 }
                 check(nonEmpty >= 2, "expected multiple non-empty slots")

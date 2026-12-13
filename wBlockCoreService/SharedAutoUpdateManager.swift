@@ -2572,13 +2572,7 @@ public actor SharedAutoUpdateManager {
         onResult: ((TargetCompilationResult) async -> Void)? = nil
     ) async -> [TargetCompilationResult] {
         var results: [TargetCompilationResult] = []
-        let extraRulesBySlot = Dictionary(
-            requests.compactMap { req -> (Int, String)? in
-                guard let extra = req.extraRulesText, !extra.isEmpty else { return nil }
-                return (req.target.slot, extra)
-            },
-            uniquingKeysWith: { _, latest in latest }
-        )
+        let extraRulesBySlot = Dictionary(requests.compactMap { r in r.extraRulesText.flatMap { $0.isEmpty ? nil : (r.target.slot, $0) } }, uniquingKeysWith: { _, b in b })
         let scope = CompilationScope(interactive: interactive, extraRulesBySlot: extraRulesBySlot)
         let earliestDeadline = requests.compactMap { req -> Date? in
             req.deadline.map { $0.addingTimeInterval(-req.minimumTime) }
@@ -2675,8 +2669,7 @@ public actor SharedAutoUpdateManager {
         let targets = ContentBlockerTargetManager.shared.allTargets(forPlatform: currentPlatform)
         let disabledSites = await getDisabledSites()
         let zapper = await zapperRulesForCompilation()
-        let extraRulesBySlot: [Int: String] = zapper.flatMap { $0.isEmpty ? nil : [5: $0] } ?? [:]
-        let scope = CompilationScope(extraRulesBySlot: extraRulesBySlot)
+        let scope = CompilationScope(extraRulesBySlot: zapper.flatMap { $0.isEmpty ? nil : [5: $0] } ?? [:])
         let scan = try? CompilationScope.$current.withValue(scope) {
             try ContentBlockerService.targetRebuildScan(
                 orderedSelectedFilters: selectedFilters, allTargets: targets, disabledSites: disabledSites,

@@ -50,23 +50,7 @@ pub struct WbeCompileResult {
     unchanged: bool,
 }
 
-/// The plan, when its packing exceeds the limits the capacity JSON and message,
-/// and optional measured-slots JSON.
 pub struct WbePlan(Plan, Option<(CString, CString)>, Option<CString>);
-
-unsafe fn parse_plan_request(request_json: *const c_char) -> Result<PlanRequest, String> {
-    let request: PlanRequest =
-        serde_json::from_str(cstr(request_json, "request_json")?).map_err(|e| e.to_string())?;
-    for target in &request.targets {
-        if target.lists.iter().any(|list| list.list >= request.lists.len()) {
-            return Err("target list index out of bounds".into());
-        }
-        if target.lists.iter().any(|list| list.shard.is_some_and(|(index, count)| count == 0 || index >= count)) {
-            return Err("invalid target shard".into());
-        }
-    }
-    Ok(request)
-}
 
 #[no_mangle]
 pub unsafe extern "C" fn wbe_plan_new(
@@ -77,55 +61,32 @@ pub unsafe extern "C" fn wbe_plan_new(
     guard(ptr::null_mut(), || {
         crate::cancel::with_token(token, || {
             crate::cancel::check();
-            let request = parse_plan_request(request_json)?;
-            let plan = Plan::try_new(request)?;
-            let measured_slots = if plan.measured_slots().is_empty() {
-                None
-            } else {
-                Some(to_c(serde_json::to_string(plan.measured_slots()).map_err(|e| e.to_string())?)?)
-            };
-            let capacity = match plan.capacity() {
-                Some(capacity) => {
-                    let json = serde_json::to_string(capacity).map_err(|error| error.to_string())?;
-                    Some((to_c(json)?, to_c(capacity.message())?))
+            let request: PlanRequest =
+                serde_json::from_str(cstr(request_json, "request_json")?).map_err(|e| e.to_string())?;
+            for target in &request.targets {
+                if target.lists.iter().any(|list| list.list >= request.lists.len()) {
+                    return Err("target list index out of bounds".into());
                 }
-                None => None,
-            };
-            Ok(Box::into_raw(Box::new(WbePlan(plan, capacity, measured_slots))))
+                if target.lists.iter().any(|list| list.shard.is_some_and(|(index, count)| count == 0 || index >= count)) {
+                    return Err("invalid target shard".into());
+                }
+            }
+            let plan = Plan::try_new(request)?;
+            let measured = (!plan.measured_slots().is_empty())
+                .then(|| to_c(serde_json::to_string(plan.measured_slots()).map_err(|e| e.to_string())?))
+                .transpose()?;
+            let capacity = plan.capacity().map(|c| {
+                Ok::<_, String>((to_c(serde_json::to_string(c).map_err(|e| e.to_string())?)?, to_c(c.message())?))
+            }).transpose()?;
+            Ok(Box::into_raw(Box::new(WbePlan(plan, capacity, measured))))
         })
     })
 }
 
-/// The JSON `[{"rules":r,"bytes":b},..]` measured during packing in target
-/// order, or NULL when `limits.rules == 0`. The plan owns the string.
-///
-/// # Safety
-/// `plan` must be NULL or a live pointer from `wbe_plan_new`. Pointers returned
-/// here become invalid when the plan is freed.
+/// Measured slot sizes JSON in target order, or NULL. Owned by the plan.
 #[no_mangle]
 pub unsafe extern "C" fn wbe_plan_measured_slots_json(plan: *const WbePlan) -> *const c_char {
     plan.as_ref().and_then(|plan| plan.2.as_ref()).map_or(ptr::null(), |json| json.as_ptr())
-}
-
-/// Computes each target's fingerprint without running `pack()` or compiling.
-/// Returns `{"fingerprints":["..."],"fits_limits":bool}` owned by the caller;
-/// free with `wbe_string_free`.
-///
-/// # Safety
-/// `request_json` must be a valid NUL-terminated string; `cancel` may be NULL.
-#[no_mangle]
-pub unsafe extern "C" fn wbe_plan_scan_fingerprints(
-    request_json: *const c_char,
-    cancel: *const WbeCancel,
-) -> *mut c_char {
-    let token = cancel.as_ref().map(|c| c.0.clone());
-    guard(ptr::null_mut(), || {
-        crate::cancel::with_token(token, || {
-            crate::cancel::check();
-            let scan = Plan::scan_fingerprints(parse_plan_request(request_json)?)?;
-            Ok(to_c(serde_json::to_string(&scan).map_err(|e| e.to_string())?)?.into_raw())
-        })
-    })
 }
 
 /// The JSON `{"rules":L,"bytes":B,"slots":[{"rules":r,"bytes":b},..]}` when the
@@ -940,27 +901,24 @@ mod tests {
     }
 
     #[test]
-    fn plan_measured_slots_and_scan_fingerprints_ffi() {
+    fn plan_measured_slots_and_skip_pack_ffi() {
         unsafe {
-            let req = c(&serde_json::json!({
-                "safari": [18, 0], "limits": {"rules": 100, "bytes": 100_000},
+            let mut body = serde_json::json!({
+                "safari": [18, 0], "limits": {"rules": 100, "bytes": 100_000}, "skip_pack": true,
                 "lists": [{"id": "ads", "text": "||ffi-scan.example^"}],
                 "targets": [{"slot": 1, "lists": [{"list": 0}]}, {"slot": 5, "lists": [], "extras": [{"text": "zapped.example##.ad", "trusted": true}]}]
-            }).to_string());
-            let scan: serde_json::Value = serde_json::from_str(&take(wbe_plan_scan_fingerprints(req.as_ptr(), ptr::null()))).unwrap();
-            let fps = scan["fingerprints"].as_array().unwrap();
-            let plan = wbe_plan_new(req.as_ptr(), ptr::null());
+            });
+            let scan = wbe_plan_new(c(&body.to_string()).as_ptr(), ptr::null());
+            assert!(wbe_plan_measured_slots_json(scan).is_null() && wbe_plan_capacity_json(scan).is_null());
+            let (fp0, fp1) = (wbe_plan_target_fingerprint(scan, 0, c("[]").as_ptr()), wbe_plan_target_fingerprint(scan, 1, c(r#"[{"text":"zapped.example##.ad","trusted":true}]"#).as_ptr()));
+            wbe_plan_free(scan);
+            body["skip_pack"] = serde_json::json!(false);
+            let plan = wbe_plan_new(c(&body.to_string()).as_ptr(), ptr::null());
             let slots: serde_json::Value = serde_json::from_str(CStr::from_ptr(wbe_plan_measured_slots_json(plan)).to_str().unwrap()).unwrap();
-            assert_eq!((&scan["fits_limits"], fps.len(), slots.as_array().unwrap().len(), &slots[0]["rules"], &slots[1]["rules"]),
-                       (&serde_json::json!(true), 2, 2, &serde_json::json!(2), &serde_json::json!(1)));
-            assert_eq!(fps[0].as_str().unwrap().parse::<u64>().unwrap(), wbe_plan_target_fingerprint(plan, 0, c("[]").as_ptr()));
-            assert_eq!(fps[1].as_str().unwrap().parse::<u64>().unwrap(), wbe_plan_target_fingerprint(plan, 1, c(r#"[{"text":"zapped.example##.ad","trusted":true}]"#).as_ptr()));
+            assert_eq!((slots.as_array().unwrap().len(), &slots[0]["rules"], &slots[1]["rules"]), (2, &serde_json::json!(2), &serde_json::json!(1)));
+            assert_eq!((fp0, fp1), (wbe_plan_target_fingerprint(plan, 0, c("[]").as_ptr()), wbe_plan_target_fingerprint(plan, 1, c(r#"[{"text":"zapped.example##.ad","trusted":true}]"#).as_ptr())));
             wbe_plan_free(plan);
-            let cancel = wbe_cancel_new();
-            wbe_cancel(cancel);
-            assert!(wbe_plan_scan_fingerprints(req.as_ptr(), cancel).is_null() && wbe_last_error_is_cancelled());
-            wbe_cancel_free(cancel);
-            assert!(wbe_plan_scan_fingerprints(c("{bad").as_ptr(), ptr::null()).is_null() && wbe_plan_measured_slots_json(ptr::null()).is_null());
+            assert!(wbe_plan_measured_slots_json(ptr::null()).is_null());
         }
     }
 }
