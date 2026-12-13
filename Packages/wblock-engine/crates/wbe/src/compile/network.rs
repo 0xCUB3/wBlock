@@ -2,7 +2,7 @@
 //!
 //! Blocks are dropped when a condition cannot be expressed, so they never
 //! block more than uBO does. Exceptions drop the condition instead, which
-//! makes them wider and can only under-block. Each rule's tier follows
+//! may widen them within a site or URL, but never to every site and URL. Each rule's tier follows
 //! `compile/mod.rs`; exceptions use ignore-previous-rules.
 
 use super::regex::{apart, domain_top_url, host_top_url, split_negative_lookahead, url_filter};
@@ -240,6 +240,13 @@ fn compile_rule(
         NetworkAction::Permissions(_) => return Err("dnr:permissions".into()),
         NetworkAction::Other { option, .. } => return Err(format!("dnr:{option}")),
     }
+    // A dropped restriction on a catch-all exception can disable filtering
+    // on every page. Preserve intentionally global exceptions (e.g. @@*$image).
+    if r.exception && r.pattern.is_match_all() && r.from.is_empty()
+        && (!r.runtime_only_options.is_empty() || !r.method.include.is_empty() || !r.method.exclude.is_empty())
+    {
+        return Err("dnr:unscoped-exception".into());
+    }
     if !r.scope.is_empty() {
         if !r.exception {
             return Err("dnr:scope-on-block".into());
@@ -286,6 +293,11 @@ fn compile_rule(
     let party = party(r.party, exception)?;
     let urls = urls(r, exception)?;
     let conds = domain_conds(&r.from, v, exception)?;
+    if exception && conds.iter().any(Option::is_none) && urls.iter().any(|u| u == ".*")
+        && (!r.from.is_empty() || !r.to.is_empty() || !r.pattern.is_match_all())
+    {
+        return Err("dnr:unscoped-exception".into());
+    }
     let types = effective_types(r);
     let host_only_rule = host_only(&r.pattern).is_some();
     let bare_host_default = r.types.is_empty() && r.negated_types.is_empty() && host_only_rule;
@@ -731,6 +743,9 @@ fn compile_scope(
         // EasyList's `@@http://adsense.google.$document,domain=google.*`.
         _ => return Err("dnr:scope-domain-intersection".into()),
     };
+    if conds.iter().any(Option::is_none) && (!r.pattern.is_match_all() || !r.from.is_empty() || !r.to.is_empty()) {
+        return Err("dnr:unscoped-exception".into());
+    }
     // Every load of the page, not only its document: WebKit applies a hide
     // that matches any load to the page (a script or image load would bring
     // generic hides back). Hide exceptions come before every network rule
@@ -896,7 +911,7 @@ fn urls(r: &NetworkRule, exception: bool) -> Result<Vec<String>, String> {
 fn filters(r: &NetworkRule, exception: bool) -> Result<Vec<String>, String> {
     let pattern = match url_filter(&r.pattern) {
         Some(u) => u,
-        None if exception => vec![".*".into()],
+        None if exception && !r.from.include.is_empty() => vec![".*".into()],
         None => return Err("dnr:url-filter".into()),
     };
     if r.to.is_empty() {
@@ -2387,16 +2402,12 @@ mod tests {
     }
 
     #[test]
-    fn page_exception_with_regex_pattern_on_safari_14_widens() {
+    fn unsupported_page_condition_does_not_disable_hiding_everywhere() {
         let rule = NetworkRule {
             scope: ExceptionScope::GHIDE,
             ..exc("@@/news/$generichide")
         };
-        check(
-            std::slice::from_ref(&rule),
-            V14,
-            r#"[{"trigger":{"url-filter":".*"},"action":{"type":"ignore-previous-rules"}}]"#,
-        );
+        assert_eq!(drop_reason(&[rule], V14), ["dnr:unscoped-exception"]);
     }
 
     #[test]
@@ -2651,7 +2662,7 @@ mod tests {
     }
 
     #[test]
-    fn untranslatable_regex_drops_block_and_widens_exception() {
+    fn untranslatable_regex_cannot_cancel_unrelated_blocks() {
         let block = NetworkRule {
             types: RT::SCRIPT,
             ..net("/(?=a)b/")
@@ -2664,11 +2675,14 @@ mod tests {
             types: RT::SCRIPT,
             ..exc("@@/(?=a)b/")
         };
-        check(
-            std::slice::from_ref(&except),
-            V15,
-            r#"[{"trigger":{"url-filter":".*","resource-type":["script"]},"action":{"type":"ignore-previous-rules"}}]"#,
-        );
+        assert_eq!(drop_reason(&[except], V15), ["dnr:url-filter"]);
+        for rule in [
+            NetworkRule { to: DomainList { include: vec![], exclude: hosts(&["except.org"]) }, ..exc("@@*") },
+            NetworkRule { from: DomainList { include: vec![DomainMatcher::Regex("(?=a)b".into())], exclude: vec![] }, ..exc("@@*") },
+            NetworkRule { scope: ExceptionScope::DOC, ..exc("@@/(?=a)b/") },
+        ] {
+            assert_eq!(drop_reason(&[rule], V15), ["dnr:unscoped-exception"]);
+        }
     }
 
     #[test]

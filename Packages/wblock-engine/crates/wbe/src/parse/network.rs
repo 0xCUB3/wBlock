@@ -344,7 +344,9 @@ fn starts_with_option_name(t: &str) -> bool {
     if end == 0 {
         return false;
     }
-    if lookup_option_exact(&t[..end]).is_some() {
+    // AdGuard's stealth modifier is unsupported, but still separates the
+    // pattern from its options. A domain regex may end the whole line in '/'.
+    if &t[..end] == "stealth" || lookup_option_exact(&t[..end]).is_some() {
         return true;
     }
     // Hyphenated option names in the table have at most two `-` separators
@@ -1597,6 +1599,12 @@ fn with_value(name: &str, v: Option<&str>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stealth_with_a_regex_domain_is_not_a_network_exception() {
+        let rule = r"@@/stream/*.m3u8$stealth=referrer,domain=/betanotv\d+\.site$/";
+        assert!(matches!(parse(rule, SourceRef::default()), ParsedLine::Invalid { .. }));
+    }
 
     fn describe(line: &str) -> String {
         match parse(line, SourceRef::default()) {
