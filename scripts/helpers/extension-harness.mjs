@@ -151,7 +151,7 @@ export function makeWebStorage(initial = {}) {
 }
 
 export function makeBackgroundHarness({
-  source, storage = {}, cloneStorage = false, nativeHandler = null, removeParamHandler = null,
+  source, storage = {}, cloneStorage = false, nativeHandler = null, removeParamHandler = null, disabledSitesHandler = null,
   tabs = [], tabsGet = null, tabMessageHandler = async () => ({}),
   executeScript = async () => [{}], insertCSS = async () => {}, removeCSS = async () => {},
   fetchImpl = globalThis.fetch, dynamicRules = [], sessionRules = [],
@@ -196,6 +196,9 @@ export function makeBackgroundHarness({
     if (passAllNative) return nativeHandler(message);
     if (message?.action === "getRemoveParamDNRRules") {
       return removeParamHandler ? removeParamHandler(message) : { ok: true, version: "test", count: 0, rules: [], ruleIdBase: 1500000, ruleIdLimit: 1650000 };
+    }
+    if (message?.action === "getDisabledSitesDNRRules" && disabledSitesHandler) {
+      return disabledSitesHandler(message);
     }
     if (nativeHandler) { const res = await nativeHandler(message); if (res !== undefined) return res; }
     switch (message?.action) {

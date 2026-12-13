@@ -39,7 +39,8 @@ extension RemoveParamDNRRuleGenerator {
     //           paired with `@@||media-imdb.com^$media,domain=imdb.com`).
     //   15_100  `$redirect,important`
     //   15_150  narrower `@@...,important` blocking exceptions (`allow`)
-    //   20_000  disabled-site `allow` — cancels everything on disabled sites.
+    //   20_000  disabled-site `allow` — stored in [1_650_000, 1_660_000) and
+    //           cancels both base DNR rules and blocked-count rules on disabled sites.
     static let uriTransformPriority = 11_000
     static let uriTransformExceptionPriority = 12_000
     static let importantURITransformPriority = 13_000
@@ -331,11 +332,9 @@ extension RemoveParamDNRRuleGenerator {
         }
 
         var rules: [DeclarativeRule] = []
-        var seen = Set<Data>()
+        var seen = Set<DeclarativeRule>()
         var skipped = 0
         var exceptionCount = 0
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys]
         for (index, lines) in parsedSources.enumerated() {
             for line in lines where !badfilters.contains(line.identity) {
                 guard !line.isConditional || hostBlocks[index].blocksWholeHost(line),
@@ -376,11 +375,9 @@ extension RemoveParamDNRRuleGenerator {
                     redirectAllowRule(for: $0, against: pattern, important: important, condition: rule.condition)
                 }.prefix(limit + 1))
                 guard allows.count <= limit else { skipped += 1; continue }
-                for item in [rule] + allows {
-                    if let key = try? encoder.encode(item), seen.insert(key).inserted {
-                        rules.append(item)
-                        if item.action.type == "allow" { exceptionCount += 1 }
-                    }
+                for item in [rule] + allows where seen.insert(item).inserted {
+                    rules.append(item)
+                    if item.action.type == "allow" { exceptionCount += 1 }
                 }
             }
         }
@@ -390,7 +387,7 @@ extension RemoveParamDNRRuleGenerator {
                 skipped += 1
                 continue
             }
-            if let key = try? encoder.encode(rule), seen.insert(key).inserted {
+            if seen.insert(rule).inserted {
                 rules.append(rule)
             }
         }

@@ -10,6 +10,12 @@ public enum RemoveParamDNRRuleGenerator {
     public static let rulesFilename = "removeparam_dnr_rules.json"
     public static let ruleIDBase = 1_500_000
     public static let ruleIDLimit = 1_650_000
+    public static let disabledSiteRulesFilename = "disabled_sites_dnr_rules.json"
+    public static let disabledSiteRuleIDBase = 1_650_000
+    public static let disabledSiteRuleIDLimit = 1_660_000
+    public static let maxDisabledSiteRules = disabledSiteRuleIDLimit - disabledSiteRuleIDBase
+    private static let emptyRulesData = Data("[]".utf8)
+    private static let emptyRulesVersion = sha256Hex(data: emptyRulesData)
 
     // Current WebKit caps combined dynamic + session rules at 30,000. This is
     // the generated-file ceiling, not an assumption about every supported
@@ -68,12 +74,13 @@ public enum RemoveParamDNRRuleGenerator {
     ]
 
     public struct Summary: Equatable, Codable {
-        func withRedirectCarveOuts(_ count: Int) -> Summary {
+        func with(disabledSiteAllowRules: Int? = nil, redirectCarveOuts: Int) -> Summary {
             Summary(
                 generatedRules: generatedRules, removeParamRules: removeParamRules,
                 exceptionRules: exceptionRules, skippedRules: skippedRules,
-                truncatedRules: truncatedRules, disabledSiteAllowRules: disabledSiteAllowRules,
-                resourceRedirectRules: resourceRedirectRules, redirectCarveOuts: count, version: version
+                truncatedRules: truncatedRules,
+                disabledSiteAllowRules: disabledSiteAllowRules ?? self.disabledSiteAllowRules,
+                resourceRedirectRules: resourceRedirectRules, redirectCarveOuts: redirectCarveOuts, version: version
             )
         }
 
@@ -114,19 +121,19 @@ public enum RemoveParamDNRRuleGenerator {
         }
     }
 
-    public struct DeclarativeRule: Codable, Equatable {
+    public struct DeclarativeRule: Codable, Hashable {
         public var id: Int
         public var priority: Int
         public var action: RuleAction
         public var condition: RuleCondition
     }
 
-    public struct RuleAction: Codable, Equatable {
+    public struct RuleAction: Codable, Hashable {
         public var type: String
         public var redirect: Redirect?
     }
 
-    public struct Redirect: Codable, Equatable {
+    public struct Redirect: Codable, Hashable {
         public var transform: URLTransform? = nil
         /// Bundled replacement served by wBlock Scripts for `$redirect` rules.
         public var extensionPath: String? = nil
@@ -134,16 +141,16 @@ public enum RemoveParamDNRRuleGenerator {
         public var regexSubstitution: String? = nil
     }
 
-    public struct URLTransform: Codable, Equatable {
+    public struct URLTransform: Codable, Hashable {
         public var query: String?
         public var queryTransform: QueryTransform?
     }
 
-    public struct QueryTransform: Codable, Equatable {
+    public struct QueryTransform: Codable, Hashable {
         public var removeParams: [String]
     }
 
-    public struct RuleCondition: Codable, Equatable {
+    public struct RuleCondition: Codable, Hashable {
         public var urlFilter: String? = nil
         /// Safari matches this regex against the request URL (macOS 12.3, iOS 15.4).
         public var regexFilter: String? = nil
@@ -213,6 +220,42 @@ public enum RemoveParamDNRRuleGenerator {
         }
     }
 
+    private struct BuiltRules {
+        let rules: [DeclarativeRule]
+        let removeParamRules: Int
+        let exceptionRules: Int
+        let skippedRules: Int
+        let truncatedRules: Int
+        let disabledSiteAllowRules: Int
+        let resourceRedirectRules: Int
+
+        func summary(
+            version: String,
+            disabledSiteAllowRules overrideDisabledCount: Int? = nil,
+            redirectCarveOuts: Int = 0
+        ) -> Summary {
+            Summary(
+                generatedRules: rules.count,
+                removeParamRules: removeParamRules,
+                exceptionRules: exceptionRules,
+                skippedRules: skippedRules,
+                truncatedRules: truncatedRules,
+                disabledSiteAllowRules: overrideDisabledCount ?? disabledSiteAllowRules,
+                resourceRedirectRules: resourceRedirectRules,
+                redirectCarveOuts: redirectCarveOuts,
+                version: version
+            )
+        }
+    }
+
+    public static func generateDisabledSiteRules(_ disabledSites: [String]) -> [DeclarativeRule] {
+        makeDisabledSiteAllowRules(
+            disabledSites,
+            startingID: disabledSiteRuleIDBase,
+            remainingCapacity: maxDisabledSiteRules
+        )
+    }
+
     public static func generateRules(
         from rulesText: String,
         redirectSources: [String] = [],
@@ -220,21 +263,32 @@ public enum RemoveParamDNRRuleGenerator {
         regexRedirects: [RegexRedirectPreference.Rule] = [],
         disabledSites: [String] = []
     ) -> (rules: [DeclarativeRule], summary: Summary) {
+        let built = buildGeneratedRules(
+            from: rulesText,
+            redirectSources: redirectSources,
+            scopedRedirectSources: scopedRedirectSources,
+            regexRedirects: regexRedirects,
+            disabledSites: disabledSites
+        )
+        let data = (try? encodeRules(built.rules)) ?? emptyRulesData
+        return (built.rules, built.summary(version: sha256Hex(data: data)))
+    }
+
+    private static func buildGeneratedRules(
+        from rulesText: String,
+        redirectSources: [String],
+        scopedRedirectSources: Set<Int>,
+        regexRedirects: [RegexRedirectPreference.Rule],
+        disabledSites: [String]
+    ) -> BuiltRules {
         let resolvedRedirects = resourceRedirectRules(fromSources: redirectSources, scopedSources: scopedRedirectSources)
         let customRegexRedirectRules: [DeclarativeRule] = {
             guard !regexRedirects.isEmpty else { return [] }
             var rules: [DeclarativeRule] = []
-            var seen = Set<Data>()
-            let encoder = JSONEncoder()
-            encoder.outputFormatting = [.sortedKeys]
-            for existing in resolvedRedirects.rules {
-                if let key = try? encoder.encode(existing) { seen.insert(key) }
-            }
+            var seen = Set(resolvedRedirects.rules)
             for entry in regexRedirects {
-                for rule in regexRedirectDeclarativeRules(for: entry) {
-                    if let key = try? encoder.encode(rule), seen.insert(key).inserted {
-                        rules.append(rule)
-                    }
+                for rule in regexRedirectDeclarativeRules(for: entry) where seen.insert(rule).inserted {
+                    rules.append(rule)
                 }
             }
             return rules
@@ -327,21 +381,21 @@ public enum RemoveParamDNRRuleGenerator {
             rules[index].id = ruleIDBase + index
         }
         let truncatedRules = max(0, generatedSourceRuleCount - admittedSourceRules.count)
+        let resourceRedirectRules = rules.reduce(into: 0) { count, rule in
+            if rule.action.redirect?.extensionPath != nil || rule.action.redirect?.regexSubstitution != nil {
+                count += 1
+            }
+        }
 
-        let version = versionHex(for: rules)
-        let summary = Summary(
-            generatedRules: rules.count,
+        return BuiltRules(
+            rules: rules,
             removeParamRules: removeParamRules,
             exceptionRules: exceptionRules,
             skippedRules: skippedRules,
             truncatedRules: truncatedRules,
             disabledSiteAllowRules: disabledAllowRulesCount,
-            resourceRedirectRules: rules.filter {
-                $0.action.redirect?.extensionPath != nil || $0.action.redirect?.regexSubstitution != nil
-            }.count,
-            version: version
+            resourceRedirectRules: resourceRedirectRules
         )
-        return (rules, summary)
     }
 
     /// `blockedCount` writes the blocked-request count's rules; otherwise
@@ -390,13 +444,14 @@ public enum RemoveParamDNRRuleGenerator {
         }
         let resolvedRegexRedirects = regexRedirects ?? RegexRedirectPreference.rules(groupIdentifier: groupIdentifier)
         let lockURL = containerURL.appendingPathComponent(saveLockFilename, isDirectory: false)
+        let disabledRules = generateDisabledSiteRules(disabledSites)
+        let disabledRulesData = try encodeRules(disabledRules)
 
         // Extract filter lines, generate rules, and encode JSON outside the app
         // group flock so iOS cannot suspend the process while a file lock is
         // held across multi-second CPU/IO work (0xDEAD10CC).
         let inputKey = generationInputKey(
             for: filters,
-            disabledSites: disabledSites,
             blockedCount: blockedCount,
             regexRedirects: resolvedRegexRedirects,
             containerURL: containerURL
@@ -412,10 +467,11 @@ public enum RemoveParamDNRRuleGenerator {
                           current.inputKey == inputKey,
                           rulesFilesExist(containerURL: containerURL)
                     else { return nil }
+                    try writeDisabledSiteRulesIfChanged(disabledRulesData, containerURL: containerURL)
                     // The rules are unchanged. Carve-outs also depend on the redirect status
                     // file, which changes without any input here, so they are rechecked.
                     let carveOuts = saveRedirectCarveOutLines(current.carveOutLines, version: current.summary.version, containerURL: containerURL)
-                    return current.summary.withRedirectCarveOuts(carveOuts)
+                    return current.summary.with(disabledSiteAllowRules: disabledRules.count, redirectCarveOuts: carveOuts)
                 }
             ) {
                 return reused
@@ -427,23 +483,22 @@ public enum RemoveParamDNRRuleGenerator {
             containerURL: containerURL,
             includeBlockedCount: blockedCount
         )
-        let generated = generateRules(
+        let built = buildGeneratedRules(
             from: extracted.removeParam,
             redirectSources: extracted.redirectSources,
             scopedRedirectSources: extracted.scopedRedirectSources,
             regexRedirects: resolvedRegexRedirects,
-            disabledSites: disabledSites
+            disabledSites: []
         )
         let blockedCountRules = blockedCount
-            ? generateBlockedCountRules(from: extracted.blockedCount, disabledSites: disabledSites)
+            ? generateBlockedCountRules(from: extracted.blockedCount)
             : []
-        let carveOutLines = generated.rules.compactMap(carveOutLine)
+        let carveOutLines = built.rules.compactMap(carveOutLine)
 
         let pageRulesData = try JSONEncoder().encode(extracted.pageRules)
-        let sortedEncoder = JSONEncoder()
-        sortedEncoder.outputFormatting = [.sortedKeys]
-        let rulesData = try sortedEncoder.encode(generated.rules)
-        let blockedCountData = try sortedEncoder.encode(blockedCountRules)
+        let rulesData = try encodeRules(built.rules)
+        let rulesVersion = sha256Hex(data: rulesData)
+        let blockedCountData = try encodeRules(blockedCountRules)
 
         beforeCommit?()
 
@@ -464,30 +519,26 @@ public enum RemoveParamDNRRuleGenerator {
             if let current = savedGeneration(containerURL: containerURL),
                current.inputKey == inputKey,
                rulesFilesExist(containerURL: containerURL) {
+                try writeDisabledSiteRulesIfChanged(disabledRulesData, containerURL: containerURL)
                 let carveOuts = saveRedirectCarveOutLines(current.carveOutLines, version: current.summary.version, containerURL: containerURL)
-                return (current.summary.withRedirectCarveOuts(carveOuts), false)
+                return (current.summary.with(disabledSiteAllowRules: disabledRules.count, redirectCarveOuts: carveOuts), false)
             }
             try? FileManager.default.removeItem(at: containerURL.appendingPathComponent(generationStateFilename))
             try FilterArtifactStorage.write(pageRulesData, to: containerURL.appendingPathComponent(pageRulesFilename))
             try FilterArtifactStorage.write(rulesData, to: containerURL.appendingPathComponent(rulesFilename))
             try FilterArtifactStorage.write(blockedCountData, to: containerURL.appendingPathComponent(blockedCountRulesFilename))
-            let carveOuts = saveRedirectCarveOutLines(carveOutLines, version: generated.summary.version, containerURL: containerURL)
-            let summary = Summary(
-                generatedRules: generated.summary.generatedRules,
-                removeParamRules: generated.summary.removeParamRules,
-                exceptionRules: generated.summary.exceptionRules,
-                skippedRules: generated.summary.skippedRules,
-                truncatedRules: generated.summary.truncatedRules,
-                disabledSiteAllowRules: generated.summary.disabledSiteAllowRules,
-                resourceRedirectRules: generated.summary.resourceRedirectRules,
-                redirectCarveOuts: carveOuts,
-                version: generated.summary.version
+            try writeDisabledSiteRulesIfChanged(disabledRulesData, containerURL: containerURL)
+            let carveOuts = saveRedirectCarveOutLines(carveOutLines, version: rulesVersion, containerURL: containerURL)
+            let baseSummary = built.summary(
+                version: rulesVersion,
+                disabledSiteAllowRules: 0,
+                redirectCarveOuts: carveOuts
             )
             // Written last: a generation that stopped midway has no state to match.
             saveGeneration(SavedGeneration(
-                schema: generationSchema, inputKey: inputKey, summary: summary, carveOutLines: carveOutLines
+                schema: generationSchema, inputKey: inputKey, summary: baseSummary, carveOutLines: carveOutLines
             ), containerURL: containerURL)
-            return (summary, true)
+            return (baseSummary.with(disabledSiteAllowRules: disabledRules.count, redirectCarveOuts: carveOuts), true)
         }
         if didWrite {
             os_log(
@@ -507,6 +558,67 @@ public enum RemoveParamDNRRuleGenerator {
         return summary
     }
 
+    /// Writes only `disabled_sites_dnr_rules.json`, leaving the base DNR files untouched.
+    @discardableResult
+    public static func saveDisabledSiteRules(
+        _ disabledSites: [String],
+        groupIdentifier: String,
+        containerURL explicitContainerURL: URL? = nil
+    ) throws -> (ruleCount: Int, needsBaseMigration: Bool) {
+        try saveDisabledSiteRules(
+            disabledSites,
+            groupIdentifier: groupIdentifier,
+            containerURL: explicitContainerURL,
+            suspension: SuspensionGuard.shared
+        )
+    }
+
+    @discardableResult
+    static func saveDisabledSiteRules(
+        _ disabledSites: [String],
+        groupIdentifier: String,
+        containerURL explicitContainerURL: URL? = nil,
+        suspension: SuspensionGuard?
+    ) throws -> (ruleCount: Int, needsBaseMigration: Bool) {
+        generationLock.lock()
+        defer { generationLock.unlock() }
+        guard let containerURL = explicitContainerURL ?? FileManager.default.containerURL(
+            forSecurityApplicationGroupIdentifier: groupIdentifier
+        ) else {
+            throw CocoaError(.fileNoSuchFile)
+        }
+        let disabledRules = generateDisabledSiteRules(disabledSites)
+        let disabledRulesData = try encodeRules(disabledRules)
+        let lockURL = containerURL.appendingPathComponent(saveLockFilename, isDirectory: false)
+        return try FileLock.withLock(
+            at: lockURL,
+            timeout: saveLockTimeoutSeconds,
+            suspension: suspension
+        ) {
+            try writeDisabledSiteRulesIfChanged(disabledRulesData, containerURL: containerURL)
+            let needsBaseMigration = savedGeneration(containerURL: containerURL) == nil && (
+                hasNonEmptyRuleFile(at: containerURL.appendingPathComponent(rulesFilename))
+                    || hasNonEmptyRuleFile(at: containerURL.appendingPathComponent(blockedCountRulesFilename))
+            )
+            return (disabledRules.count, needsBaseMigration)
+        }
+    }
+
+    private static func writeDisabledSiteRulesIfChanged(_ data: Data, containerURL: URL) throws {
+        let url = containerURL.appendingPathComponent(disabledSiteRulesFilename)
+        if (try? Data(contentsOf: url)) == data {
+            return
+        }
+        try FilterArtifactStorage.write(data, to: url)
+    }
+
+    private static func hasNonEmptyRuleFile(at url: URL) -> Bool {
+        guard let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
+              let size = (attrs[.size] as? NSNumber)?.int64Value
+        else { return false }
+        return size > Int64(emptyRulesData.count)
+    }
+
     // MARK: - Generation state
 
     /// What the saved rules were generated from. A match skips extraction,
@@ -519,7 +631,7 @@ public enum RemoveParamDNRRuleGenerator {
     }
 
     /// Bump when the generator's output changes for the same inputs.
-    private static let generationSchema = 14
+    private static let generationSchema = 15
     private static let generationStateFilename = "dnr-generation-state.json"
 
     private final class BuildMarker {}
@@ -527,7 +639,6 @@ public enum RemoveParamDNRRuleGenerator {
     /// Source files count by name, size, and modification time, as in the extraction cache.
     private static func generationInputKey(
         for filters: [FilterList],
-        disabledSites: [String],
         blockedCount: Bool,
         regexRedirects: [RegexRedirectPreference.Rule],
         containerURL: URL
@@ -537,7 +648,6 @@ public enum RemoveParamDNRRuleGenerator {
         canonical += "|\(bundle.infoDictionary?["CFBundleVersion"] ?? "")\n"
         canonical += "blocked=\(blockedCount ? blockedCountExtractionFormat : 0)\n"
         canonical += "redirect=\(redirectExtractionFormat)|\(compatibilityRedirectLines)\n"
-        canonical += "disabled=\(disabledSites.joined(separator: "\n"))\n"
         if !regexRedirects.isEmpty {
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.sortedKeys]
@@ -747,7 +857,8 @@ public enum RemoveParamDNRRuleGenerator {
         let lockURL = containerURL.appendingPathComponent(saveLockFilename, isDirectory: false)
         try FileLock.withLock(at: lockURL, timeout: saveLockTimeoutSeconds) {
             try saveRules(rules, containerURL: containerURL)
-            try FilterArtifactStorage.write(Data("[]".utf8), to: containerURL.appendingPathComponent(pageRulesFilename))
+            try FilterArtifactStorage.write(emptyRulesData, to: containerURL.appendingPathComponent(disabledSiteRulesFilename))
+            try FilterArtifactStorage.write(emptyRulesData, to: containerURL.appendingPathComponent(pageRulesFilename))
             _ = saveRedirectCarveOutLines([], version: "", containerURL: containerURL)
             try saveBlockedCountRules([], containerURL: containerURL)
             try? FileManager.default.removeItem(at: containerURL.appendingPathComponent(generationStateFilename))
@@ -758,7 +869,7 @@ public enum RemoveParamDNRRuleGenerator {
             exceptionRules: 0,
             skippedRules: 0,
             disabledSiteAllowRules: 0,
-            version: versionHex(for: rules)
+            version: emptyRulesVersion
         )
     }
 
@@ -767,12 +878,41 @@ public enum RemoveParamDNRRuleGenerator {
         limit: Int,
         knownVersion: String? = nil
     ) -> [String: Any] {
+        emptyPagedRulesPayload(
+            offset: offset,
+            limit: limit,
+            ruleIDBase: ruleIDBase,
+            ruleIDLimit: ruleIDLimit,
+            knownVersion: knownVersion
+        )
+    }
+
+    public static func emptyDisabledSiteRulesPayload(
+        offset: Int,
+        limit: Int,
+        knownVersion: String? = nil
+    ) -> [String: Any] {
+        emptyPagedRulesPayload(
+            offset: offset,
+            limit: limit,
+            ruleIDBase: disabledSiteRuleIDBase,
+            ruleIDLimit: disabledSiteRuleIDLimit,
+            knownVersion: knownVersion
+        )
+    }
+
+    private static func emptyPagedRulesPayload(
+        offset: Int,
+        limit: Int,
+        ruleIDBase: Int,
+        ruleIDLimit: Int,
+        knownVersion: String?
+    ) -> [String: Any] {
         let safeOffset = max(0, offset)
         let safeLimit = max(1, min(limit, 500))
-        let version = versionHex(for: [])
         var payload: [String: Any] = [
             "ok": true,
-            "version": version,
+            "version": emptyRulesVersion,
             "offset": safeOffset,
             "limit": safeLimit,
             "count": 0,
@@ -780,7 +920,7 @@ public enum RemoveParamDNRRuleGenerator {
             "ruleIdBase": ruleIDBase,
             "ruleIdLimit": ruleIDLimit
         ]
-        if safeOffset == 0, knownVersion == version {
+        if safeOffset == 0, knownVersion == emptyRulesVersion {
             payload["unchanged"] = true
         }
         return payload
@@ -809,11 +949,86 @@ public enum RemoveParamDNRRuleGenerator {
         limit: Int,
         knownVersion: String? = nil
     ) -> [String: Any] {
+        loadPagedRulesPayload(
+            url: containerURL?.appendingPathComponent(rulesFilename),
+            cache: rulesCache,
+            ruleIDBase: ruleIDBase,
+            ruleIDLimit: ruleIDLimit,
+            errorMessage: "Failed to decode saved removeparam DNR rules",
+            offset: offset,
+            limit: limit,
+            knownVersion: knownVersion
+        )
+    }
+
+    public static func loadDisabledSiteRulesPayload(
+        groupIdentifier: String,
+        offset: Int,
+        limit: Int,
+        knownVersion: String? = nil
+    ) -> [String: Any] {
+        let containerURL = FileManager.default.containerURL(
+            forSecurityApplicationGroupIdentifier: groupIdentifier
+        )
+        return loadDisabledSiteRulesPayload(
+            containerURL: containerURL,
+            offset: offset,
+            limit: limit,
+            knownVersion: knownVersion
+        )
+    }
+
+    static func loadDisabledSiteRulesPayload(
+        containerURL: URL?,
+        offset: Int,
+        limit: Int,
+        knownVersion: String? = nil
+    ) -> [String: Any] {
+        guard let containerURL else {
+            return ["ok": false, "error": "Failed to read saved disabled-site DNR rules"]
+        }
+        let url = containerURL.appendingPathComponent(disabledSiteRulesFilename)
+        // Fresh launches and pre-migration containers have no slice file yet.
+        guard FileManager.default.fileExists(atPath: url.path) else {
+            return emptyDisabledSiteRulesPayload(offset: offset, limit: limit, knownVersion: knownVersion)
+        }
+        return loadPagedRulesPayload(
+            url: url,
+            cache: disabledSiteRulesCache,
+            ruleIDBase: disabledSiteRuleIDBase,
+            ruleIDLimit: disabledSiteRuleIDLimit,
+            errorMessage: "Failed to decode saved disabled-site DNR rules",
+            failOnHeaderMiss: true,
+            offset: offset,
+            limit: limit,
+            knownVersion: knownVersion
+        )
+    }
+
+    private static func loadPagedRulesPayload(
+        url: URL?,
+        cache: SavedRuleFileCache,
+        ruleIDBase: Int,
+        ruleIDLimit: Int,
+        errorMessage: String,
+        failOnHeaderMiss: Bool = false,
+        offset: Int,
+        limit: Int,
+        knownVersion: String?
+    ) -> [String: Any] {
         let safeOffset = max(0, offset)
         let safeLimit = max(1, min(limit, 500))
-        let url = containerURL?.appendingPathComponent(rulesFilename)
-        guard let url, let (header, rawData) = rulesCache.loadHeader(at: url) else {
-            return emptyRulesPayload(offset: safeOffset, limit: safeLimit, knownVersion: knownVersion)
+        guard let url, let (header, rawData) = cache.loadHeader(at: url) else {
+            if failOnHeaderMiss {
+                return ["ok": false, "error": "Failed to read saved disabled-site DNR rules"]
+            }
+            return emptyPagedRulesPayload(
+                offset: safeOffset,
+                limit: safeLimit,
+                ruleIDBase: ruleIDBase,
+                ruleIDLimit: ruleIDLimit,
+                knownVersion: knownVersion
+            )
         }
 
         let version = header.version
@@ -844,10 +1059,10 @@ public enum RemoveParamDNRRuleGenerator {
             ]
         }
 
-        guard let (resolvedHeader, json) = rulesCache.parsedRules(at: url, header: header, rawData: rawData) else {
+        guard let (resolvedHeader, json) = cache.parsedRules(at: url, header: header, rawData: rawData) else {
             return [
                 "ok": false,
-                "error": "Failed to decode saved removeparam DNR rules",
+                "error": errorMessage,
                 "version": version,
                 "offset": safeOffset,
                 "limit": safeLimit,
@@ -859,7 +1074,7 @@ public enum RemoveParamDNRRuleGenerator {
         let end = min(json.count, safeOffset + safeLimit)
         let slice: [[String: Any]] = safeOffset < json.count ? Array(json[safeOffset..<end]) : []
         if end >= json.count {
-            rulesCache.clearParsed(matching: resolvedHeader)
+            cache.clearParsed(matching: resolvedHeader)
         }
         return [
             "ok": true,
@@ -879,9 +1094,7 @@ public enum RemoveParamDNRRuleGenerator {
     }
 
     private static func saveRules(_ rules: [DeclarativeRule], containerURL: URL) throws {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys]
-        let data = try encoder.encode(rules)
+        let data = try encodeRules(rules)
         let url = containerURL.appendingPathComponent(rulesFilename)
         try FilterArtifactStorage.write(data, to: url)
     }
@@ -1027,9 +1240,14 @@ public enum RemoveParamDNRRuleGenerator {
     }
 
     private static let rulesCache = SavedRuleFileCache()
+    private static let disabledSiteRulesCache = SavedRuleFileCache()
 
     static var hasCachedParsedRules: Bool {
         rulesCache.hasCachedParsedRules
+    }
+
+    static var hasCachedParsedDisabledSiteRules: Bool {
+        disabledSiteRulesCache.hasCachedParsedRules
     }
 
     /// The rules viewer counts both network transforms and page-only selectors.
@@ -1412,10 +1630,11 @@ public enum RemoveParamDNRRuleGenerator {
         remainingCapacity: Int
     ) -> [DeclarativeRule] {
         var rules: [DeclarativeRule] = []
-        let domains = disabledSites
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
-            .filter(isSupportedDomain)
-            .uniqued()
+        let domains = Array(Set(
+            disabledSites
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+                .filter(isSupportedDomain)
+        )).sorted()
 
         for domain in domains where rules.count + 2 <= remainingCapacity {
             rules.append(DeclarativeRule(
@@ -1455,11 +1674,10 @@ public enum RemoveParamDNRRuleGenerator {
         return rules
     }
 
-    private static func versionHex(for rules: [DeclarativeRule]) -> String {
+    static func encodeRules(_ rules: [DeclarativeRule]) throws -> Data {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
-        let data = (try? encoder.encode(rules)) ?? Data()
-        return sha256Hex(data: data)
+        return try encoder.encode(rules)
     }
 
     static func sha256Hex(data: Data) -> String {

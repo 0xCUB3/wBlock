@@ -11,8 +11,9 @@ import Foundation
 /// `||host/path`, optionally limited to third-party requests or resource
 /// types), so the copies stay a subset of what the content blockers already
 /// block. Exceptions become `allow` rules at the same priority, which wins
-/// over a block. Every other wBlock DNR rule sits at priority 2 or higher, so
-/// these allows only ever cancel counting rules.
+/// over a block. Every other wBlock DNR rule sits at priority 2 or higher (and
+/// disabled-site allows live at priority 20,000 in their dedicated slice so site
+/// toggles never rebuild `blocked_count_dnr_rules.json`).
 extension RemoveParamDNRRuleGenerator {
     public static let blockedCountRulesFilename = "blocked_count_dnr_rules.json"
     public static let blockedCountRuleIDBase = 1_660_000
@@ -332,10 +333,8 @@ extension RemoveParamDNRRuleGenerator {
     // MARK: - Storage
 
     static func saveBlockedCountRules(_ rules: [DeclarativeRule], containerURL: URL) throws {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys]
         try FilterArtifactStorage.write(
-            encoder.encode(rules),
+            encodeRules(rules),
             to: containerURL.appendingPathComponent(blockedCountRulesFilename)
         )
     }
