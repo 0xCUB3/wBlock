@@ -15,10 +15,18 @@ enum ContentBlockerRuleRepair {
         else { return nil }
         let rejected = await rejectedIndices(data, ranges[...])
         guard !rejected.isEmpty else { return nil }
+        // Losing an exception or the top-document barrier can expose a page to
+        // every earlier action. Keep the previous blocker in that case.
+        for index in rejected {
+            guard let rule = try? JSONSerialization.jsonObject(with: data[ranges[index]]) as? [String: Any],
+                  let action = rule["action"] as? [String: Any],
+                  let type = action["type"] as? String, type != "ignore-previous-rules" else { return nil }
+        }
         let drop = Set(rejected)
         let kept = ranges.indices.filter { !drop.contains($0) }.map { ranges[$0] }
         let dropped = rejected.prefix(5).map { String(decoding: data[ranges[$0]], as: UTF8.self) }
-        return (assemble(data, kept), dropped)
+        let output = kept.isEmpty ? Data(ContentBlockerService.inertContentBlockerRulesJSON.utf8) : assemble(data, kept)
+        return (output, dropped)
     }
 
     /// Indices of the rules WebKit rejects, found by compiling halves.

@@ -931,6 +931,11 @@ struct ContentBlockerPipelineTests {
             let repaired = await ContentBlockerRuleRepair.repaired(Data(badRules.utf8))
             let kept = (try? JSONSerialization.jsonObject(with: repaired?.data ?? Data())) as? [[String: Any]]
             check(repaired?.dropped.count == 1 && kept?.count == 2, "repair drops only the rejected rule")
+            let invalid = #"[{"trigger":{"url-filter":""},"action":{"type":"block"}}]"#
+            let fallback = await ContentBlockerRuleRepair.repaired(Data(invalid.utf8))
+            check(fallback?.data == Data(ContentBlockerService.inertContentBlockerRulesJSON.utf8), "repair keeps an inert blocker")
+            let unsafe = badRules.replacingOccurrences(of: "block", with: "ignore-previous-rules")
+            check(await ContentBlockerRuleRepair.repaired(Data(unsafe.utf8)) == nil, "repair never drops a barrier or exception")
         }
     }
 
