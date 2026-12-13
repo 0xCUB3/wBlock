@@ -91,6 +91,9 @@ public enum WBEngine {
         public let capacity: Capacity?
         /// The engine's message for `capacity`, nil when the plan fits.
         public let capacityMessage: String?
+        /// Measured slot sizes from packing in target order, or empty when
+        /// `limits.rules == 0`.
+        public let measuredSlots: [Capacity.Slot]
 
         public init(requestJSON: String, hasFileKeys: Bool = false, cancellation: Cancellation? = nil) throws {
             let payload = hasFileKeys ? requestJSON : Self.withFileKeys(requestJSON)
@@ -101,13 +104,16 @@ public enum WBEngine {
             // `deinit`, so it is freed on that path.
             let capacity: Capacity?
             let capacityMessage: String?
+            let measuredSlots: [Capacity.Slot]
             do {
                 if let json = wbe_plan_capacity_json(raw) {
-                    capacity = try JSONDecoder().decode(Capacity.self, from: Data(String(cString: json).utf8))
-                    capacityMessage = wbe_plan_capacity_message(raw).map { String(cString: $0) }
+                    let decoded = try JSONDecoder().decode(Capacity.self, from: Data(String(cString: json).utf8))
+                    (capacity, capacityMessage, measuredSlots) = (decoded, wbe_plan_capacity_message(raw).map { String(cString: $0) }, decoded.slots)
                 } else {
-                    capacity = nil
-                    capacityMessage = nil
+                    let slots = try wbe_plan_measured_slots_json(raw).map {
+                        try JSONDecoder().decode([Capacity.Slot].self, from: Data(String(cString: $0).utf8))
+                    } ?? []
+                    (capacity, capacityMessage, measuredSlots) = (nil, nil, slots)
                 }
             } catch {
                 wbe_plan_free(raw)
@@ -116,6 +122,7 @@ public enum WBEngine {
             handle = raw
             self.capacity = capacity
             self.capacityMessage = capacityMessage
+            self.measuredSlots = measuredSlots
         }
 
         deinit { wbe_plan_free(handle) }
@@ -211,6 +218,29 @@ public enum WBEngine {
             )
             return Compiled(safariRulesJSON: safariRulesJSON, runtimeRules: runtimeRules, stats: stats)
         }
+    }
+
+    public struct FingerprintScan: Sendable {
+        public let fingerprints: [UInt64]
+        public let fitsLimits: Bool
+    }
+
+    /// Computes each target's fingerprint without running `pack()` or compiling.
+    public static func scanPlanFingerprints(
+        requestJSON: String,
+        hasFileKeys: Bool = false,
+        cancellation: Cancellation? = nil
+    ) throws -> FingerprintScan {
+        struct Wire: Decodable { let fingerprints: [String]; let fits_limits: Bool }
+        let payload = hasFileKeys ? requestJSON : Plan.withFileKeys(requestJSON)
+        guard let json = wbe_plan_scan_fingerprints(payload, cancellation?.handle) else { throw WBEngine.lastError() }
+        defer { wbe_string_free(json) }
+        let wire = try JSONDecoder().decode(Wire.self, from: Data(bytes: json, count: strlen(json)))
+        let fps = try wire.fingerprints.map {
+            guard let parsed = UInt64($0) else { throw EngineError(errorDescription: "Invalid fingerprint \($0)") }
+            return parsed
+        }
+        return FingerprintScan(fingerprints: fps, fitsLimits: wire.fits_limits)
     }
 
     /// Serializes a per-page engine for `runtimeRules`.

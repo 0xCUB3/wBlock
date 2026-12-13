@@ -51,6 +51,12 @@ uint32_t wbe_output_version(void);
  * Each list may provide text or a UTF-8 file path. The plan owns its inputs.
  * cancel may be NULL. */
 WbePlan *wbe_plan_new(const char *request_json, const WbeCancel *cancel);
+/* Measured slot sizes [{"rules":r,"bytes":b},..] in target order, or NULL
+ * when limits.rules == 0. Owned by the plan. */
+const char *wbe_plan_measured_slots_json(const WbePlan *plan);
+/* Computes each target's fingerprint without running pack() or compiling.
+ * Returns {"fingerprints":["..."],"fits_limits":bool}; free with wbe_string_free. */
+char *wbe_plan_scan_fingerprints(const char *request_json, const WbeCancel *cancel);
 /* When the packing exceeds the limits, these return the capacity JSON
  * {"rules":L,"bytes":B,"slots":[{"rules":r,"bytes":b},..]} (slots in target
  * order) and the message for it; otherwise NULL. An over-capacity plan still

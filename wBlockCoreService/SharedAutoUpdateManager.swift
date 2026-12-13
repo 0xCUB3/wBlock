@@ -2572,7 +2572,14 @@ public actor SharedAutoUpdateManager {
         onResult: ((TargetCompilationResult) async -> Void)? = nil
     ) async -> [TargetCompilationResult] {
         var results: [TargetCompilationResult] = []
-        let scope = CompilationScope()
+        let extraRulesBySlot = Dictionary(
+            requests.compactMap { req -> (Int, String)? in
+                guard let extra = req.extraRulesText, !extra.isEmpty else { return nil }
+                return (req.target.slot, extra)
+            },
+            uniquingKeysWith: { _, latest in latest }
+        )
+        let scope = CompilationScope(interactive: interactive, extraRulesBySlot: extraRulesBySlot)
         let earliestDeadline = requests.compactMap { req -> Date? in
             req.deadline.map { $0.addingTimeInterval(-req.minimumTime) }
         }.min()
@@ -2589,7 +2596,7 @@ public actor SharedAutoUpdateManager {
         defer { deadlineTask?.cancel() }
         await withTaskCancellationHandler {
             await CompilationScope.$current.withValue(scope) {
-                await boundedConcurrentForEach(requests, maxConcurrent: CompilationScope.targetCapacity(interactive: interactive), operation: { request in
+                await boundedConcurrentForEach(requests, maxConcurrent: scope.targetCapacity, operation: { request in
                     let started = Date()
                     func result(
                         outcome: ContentBlockerService.ContentBlockerTargetOutcome? = nil,
@@ -2668,7 +2675,8 @@ public actor SharedAutoUpdateManager {
         let targets = ContentBlockerTargetManager.shared.allTargets(forPlatform: currentPlatform)
         let disabledSites = await getDisabledSites()
         let zapper = await zapperRulesForCompilation()
-        let scope = CompilationScope()
+        let extraRulesBySlot: [Int: String] = zapper.flatMap { $0.isEmpty ? nil : [5: $0] } ?? [:]
+        let scope = CompilationScope(extraRulesBySlot: extraRulesBySlot)
         let scan = try? CompilationScope.$current.withValue(scope) {
             try ContentBlockerService.targetRebuildScan(
                 orderedSelectedFilters: selectedFilters, allTargets: targets, disabledSites: disabledSites,

@@ -2369,6 +2369,17 @@ www.youtube.com#%#//scriptlet('trusted-youtube-backoff-recovery')
         let targets: [ContentBlockerTargetInfo]
         let disabledSites: [String]
         let cosmeticMarker: String?
+        let packMaxConcurrency: Int
+        let targetExtrasBySlot: [Int: String]
+    }
+
+    private struct BuiltPlanRequest {
+        let requestJSON: String
+        let planRequestJSON: String
+        let fingerprints: [String]
+        let planExtrasJSON: String
+        let carveOuts: String
+        let savedTargets: [SavedTargetBase?]
     }
 
     private struct SharedPlanBundle {
@@ -2377,6 +2388,107 @@ www.youtube.com#%#//scriptlet('trusted-youtube-backoff-recovery')
         let fingerprints: [String]
         let planExtrasJSON: String
         let carveOuts: String
+    }
+
+    private static func slotExtras(for targets: [ContentBlockerTargetInfo], _ extraRulesText: (ContentBlockerTargetInfo) -> String?) -> [Int: String] {
+        Dictionary(targets.compactMap { t in extraRulesText(t).flatMap { $0.isEmpty ? nil : (t.slot, $0) } }, uniquingKeysWith: { _, b in b })
+    }
+
+    private static func buildPlanRequest(
+        filters: [FilterList] = [], orderedSelectedFilters: [FilterList], distribution: ContentBlockerDistribution,
+        followsPlan: Bool = true, targetInfo: ContentBlockerTargetInfo? = nil, allTargets: [ContentBlockerTargetInfo],
+        disabledSites: [String], cosmeticSites: CosmeticFilteringPreference.Sites, containerURL: URL,
+        targetExtrasBySlot: [Int: String], retainParseCache: Bool = false, cachePackOutputs: Bool = true
+    ) throws -> BuiltPlanRequest {
+        let selectedIDs = Set(orderedSelectedFilters.map(\.id))
+        let planFilters = followsPlan ? orderedSelectedFilters : orderedSelectedFilters + filters.filter { !selectedIDs.contains($0.id) }
+        let available = planFilters.compactMap { filter -> (FilterList, URL)? in
+            ContentBlockerIncrementalCache.existingLocalFileURL(for: filter, containerURL: containerURL)
+                .map { (filter, filter.engineInputURL(at: $0)) }
+        }
+        let indexes = Dictionary(uniqueKeysWithValues: available.enumerated().map { ($0.element.0.id, $0.offset) })
+        var lists: [[String: Any]] = []
+        var fingerprintEntries: [String] = []
+        lists.reserveCapacity(available.count)
+        fingerprintEntries.reserveCapacity(available.count)
+        for (filter, url) in available {
+            let fileKey = WBEngine.Plan.fileKey(url.path)
+            var entry: [String: Any] = [
+                "id": filter.id.uuidString,
+                "path": url.path,
+                "trusted": filter.isTrustedSource,
+                "scope": [
+                    "exclude": FilterListSiteExclusion.normalizedDomains(from: filter.appliedExcludedSites),
+                    "only": filter.appliedSelectedSites.map { FilterListSiteExclusion.normalizedDomains(from: $0) } as Any? ?? NSNull()
+                ]
+            ]
+            if let fileKey { entry["cache_key"] = fileKey }
+            lists.append(entry)
+            fingerprintEntries.append(fileKey ?? "missing")
+        }
+        let carveOuts = memoizedRedirectCarveOuts(containerURL: containerURL)
+        let targets: [[String: Any]] = allTargets.map { target in
+            let custom = target == targetInfo && !followsPlan
+            let assigned = custom ? filters : distribution.filtersByTarget[target] ?? []
+            let targetLists: [[String: Any]] = assigned.compactMap { filter in
+                guard let index = indexes[filter.id] else { return nil }
+                var item: [String: Any] = ["list": index]
+                if !custom, let shard = distribution.shardsByTarget[target]?[filter.id] {
+                    item["shard"] = [shard.index, shard.count]
+                }
+                return item
+            }
+            var spec: [String: Any] = ["slot": target.slot, "lists": targetLists]
+            if let targetOwnRules = targetExtrasBySlot[target.slot], !targetOwnRules.isEmpty {
+                spec["extras"] = engineExtrasObjects(ownRules: targetOwnRules, carveOuts: carveOuts)
+            }
+            return spec
+        }
+        let safari = SafariVersionDetection.current
+        let limits = nativePlanLimits(disabledSites: disabledSites)
+        let planExtras = engineExtrasObjects(ownRules: "", carveOuts: carveOuts)
+        let planExtrasJSON = try serializedEngineExtras(ownRules: "", carveOuts: carveOuts)
+        #if os(iOS)
+        let defaultPackOutputsMaxBytes = ProcessInfo.processInfo.physicalMemory <= 4 * 1024 * 1024 * 1024
+            ? 24 * 1024 * 1024 : 100 * 1024 * 1024
+        #else
+        let defaultPackOutputsMaxBytes = 100 * 1024 * 1024
+        #endif
+        let packOutputsMaxBytes = cachePackOutputs ? defaultPackOutputsMaxBytes : 0
+        let packMaxConcurrency = CompilationScope.current?.targetCapacity ?? CompilationScope.targetCapacity(interactive: false)
+        let request: [String: Any] = ["safari": [safari.major, safari.minor], "lists": lists, "targets": targets,
+            "extras": planExtras, "cache_pack_outputs_max_bytes": packOutputsMaxBytes,
+            "pack_max_concurrency": packMaxConcurrency, "retain_parse_cache": retainParseCache,
+            "limits": ["rules": followsPlan ? limits.rules : 0, "bytes": limits.bytes],
+            "cosmetics": ["exclude": cosmeticSites.excludedSites,
+                          "only": cosmeticSites.onlySelectedSites ? (cosmeticSites.selectedSites ?? []) as Any : NSNull(),
+                          "generic": cosmeticSites.includesGeneric]]
+        let requestJSON = String(decoding: try JSONSerialization.data(withJSONObject: request, options: [.sortedKeys]), as: UTF8.self)
+        let savedTargets = allTargets.map { savedTargetBase(rulesFilename: $0.rulesFilename, containerURL: containerURL) }
+        let knownTargets: [Any] = zip(allTargets, savedTargets).map { target, saved -> Any in
+            guard let saved else { return NSNull() }
+            let hasPlanOwnRules = !(targetExtrasBySlot[target.slot] ?? "").isEmpty
+            if !hasPlanOwnRules, saved.includesOwnRules { return NSNull() }
+            let fp = hasPlanOwnRules ? saved.fingerprint : saved.packFingerprint
+            return ["fingerprint": String(format: "%016llx", fp), "rules": saved.rules, "bytes": saved.bytes] as [String: Any]
+        }
+        let knownTargetsJSON = String(decoding: try JSONSerialization.data(withJSONObject: knownTargets), as: UTF8.self)
+        let planRequestJSON: String
+        if requestJSON.hasSuffix("}") {
+            planRequestJSON = String(requestJSON.dropLast()) + ",\"known_targets\":\(knownTargetsJSON)}"
+        } else {
+            var planRequest = request
+            planRequest["known_targets"] = knownTargets
+            planRequestJSON = String(decoding: try JSONSerialization.data(withJSONObject: planRequest), as: UTF8.self)
+        }
+        return BuiltPlanRequest(
+            requestJSON: requestJSON,
+            planRequestJSON: planRequestJSON,
+            fingerprints: fingerprintEntries,
+            planExtrasJSON: planExtrasJSON,
+            carveOuts: carveOuts,
+            savedTargets: savedTargets
+        )
     }
 
     /// The engine plan that builds every blocker for one selection.
@@ -2392,6 +2504,7 @@ www.youtube.com#%#//scriptlet('trusted-youtube-backoff-recovery')
     ) throws -> EnginePlanInputs {
         guard let targetIndex = allTargets.firstIndex(of: targetInfo) else { throw CocoaError(.fileNoSuchFile) }
         let ownRules = extraRulesText ?? ""
+        let effectiveExtraRulesBySlot = CompilationScope.current?.extraRulesBySlot ?? [:]
         let cacheKey = SharedPlanCacheKey(
             compilerIdentity: SafariVersionDetection.compilerIdentity,
             containerPath: containerURL.path,
@@ -2400,95 +2513,31 @@ www.youtube.com#%#//scriptlet('trusted-youtube-backoff-recovery')
             },
             targets: allTargets,
             disabledSites: disabledSites,
-            cosmeticMarker: cosmeticSites.cacheMarker
+            cosmeticMarker: cosmeticSites.cacheMarker,
+            packMaxConcurrency: CompilationScope.current?.targetCapacity ?? CompilationScope.targetCapacity(interactive: false),
+            targetExtrasBySlot: effectiveExtraRulesBySlot
         )
 
         func buildPlan(distribution: ContentBlockerDistribution, followsPlan: Bool) throws -> SharedPlanBundle {
-            let selectedIDs = Set(orderedSelectedFilters.map(\.id))
-            let planFilters = followsPlan ? orderedSelectedFilters : orderedSelectedFilters + filters.filter { !selectedIDs.contains($0.id) }
-            let available = planFilters.compactMap { filter -> (FilterList, URL)? in
-                ContentBlockerIncrementalCache.existingLocalFileURL(for: filter, containerURL: containerURL)
-                    .map { (filter, filter.engineInputURL(at: $0)) }
-            }
-            let indexes = Dictionary(uniqueKeysWithValues: available.enumerated().map { ($0.element.0.id, $0.offset) })
-            var lists: [[String: Any]] = []
-            var fingerprintEntries: [String] = []
-            lists.reserveCapacity(available.count)
-            fingerprintEntries.reserveCapacity(available.count)
-            for (filter, url) in available {
-                let fileKey = WBEngine.Plan.fileKey(url.path)
-                var entry: [String: Any] = [
-                    "id": filter.id.uuidString,
-                    "path": url.path,
-                    "trusted": filter.isTrustedSource,
-                    "scope": [
-                        "exclude": FilterListSiteExclusion.normalizedDomains(from: filter.appliedExcludedSites),
-                        "only": filter.appliedSelectedSites.map { FilterListSiteExclusion.normalizedDomains(from: $0) } as Any? ?? NSNull()
-                    ]
-                ]
-                if let fileKey { entry["cache_key"] = fileKey }
-                lists.append(entry)
-                fingerprintEntries.append(fileKey ?? "missing")
-            }
-            let targets: [[String: Any]] = allTargets.map { target in
-                let custom = target == targetInfo && !followsPlan
-                let assigned = custom ? filters : distribution.filtersByTarget[target] ?? []
-                let targetLists: [[String: Any]] = assigned.compactMap { filter in
-                    guard let index = indexes[filter.id] else { return nil }
-                    var item: [String: Any] = ["list": index]
-                    if !custom, let shard = distribution.shardsByTarget[target]?[filter.id] {
-                        item["shard"] = [shard.index, shard.count]
-                    }
-                    return item
-                }
-                return ["slot": target.slot, "lists": targetLists]
-            }
-            let safari = SafariVersionDetection.current
-            let limits = nativePlanLimits(disabledSites: disabledSites)
-            let carveOuts = memoizedRedirectCarveOuts(containerURL: containerURL)
-            let planExtras = engineExtrasObjects(ownRules: "", carveOuts: carveOuts)
-            let planExtrasJSON = try serializedEngineExtras(ownRules: "", carveOuts: carveOuts)
-            #if os(iOS)
-            let packOutputsMaxBytes = ProcessInfo.processInfo.physicalMemory <= 4 * 1024 * 1024 * 1024
-                ? 24 * 1024 * 1024 : 100 * 1024 * 1024
-            #else
-            let packOutputsMaxBytes = 100 * 1024 * 1024
-            #endif
-            let request: [String: Any] = ["safari": [safari.major, safari.minor], "lists": lists, "targets": targets,
-                "extras": planExtras, "cache_pack_outputs_max_bytes": packOutputsMaxBytes,
-                "limits": ["rules": followsPlan ? limits.rules : 0, "bytes": limits.bytes],
-                "cosmetics": ["exclude": cosmeticSites.excludedSites,
-                              "only": cosmeticSites.onlySelectedSites ? (cosmeticSites.selectedSites ?? []) as Any : NSNull(),
-                              "generic": cosmeticSites.includesGeneric]]
-            let requestJSON = String(decoding: try JSONSerialization.data(withJSONObject: request, options: [.sortedKeys]), as: UTF8.self)
-            let planKey = "wbe-plan|\(SafariVersionDetection.compilerIdentity)|\(containerURL.path)|\(requestJSON)|\(fingerprintEntries.joined(separator: "\n"))"
+            let built = try buildPlanRequest(
+                filters: filters, orderedSelectedFilters: orderedSelectedFilters, distribution: distribution,
+                followsPlan: followsPlan, targetInfo: targetInfo, allTargets: allTargets,
+                disabledSites: disabledSites, cosmeticSites: cosmeticSites, containerURL: containerURL,
+                targetExtrasBySlot: effectiveExtraRulesBySlot
+            )
+            let planKey = "wbe-plan|\(SafariVersionDetection.compilerIdentity)|\(containerURL.path)|\(built.requestJSON)|\(built.fingerprints.joined(separator: "\n"))"
             let makePlan = {
-                let knownTargets: [Any] = allTargets.map { target -> Any in
-                    guard let saved = savedTargetBase(rulesFilename: target.rulesFilename, containerURL: containerURL) else { return NSNull() }
-                    if saved.includesOwnRules, followsPlan,
-                       saved.rules > limits.rules || (limits.bytes > 0 && saved.bytes > limits.bytes) { return NSNull() }
-                    return ["fingerprint": String(format: "%016llx", saved.packFingerprint), "rules": saved.rules, "bytes": saved.bytes] as [String: Any]
-                }
-                let knownTargetsJSON = String(decoding: try JSONSerialization.data(withJSONObject: knownTargets), as: UTF8.self)
-                let planRequestJSON: String
-                if requestJSON.hasSuffix("}") {
-                    planRequestJSON = String(requestJSON.dropLast()) + ",\"known_targets\":\(knownTargetsJSON)}"
-                } else {
-                    var planRequest = request
-                    planRequest["known_targets"] = knownTargets
-                    planRequestJSON = String(decoding: try JSONSerialization.data(withJSONObject: planRequest), as: UTF8.self)
-                }
-                return try WBEngine.Plan(requestJSON: planRequestJSON, hasFileKeys: true, cancellation: CompilationScope.current?.cancellation)
+                try WBEngine.Plan(requestJSON: built.planRequestJSON, hasFileKeys: true, cancellation: CompilationScope.current?.cancellation)
             }
             let plan = try followsPlan
                 ? makePlan()
                 : (CompilationScope.current.map { try $0.memoized(planKey, makePlan) } ?? makePlan())
             return SharedPlanBundle(
                 plan: plan,
-                requestJSON: requestJSON,
-                fingerprints: fingerprintEntries,
-                planExtrasJSON: planExtrasJSON,
-                carveOuts: carveOuts
+                requestJSON: built.requestJSON,
+                fingerprints: built.fingerprints,
+                planExtrasJSON: built.planExtrasJSON,
+                carveOuts: built.carveOuts
             )
         }
 
@@ -2502,13 +2551,14 @@ www.youtube.com#%#//scriptlet('trusted-youtube-backoff-recovery')
             bundle = try buildPlan(distribution: distribution, followsPlan: followsPlan)
         }
         let extrasJSON = ownRules.isEmpty ? bundle.planExtrasJSON : try serializedEngineExtras(ownRules: ownRules, carveOuts: bundle.carveOuts)
+        let packedOwnRules = effectiveExtraRulesBySlot[targetInfo.slot] ?? ""
         return EnginePlanInputs(
             plan: bundle.plan,
             targetIndex: targetIndex,
             requestJSON: bundle.requestJSON,
             fingerprints: bundle.fingerprints,
             extrasJSON: extrasJSON,
-            planExtrasJSON: ownRules.isEmpty ? nil : bundle.planExtrasJSON
+            planExtrasJSON: ownRules == packedOwnRules ? nil : bundle.planExtrasJSON
         )
     }
 
@@ -2592,24 +2642,19 @@ www.youtube.com#%#//scriptlet('trusted-youtube-backoff-recovery')
     ) throws -> TargetRebuildScan {
         try withLocalCompilationScope {
             let ordered = ContentBlockerMappingService.orderedForCompilation(orderedSelectedFilters)
-            let distribution = ContentBlockerMappingService.plan(selectedFilters: ordered, across: allTargets)
-            let cosmeticSites = CosmeticFilteringPreference.effectiveSites(groupIdentifier: groupIdentifier)
-            var dirty: [Int] = []
-            var savedRules: [Int?] = []
-            var fits = true
-            for (index, target) in allTargets.enumerated() {
-                let inputs = try enginePlanInputs(
-                    filters: ContentBlockerIncrementalCache.canonicalFilterOrder(distribution.filtersByTarget[target] ?? []),
-                    orderedSelectedFilters: ordered, targetInfo: target, allTargets: allTargets,
-                    disabledSites: disabledSites, extraRulesText: extraRulesText(target),
-                    cosmeticSites: cosmeticSites, containerURL: containerURL)
-                if inputs.plan.capacity != nil { fits = false }
-                let saved = savedTargetBase(rulesFilename: target.rulesFilename, containerURL: containerURL)
-                savedRules.append(saved?.rules)
-                let fingerprint = try inputs.plan.targetFingerprint(inputs.targetIndex, extras: inputs.extrasJSON)
-                if saved?.fingerprint != fingerprint { dirty.append(index) }
-            }
-            return TargetRebuildScan(dirtyIndices: dirty, savedRuleCounts: savedRules, fitsLimits: fits)
+            let built = try buildPlanRequest(
+                orderedSelectedFilters: ordered,
+                distribution: ContentBlockerMappingService.plan(selectedFilters: ordered, across: allTargets),
+                allTargets: allTargets, disabledSites: disabledSites,
+                cosmeticSites: CosmeticFilteringPreference.effectiveSites(groupIdentifier: groupIdentifier),
+                containerURL: containerURL,
+                targetExtrasBySlot: slotExtras(for: allTargets, extraRulesText), cachePackOutputs: false
+            )
+            let scan = try WBEngine.scanPlanFingerprints(
+                requestJSON: built.planRequestJSON, hasFileKeys: true, cancellation: CompilationScope.current?.cancellation
+            )
+            let dirty = built.savedTargets.indices.filter { built.savedTargets[$0]?.fingerprint != scan.fingerprints[$0] }
+            return TargetRebuildScan(dirtyIndices: dirty, savedRuleCounts: built.savedTargets.map { $0?.rules }, fitsLimits: scan.fitsLimits)
         }
     }
 
@@ -2631,8 +2676,13 @@ www.youtube.com#%#//scriptlet('trusted-youtube-backoff-recovery')
         if CompilationScope.current != nil {
             return try await body()
         }
-        return try await CompilationScope.$current.withValue(CompilationScope()) {
-            try await body()
+        let scope = CompilationScope()
+        return try await withTaskCancellationHandler {
+            try await CompilationScope.$current.withValue(scope) {
+                try await body()
+            }
+        } onCancel: {
+            scope.cancel()
         }
     }
 
@@ -2658,8 +2708,8 @@ www.youtube.com#%#//scriptlet('trusted-youtube-backoff-recovery')
         return String(decoding: try JSONSerialization.data(withJSONObject: extras), as: UTF8.self)
     }
 
-    /// Builds every blocker for `selectedFilters` and returns each one's final
-    /// JSON size and rule count, untruncated. Nothing is written.
+    /// Measures every blocker for `selectedFilters` via `Plan` packing and returns
+    /// each one's final JSON size and rule count, untruncated. Nothing is written.
     static func measureBlockers(
         selectedFilters: [FilterList],
         targets: [ContentBlockerTargetInfo],
@@ -2669,39 +2719,31 @@ www.youtube.com#%#//scriptlet('trusted-youtube-backoff-recovery')
         containerURL: URL,
         isCancelled: () -> Bool
     ) throws -> [(bytes: Int, rules: Int)] {
-        guard let firstTarget = targets.first else { return [] }
+        guard !targets.isEmpty else { return [] }
+        if isCancelled() { throw CancellationError() }
         let ordered = ContentBlockerMappingService.orderedForCompilation(selectedFilters)
-        let distribution = ContentBlockerMappingService.plan(selectedFilters: ordered, across: targets)
-        let cosmeticSites = CosmeticFilteringPreference.effectiveSites(groupIdentifier: groupIdentifier)
-        let baseInputs = try enginePlanInputs(
-            filters: ContentBlockerIncrementalCache.canonicalFilterOrder(distribution.filtersByTarget[firstTarget] ?? []),
-            orderedSelectedFilters: ordered, targetInfo: firstTarget, allTargets: targets,
-            disabledSites: disabledSites, extraRulesText: nil, cosmeticSites: cosmeticSites, containerURL: containerURL
+        let built = try buildPlanRequest(
+            orderedSelectedFilters: ordered,
+            distribution: ContentBlockerMappingService.plan(selectedFilters: ordered, across: targets),
+            allTargets: targets, disabledSites: disabledSites,
+            cosmeticSites: CosmeticFilteringPreference.effectiveSites(groupIdentifier: groupIdentifier),
+            containerURL: containerURL,
+            targetExtrasBySlot: slotExtras(for: targets, extraRulesText),
+            retainParseCache: true, cachePackOutputs: false
         )
-        let carveOuts = RemoveParamDNRRuleGenerator.savedRedirectCarveOuts(containerURL: containerURL)
-        return try targets.enumerated().map { index, target in
-            if isCancelled() { throw CancellationError() }
-            let ownRules = extraRulesText(target) ?? ""
-            let extrasJSON = ownRules.isEmpty
-                ? baseInputs.extrasJSON
-                : try serializedEngineExtras(ownRules: ownRules, carveOuts: carveOuts)
-            guard let compiled = try baseInputs.plan.compileTarget(
-                index,
-                extras: extrasJSON,
-                knownFingerprint: nil,
-                cancellation: CompilationScope.current?.cancellation
-            ) else {
-                throw CocoaError(.fileReadCorruptFile)
-            }
-            let empty = compiled.stats.nativeRules == 0
-            let finalized = finalizeContentBlockerJSON(
-                baseJSON: empty ? Data(inertContentBlockerRulesJSON.utf8) : compiled.safariRulesJSON,
-                disabledSites: disabledSites,
-                knownBaseCount: empty ? inertContentBlockerRuleCount : compiled.stats.nativeRules,
-                ruleLimit: .max
-            )
-            return (finalized.json.count, finalized.ruleCount)
-        }
+        let plan = try WBEngine.Plan(
+            requestJSON: built.planRequestJSON, hasFileKeys: true, cancellation: CompilationScope.current?.cancellation
+        )
+        let slots = plan.capacity?.slots ?? plan.measuredSlots
+        guard slots.count == targets.count else { throw CocoaError(.fileReadCorruptFile) }
+        let reserved = finalizeContentBlockerJSON(baseJSON: Data("[]".utf8), disabledSites: disabledSites, knownBaseCount: 0, ruleLimit: .max)
+        let extraRules = reserved.ruleCount
+        let extraBytes = extraRules == 0 ? 0 : reserved.json.count - 1
+        let inert = finalizeContentBlockerJSON(
+            baseJSON: Data(inertContentBlockerRulesJSON.utf8), disabledSites: disabledSites,
+            knownBaseCount: inertContentBlockerRuleCount, ruleLimit: .max
+        )
+        return slots.map { $0.rules == 0 ? (inert.json.count, inert.ruleCount) : ($0.bytes + extraBytes, $0.rules + extraRules) }
     }
 
     /// Each candidate's own size: what it adds when it is the only list on,
