@@ -24,7 +24,7 @@ extension RemoveParamDNRRuleGenerator {
     /// Removeparam, redirects, GPC and the CSP rule must stay above this.
     public static let blockedCountPriority = 1
     /// Bump when `extractBlockedCountLines` changes, so cached lists rescan.
-    static let blockedCountExtractionFormat = 4
+    static let blockedCountExtractionFormat = 5
 
     /// Exception options that lift every block on the page, not just one host.
     private static let pageWideExceptionOptions: Set<String> = ["document", "doc", "urlblock", "genericblock", "all"]
@@ -66,24 +66,19 @@ extension RemoveParamDNRRuleGenerator {
         let isException = line.hasPrefix("@@")
         let body = isException ? String(line.dropFirst(2)) : line
         // A regex may contain `$`, and `$uritransform` replacements may contain `/$1/`.
-        // Find `/$` where the `/` is not escaped by a backslash, or fall back to last `$`.
+        // Single forward UTF-8 pass finds the last unescaped `/$` in O(n) without Substring copies.
         let regexOptionsStart: String.Index? = body.hasPrefix("/") ? {
-            var searchEnd = body.endIndex
-            while let range = body[..<searchEnd].range(of: "/$", options: .backwards) {
-                var backslashes = 0
-                var cursor = range.lowerBound
-                while cursor > body.startIndex {
-                    let prev = body.index(before: cursor)
-                    guard body[prev] == "\\" else { break }
-                    backslashes += 1
-                    cursor = prev
-                }
-                if backslashes % 2 == 0 {
-                    return body.index(before: range.upperBound)
-                }
-                searchEnd = range.lowerBound
+            let utf8 = body.utf8
+            var found: String.Index?
+            var escaped = false
+            var afterSlash = false
+            for index in utf8.indices {
+                let byte = utf8[index]
+                if afterSlash, byte == UInt8(ascii: "$") { found = index }
+                afterSlash = byte == UInt8(ascii: "/") && !escaped
+                escaped = byte == UInt8(ascii: "\\") && !escaped
             }
-            return nil
+            return found
         }() : nil
         let isRegex = body.hasPrefix("/") && (regexOptionsStart != nil
             || body.hasSuffix("/") && body.count > 1)
@@ -103,22 +98,25 @@ extension RemoveParamDNRRuleGenerator {
         if !names.isDisjoint(with: modifierExceptionOptions) { return [] }
         let sites = options.first { $0.name == "domain" }.flatMap { $0.value }
             .map { $0.split(separator: "|").map { $0.trimmingCharacters(in: .whitespaces).lowercased() } }
-        let includedSites = sites?.filter { !$0.hasPrefix("~") && isCountableHost($0) } ?? []
+        let includedSites = sites?.compactMap { site -> String? in
+            guard !site.hasPrefix("~"), let ascii = asciiDomain(site), isCountableHost(ascii) else { return nil }
+            return ascii
+        } ?? []
         // DNR cannot express negated or `name.*` sites. Widening such an
         // exception to everywhere only means fewer requests get counted.
         let scopedSites = sites != nil && includedSites.count == sites?.count ? includedSites : []
 
         if !names.isDisjoint(with: pageWideExceptionOptions) {
             if !includedSites.isEmpty { return includedSites.map { ["S", $0] } }
-            return anchoredHost(pattern).flatMap { isCountableHost($0) ? [["S", $0]] : nil } ?? []
+            return pageWideHost(from: pattern, isRegex: isRegex).map { [["S", $0]] } ?? []
         }
         if !names.isDisjoint(with: nonBlockingExceptionOptions) { return [] }
 
-        let host = isRegex ? nil : anchoredHost(pattern).flatMap { isCountableHost($0) ? $0 : nil }
+        let host = isRegex ? nil : anchoredHost(pattern).flatMap { asciiDomain($0) }.flatMap { isCountableHost($0) ? $0 : nil }
         let urlFilter = !isRegex && isCountableURLFilter(pattern) ? pattern : ""
         if host == nil, isCatchAll(pattern) || isRegex,
            let targets = options.first(where: { $0.name == "to" })?.value {
-            let hosts = targets.split(separator: "|").map { $0.lowercased() }.filter(isCountableHost)
+            let hosts = targets.split(separator: "|").compactMap { asciiDomain(String($0)) }.filter(isCountableHost)
             if !hosts.isEmpty { return hosts.map { ["E", $0, "", scopedSites.joined(separator: "|")] } }
         }
         // Widened to everywhere, a catch-all like `*` or `|http` would
@@ -155,8 +153,42 @@ extension RemoveParamDNRRuleGenerator {
         return ["P", host, pattern, Set(types).sorted().joined(separator: ","), flag]
     }
 
+    /// Extracts a countable ASCII host from `||host`, URL-form (`|https://host/`, `https://host/`, `://host/`),
+    /// or simple anchored regex (`/^https?:\/\/host\//`) `$document` exceptions so counting copies never override them.
+    private static func pageWideHost(from pattern: String, isRegex: Bool) -> String? {
+        let rawHost: String
+        if isRegex {
+            var body = pattern.dropFirst().dropLast()
+            if body.hasPrefix("^") { body = body.dropFirst() }
+            for prefix in ["https?://", "https://", "http://", #"https?:\/\/"#, #"https:\/\/"#, #"http:\/\/"#] {
+                if body.hasPrefix(prefix) { body = body.dropFirst(prefix.count); break }
+            }
+            if body.hasPrefix(#"(?:www\.)?"#) { body = body.dropFirst(10) }
+            let end = body.firstIndex { "/?#:[($*+^|".contains($0) } ?? body.endIndex
+            var hostSlice = body[..<end]
+            if hostSlice.hasSuffix("\\") { hostSlice = hostSlice.dropLast() }
+            rawHost = String(hostSlice).replacingOccurrences(of: "\\.", with: ".")
+        } else if let anchored = anchoredHost(pattern) {
+            let after = pattern.dropFirst(2 + anchored.count)
+            guard after.first != "*" else { return nil }
+            rawHost = anchored
+        } else {
+            var rest = Substring(pattern)
+            if rest.hasPrefix("|") { rest = rest.dropFirst() }
+            guard let sep = rest.range(of: "://") else { return nil }
+            let scheme = rest[..<sep.lowerBound].lowercased()
+            guard scheme.isEmpty || scheme == "http" || scheme == "https" else { return nil }
+            let afterScheme = rest[sep.upperBound...]
+            let end = afterScheme.firstIndex { "^/$|?*:#".contains($0) } ?? afterScheme.endIndex
+            guard afterScheme[end...].first != "*" else { return nil }
+            rawHost = String(afterScheme[..<end])
+        }
+        guard let ascii = asciiDomain(rawHost), isCountableHost(ascii) else { return nil }
+        return ascii
+    }
+
     private static func isCountableHost(_ host: String) -> Bool {
-        host.contains(".") && host.allSatisfy(\.isASCII) && isSupportedDomain(host)
+        host.contains(".") && isSupportedDomain(host)
             && host.split(separator: ".", omittingEmptySubsequences: false).allSatisfy {
                 !$0.isEmpty && $0.count <= 63 && $0.first != "-" && $0.last != "-"
             }
@@ -199,9 +231,7 @@ extension RemoveParamDNRRuleGenerator {
         var badfilters = Set<String>()
         var exceptedHosts = Set<String>()
         var exceptions = Set<Exception>()
-        var pageWideSites = Set(disabledSites
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
-            .filter(isCountableHost))
+        var pageWideSites = Set(disabledSites.compactMap { asciiDomain($0) }.filter(isCountableHost))
 
         RuleText.forEachLine(summary) { line in
             let parts = line.split(separator: "\t", omittingEmptySubsequences: false).map(String.init)
@@ -231,24 +261,18 @@ extension RemoveParamDNRRuleGenerator {
         for host in hostBlocks.keys where badfilters.contains("||\(host)^") { hostBlocks[host] = nil }
         pathBlocks.removeAll { badfilters.contains($0.urlFilter) }
 
-        func selfAndParents(_ host: String) -> [String] {
-            var result = [host]
-            var rest = Substring(host)
-            while let dot = rest.firstIndex(of: ".") {
-                rest = rest[rest.index(after: dot)...]
-                if rest.contains(".") { result.append(String(rest)) }
-            }
-            return result
+        func parents(_ host: String) -> [String] {
+            selfAndParents(of: host, requireDot: true).map(String.init)
         }
         // A block on a host also covers its subdomains, so an exception on
         // either side of it can let some of its requests through.
-        let exceptedSelfOrParent = Set(exceptedHosts.flatMap(selfAndParents))
+        let exceptedSelfOrParent = Set(exceptedHosts.flatMap(parents))
         func isExcepted(_ host: String) -> Bool {
-            exceptedSelfOrParent.contains(host) || selfAndParents(host).contains(where: exceptedHosts.contains)
+            exceptedSelfOrParent.contains(host) || parents(host).contains(where: exceptedHosts.contains)
         }
         /// A host block with the same or wider scope already counts it.
         func coveringHostBlock(_ host: String, thirdParty: Bool, includingSelf: Bool) -> Bool {
-            selfAndParents(host).dropFirst(includingSelf ? 0 : 1).contains {
+            parents(host).dropFirst(includingSelf ? 0 : 1).contains {
                 guard let blockThirdParty = hostBlocks[$0] else { return false }
                 return !blockThirdParty || thirdParty
             }
@@ -266,7 +290,7 @@ extension RemoveParamDNRRuleGenerator {
         let hosts = hostBlocks
             .filter { !isExcepted($0.key) && !coveringHostBlock($0.key, thirdParty: $0.value, includingSelf: false) }
             .sorted { rank($0.key, $1.key) }
-        let countedSelfOrParent = Set((paths.map(\.host) + hosts.map(\.key)).flatMap(selfAndParents))
+        let countedSelfOrParent = Set((paths.map(\.host) + hosts.map(\.key)).flatMap(parents))
         let countedHosts = Set(paths.map(\.host) + hosts.map(\.key))
 
         var rules: [DeclarativeRule] = []
@@ -294,7 +318,7 @@ extension RemoveParamDNRRuleGenerator {
         }
         let relevant = exceptions.filter {
             $0.host.isEmpty || countedSelfOrParent.contains($0.host)
-                || selfAndParents($0.host).contains(where: countedHosts.contains)
+                || parents($0.host).contains(where: countedHosts.contains)
         }
         let sortKey = { (e: Exception) in "\(e.host)\t\(e.urlFilter)\t\(e.sites.joined(separator: "|"))" }
         for exception in relevant.sorted(by: { sortKey($0) < sortKey($1) }) {

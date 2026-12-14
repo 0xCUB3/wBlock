@@ -42,6 +42,9 @@ public enum FilterSelectionRebaser {
 }
 
 public enum FilterListRemoteMetadataPolicy {
+    private static let maxMetadataScalars = 3072
+    private static let maxVersionScalars = 1024
+
     public static func applying(
         title: String?,
         description: String?,
@@ -49,20 +52,21 @@ public enum FilterListRemoteMetadataPolicy {
         to filter: FilterList
     ) -> FilterList {
         var updatedFilter = filter
-        if filter.isCustom, !filter.hasUserProvidedName, let title = sanitized(title) {
+        if filter.isCustom, !filter.hasUserProvidedName, let title = sanitized(title, maxScalars: maxMetadataScalars) {
             updatedFilter.name = title
         }
-        updatedFilter.version = version ?? "Unknown"
+        updatedFilter.version = sanitized(version, maxScalars: maxVersionScalars) ?? "Unknown"
         // Built-in descriptions come from the localized catalog on every launch;
         // taking the file header here made them flip between the two texts.
-        if filter.isCustom, !filter.hasUserProvidedDescription, let description = sanitized(description) {
+        if filter.isCustom, !filter.hasUserProvidedDescription, let description = sanitized(description, maxScalars: maxMetadataScalars) {
             updatedFilter.description = description
         }
         return updatedFilter
     }
 
-    private static func sanitized(_ value: String?) -> String? {
-        let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    private static func sanitized(_ value: String?, maxScalars: Int) -> String? {
+        guard let value else { return nil }
+        let trimmed = String(value.unicodeScalars.prefix(maxScalars)).trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? nil : trimmed
     }
 }
@@ -308,10 +312,22 @@ public struct FilterList: Identifiable, Codable, Hashable, Sendable {
                 return true
             }
         }
-        return host == "ublockorigin.github.io" || host == "ublockorigin.pages.dev"
-            || (host == "raw.githubusercontent.com" && path.hasPrefix("/uBlockOrigin/"))
-            || (host == "cdn.jsdelivr.net" && path.hasPrefix("/gh/uBlockOrigin/"))
-            || (host == "raw.githubusercontent.com" && path.hasPrefix("/AdguardTeam/AdguardFilters/"))
+        // Only uBO's own filters/ directory (not redistributed thirdparties/ lists) and
+        // official default branches (not fork SHAs or PR refs) are trusted.
+        let trustedPrefixes: [(String, String)] = [
+            ("ublockorigin.github.io", "/uAssets/filters/"),
+            ("ublockorigin.github.io", "/uAssetsCDN/filters/"),
+            ("ublockorigin.pages.dev", "/filters/"),
+            ("raw.githubusercontent.com", "/uBlockOrigin/uAssets/master/filters/"),
+            ("raw.githubusercontent.com", "/uBlockOrigin/uAssets/refs/heads/master/filters/"),
+            ("raw.githubusercontent.com", "/uBlockOrigin/uAssetsCDN/main/filters/"),
+            ("raw.githubusercontent.com", "/uBlockOrigin/uAssetsCDN/refs/heads/main/filters/"),
+            ("cdn.jsdelivr.net", "/gh/uBlockOrigin/uAssets@master/filters/"),
+            ("cdn.jsdelivr.net", "/gh/uBlockOrigin/uAssetsCDN@main/filters/"),
+            ("raw.githubusercontent.com", "/AdguardTeam/AdguardFilters/master/"),
+            ("raw.githubusercontent.com", "/AdguardTeam/AdguardFilters/refs/heads/master/"),
+        ]
+        return trustedPrefixes.contains { host == $0.0 && path.hasPrefix($0.1) }
     }
 
     /// Whether this list is fetched over HTTP(S).

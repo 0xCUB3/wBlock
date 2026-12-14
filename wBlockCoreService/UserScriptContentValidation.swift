@@ -29,11 +29,11 @@ enum UserScriptContentValidation {
         while true {
             document = document.drop(while: { $0.isWhitespace || $0 == "\u{FEFF}" })
             if document.hasPrefix("<!--") {
-                guard let end = document.range(of: "-->") else { return nil }
-                document = document[end.upperBound...]
+                guard let end = index(afterFirst: "-->", in: document) else { return nil }
+                document = document[end...]
             } else if document.hasPrefix("<?xml") {
-                guard let end = document.range(of: "?>") else { return nil }
-                document = document[end.upperBound...]
+                guard let end = index(afterFirst: "?>", in: document) else { return nil }
+                document = document[end...]
             } else {
                 break
             }
@@ -45,5 +45,14 @@ enum UserScriptContentValidation {
             return nil
         }
         return document
+    }
+
+    private static func index(afterFirst marker: String, in document: Substring) -> String.Index? {
+        let utf8 = document.utf8, needle = marker.utf8
+        guard let first = needle.first,
+              let start = utf8.indices.first(where: { utf8[$0] == first && utf8[$0...].starts(with: needle) }) else {
+            return nil
+        }
+        return utf8.index(start, offsetBy: needle.count)
     }
 }

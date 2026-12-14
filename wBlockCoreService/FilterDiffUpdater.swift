@@ -79,6 +79,8 @@ public struct FilterDiffPatchBlock: Sendable, Equatable {
 
 /// Pure parser + applier for uBlock-Origin-style differential updates.
 public enum FilterDiffUpdater {
+    /// Upper bound on lines in a baseline or patch (2x maxRules) so line-feed bodies cannot exhaust memory.
+    public static let maxLines = 2_000_000
     /// Parses `! Diff-Path:`, `! Diff-Name:` and `! Diff-Expires:` from the first
     /// ~1 KB of a filter list's raw text.
     ///
@@ -179,7 +181,7 @@ public enum FilterDiffUpdater {
     /// Parses a `.patch` file into a map of `diff-name` -> block. Returns `nil`
     /// if the file contains no valid block (or any block is structurally invalid).
     public static func parsePatchFile(_ patchText: String) -> [String: FilterDiffPatchBlock]? {
-        let diffLines = splitLF(patchText)
+        guard let diffLines = splitLF(patchText) else { return nil }
         let lineCount = diffLines.count
         var index = 0
         var result: [String: FilterDiffPatchBlock] = [:]
@@ -189,11 +191,15 @@ public enum FilterDiffUpdater {
             index += 1
             if !line.hasPrefix("diff ") { continue }
 
-            let tokens = line.split(omittingEmptySubsequences: true, whereSeparator: { $0.isWhitespace })
             var name: String?
             var checksum: String?
             var declaredLines = 0
-            for token in tokens {
+            // Stream tokens in place so an overlong diff header cannot allocate an array of Substrings.
+            var rest = line
+            while let start = rest.firstIndex(where: { !$0.isWhitespace }) {
+                let end = rest[start...].firstIndex(where: { $0.isWhitespace }) ?? rest.endIndex
+                let token = rest[start..<end]
+                rest = rest[end...]
                 guard let colonIndex = token.firstIndex(of: ":") else { continue }
                 let key = token[..<colonIndex]
                 if key.isEmpty { continue }
@@ -225,7 +231,8 @@ public enum FilterDiffUpdater {
             } else {
                 blockText = ""
             }
-            index += declaredLines
+            // Advance by the clamped count so an attacker-supplied `lines:` value cannot overflow Int.
+            index += available
 
             if result[resolvedName] == nil {
                 result[resolvedName] = FilterDiffPatchBlock(
@@ -245,8 +252,7 @@ public enum FilterDiffUpdater {
     public static func applyRCSDiff(_ rcsDiff: String, to baseline: String) -> String? {
         // Match uBO: split on `\n` only (preserves a trailing empty element when
         // the baseline ends with a newline, which acts as a sentinel for appends).
-        let baseLines = splitLF(baseline)
-        let diffLines = splitLF(rcsDiff)
+        guard let baseLines = splitLF(baseline), let diffLines = splitLF(rcsDiff) else { return nil }
         let diffCount = diffLines.count
 
         var output: [Substring] = []
@@ -350,16 +356,22 @@ public enum FilterDiffUpdater {
         return try! NSRegularExpression(pattern: pattern, options: [])
     }()
 
-    private static func splitLF(_ text: String) -> [Substring] {
+    /// Splits `text` on `\n` only. Returns nil when it has more than `maxLines` lines.
+    private static func splitLF(_ text: String) -> [Substring]? {
         var text = text
         text.makeContiguousUTF8()
         let utf8 = text.utf8
+        var lineFeeds = 0
+        for byte in utf8 where byte == 0x0A {
+            lineFeeds += 1
+            guard lineFeeds < maxLines else { return nil }
+        }
         func line(_ from: Int, _ to: Int) -> Substring {
             text[utf8.index(utf8.startIndex, offsetBy: from)..<utf8.index(utf8.startIndex, offsetBy: to)]
         }
         return utf8.withContiguousStorageIfAvailable { bytes in
             var result: [Substring] = []
-            result.reserveCapacity(max(16, bytes.count / 48))
+            result.reserveCapacity(lineFeeds + 1)
             var start = 0
             for i in 0..<bytes.count where bytes[i] == 0x0A {
                 result.append(line(start, i))

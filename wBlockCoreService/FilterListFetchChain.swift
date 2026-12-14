@@ -205,10 +205,10 @@ public enum FilterListFetchChain {
                 continue
             }
             if response.statusCode == 304, etag?.isEmpty == false || lastModified?.isEmpty == false {
-                return FilterListFetchResult(data: data, response: response, sourceURL: url, servedFallback: false)
+                return FilterListFetchResult(data: data, response: response, sourceURL: response.url ?? url, servedFallback: false)
             }
             if isValidList(data, response) {
-                return FilterListFetchResult(data: data, response: response, sourceURL: url, servedFallback: false)
+                return FilterListFetchResult(data: data, response: response, sourceURL: response.url ?? url, servedFallback: false)
             }
             guard FilterUpdateResponseClassifier.isRetryable(statusCode: response.statusCode) || response.statusCode == 200 else {
                 lastError = URLError(.badServerResponse)
@@ -228,7 +228,7 @@ public enum FilterListFetchChain {
         request.httpShouldHandleCookies = false
         let (data, response) = try await load(request, session: session)
         guard isValidList(data, response) else { throw URLError(.badServerResponse) }
-        return FilterListFetchResult(data: data, response: response, sourceURL: url, servedFallback: true)
+        return FilterListFetchResult(data: data, response: response, sourceURL: response.url ?? url, servedFallback: true)
     }
 
     /// Tries each fallback in order and returns the first valid one. Once the
@@ -303,13 +303,15 @@ public enum FilterListFetchChain {
     }
 
     /// Streams a response in chunks and aborts the transfer immediately if the
-    /// declared or received size exceeds `maxBytes`.
+    /// declared or received size exceeds `maxBytes`. When `allowRedirect` is set,
+    /// any redirect hop it rejects is declined before being requested.
     public static func loadBounded(
         _ request: URLRequest,
         session: URLSession,
-        maxBytes: Int
+        maxBytes: Int,
+        allowRedirect: (@Sendable (URL) -> Bool)? = nil
     ) async throws -> (Data, HTTPURLResponse) {
-        let delegate = BoundedDownloadDelegate(maxBytes: maxBytes)
+        let delegate = BoundedDownloadDelegate(maxBytes: maxBytes, allowRedirect: allowRedirect)
         let task = session.dataTask(with: request)
         task.delegate = delegate
         return try await withTaskCancellationHandler {
@@ -325,16 +327,36 @@ public enum FilterListFetchChain {
         try await loadBounded(request, session: session, maxBytes: FilterListTooLargeError.maxBytes)
     }
 
-    private final class BoundedDownloadDelegate: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+    final class BoundedDownloadDelegate: NSObject, URLSessionDataDelegate, @unchecked Sendable {
         private let maxBytes: Int
+        private let allowRedirect: (@Sendable (URL) -> Bool)?
         private let lock = NSLock()
         private var continuation: CheckedContinuation<(Data, HTTPURLResponse), Error>?
         private var response: HTTPURLResponse?
         private var buffer = Data()
         private var settled = false
 
-        init(maxBytes: Int) {
+        init(maxBytes: Int, allowRedirect: (@Sendable (URL) -> Bool)? = nil) {
             self.maxBytes = maxBytes
+            self.allowRedirect = allowRedirect
+        }
+
+        func urlSession(
+            _ session: URLSession,
+            task: URLSessionTask,
+            willPerformHTTPRedirection response: HTTPURLResponse,
+            newRequest request: URLRequest,
+            completionHandler: @escaping (URLRequest?) -> Void
+        ) {
+            guard let allowRedirect else {
+                completionHandler(request)
+                return
+            }
+            guard let url = request.url, allowRedirect(url) else {
+                completionHandler(nil)
+                return
+            }
+            completionHandler(request)
         }
 
         func start(task: URLSessionDataTask, continuation: CheckedContinuation<(Data, HTTPURLResponse), Error>) {
@@ -436,6 +458,10 @@ public enum FilterListFetchChain {
         }
     }
 
+    /// Upper bound on how long a baseline's `Diff-Path` date or `Diff-Expires` can defer
+    /// asking the list's server, matching `parseExpiresInterval`'s 14-day ceiling.
+    private static let maxPatchDeferral: TimeInterval = 14 * 86_400
+
     /// Only HTTP 404 inside the patch validity window means "nopatch-yet" (the list has
     /// not changed since the baseline). Rate limits (429), forbidden (403), and server
     /// errors (5xx) are transient failures that must fall back to a full fetch instead of
@@ -505,6 +531,10 @@ public enum FilterListFetchChain {
 
         // uBO's "nopatch-yet" gate: the list and its patch ship together.
         if let availability, now < availability {
+            guard availability.timeIntervalSince(now) <= maxPatchDeferral else {
+                await log("patch is dated too far ahead (\(availability)); falling back to full fetch")
+                return nil
+            }
             await log("deferring patch fetch (expected at \(availability))")
             return .some(nil)
         }
@@ -517,11 +547,12 @@ public enum FilterListFetchChain {
             guard (200..<300).contains(http.statusCode) else {
                 // Within the validity window a 404 is "nopatch-yet"; non-404 errors
                 // (429/403/5xx) and expired windows fall back to a full fetch.
-                if shouldDeferMissingPatch(
+                let elapsedSinceAvailability = availability.map { now.timeIntervalSince($0) } ?? 0
+                if elapsedSinceAvailability < maxPatchDeferral, shouldDeferMissingPatch(
                     statusCode: http.statusCode,
                     hasAvailability: availability != nil,
                     diffExpiresSeconds: metadata.diffExpiresSeconds,
-                    elapsedSinceAvailability: availability.map { now.timeIntervalSince($0) } ?? 0
+                    elapsedSinceAvailability: elapsedSinceAvailability
                 ) {
                     await log("no patch yet (status \(http.statusCode)); deferring")
                     return .some(nil)

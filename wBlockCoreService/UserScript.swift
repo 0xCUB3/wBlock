@@ -6,6 +6,7 @@
 //
 
 import CryptoKit
+import Darwin
 import Foundation
 #if canImport(WBEngine)
 internal import WBEngine
@@ -400,17 +401,16 @@ public struct UserScriptConnectPolicy: Sendable {
     public let entries: [String]
     public let pageURL: URL
 
-    /// A script that declares any `@connect` may also reach the page's own
-    /// site (`pageSite`, its registrable domain, and subdomains), so `self`
-    /// covers the whole site. Paywall scripts fetch `apps.<site>` APIs they
-    /// don't declare, and Stay allows them (#1114). An empty declaration still fails closed, and IP
-    /// or public suffix pages (nil `pageSite`) keep the exact-host `self`.
+    /// A script that declares an explicit `@connect` host may also reach the page's
+    /// own site (`pageSite`, its registrable domain, and subdomains) so paywall scripts
+    /// can reach `apps.<site>` APIs (#1114). Scripts without `@connect` (default `["self"]`)
+    /// stay limited to the exact current host, and an empty declaration fails closed.
     public init(entries: [String], pageURL: URL, pageSite: String?) {
         let declared = entries.filter { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() != "self" }
         let host = pageURL.host ?? ""
         let isIP = host.contains(":") || host.allSatisfy { $0.isNumber || $0 == "." }
         let site = isIP ? nil : pageSite?.lowercased()
-        self.entries = entries.isEmpty ? [] : declared + [site ?? "self"]
+        self.entries = entries.isEmpty ? [] : (declared.isEmpty ? ["self"] : declared + [site ?? "self"])
         self.pageURL = pageURL
     }
 
@@ -456,6 +456,118 @@ final class GMRedirectPolicyDelegate: NSObject, URLSessionTaskDelegate, @uncheck
             }
         }
         completionHandler(authorizedRequest)
+    }
+}
+
+/// Validates redirect hops and resolved peer addresses for metadata downloads
+/// (script sources, `@require`, `@resource`, and remote Less `@import`).
+/// Refused redirects stay unfollowed so callers surface the 3xx status cleanly.
+final class UserScriptDownloadRedirectDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    let requestedURL: URL
+    let requirePublicHTTPS: Bool
+    private let lock = NSLock()
+    private var disallowedRemoteAddress = false
+
+    init(requestedURL: URL, requirePublicHTTPS: Bool = false) {
+        self.requestedURL = requestedURL
+        self.requirePublicHTTPS = requirePublicHTTPS
+    }
+
+    var hasDisallowedRemoteAddress: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return disallowedRemoteAddress
+    }
+
+    static func isPublicHTTPS(_ url: URL) -> Bool {
+        url.scheme?.lowercased() == "https" && url.host.map(isPublicHost) == true
+    }
+
+    func allows(_ url: URL) -> Bool {
+        guard let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme),
+              let host = url.host else { return false }
+        if requirePublicHTTPS { return scheme == "https" && Self.isPublicHost(host) }
+        if Self.normalizedHost(host) == requestedURL.host.map(Self.normalizedHost) {
+            return requestedURL.scheme?.lowercased() != "https" || scheme == "https"
+        }
+        return scheme == "https" && Self.isPublicHost(host)
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask,
+                    willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest,
+                    completionHandler: @escaping (URLRequest?) -> Void) {
+        guard let url = request.url, allows(url) else {
+            completionHandler(nil)
+            return
+        }
+        completionHandler(request)
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didFinishCollecting metrics: URLSessionTaskMetrics) {
+        let originalHost = requestedURL.host.map(Self.normalizedHost)
+        for metric in metrics.transactionMetrics where !metric.isProxyConnection {
+            guard let remoteAddress = metric.remoteAddress, !remoteAddress.isEmpty else { continue }
+            let txHost = metric.request.url?.host.map(Self.normalizedHost)
+            let isOriginalHost = txHost != nil && txHost == originalHost
+            if (requirePublicHTTPS || !isOriginalHost), !Self.isPublicIPAddress(remoteAddress) {
+                lock.lock()
+                disallowedRemoteAddress = true
+                lock.unlock()
+                return
+            }
+        }
+    }
+
+    /// 0/8, 10/8, 100.64/10, 127/8, 169.254/16, 172.16/12, 192.0.0/24, 192.0.2/24,
+    /// 192.168/16, 198.18/15, 198.51.100/24, 203.0.113/24, 224/3.
+    private static let nonPublicIPv4Networks: [(network: UInt32, bits: UInt32)] = [
+        (0x0000_0000, 8), (0x0A00_0000, 8), (0x6440_0000, 10), (0x7F00_0000, 8), (0xA9FE_0000, 16),
+        (0xAC10_0000, 12), (0xC000_0000, 24), (0xC000_0200, 24), (0xC0A8_0000, 16), (0xC612_0000, 15),
+        (0xC633_6400, 24), (0xCB00_7100, 24), (0xE000_0000, 3)
+    ]
+    private static let localNameSuffixes = [
+        "localhost", "local", "localdomain", "lan", "home", "home.arpa", "arpa",
+        "corp", "internal", "intranet", "private", "test", "box"
+    ]
+    private static let hostNameBytes = Set("abcdefghijklmnopqrstuvwxyz0123456789-_.".utf8)
+
+    private static func normalizedHost(_ host: String) -> String {
+        host.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "[]."))
+    }
+
+    static func isPublicIPAddress(_ rawAddress: String) -> Bool {
+        let address = normalizedHost(rawAddress).split(separator: "%", maxSplits: 1).first.map(String.init) ?? ""
+        guard !address.isEmpty else { return false }
+        var ipv4 = in_addr()
+        if inet_aton(address, &ipv4) != 0 {
+            let value = UInt32(bigEndian: ipv4.s_addr)
+            return !nonPublicIPv4Networks.contains { (value ^ $0.network) >> (32 - $0.bits) == 0 }
+        }
+        var ipv6 = in6_addr()
+        if inet_pton(AF_INET6, address, &ipv6) == 1 {
+            return withUnsafeBytes(of: ipv6) { bytes in
+                // Allow global unicast (2000::/3), excluding 6to4 (2002::/16) and docs (2001:db8::/32).
+                (bytes[0] & 0xE0 == 0x20)
+                    && !(bytes[0] == 0x20 && bytes[1] == 0x02)
+                    && !(bytes[0] == 0x20 && bytes[1] == 0x01 && bytes[2] == 0x0D && bytes[3] == 0xB8)
+            }
+        }
+        return false
+    }
+
+    static func isPublicHost(_ rawHost: String) -> Bool {
+        let host = normalizedHost(rawHost)
+        guard !host.isEmpty, !host.contains("%") else { return false }
+        var ipv4 = in_addr()
+        if inet_aton(host, &ipv4) != 0 { return isPublicIPAddress(host) }
+        var ipv6 = in6_addr()
+        if inet_pton(AF_INET6, host, &ipv6) == 1 { return isPublicIPAddress(host) }
+        let labels = host.split(separator: ".", omittingEmptySubsequences: false)
+        guard labels.count > 1, !labels.contains(where: { $0.isEmpty }),
+              host.utf8.allSatisfy({ hostNameBytes.contains($0) }), labels.last?.first?.isLetter == true
+        else { return false }
+        return !localNameSuffixes.contains { host.hasSuffix(".\($0)") }
     }
 }
 
@@ -969,11 +1081,14 @@ public struct UserScript: Identifiable, Codable, Hashable, Sendable {
     }()
 
     private func indexedMatch(patterns: [String], kind: String, url: String,
-                              parsedURL: ParsedMatchURL, urlRange: NSRange, globs: Bool = false) -> Bool {
+                              parsedURL: ParsedMatchURL, urlRange: NSRange, globs: Bool = false,
+                              excluding: Bool = false, regexBudget: RegexMatchBudget) -> Bool {
         let asciiURL = globs && url.utf8.allSatisfy { $0 >= 32 && $0 < 127 }
         let matches: (String) -> Bool = { pattern in
-            globs ? Self.matchesIncludePattern(pattern: pattern, url: url, urlRange: urlRange, asciiURL: asciiURL)
-                : Self.matchesPattern(pattern: pattern, url: url, parsedURL: parsedURL, urlRange: urlRange)
+            globs ? Self.matchesIncludePattern(pattern: pattern, url: url, urlRange: urlRange, asciiURL: asciiURL,
+                                               excluding: excluding, regexBudget: regexBudget)
+                : Self.matchesPattern(pattern: pattern, url: url, parsedURL: parsedURL, urlRange: urlRange,
+                                      excluding: excluding, regexBudget: regexBudget)
         }
         // Small lists avoid index construction. Large lists share their immutable
         // array storage across frames; mutations invalidate the cached host index.
@@ -1091,6 +1206,8 @@ public struct UserScript: Identifiable, Codable, Hashable, Sendable {
         var descByLocale: [String: String] = [:]    // locale → description
         var bareName: String?
         var bareDescription: String?
+        var seenGrants = Set<String>()
+        var seenRequires = Set<String>()
 
         var inMetadataBlock = false
 
@@ -1169,11 +1286,11 @@ public struct UserScript: Identifiable, Codable, Hashable, Sendable {
                 case "@inject-into":
                     self.injectInto = value
                 case "@grant":
-                    if !self.grant.contains(value) {
+                    if seenGrants.insert(value).inserted {
                         self.grant.append(value)
                     }
                 case "@require":
-                    if !self.require.contains(value) {
+                    if seenRequires.insert(value).inserted {
                         self.require.append(value)
                     }
                 case "@resource":
@@ -1289,23 +1406,37 @@ public struct UserScript: Identifiable, Codable, Hashable, Sendable {
     }
 
     func matches(target: MatchTarget) -> Bool {
+        let regexBudget = RegexMatchBudget()
         let isIncluded: Bool
         if isUserStyle {
-            isIncluded = UserStyleSupport.matches(serializedConditions: matches, url: target.rawURL)
+            isIncluded = UserStyleSupport.matches(serializedConditions: matches, url: target.rawURL, regexBudget: regexBudget)
         } else {
-            isIncluded = indexedMatch(patterns: matches, kind: "include", url: target.comparableURL, parsedURL: target.parsedURL, urlRange: target.comparableRange)
+            isIncluded = indexedMatch(patterns: matches, kind: "include", url: target.comparableURL, parsedURL: target.parsedURL, urlRange: target.comparableRange, regexBudget: regexBudget)
                 || indexedMatch(patterns: includes, kind: "include-glob", url: target.rawURL,
-                                parsedURL: target.parsedURL, urlRange: target.rawURLRange, globs: true)
+                                parsedURL: target.parsedURL, urlRange: target.rawURLRange, globs: true, regexBudget: regexBudget)
         }
 
         guard isIncluded else { return false }
 
-        if indexedMatch(patterns: excludeMatches, kind: "exclude", url: target.comparableURL, parsedURL: target.parsedURL, urlRange: target.comparableRange) {
+        if indexedMatch(patterns: excludeMatches, kind: "exclude", url: target.comparableURL, parsedURL: target.parsedURL, urlRange: target.comparableRange, excluding: true, regexBudget: regexBudget) {
             return false
         }
 
-        if indexedMatch(patterns: excludes, kind: "exclude-glob", url: target.rawURL,
-                        parsedURL: target.parsedURL, urlRange: target.rawURLRange, globs: true) {
+        // Check @exclude without fragment first so link fragments cannot lift exclusions,
+        // then check the raw URL for patterns that explicitly target a fragment.
+        if indexedMatch(patterns: excludes, kind: "exclude-glob", url: target.comparableURL,
+                        parsedURL: target.parsedURL, urlRange: target.comparableRange, globs: true,
+                        excluding: true, regexBudget: regexBudget) {
+            return false
+        }
+        if target.comparableURL != target.rawURL,
+           indexedMatch(patterns: excludes, kind: "exclude-glob", url: target.rawURL,
+                        parsedURL: target.parsedURL, urlRange: target.rawURLRange, globs: true,
+                        excluding: true, regexBudget: regexBudget) {
+            return false
+        }
+
+        if regexBudget.isExhausted, excludes.contains(where: Self.isRegexIncludePattern) {
             return false
         }
 
@@ -1313,17 +1444,36 @@ public struct UserScript: Identifiable, Codable, Hashable, Sendable {
     }
 
     /// Greasemonkey-style `@match` evaluation for a single pattern.
-    static func matchesMatchPattern(_ pattern: String, url: String) -> Bool {
+    static func matchesMatchPattern(_ pattern: String, url: String, regexBudget: RegexMatchBudget = RegexMatchBudget()) -> Bool {
         guard let target = MatchTarget(url: url) else { return false }
         return matchesPattern(
             pattern: pattern, url: target.comparableURL, parsedURL: target.parsedURL,
-            urlRange: target.comparableRange)
+            urlRange: target.comparableRange, regexBudget: regexBudget)
     }
 
     /// Greasemonkey-style `@include` glob evaluation for a single pattern.
-    static func matchesIncludePattern(_ pattern: String, url: String) -> Bool {
+    static func matchesIncludePattern(_ pattern: String, url: String, regexBudget: RegexMatchBudget = RegexMatchBudget()) -> Bool {
         matchesIncludePattern(pattern: pattern, url: url, urlRange: NSRange(location: 0, length: url.utf16.count),
-                              asciiURL: url.utf8.allSatisfy { $0 >= 32 && $0 < 127 })
+                              asciiURL: url.utf8.allSatisfy { $0 >= 32 && $0 < 127 }, regexBudget: regexBudget)
+    }
+
+    /// Shared per-entry regex time allowance for one URL match so many backtracking
+    /// patterns cannot multiply the deadline.
+    final class RegexMatchBudget {
+        private var remaining: TimeInterval
+        init(_ seconds: TimeInterval = 0.025) { remaining = seconds }
+        var isExhausted: Bool { remaining <= 0 }
+        func run<T>(_ body: (TimeInterval) -> T) -> T {
+            let deadline = ProcessInfo.processInfo.systemUptime + remaining
+            defer { remaining = deadline - ProcessInfo.processInfo.systemUptime }
+            return body(deadline)
+        }
+    }
+
+    enum RegexMatchOutcome {
+        case matched(NSTextCheckingResult)
+        case noMatch
+        case indeterminate
     }
 
     struct ParsedMatchURL {
@@ -1338,7 +1488,9 @@ public struct UserScript: Identifiable, Codable, Hashable, Sendable {
         pattern: String,
         url: String,
         parsedURL: ParsedMatchURL,
-        urlRange: NSRange
+        urlRange: NSRange,
+        excluding: Bool = false,
+        regexBudget: RegexMatchBudget
     ) -> Bool {
         // Fast path for normal @match patterns. Large userscripts such as tinyShield
         // carry tens of thousands of matches, and compiling regexes for each candidate
@@ -1347,23 +1499,30 @@ public struct UserScript: Identifiable, Codable, Hashable, Sendable {
             return result
         }
 
-        guard let regex = cachedRegex(
-            for: pattern,
-            cache: matchRegexCache,
-            buildRegexPattern: { sourcePattern in
-                var regexPattern = NSRegularExpression.escapedPattern(for: sourcePattern)
-                // Greasemonkey and Tampermonkey expand "*://" to http and https only
-                // (#751); ftp needs an explicit scheme.
-                regexPattern = regexPattern.replacingOccurrences(of: "\\*:\\/\\/", with: "https?://")
-                regexPattern = regexPattern.replacingOccurrences(of: "\\*\\.", with: "([^/]*\\.)?")
-                regexPattern = regexPattern.replacingOccurrences(of: "\\/\\*", with: "/.*")
-                regexPattern = regexPattern.replacingOccurrences(of: "\\*", with: ".*")
-                return "^\(regexPattern)$"
+        guard !regexBudget.isExhausted else { return excluding }
+        return regexBudget.run { deadline in
+            guard let regex = cachedRegex(
+                for: pattern,
+                cache: matchRegexCache,
+                buildRegexPattern: { sourcePattern in
+                    var regexPattern = NSRegularExpression.escapedPattern(for: sourcePattern)
+                    // Greasemonkey and Tampermonkey expand "*://" to http and https only
+                    // (#751); ftp needs an explicit scheme.
+                    regexPattern = regexPattern.replacingOccurrences(of: "\\*:\\/\\/", with: "https?://")
+                    regexPattern = regexPattern.replacingOccurrences(of: "\\*\\.", with: "([^/]*\\.)?")
+                    regexPattern = regexPattern.replacingOccurrences(of: "\\/\\*", with: "/.*")
+                    regexPattern = regexPattern.replacingOccurrences(of: "\\*", with: ".*")
+                    return "^\(regexPattern)$"
+                }
+            ) else {
+                return excluding
             }
-        ) else {
-            return false
+            switch boundedFirstMatch(regex, in: url, range: urlRange, deadline: deadline) {
+            case .matched: return true
+            case .noMatch: return false
+            case .indeterminate: return excluding
+            }
         }
-        return regex.firstMatch(in: url, options: [], range: urlRange) != nil
     }
 
     private static func matchesStructuredPattern(pattern: String, parsedURL: ParsedMatchURL) -> Bool? {
@@ -1430,7 +1589,11 @@ public struct UserScript: Identifiable, Codable, Hashable, Sendable {
 
         if pattern.hasPrefix("*.") {
             let base = pattern.dropFirst(2)
-            return host == base || host.hasSuffix(".\(base)")
+            if !base.contains("*") {
+                return host == base || host.hasSuffix(".\(base)")
+            }
+            return wildcardMatch(pattern: base, value: host)
+                || wildcardMatch(pattern: pattern[...], value: host)
         }
 
         return wildcardMatch(pattern: pattern[...], value: host)
@@ -1582,23 +1745,32 @@ public struct UserScript: Identifiable, Codable, Hashable, Sendable {
         return pattern.last == "*" || searchStart == value.endIndex
     }
     
-    private static func matchesIncludePattern(pattern: String, url: String, urlRange: NSRange, asciiURL: Bool) -> Bool {
-        // Regex-form @include/@exclude is supported by userscript managers. Keep
-        // it bounded before handing the expression to ICU so hostile metadata
-        // cannot feed arbitrarily large patterns or subjects into the matcher.
-        if pattern.utf8.count <= 4_096,
-           url.utf8.count <= 16_384,
-           isRegexIncludePattern(pattern) {
-            let body = String(pattern.dropFirst().dropLast())
-                .replacingOccurrences(of: "\\/", with: "/")
-            guard let regex = cachedRegex(
-                for: "regex:\(body)",
-                cache: includeRegexCache,
-                buildRegexPattern: { _ in body }
-            ) else {
-                return false
+    private static func matchesIncludePattern(
+        pattern: String, url: String, urlRange: NSRange, asciiURL: Bool,
+        excluding: Bool = false, regexBudget: RegexMatchBudget
+    ) -> Bool {
+        // Recognize /regex/ before length checks so oversized inputs never fall through
+        // to glob matching, and inconclusive evaluations fail closed for @exclude.
+        if isRegexIncludePattern(pattern) {
+            guard pattern.utf8.count <= 4_096, url.utf8.count <= 16_384, !regexBudget.isExhausted else {
+                return excluding
             }
-            return boundedRegexMatch(regex, in: url, range: urlRange)
+            return regexBudget.run { deadline in
+                let body = String(pattern.dropFirst().dropLast())
+                    .replacingOccurrences(of: "\\/", with: "/")
+                guard let regex = cachedRegex(
+                    for: "regex:\(body)",
+                    cache: includeRegexCache,
+                    buildRegexPattern: { _ in body }
+                ) else {
+                    return excluding
+                }
+                switch boundedFirstMatch(regex, in: url, range: urlRange, deadline: deadline) {
+                case .matched: return true
+                case .noMatch: return false
+                case .indeterminate: return excluding
+                }
+            }
         }
 
         var effectivePattern = pattern
@@ -1623,51 +1795,82 @@ public struct UserScript: Identifiable, Codable, Hashable, Sendable {
             }
         }
 
-        // Ordinary ASCII globs need no regex compilation or cache entry. Keep
-        // ICU for question marks and Unicode/newlines, whose semantics differ.
-        if effectiveASCII, !effectivePattern.contains("?"), effectivePattern.utf8.allSatisfy({ $0 < 128 }) {
-            return wildcardMatch(pattern: effectivePattern[...], value: effectiveURL)
+        // Match globs on printable-ASCII URLs without ICU so crafted URLs cannot induce backtracking.
+        if effectiveASCII {
+            return effectivePattern.withUTF8 { patternBytes in
+                effectiveURL.withUTF8 { urlBytes in
+                    globMatch(pattern: patternBytes, value: urlBytes)
+                }
+            }
         }
 
-        guard let regex = cachedRegex(
-            for: effectivePattern,
-            cache: includeRegexCache,
-            buildRegexPattern: { sourcePattern in
-                // Escape first, then restore wildcard semantics.
-                var regexPattern = NSRegularExpression.escapedPattern(for: sourcePattern)
-                regexPattern = regexPattern.replacingOccurrences(of: "\\*", with: ".*")
-                regexPattern = regexPattern.replacingOccurrences(of: "\\?", with: ".")
-                return "^\(regexPattern)$"
+        guard !regexBudget.isExhausted else { return excluding }
+        return regexBudget.run { deadline in
+            // Prefix glob keys so a glob spelled "regex:BODY" cannot alias /BODY/ in includeRegexCache.
+            guard let regex = cachedRegex(
+                for: "glob:\(effectivePattern)",
+                cache: includeRegexCache,
+                buildRegexPattern: { _ in
+                    var regexPattern = NSRegularExpression.escapedPattern(for: effectivePattern)
+                    regexPattern = regexPattern.replacingOccurrences(of: "\\*", with: ".*")
+                    regexPattern = regexPattern.replacingOccurrences(of: "\\?", with: ".")
+                    return "^\(regexPattern)$"
+                }
+            ) else {
+                return excluding
             }
-        ) else {
-            return false
+            switch boundedFirstMatch(regex, in: effectiveURL, range: effectiveRange, deadline: deadline) {
+            case .matched: return true
+            case .noMatch: return false
+            case .indeterminate: return excluding
+            }
         }
-        return regex.firstMatch(in: effectiveURL, options: [], range: effectiveRange) != nil
     }
 
-    private static func boundedRegexMatch(
+    private static func globMatch(pattern: UnsafeBufferPointer<UInt8>, value: UnsafeBufferPointer<UInt8>) -> Bool {
+        let star = UInt8(ascii: "*"), qmark = UInt8(ascii: "?")
+        var p = 0, v = 0, starP = -1, starV = 0
+        while v < value.count {
+            if p < pattern.count, pattern[p] == star {
+                starP = p; starV = v; p += 1
+            } else if p < pattern.count, pattern[p] == qmark || pattern[p] == value[v] {
+                p += 1; v += 1
+            } else if starP >= 0 {
+                p = starP + 1; starV += 1; v = starV
+            } else {
+                return false
+            }
+        }
+        while p < pattern.count, pattern[p] == star { p += 1 }
+        return p == pattern.count
+    }
+
+    static func boundedFirstMatch(
         _ regex: NSRegularExpression,
         in value: String,
+        options: NSRegularExpression.MatchingOptions = [],
         range: NSRange,
-        budget: TimeInterval = 0.025
-    ) -> Bool {
-        let deadline = ProcessInfo.processInfo.systemUptime + budget
-        var matched = false
+        deadline: TimeInterval
+    ) -> RegexMatchOutcome {
+        var outcome: RegexMatchOutcome = .noMatch
         regex.enumerateMatches(
             in: value,
-            options: [.reportProgress, .reportCompletion],
+            options: options.union([.reportProgress, .reportCompletion]),
             range: range
         ) { result, flags, stop in
-            if result != nil {
-                matched = true
+            if let result {
+                outcome = .matched(result)
                 stop.pointee = true
                 return
             }
-            if flags.contains(.progress), ProcessInfo.processInfo.systemUptime >= deadline {
+            if flags.contains(.internalError)
+                || (flags.contains(.progress) && ProcessInfo.processInfo.systemUptime >= deadline)
+            {
+                outcome = .indeterminate
                 stop.pointee = true
             }
         }
-        return matched
+        return outcome
     }
 
     private static func isRegexIncludePattern(_ pattern: String) -> Bool {

@@ -23,31 +23,18 @@ import CryptoKit
 import os.log
 import SafariServices
 
-/// File-backed store for one-time migration flags, the 4.0 upgrade notice, and
-/// the last applied/failed upgrade signature. Persisted atomically alongside
-/// `ProtobufData` instead of relying on app-group `UserDefaults`, which can
-/// lose writes across relaunches when `cfprefsd` rejects or detaches from an
-/// app-group suite.
 public enum UpgradeStateStore {
     public enum StartupPendingAction: String, Equatable, Sendable {
-        case none
-        case rebuild
-        case keepPending
-        case scheduleBasicAutoApply
+        case none, rebuild, keepPending, scheduleBasicAutoApply
     }
 
     public static func startupPendingAction(
-        hasCompletedOnboarding: Bool,
-        needsRebuild: Bool,
-        hasPersistedPendingChanges: Bool,
-        isAdvancedMode: Bool,
-        isHeadless: Bool
+        hasCompletedOnboarding: Bool, needsRebuild: Bool, hasPersistedPendingChanges: Bool, isAdvancedMode: Bool, isHeadless: Bool
     ) -> StartupPendingAction {
         guard hasCompletedOnboarding else { return .none }
         if needsRebuild { return .rebuild }
         guard hasPersistedPendingChanges else { return .none }
-        if !isAdvancedMode && !isHeadless { return .scheduleBasicAutoApply }
-        return .keepPending
+        return (!isAdvancedMode && !isHeadless) ? .scheduleBasicAutoApply : .keepPending
     }
 
     public struct State: Codable, Equatable, Sendable {
@@ -59,12 +46,9 @@ public enum UpgradeStateStore {
         public var unappliedFilterChangesToken: String?
 
         public init(
-            upgradeNoticeSeen: Bool? = nil,
-            lastAppliedUpgradeSignature: String? = nil,
-            lastFailedUpgradeSignature: String? = nil,
-            adGuardHandoverPending: [String]? = nil,
-            completedMigrations: [String: Bool] = [:],
-            unappliedFilterChangesToken: String? = nil
+            upgradeNoticeSeen: Bool? = nil, lastAppliedUpgradeSignature: String? = nil,
+            lastFailedUpgradeSignature: String? = nil, adGuardHandoverPending: [String]? = nil,
+            completedMigrations: [String: Bool] = [:], unappliedFilterChangesToken: String? = nil
         ) {
             self.upgradeNoticeSeen = upgradeNoticeSeen
             self.lastAppliedUpgradeSignature = lastAppliedUpgradeSignature
@@ -80,7 +64,6 @@ public enum UpgradeStateStore {
     private static let fileLockTimeout: TimeInterval = 5.0
     private static let legacyNoticeKey = "wBlock.upgradeNotice.4.0"
     private static let legacyFailedSignatureKey = "wBlock.lastFailedUpgradeSignature"
-    /// Guarded by `lock`. Invalidated automatically whenever the file's POSIX stamp changes.
     nonisolated(unsafe) private static var cachedStates: [String: (stamp: FileStamp?, state: State?)] = [:]
 
     private enum LoadResult { case missing, loaded(State), corrupt, ioError }
@@ -112,36 +95,24 @@ public enum UpgradeStateStore {
         return .loaded(state)
     }
 
-    /// Reads the persisted state without taking a POSIX `flock`, using `FileStamp`
-    /// to reuse the decoded in-memory state when the file on disk has not changed.
-    /// Writes are atomic renames, so an unlocked read never observes a partial file.
     private static func loadCachedState(from url: URL) -> State? {
         let path = url.path
         lock.lock()
         let currentStamp = FileStamp.capture(at: url)
         if let entry = cachedStates[path], entry.stamp == currentStamp {
-            let state = entry.state
             lock.unlock()
-            return state
+            return entry.state
         }
         lock.unlock()
 
         guard let currentStamp else {
-            lock.lock()
-            cachedStates[path] = (nil, nil)
-            lock.unlock()
+            lock.lock(); cachedStates[path] = (nil, nil); lock.unlock()
             return nil
         }
-
         guard let data = try? Data(contentsOf: url),
-              let state = try? JSONDecoder().decode(State.self, from: data)
-        else {
-            return nil
-        }
+              let state = try? JSONDecoder().decode(State.self, from: data) else { return nil }
         if FileStamp.capture(at: url) == currentStamp {
-            lock.lock()
-            cachedStates[path] = (currentStamp, state)
-            lock.unlock()
+            lock.lock(); cachedStates[path] = (currentStamp, state); lock.unlock()
         }
         return state
     }
@@ -165,17 +136,11 @@ public enum UpgradeStateStore {
     }
 
     private static func read<T>(
-        storeURL: URL?,
-        legacyDefaults: UserDefaults?,
-        legacyKey: String,
-        get: (State) -> T?,
-        set: (inout State, T) -> Void,
-        readLegacy: (UserDefaults, String) -> T?
+        storeURL: URL?, legacyDefaults: UserDefaults?, legacyKey: String,
+        get: (State) -> T?, set: (inout State, T) -> Void, readLegacy: (UserDefaults, String) -> T?
     ) -> T? {
         let url = storeURL ?? defaultStoreURL()
-        if let cached = loadCachedState(from: url), let value = get(cached) {
-            return value
-        }
+        if let cached = loadCachedState(from: url), let value = get(cached) { return value }
         let defaults = legacyDefaults ?? (storeURL == nil ? defaultLegacyDefaults() : nil)
         guard let defaults, readLegacy(defaults, legacyKey) != nil else { return nil }
         return withStoreLock(url: url) {
@@ -194,23 +159,16 @@ public enum UpgradeStateStore {
         }
     }
 
-    private static func write(
-        storeURL: URL?,
-        legacyKey: String? = nil,
-        clearLegacyAlways: Bool = false,
-        mutate: (inout State) -> Bool
-    ) {
+    private static func write(storeURL: URL?, legacyKey: String? = nil, clearLegacyAlways: Bool = false, mutate: (inout State) -> Bool) {
         let url = storeURL ?? defaultStoreURL()
         withStoreLock(url: url) {
             let loaded = loadUnlocked(from: url)
             if case .ioError = loaded { return }
             if case .corrupt = loaded { quarantineCorruptFile(at: url) }
             var state = { if case .loaded(let s) = loaded { return s } else { return State() } }()
-            if mutate(&state) {
-                if saveUnlocked(state, to: url), storeURL == nil, let legacyKey {
-                    defaultLegacyDefaults()?.removeObject(forKey: legacyKey)
-                }
-            } else if clearLegacyAlways, storeURL == nil, let legacyKey {
+            let didMutate = mutate(&state)
+            let shouldClearLegacy = didMutate ? saveUnlocked(state, to: url) : clearLegacyAlways
+            if shouldClearLegacy, storeURL == nil, let legacyKey {
                 defaultLegacyDefaults()?.removeObject(forKey: legacyKey)
             }
         }
@@ -255,12 +213,10 @@ public enum UpgradeStateStore {
         }
     }
 
-    /// Returns nil only before the device has recorded its handover list.
     public static func adGuardHandoverPending(legacyKey: String, storeURL: URL? = nil, legacyDefaults: UserDefaults? = nil) -> Set<UUID>? {
         read(storeURL: storeURL, legacyDefaults: legacyDefaults, legacyKey: legacyKey,
              get: \.adGuardHandoverPending, set: { $0.adGuardHandoverPending = $1 },
-             readLegacy: { $0.stringArray(forKey: $1) })
-            .map { Set($0.compactMap(UUID.init)) }
+             readLegacy: { $0.stringArray(forKey: $1) }).map { Set($0.compactMap(UUID.init)) }
     }
 
     public static func setAdGuardHandoverPending(_ ids: Set<UUID>, storeURL: URL? = nil) {
@@ -273,8 +229,7 @@ public enum UpgradeStateStore {
 
     public static func hasCompletedMigration(_ key: String, storeURL: URL? = nil, legacyDefaults: UserDefaults? = nil) -> Bool {
         read(storeURL: storeURL, legacyDefaults: legacyDefaults, legacyKey: key,
-             get: { $0.completedMigrations[key] == true ? true : nil },
-             set: { $0.completedMigrations[key] = $1 },
+             get: { $0.completedMigrations[key] == true ? true : nil }, set: { $0.completedMigrations[key] = $1 },
              readLegacy: { $0.bool(forKey: $1) ? true : nil }) ?? false
     }
 
@@ -294,14 +249,10 @@ public enum UpgradeStateStore {
     }
 
     @discardableResult
-    public static func markUnappliedFilterChanges(
-        token: String = UUID().uuidString,
-        storeURL: URL? = nil
-    ) -> String {
+    public static func markUnappliedFilterChanges(token: String = UUID().uuidString, storeURL: URL? = nil) -> String {
         write(storeURL: storeURL) {
             guard $0.unappliedFilterChangesToken != token else { return false }
-            $0.unappliedFilterChangesToken = token
-            return true
+            $0.unappliedFilterChangesToken = token; return true
         }
         return token
     }
@@ -309,16 +260,14 @@ public enum UpgradeStateStore {
     public static func clearUnappliedFilterChanges(storeURL: URL? = nil) {
         write(storeURL: storeURL) {
             guard $0.unappliedFilterChangesToken != nil else { return false }
-            $0.unappliedFilterChangesToken = nil
-            return true
+            $0.unappliedFilterChangesToken = nil; return true
         }
     }
 
     public static func clearUnappliedFilterChanges(ifMatching token: String, storeURL: URL? = nil) {
         write(storeURL: storeURL) {
             guard $0.unappliedFilterChangesToken == token else { return false }
-            $0.unappliedFilterChangesToken = nil
-            return true
+            $0.unappliedFilterChangesToken = nil; return true
         }
     }
 
@@ -334,39 +283,24 @@ public enum UpgradeStateStore {
 import UIKit
 #endif
 
-/// A blocker came out over Safari's size or rule limit.
 public struct ContentBlockerLimitError: LocalizedError, Sendable {
     public let message: String
     public var errorDescription: String? { message }
 }
 
-/// Actor to ensure we don't run overlapping auto-updates from multiple extension
-/// entry points concurrently.
-/// Moving average of what a blocker costs to compile and reload, measured on each real rebuild.
-/// A background run without a full rebuild uses it to judge whether one blocker fits the time left.
 private enum BlockerRebuildCost {
     private static var defaults: UserDefaults? { UserDefaults(suiteName: GroupIdentifier.shared.value) }
-
-    private static func key(_ bundleIdentifier: String) -> String {
-        "rebuildCostSeconds.\(bundleIdentifier)"
-    }
-
-    static func expected(for bundleIdentifier: String) -> TimeInterval? {
-        defaults?.object(forKey: key(bundleIdentifier)) as? TimeInterval
-    }
-
+    private static func key(_ bundleIdentifier: String) -> String { "rebuildCostSeconds.\(bundleIdentifier)" }
+    static func expected(for bundleIdentifier: String) -> TimeInterval? { defaults?.object(forKey: key(bundleIdentifier)) as? TimeInterval }
     static func record(seconds: TimeInterval, for bundleIdentifier: String) {
         guard let defaults else { return }
-        let previous = expected(for: bundleIdentifier)
-        defaults.set(previous.map { $0 * 0.7 + seconds * 0.3 } ?? seconds, forKey: key(bundleIdentifier))
+        defaults.set(expected(for: bundleIdentifier).map { $0 * 0.7 + seconds * 0.3 } ?? seconds, forKey: key(bundleIdentifier))
     }
 }
 
 public actor SharedAutoUpdateManager {
     public static let shared = SharedAutoUpdateManager()
 
-    // MARK: - Cached Status for Performance
-    /// Public struct to hold auto-update status with named properties for clarity and safety.
     public struct AutoUpdateStatus {
         public let scheduledAt: Date?
         public let remaining: TimeInterval?
@@ -377,13 +311,9 @@ public actor SharedAutoUpdateManager {
         public let isOverdue: Bool
 
         public init(scheduledAt: Date?, remaining: TimeInterval?, intervalHours: Double, lastCheckTime: Date?, lastSuccessful: Date?, isRunning: Bool, isOverdue: Bool) {
-            self.scheduledAt = scheduledAt
-            self.remaining = remaining
-            self.intervalHours = intervalHours
-            self.lastCheckTime = lastCheckTime
-            self.lastSuccessful = lastSuccessful
-            self.isRunning = isRunning
-            self.isOverdue = isOverdue
+            self.scheduledAt = scheduledAt; self.remaining = remaining; self.intervalHours = intervalHours
+            self.lastCheckTime = lastCheckTime; self.lastSuccessful = lastSuccessful
+            self.isRunning = isRunning; self.isOverdue = isOverdue
         }
     }
 
@@ -400,58 +330,33 @@ public actor SharedAutoUpdateManager {
         public let allowsFullRebuild: Bool
 
         public init(
-            trigger: String,
-            isBackground: Bool = false,
-            deadline: Date? = nil,
-            minimumTimeForNetwork: TimeInterval = 0,
-            minimumTimeForConversionTarget: TimeInterval = 0,
-            minimumTimeForReloadRetry: TimeInterval = 0,
-            minimumTimeForAdvancedEngine: TimeInterval = 0,
-            minimumTimeForUserScripts: TimeInterval = 0,
-            minimumTimeForFinalSave: TimeInterval = 0,
+            trigger: String, isBackground: Bool = false, deadline: Date? = nil,
+            minimumTimeForNetwork: TimeInterval = 0, minimumTimeForConversionTarget: TimeInterval = 0,
+            minimumTimeForReloadRetry: TimeInterval = 0, minimumTimeForAdvancedEngine: TimeInterval = 0,
+            minimumTimeForUserScripts: TimeInterval = 0, minimumTimeForFinalSave: TimeInterval = 0,
             allowsFullRebuild: Bool = true
         ) {
-            self.trigger = trigger
-            self.isBackground = isBackground
-            self.deadline = deadline
-            self.minimumTimeForNetwork = minimumTimeForNetwork
-            self.minimumTimeForConversionTarget = minimumTimeForConversionTarget
-            self.minimumTimeForReloadRetry = minimumTimeForReloadRetry
-            self.minimumTimeForAdvancedEngine = minimumTimeForAdvancedEngine
-            self.minimumTimeForUserScripts = minimumTimeForUserScripts
-            self.minimumTimeForFinalSave = minimumTimeForFinalSave
+            self.trigger = trigger; self.isBackground = isBackground; self.deadline = deadline
+            self.minimumTimeForNetwork = minimumTimeForNetwork; self.minimumTimeForConversionTarget = minimumTimeForConversionTarget
+            self.minimumTimeForReloadRetry = minimumTimeForReloadRetry; self.minimumTimeForAdvancedEngine = minimumTimeForAdvancedEngine
+            self.minimumTimeForUserScripts = minimumTimeForUserScripts; self.minimumTimeForFinalSave = minimumTimeForFinalSave
             self.allowsFullRebuild = allowsFullRebuild
         }
 
-        public static func foreground(trigger: String) -> Self {
-            Self(trigger: trigger)
-        }
+        public static func foreground(trigger: String) -> Self { Self(trigger: trigger) }
 
-        public static func background(
-            trigger: String,
-            deadline: Date?,
-            allowsFullRebuild: Bool
-        ) -> Self {
+        public static func background(trigger: String, deadline: Date?, allowsFullRebuild: Bool) -> Self {
             Self(
-                trigger: trigger,
-                isBackground: true,
-                deadline: deadline,
-                minimumTimeForNetwork: 15,
-                minimumTimeForConversionTarget: 12,
-                minimumTimeForReloadRetry: 8,
-                minimumTimeForAdvancedEngine: 10,
-                minimumTimeForUserScripts: 8,
-                minimumTimeForFinalSave: 3,
+                trigger: trigger, isBackground: true, deadline: deadline,
+                minimumTimeForNetwork: 15, minimumTimeForConversionTarget: 12, minimumTimeForReloadRetry: 8,
+                minimumTimeForAdvancedEngine: 10, minimumTimeForUserScripts: 8, minimumTimeForFinalSave: 3,
                 allowsFullRebuild: allowsFullRebuild
             )
         }
     }
 
     public enum AutoUpdateCompletionResult: Sendable, Equatable {
-        case appliedUpdates
-        case stagedUpdates
-        case noFilterUpdates
-        case noSelectedFilters
+        case appliedUpdates, stagedUpdates, noFilterUpdates, noSelectedFilters
     }
 
     public struct AutoUpdateCompletion: Sendable, Equatable {
@@ -463,56 +368,33 @@ public actor SharedAutoUpdateManager {
         public let failedScripts: Int
 
         public init(
-            result: AutoUpdateCompletionResult,
-            checkedFilters: Int,
-            updatedFilters: Int,
-            failedFilters: Int = 0,
-            updatedScripts: Int,
-            failedScripts: Int
+            result: AutoUpdateCompletionResult, checkedFilters: Int, updatedFilters: Int,
+            failedFilters: Int = 0, updatedScripts: Int, failedScripts: Int
         ) {
-            self.result = result
-            self.checkedFilters = checkedFilters
-            self.updatedFilters = updatedFilters
-            self.failedFilters = failedFilters
-            self.updatedScripts = updatedScripts
-            self.failedScripts = failedScripts
+            self.result = result; self.checkedFilters = checkedFilters; self.updatedFilters = updatedFilters
+            self.failedFilters = failedFilters; self.updatedScripts = updatedScripts; self.failedScripts = failedScripts
         }
     }
 
     public enum AutoUpdateRunOutcome: Sendable, Equatable {
-        case completed(AutoUpdateCompletion)
-        case skipped(reason: String)
-        case cancelled
-        case deferred(phase: String)
-        case failed(message: String)
-        /// A blocker came out over Safari's size or rule limit, so nothing
-        /// was applied until the user turns lists off.
-        case overLimit(message: String)
+        case completed(AutoUpdateCompletion), skipped(reason: String), cancelled
+        case deferred(phase: String), failed(message: String), overLimit(message: String)
 
-        /// A deferral is the planned result of a background budget that ran short. Its work
-        /// waits in PendingFilterUpdateRevisions, so iOS should not count it as a failure.
         public var isSuccessfulForBackgroundTask: Bool {
             switch self {
-            case .completed(_), .skipped(_), .deferred(_):
-                return true
-            case .cancelled, .failed(_), .overLimit(_):
-                return false
+            case .completed, .skipped, .deferred: return true
+            case .cancelled, .failed, .overLimit: return false
             }
         }
     }
 
     private var cachedStatus: AutoUpdateStatus?
     private var lastStatusCheck: Date?
-    private let statusCacheTTL: TimeInterval = 5.0 // 5 seconds cache
+    private let statusCacheTTL: TimeInterval = 5.0
     private var runInProgress = false
-    /// Forced requests that arrived during a run; that run's outcome answers them.
     private var joinedRuns: [CheckedContinuation<AutoUpdateRunOutcome, Never>] = []
-    /// Held by the app around its own update check and apply so an in-process
-    /// run does not rebuild the same targets concurrently (#821), and the app
-    /// does not check or apply on top of a run that has started.
     private var foregroundGate = ForegroundRunGate()
 
-    /// Claims app work, first waiting out a run that has started.
     public func beginForegroundWork() async {
         while await withCheckedContinuation({ (claimed: CheckedContinuation<Bool, Never>) in
             if foregroundGate.beginForegroundWork(orWait: { claimed.resume(returning: false) }) {
@@ -521,50 +403,28 @@ public actor SharedAutoUpdateManager {
         }) == false {}
     }
 
-    public func endForegroundWork() {
-        foregroundGate.endForegroundWork()
-    }
+    public func endForegroundWork() { foregroundGate.endForegroundWork() }
+    private func finishForegroundRun() { foregroundGate.finishRun().forEach { $0() } }
 
-    private func finishForegroundRun() {
-        foregroundGate.finishRun().forEach { $0() }
-    }
-
-    /// Stage of a run in this process, so the app can show a run it did not start.
     public enum RunProgress: Sendable, Equatable {
-        case checking(done: Int, total: Int)
-        case converting(done: Int, total: Int)
-        case reloading(done: Int, total: Int)
-        /// Engine publish, userscript updates, and the final save.
-        case saving
-        case finished(AutoUpdateCompletion?)
+        case checking(done: Int, total: Int), converting(done: Int, total: Int), reloading(done: Int, total: Int)
+        case saving, finished(AutoUpdateCompletion?)
     }
 
-    /// Set by the app; helper processes leave it nil.
     @MainActor public static var runProgressHandler: ((RunProgress) -> Void)?
-
-    private func reportRunProgress(_ progress: RunProgress) async {
-        await MainActor.run { Self.runProgressHandler?(progress) }
-    }
+    private func reportRunProgress(_ progress: RunProgress) async { await MainActor.run { Self.runProgressHandler?(progress) } }
 
     private let sharedAutoUpdateLogFilename = "auto_update.log"
-
     private let log = OSLog(subsystem: "wBlockCoreService", category: "SharedAutoUpdate")
-    private static let isAppExtensionProcess: Bool = {
-        let mainBundle = Bundle.main
-        if mainBundle.bundleURL.pathExtension == "appex" {
-            return true
-        }
-        return mainBundle.object(forInfoDictionaryKey: "NSExtension") != nil
-    }()
+    private static let isAppExtensionProcess: Bool =
+        Bundle.main.bundleURL.pathExtension == "appex" || Bundle.main.object(forInfoDictionaryKey: "NSExtension") != nil
     private var hasLoggedExtensionSafeModeNotice = false
     private var stagingInProgress = false
 
-    // Configured URLSession for better resource management
     private lazy var urlSession: URLSession = {
         let config = URLSessionConfiguration.default
         config.timeoutIntervalForRequest = 30
         config.timeoutIntervalForResource = 120
-        // Update checks must see a fresh push; filters send their own validators.
         config.urlCache = nil
         config.requestCachePolicy = .reloadIgnoringLocalCacheData
         return URLSession(configuration: config)
@@ -573,15 +433,10 @@ public actor SharedAutoUpdateManager {
     private init() {}
 
     @inline(__always)
-    private func throwIfCancelled() throws {
-        if Task.isCancelled {
-            throw CancellationError()
-        }
-    }
+    private func throwIfCancelled() throws { if Task.isCancelled { throw CancellationError() } }
 
     private enum AutoUpdateError: LocalizedError {
         case sharedContainerUnavailable
-        /// Each entry names the blocker and Safari's reason.
         case contentBlockerReloadFailed(failures: [String])
         case advancedEngineOperationFailed(phase: String, underlying: Error)
         case backgroundBudgetExpired(phase: String, remainingSeconds: Int)
@@ -591,48 +446,32 @@ public actor SharedAutoUpdateManager {
 
         var failurePhase: String? {
             switch self {
-            case .sharedContainerUnavailable:
-                return "shared_container"
-            case .contentBlockerReloadFailed:
-                return "content_blocker_reload"
-            case let .advancedEngineOperationFailed(phase, _):
-                return phase
-            case let .backgroundBudgetExpired(phase, _):
-                return phase
-            case let .backgroundFullRebuildDeferred(phase):
-                return phase
-            case .selectedFilterStateUnavailable:
-                return "selected_filter_state"
-            case let .statePersistenceFailed(context):
-                return context
+            case .sharedContainerUnavailable: return "shared_container"
+            case .contentBlockerReloadFailed: return "content_blocker_reload"
+            case .advancedEngineOperationFailed(let phase, _),
+                 .backgroundBudgetExpired(let phase, _),
+                 .backgroundFullRebuildDeferred(let phase): return phase
+            case .selectedFilterStateUnavailable: return "selected_filter_state"
+            case .statePersistenceFailed(let context): return context
             }
         }
 
         var isDeferred: Bool {
             switch self {
-            case .backgroundBudgetExpired, .backgroundFullRebuildDeferred:
-                return true
-            default:
-                return false
+            case .backgroundBudgetExpired, .backgroundFullRebuildDeferred: return true
+            default: return false
             }
         }
 
         var errorDescription: String? {
             switch self {
-            case .sharedContainerUnavailable:
-                return "Shared app group container unavailable."
-            case let .contentBlockerReloadFailed(failures):
-                return "Failed to reload \(failures.joined(separator: ", "))."
-            case let .advancedEngineOperationFailed(_, underlying):
-                return LogErrorDescriber.describe(underlying)
-            case let .backgroundBudgetExpired(phase, remainingSeconds):
-                return "Background budget expired before \(phase) with \(remainingSeconds)s remaining."
-            case let .backgroundFullRebuildDeferred(phase):
-                return "Background policy deferred \(phase)."
-            case .selectedFilterStateUnavailable:
-                return "Selected filter state is unavailable while existing blocker output is present."
-            case let .statePersistenceFailed(context):
-                return "Failed to persist auto-update state during \(context)."
+            case .sharedContainerUnavailable: return "Shared app group container unavailable."
+            case let .contentBlockerReloadFailed(failures): return "Failed to reload \(failures.joined(separator: ", "))."
+            case let .advancedEngineOperationFailed(_, underlying): return LogErrorDescriber.describe(underlying)
+            case let .backgroundBudgetExpired(phase, remainingSeconds): return "Background budget expired before \(phase) with \(remainingSeconds)s remaining."
+            case let .backgroundFullRebuildDeferred(phase): return "Background policy deferred \(phase)."
+            case .selectedFilterStateUnavailable: return "Selected filter state is unavailable while existing blocker output is present."
+            case let .statePersistenceFailed(context): return "Failed to persist auto-update state during \(context)."
             }
         }
     }
@@ -651,26 +490,15 @@ public actor SharedAutoUpdateManager {
         static let runCleanupSave = "run_cleanup_save"
     }
 
-    private func checkBudget(
-        _ policy: AutoUpdateExecutionPolicy,
-        phase: String,
-        requiredTime: TimeInterval
-    ) throws {
+    private func checkBudget(_ policy: AutoUpdateExecutionPolicy, phase: String, requiredTime: TimeInterval) throws {
         guard policy.isBackground, let deadline = policy.deadline else { return }
-
         let remaining = deadline.timeIntervalSinceNow
         guard remaining >= requiredTime else {
-            throw AutoUpdateError.backgroundBudgetExpired(
-                phase: phase,
-                remainingSeconds: max(0, Int(remaining.rounded(.down)))
-            )
+            throw AutoUpdateError.backgroundBudgetExpired(phase: phase, remainingSeconds: max(0, Int(remaining.rounded(.down))))
         }
     }
 
-    private func requireFullRebuildAllowed(
-        _ policy: AutoUpdateExecutionPolicy,
-        phase: String
-    ) throws {
+    private func requireFullRebuildAllowed(_ policy: AutoUpdateExecutionPolicy, phase: String) throws {
         guard policy.isBackground, !policy.allowsFullRebuild else { return }
         throw AutoUpdateError.backgroundFullRebuildDeferred(phase: phase)
     }
@@ -681,20 +509,9 @@ public actor SharedAutoUpdateManager {
         }
     }
 
-    private func publishAdvancedEngine(
-        advancedRulesSnippets: [String],
-        policy: AutoUpdateExecutionPolicy,
-        failureLogPrefix: String
-    ) throws {
-        let phase = advancedRulesSnippets.isEmpty
-            ? AutoUpdateBudgetPhase.advancedEngineClear
-            : AutoUpdateBudgetPhase.advancedEngineBuild
-        try checkBudget(
-            policy,
-            phase: phase,
-            requiredTime: policy.minimumTimeForAdvancedEngine
-        )
-
+    private func publishAdvancedEngine(advancedRulesSnippets: [String], policy: AutoUpdateExecutionPolicy, failureLogPrefix: String) throws {
+        let phase = advancedRulesSnippets.isEmpty ? AutoUpdateBudgetPhase.advancedEngineClear : AutoUpdateBudgetPhase.advancedEngineBuild
+        try checkBudget(policy, phase: phase, requiredTime: policy.minimumTimeForAdvancedEngine)
         do {
             try ContentBlockerService.publishCombinedFilterEngine(
                 combinedAdvancedRules: advancedRulesSnippets.joined(separator: "\n"),
@@ -702,89 +519,55 @@ public actor SharedAutoUpdateManager {
             )
         } catch {
             appendSharedLog("\(failureLogPrefix): \(error.localizedDescription)")
-            throw AutoUpdateError.advancedEngineOperationFailed(
-                phase: phase,
-                underlying: error
-            )
+            throw AutoUpdateError.advancedEngineOperationFailed(phase: phase, underlying: error)
         }
     }
 
-    private func clearPersistedRunningFlag(
-        clearedMessage: String,
-        persistFailureMessage: String
-    ) async {
+    private func clearPersistedRunningFlag(clearedMessage: String, persistFailureMessage: String) async {
         await ProtobufDataManager.shared.setAutoUpdateIsRunning(false)
         let didPersist = await ProtobufDataManager.shared.saveDataImmediately()
         appendSharedLog(clearedMessage)
-        if !didPersist {
-            appendSharedLog(persistFailureMessage)
-        }
+        if !didPersist { appendSharedLog(persistFailureMessage) }
     }
 
     private struct RebuildTargetMetrics {
-        let targetName: String
-        let cacheHit: Bool
-        let conversionMs: Int
-        let reloadMs: Int
-        let reloadAttempts: Int
-        let safariRules: Int
+        let targetName: String; let cacheHit: Bool; let conversionMs: Int
+        let reloadMs: Int; let reloadAttempts: Int; let safariRules: Int
     }
 
     private struct RebuildAndReloadSummary {
-        let targetCount: Int
-        let cacheHits: Int
-        let cacheMisses: Int
-        let safariRulesTotal: Int
-        let conversionDurationMs: Int
-        let reloadDurationMs: Int
-        let totalReloadAttempts: Int
-        let slowestTarget: String
+        let targetCount: Int; let cacheHits: Int; let cacheMisses: Int
+        let safariRulesTotal: Int; let conversionDurationMs: Int; let reloadDurationMs: Int
+        let totalReloadAttempts: Int; let slowestTarget: String
         let admittedSourceRuleCountsByFilterID: [UUID: Int]
     }
 
-    // MARK: - Protobuf Data Access Helpers
-
     private struct AutoUpdateSettingsSnapshot: Sendable {
-        let hasCompletedOnboarding: Bool
-        let isScheduleActive: Bool
-        let filtersEnabled: Bool
-        let hasEffectiveFilterAutoUpdate: Bool
-        let intervalHours: Double
-        let lastCheckTime: Int64
-        let runningSinceTime: Int64
-        let lastSuccessfulTime: Int64
-        let nextEligibleTime: Int64
-        let forceNext: Bool
-        let isRunning: Bool
+        let hasCompletedOnboarding: Bool; let isScheduleActive: Bool
+        let filtersEnabled: Bool; let hasEffectiveFilterAutoUpdate: Bool
+        let intervalHours: Double; let lastCheckTime: Int64; let runningSinceTime: Int64
+        let lastSuccessfulTime: Int64; let nextEligibleTime: Int64
+        let forceNext: Bool; let isRunning: Bool
 
         func dueTime(now: TimeInterval) -> TimeInterval? {
-            BackgroundUpdateSchedule.dueTime(now: now, intervalHours: intervalHours,
-                nextEligibleTime: nextEligibleTime, lastCheckTime: lastCheckTime)
+            BackgroundUpdateSchedule.dueTime(now: now, intervalHours: intervalHours, nextEligibleTime: nextEligibleTime, lastCheckTime: lastCheckTime)
         }
     }
 
-    /// Reads all auto-update settings in a single MainActor hop.
     private func readAutoUpdateSettings() async -> AutoUpdateSettingsSnapshot {
-        return await MainActor.run {
-            let manager = ProtobufDataManager.shared
-            let interval = BackgroundUpdateSchedule.intervalHours(manager.autoUpdateIntervalHours)
+        await MainActor.run {
+            let m = ProtobufDataManager.shared
             return AutoUpdateSettingsSnapshot(
-                hasCompletedOnboarding: manager.hasCompletedOnboarding,
-                isScheduleActive: manager.isAutoUpdateScheduleActive,
-                filtersEnabled: manager.autoUpdateFiltersEnabled,
-                hasEffectiveFilterAutoUpdate: manager.hasEffectiveFilterAutoUpdate,
-                intervalHours: interval,
-                lastCheckTime: manager.autoUpdateLastCheckTime,
-                runningSinceTime: manager.autoUpdateRunningSinceTimestamp,
-                lastSuccessfulTime: manager.autoUpdateLastSuccessfulTime,
-                nextEligibleTime: manager.autoUpdateNextEligibleTime,
-                forceNext: manager.autoUpdateForceNext,
-                isRunning: manager.autoUpdateIsRunning
+                hasCompletedOnboarding: m.hasCompletedOnboarding, isScheduleActive: m.isAutoUpdateScheduleActive,
+                filtersEnabled: m.autoUpdateFiltersEnabled, hasEffectiveFilterAutoUpdate: m.hasEffectiveFilterAutoUpdate,
+                intervalHours: BackgroundUpdateSchedule.intervalHours(m.autoUpdateIntervalHours),
+                lastCheckTime: m.autoUpdateLastCheckTime, runningSinceTime: m.autoUpdateRunningSinceTimestamp,
+                lastSuccessfulTime: m.autoUpdateLastSuccessfulTime, nextEligibleTime: m.autoUpdateNextEligibleTime,
+                forceNext: m.autoUpdateForceNext, isRunning: m.autoUpdateIsRunning
             )
         }
     }
 
-    /// How long a run that hit errors waits before trying again.
     static func retryDelaySeconds(intervalHours: Double) -> TimeInterval {
         min(3600.0, max(900.0, intervalHours * 3600 * 0.25))
     }
@@ -796,10 +579,11 @@ public actor SharedAutoUpdateManager {
         }
     }
 
-    /// Filtering exceptions for background rebuilds. Includes filter-only sites so an
-    /// auto-update does not silently re-enable filtering on them (issue #652).
+    /// Filtering exceptions for background rebuilds. Refreshes from disk first and
+    /// includes filter-only sites so an auto-update does not revert Safari site switches (#652).
     private func getDisabledSites() async -> [String] {
-        await MainActor.run {
+        _ = await ProtobufDataManager.shared.refreshFromDiskIfModified()
+        return await MainActor.run {
             let manager = ProtobufDataManager.shared
             return DisabledSitesNormalizer.effectiveFilterDisabledDomains(
                 master: manager.disabledSites,
@@ -915,7 +699,19 @@ public actor SharedAutoUpdateManager {
         let lastSuccessfulInt64 = settings.lastSuccessfulTime
         let lastSuccessful: Date? = lastSuccessfulInt64 > 0 ? Date(timeIntervalSince1970: TimeInterval(lastSuccessfulInt64)) : nil
 
-        let due = settings.dueTime(now: nowTimestamp)
+        var due = settings.dueTime(now: nowTimestamp)
+        // If a prior run died leaving `isRunning` set and has hit the interrupted-run
+        // back-off threshold, report its retry due time so activation doesn't force-loop.
+        if settings.isRunning && !isRunning {
+            let threshold = Self.interruptedRunBackoffThreshold
+            if Self.consecutiveInterruptedRuns() + 1 >= threshold {
+                let runStarted = settings.runningSinceTime > 0
+                    ? TimeInterval(settings.runningSinceTime)
+                    : TimeInterval(settings.lastCheckTime)
+                let retryDue = (runStarted > 0 ? runStarted : nowTimestamp) + Self.retryDelaySeconds(intervalHours: interval)
+                due = max(due ?? 0, retryDue)
+            }
+        }
         let remaining = due.map { max(0, $0 - nowTimestamp) }
         let result = AutoUpdateStatus(
             scheduledAt: due.map { Date(timeIntervalSince1970: $0) },
@@ -1140,12 +936,38 @@ public actor SharedAutoUpdateManager {
         // Keep the descriptor alive across every early return as well as a started run.
         defer { withExtendedLifetime(lease) {} }
         #endif
+        let interval = settings.intervalHours
+        // forceNext asks the app to apply staged work; a helper cannot, so it
+        // must not re-stage the same lists on every launch (#879).
+        let forceFlag = settings.forceNext && !isExternalHelperTrigger(trigger)
+        let shouldForce = force || forceFlag
+
         if settings.isRunning {
+            let killedCount = Self.recordInterruptedRun()
+            let runStarted = settings.runningSinceTime > 0
+                ? TimeInterval(settings.runningSinceTime)
+                : TimeInterval(settings.lastCheckTime)
+            let retryDue = (runStarted > 0 ? runStarted : now) + Self.retryDelaySeconds(intervalHours: interval)
             await clearPersistedRunningFlag(
                 clearedMessage: "Cleared previous auto-update marker after acquiring kernel lease",
                 persistFailureMessage: "Failed to persist cleared auto-update marker"
             )
-            invalidateStatusCache()
+            if killedCount >= Self.interruptedRunBackoffThreshold {
+                let backoffTarget = Int64(max(TimeInterval(settings.nextEligibleTime), retryDue))
+                await ProtobufDataManager.shared.setAutoUpdateNextEligibleTime(backoffTarget)
+                _ = await ProtobufDataManager.shared.saveDataImmediately()
+                invalidateStatusCache()
+                if !shouldForce && now < TimeInterval(backoffTarget) {
+                    appendSkipTelemetry(
+                        trigger: trigger,
+                        reason: "interrupted_run_backoff",
+                        extra: ["remaining_seconds": "\(Int(TimeInterval(backoffTarget) - now))"]
+                    )
+                    return .skipped(reason: "interrupted_run_backoff")
+                }
+            } else {
+                invalidateStatusCache()
+            }
         }
 
         if BlockingPauseStore.isPaused(.filters) {
@@ -1176,12 +998,6 @@ public actor SharedAutoUpdateManager {
             )
             return .skipped(reason: "blocking_paused")
         }
-
-        let interval = settings.intervalHours
-        // forceNext asks the app to apply staged work; a helper cannot, so it
-        // must not re-stage the same lists on every launch (#879).
-        let forceFlag = settings.forceNext && !isExternalHelperTrigger(trigger)
-        let shouldForce = force || forceFlag
 
         // A downloaded revision the app has not applied yet runs even inside the throttle
         // window, so a background download does not wait out the whole interval.
@@ -1217,6 +1033,7 @@ public actor SharedAutoUpdateManager {
         }
 
         func finishStartedRun(_ outcome: AutoUpdateRunOutcome) async -> AutoUpdateRunOutcome {
+            Self.resetInterruptedRunCount()
             await ProtobufDataManager.shared.setAutoUpdateIsRunning(false)
             let didPersistCleanup = await ProtobufDataManager.shared.saveDataImmediately()
             invalidateStatusCache()
@@ -1299,6 +1116,8 @@ public actor SharedAutoUpdateManager {
             )
 
             try throwIfCancelled()
+            // Read before the snapshot, as Apply does, so edits made during downloads keep their marker.
+            let unappliedChangesToken = UpgradeStateStore.unappliedFilterChangesToken()
             let (allFilters, selectedFilters) = await loadFilterListsFromProtobuf()
             try throwIfCancelled()
 
@@ -1485,12 +1304,19 @@ public actor SharedAutoUpdateManager {
 
             // Metadata fetches may have suspended while a user changed selection. Rebase
             // immediately before both the persisted save and the rebuild snapshot.
+            _ = await ProtobufDataManager.shared.refreshFromDiskIfModified()
             let latestPersistedFilters = await ProtobufDataManager.shared.getFilterLists()
+            let persistedIDs = Set(latestPersistedFilters.map(\.id))
             merged = FilterSelectionRebaser.rebaseSelection(
-                snapshot: merged,
+                snapshot: merged.filter { persistedIDs.contains($0.id) },
                 latestPersisted: latestPersistedFilters
             )
             let helperStagedUpdates = isExternalHelperTrigger(trigger)
+            // Snapshot pending revisions before scanning/reading lists so downloads published
+            // after the scan stay pending instead of being acknowledged uncompiled.
+            let pendingRevisionSnapshot = PendingFilterUpdateRevisions.snapshotPublished(
+                filterIDs: Set(merged.filter { $0.isSelected }.map { $0.id.uuidString })
+            )
             // A background run without a full rebuild still brings up to date the one blocker
             // the downloads changed, when its measured cost fits the time left.
             let soleBlocker: SoleBlocker?
@@ -1517,41 +1343,47 @@ public actor SharedAutoUpdateManager {
             let admissionBaseline = merged
             try await saveAutoUpdateStateImmediately(context: AutoUpdateBudgetPhase.finalStateSave)
             try throwIfCancelled()
-            let pendingRevisionSnapshot = PendingFilterUpdateRevisions.snapshotPublished(
-                filterIDs: Set(merged.filter { $0.isSelected }.map { $0.id.uuidString })
-            )
-            let unappliedChangesToken = UpgradeStateStore.unappliedFilterChangesToken()
             let rebuildSummary: RebuildAndReloadSummary?
             var soleCovered = false
-            if let soleBlocker {
-                let assignedIDs = try await rebuildSoleBlocker(
-                    soleBlocker, selectedFilters: merged.filter { $0.isSelected }, policy: policy
-                )
-                // Acknowledge only when every pending or updated list feeds the blocker that was rebuilt.
-                let covered = Set(pendingRevisionSnapshot.tokensByFilterID.keys)
-                    .union(updatedFilterSet.map { $0.id.uuidString })
-                soleCovered = covered.isSubset(of: assignedIDs)
-                rebuildSummary = nil
-            } else {
-                let summary = try await rebuildAndReload(
-                    selectedFilters: merged.filter { $0.isSelected },
-                    policy: policy,
-                    reloadContentBlockers: !helperStagedUpdates
-                )
-                merged = merged.map { filter in
-                    var updated = filter
-                    if filter.isSelected {
-                        updated.uniqueRuleCount = summary.admittedSourceRuleCountsByFilterID[filter.id]
-                    } else {
-                        updated.uniqueRuleCount = nil
+            do {
+                if let soleBlocker {
+                    let assignedIDs = try await rebuildSoleBlocker(
+                        soleBlocker, selectedFilters: merged.filter { $0.isSelected }, policy: policy
+                    )
+                    // Acknowledge only when every pending or updated list feeds the blocker that was rebuilt.
+                    let covered = Set(pendingRevisionSnapshot.tokensByFilterID.keys)
+                        .union(updatedFilterSet.map { $0.id.uuidString })
+                    soleCovered = covered.isSubset(of: assignedIDs)
+                    rebuildSummary = nil
+                } else {
+                    let summary = try await rebuildAndReload(
+                        selectedFilters: merged.filter { $0.isSelected },
+                        policy: policy,
+                        reloadContentBlockers: !helperStagedUpdates
+                    )
+                    merged = merged.map { filter in
+                        var updated = filter
+                        if filter.isSelected {
+                            updated.uniqueRuleCount = summary.admittedSourceRuleCountsByFilterID[filter.id]
+                        } else {
+                            updated.uniqueRuleCount = nil
+                        }
+                        return updated
                     }
-                    return updated
+                    rebuildSummary = summary
                 }
-                rebuildSummary = summary
+            } catch {
+                // Record failed-rebuild revision tokens so over-limit or failing updates obey
+                // scheduleAfterFailure back-off instead of re-triggering on every activation.
+                if !(error is CancellationError), !((error as? AutoUpdateError)?.isDeferred == true) {
+                    Self.markFailedPendingRebuild(pendingRevisionSnapshot)
+                }
+                throw error
             }
             try throwIfCancelled()
             if !helperStagedUpdates && (rebuildSummary != nil || soleCovered) {
                 PendingFilterUpdateRevisions.acknowledge(pendingRevisionSnapshot)
+                Self.clearFailedPendingRebuild(filterIDs: Set(pendingRevisionSnapshot.tokensByFilterID.keys))
                 if let stagedDownloadMarker {
                     _ = StagedFilterDownloads.clear(ifMatches: stagedDownloadMarker)
                 }
@@ -1586,110 +1418,50 @@ public actor SharedAutoUpdateManager {
                 invalidateStatusCache()
             }
 
-            appendSharedLog(
-                "Applied \(updatedFilterSet.count) filter update(s): \(updatedPreview)\(updatedFilterSet.count > 3 ? ", ..." : "")."
-            )
+            appendSharedLog("Applied \(updatedFilterSet.count) filter update(s): \(updatedPreview)\(updatedFilterSet.count > 3 ? ", ..." : "").")
             if let rebuildSummary {
-                appendSharedLog(
-                    "Rebuild summary: targets \(rebuildSummary.targetCount), cache \(rebuildSummary.cacheHits)/\(rebuildSummary.cacheMisses), rules \(rebuildSummary.safariRulesTotal), conversion \(formatDurationMs(rebuildSummary.conversionDurationMs)), reload \(formatDurationMs(rebuildSummary.reloadDurationMs)), slowest rebuild \(rebuildSummary.slowestTarget), userscripts +\(scriptsResult.updated)/-\(scriptsResult.failed), next check in \(formatDurationSeconds(nextCheckInSeconds))."
-                )
+                appendSharedLog("Rebuild summary: targets \(rebuildSummary.targetCount), cache \(rebuildSummary.cacheHits)/\(rebuildSummary.cacheMisses), rules \(rebuildSummary.safariRulesTotal), conversion \(formatDurationMs(rebuildSummary.conversionDurationMs)), reload \(formatDurationMs(rebuildSummary.reloadDurationMs)), slowest rebuild \(rebuildSummary.slowestTarget), userscripts +\(scriptsResult.updated)/-\(scriptsResult.failed), next check in \(formatDurationSeconds(nextCheckInSeconds)).")
             } else {
                 appendSharedLog("Rebuilt one blocker in the background; userscripts +\(scriptsResult.updated)/-\(scriptsResult.failed), next check in \(formatDurationSeconds(nextCheckInSeconds)), covered=\(soleCovered).")
             }
-            if hadErrors {
-                appendSharedLog("Some filter checks failed; using a shorter retry interval.")
-            }
-            let durationMs = currentDurationMs()
-            appendTelemetry(
-                "run_result",
-                fields: [
-                    "trigger": trigger,
-                    "result": helperStagedUpdates ? "staged_updates" : "applied_updates",
-                    "forced": shouldForce ? "true" : "false",
-                    "checked_filters": "\(updateResult.checkedCount)",
-                    "skipped_filters": "\(updateResult.skippedCount)",
-                    "updated_filters": "\(updatedFilterSet.count)",
-                    "error_count": "\(updateResult.errorCount)",
-                    "scripts_updated": "\(scriptsResult.updated)",
-                    "scripts_failed": "\(scriptsResult.failed)",
-                    "next_check_seconds": "\(nextCheckInSeconds)",
-                    "duration_ms": durationMs
-                ]
-            )
-
-            return await finishStartedRun(.completed(
-                AutoUpdateCompletion(
-                    result: helperStagedUpdates ? .stagedUpdates : .appliedUpdates,
-                    checkedFilters: updateResult.checkedCount,
-                    updatedFilters: updatedFilterSet.count,
-                    failedFilters: updateResult.errorCount,
-                    updatedScripts: scriptsResult.updated,
-                    failedScripts: scriptsResult.failed
-                )
-            ))
+            if hadErrors { appendSharedLog("Some filter checks failed; using a shorter retry interval.") }
+            appendTelemetry("run_result", fields: [
+                "trigger": trigger, "result": helperStagedUpdates ? "staged_updates" : "applied_updates",
+                "forced": shouldForce ? "true" : "false", "checked_filters": "\(updateResult.checkedCount)",
+                "skipped_filters": "\(updateResult.skippedCount)", "updated_filters": "\(updatedFilterSet.count)",
+                "error_count": "\(updateResult.errorCount)", "scripts_updated": "\(scriptsResult.updated)",
+                "scripts_failed": "\(scriptsResult.failed)", "next_check_seconds": "\(nextCheckInSeconds)",
+                "duration_ms": currentDurationMs()
+            ])
+            return await finishStartedRun(.completed(AutoUpdateCompletion(
+                result: helperStagedUpdates ? .stagedUpdates : .appliedUpdates,
+                checkedFilters: updateResult.checkedCount, updatedFilters: updatedFilterSet.count,
+                failedFilters: updateResult.errorCount, updatedScripts: scriptsResult.updated, failedScripts: scriptsResult.failed
+            )))
         } catch is CancellationError {
             os_log("Auto-update cancelled (trigger: %{public}@)", log: log, type: .info, trigger)
             appendSharedLog("Auto-update cancelled: trigger=\(trigger)")
-            let durationMs = currentDurationMs()
-            appendTelemetry(
-                "run_result",
-                fields: [
-                    "trigger": trigger,
-                    "result": "cancelled",
-                    "forced": shouldForce ? "true" : "false",
-                    "duration_ms": durationMs
-                ]
-            )
+            appendTelemetry("run_result", fields: ["trigger": trigger, "result": "cancelled", "forced": shouldForce ? "true" : "false", "duration_ms": currentDurationMs()])
             return await finishStartedRun(.cancelled)
         } catch let autoUpdateError as AutoUpdateError {
             let isDeferred = autoUpdateError.isDeferred
             let phase = autoUpdateError.failurePhase ?? "unknown"
-            // A deferred run sets no force flag. Its downloads stay pending until an apply
-            // acknowledges them, and the throttle check runs it again without a full sweep.
             let result = isDeferred ? "deferred" : "failed"
-
-            if isDeferred {
-                os_log("Auto-update deferred: %{public}@", log: log, type: .info, autoUpdateError.localizedDescription)
-            } else {
-                os_log("Auto-update failed: %{public}@", log: log, type: .error, autoUpdateError.localizedDescription)
-            }
-
-            appendSharedLog(
-                "Auto-update \(result): trigger=\(trigger), phase=\(phase), reason=\(autoUpdateError.localizedDescription)"
-            )
-            let durationMs = currentDurationMs()
-            appendTelemetry(
-                "run_result",
-                fields: [
-                    "trigger": trigger,
-                    "result": result,
-                    "forced": shouldForce ? "true" : "false",
-                    "phase": phase,
-                    "error": autoUpdateError.localizedDescription,
-                    "duration_ms": durationMs
-                ]
-            )
-            let outcome: AutoUpdateRunOutcome = isDeferred
-                ? .deferred(phase: phase)
-                : .failed(message: autoUpdateError.localizedDescription)
-            // A deferred run stays due so the foreground can finish it.
+            os_log("Auto-update %{public}@: %{public}@", log: log, type: isDeferred ? .info : .error, result, autoUpdateError.localizedDescription)
+            appendSharedLog("Auto-update \(result): trigger=\(trigger), phase=\(phase), reason=\(autoUpdateError.localizedDescription)")
+            appendTelemetry("run_result", fields: [
+                "trigger": trigger, "result": result, "forced": shouldForce ? "true" : "false",
+                "phase": phase, "error": autoUpdateError.localizedDescription, "duration_ms": currentDurationMs()
+            ])
             if !isDeferred { await scheduleAfterFailure(overLimit: false) }
-            return await finishStartedRun(outcome)
+            return await finishStartedRun(isDeferred ? .deferred(phase: phase) : .failed(message: autoUpdateError.localizedDescription))
         } catch {
             os_log("Auto-update failed: %{public}@", log: log, type: .error, String(describing: error))
             appendSharedLog("Auto-update failed: trigger=\(trigger), phase=unknown, reason=\(error.localizedDescription)")
-            let durationMs = currentDurationMs()
-            appendTelemetry(
-                "run_result",
-                fields: [
-                    "trigger": trigger,
-                    "result": "failed",
-                    "forced": shouldForce ? "true" : "false",
-                    "phase": "unknown",
-                    "error": String(describing: error),
-                    "duration_ms": durationMs
-                ]
-            )
+            appendTelemetry("run_result", fields: [
+                "trigger": trigger, "result": "failed", "forced": shouldForce ? "true" : "false",
+                "phase": "unknown", "error": String(describing: error), "duration_ms": currentDurationMs()
+            ])
             await scheduleAfterFailure(overLimit: error is ContentBlockerLimitError)
             return await finishStartedRun(error is ContentBlockerLimitError
                 ? .overLimit(message: error.localizedDescription)
@@ -1697,50 +1469,25 @@ public actor SharedAutoUpdateManager {
         }
     }
 
-    // MARK: - Extension staging (#528)
-
     public enum StagingOutcome: Sendable, Equatable {
         case staged(updatedFilters: Int, checkedFilters: Int, hadErrors: Bool)
         case noUpdates(checkedFilters: Int, hadErrors: Bool)
         case skipped(reason: String)
     }
 
-    /// Downloads changed filter lists from the Safari extension without
-    /// touching the engine (#528). The run above takes an exclusive lock for
-    /// its whole duration and rebuilds under the engine lock, both of which
-    /// iOS kills a suspended extension for. This path only performs the
-    /// conditional GETs, writes the per-list files atomically, saves the
-    /// list metadata, and leaves a marker plus `forceNext` so the next app
-    /// run rebuilds from the staged files even though the servers then
-    /// report nothing new. It follows the same interval as the app.
     public func stageFilterDownloadsFromExtension(trigger: String) async -> StagingOutcome {
+        let run: @Sendable () async -> StagingOutcome = {
+            do { return try await self.stageFilterDownloadsFromExtensionImpl(trigger: trigger) }
+            catch is CancellationError { return .skipped(reason: "cancelled") }
+            catch { return .skipped(reason: "failed") }
+        }
         #if os(iOS)
-        let stagingTask = Task { () -> StagingOutcome in
-            do {
-                return try await stageFilterDownloadsFromExtensionImpl(trigger: trigger)
-            } catch is CancellationError {
-                return .skipped(reason: "cancelled")
-            } catch {
-                return .skipped(reason: "failed")
-            }
-        }
-        let shield = SuspensionShield(reason: "wBlock extension filter staging") {
-            stagingTask.cancel()
-        }
+        let stagingTask = Task { await run() }
+        let shield = SuspensionShield(reason: "wBlock extension filter staging") { stagingTask.cancel() }
         defer { shield.release() }
-        return await withTaskCancellationHandler {
-            await stagingTask.value
-        } onCancel: {
-            stagingTask.cancel()
-        }
+        return await withTaskCancellationHandler { await stagingTask.value } onCancel: { stagingTask.cancel() }
         #else
-        do {
-            return try await stageFilterDownloadsFromExtensionImpl(trigger: trigger)
-        } catch is CancellationError {
-            return .skipped(reason: "cancelled")
-        } catch {
-            return .skipped(reason: "failed")
-        }
+        return await run()
         #endif
     }
 
@@ -1752,58 +1499,37 @@ public actor SharedAutoUpdateManager {
         stagingInProgress = true
         defer { stagingInProgress = false }
 
-        try Task.checkCancellation()
         await ProtobufDataManager.shared.waitUntilLoaded()
         _ = await ProtobufDataManager.shared.refreshFromDiskIfModified()
         try Task.checkCancellation()
         let settings = await readAutoUpdateSettings()
         guard settings.hasEffectiveFilterAutoUpdate else { return .skipped(reason: "auto_update_disabled") }
-        let filtersAutoUpdateEnabled = settings.filtersEnabled
-        try Task.checkCancellation()
         guard !BlockingPauseStore.isPaused(.filters) else { return .skipped(reason: "filters_paused") }
         try Task.checkCancellation()
 
         #if os(iOS)
-        // The running flag is trusted only while its run is recent. A run the system killed
-        // leaves the flag set, and that would stop staging for good.
-        let isActiveRun = Self.isPersistedRunActive(
-            persistedIsRunning: settings.isRunning,
-            runningSince: settings.runningSinceTime,
-            lastCheck: settings.lastCheckTime,
-            now: Date().timeIntervalSince1970
-        )
-        guard !isActiveRun else { return .skipped(reason: "app_run_in_progress") }
+        guard !Self.isPersistedRunActive(
+            persistedIsRunning: settings.isRunning, runningSince: settings.runningSinceTime,
+            lastCheck: settings.lastCheckTime, now: Date().timeIntervalSince1970
+        ) else { return .skipped(reason: "app_run_in_progress") }
         #else
-        // On macOS the app or its agent may be updating right now; the lease
-        // is the cross-process check. Release it at once: RunningBoard also
-        // suspends idle Safari extensions on macOS and kills one that holds a
-        // flock in the app group (0xDEAD10CC, #867). Staging writes atomically,
-        // like the unlocked iOS path. A lease held by a killed run is released
-        // by the system, so it cannot block staging forever.
         guard SharedAutoUpdateLease.acquire(groupIdentifier: GroupIdentifier.shared.value) != nil else {
             return .skipped(reason: "already_running")
         }
         #endif
 
-        try Task.checkCancellation()
         let now = Date().timeIntervalSince1970
         let interval = settings.intervalHours
         if let due = settings.dueTime(now: now), now < due {
             return .skipped(reason: settings.nextEligibleTime > 0 ? "throttled_not_eligible" : "throttled_legacy_interval")
         }
 
-        try Task.checkCancellation()
         let (allFilters, selectedFilters) = await loadFilterListsFromProtobuf()
         try Task.checkCancellation()
         guard !selectedFilters.isEmpty else { return .skipped(reason: "no_selected_filters") }
-
-        // Marker first: if this process dies between writing a list file and
-        // saving metadata, the app still rebuilds from whatever landed.
-        try Task.checkCancellation()
         guard let stagingMarker = StagedFilterDownloads.save(filterIDs: []) else {
             return .skipped(reason: "staging_marker_unavailable")
         }
-        try Task.checkCancellation()
         await ProtobufDataManager.shared.recordAutoUpdateAttempt(at: Int64(now), staging: true)
         try Task.checkCancellation()
         appendSharedLog("Extension staging started: trigger=\(trigger), intervalHours=\(String(format: "%.1f", interval))")
@@ -1812,69 +1538,49 @@ public actor SharedAutoUpdateManager {
         do {
             updateResult = try await checkAndFetchUpdates(
                 filters: selectedFilters, force: false, isBackground: true, deferIncludeExpansion: true,
-                intervalSeconds: interval * 3600,
-                categoryEnabled: filtersAutoUpdateEnabled
+                intervalSeconds: interval * 3600, categoryEnabled: settings.filtersEnabled
             )
             try Task.checkCancellation()
         } catch is CancellationError {
-            // A download that finished before cancellation left a pending revision, which
-            // the next app run applies. The marker has nothing more to say, so clear it
-            // rather than leave a rebuild-everything marker behind.
             _ = StagedFilterDownloads.clear(ifMatches: stagingMarker)
             return .skipped(reason: "cancelled")
         } catch {
-            if Task.isCancelled {
-                _ = StagedFilterDownloads.clear(ifMatches: stagingMarker)
-                return .skipped(reason: "cancelled")
-            }
             _ = StagedFilterDownloads.clear(ifMatches: stagingMarker)
+            if Task.isCancelled { return .skipped(reason: "cancelled") }
             appendSharedLog("Extension staging failed: \(error.localizedDescription)")
-            // Back off, or every page load retries the full download while the network is down.
-            let retryDelay = Self.retryDelaySeconds(intervalHours: interval)
-            await ProtobufDataManager.shared.setAutoUpdateNextEligibleTime(Int64(Date().timeIntervalSince1970 + retryDelay))
+            await ProtobufDataManager.shared.setAutoUpdateNextEligibleTime(Int64(Date().timeIntervalSince1970 + Self.retryDelaySeconds(intervalHours: interval)))
             _ = await ProtobufDataManager.shared.saveDataImmediately()
             invalidateStatusCache()
             return .skipped(reason: "fetch_failed")
         }
 
-        // Lists left for the app, and failed checks, come back on the shorter retry schedule.
-        let retryDelay = Self.retryDelaySeconds(intervalHours: interval)
         let completion = Date().timeIntervalSince1970
         let needsAppRun = updateResult.hadErrors || updateResult.deferredToAppCount > 0
-        let nextCheck = completion + (needsAppRun ? retryDelay : interval * 3600)
+        let nextCheck = completion + (needsAppRun ? Self.retryDelaySeconds(intervalHours: interval) : interval * 3600)
 
         guard !updateResult.updatedFilters.isEmpty else {
-            try Task.checkCancellation()
             _ = StagedFilterDownloads.clear(ifMatches: stagingMarker)
-            try Task.checkCancellation()
             await ProtobufDataManager.shared.setAutoUpdateNextEligibleTime(Int64(nextCheck))
-            try Task.checkCancellation()
             _ = await ProtobufDataManager.shared.saveDataImmediately()
             try Task.checkCancellation()
             invalidateStatusCache()
             appendSharedLog("Extension staging: no filter updates, checkErrors=\(updateResult.hadErrors), nextCheckIn=\(formatDurationSeconds(Int(nextCheck - completion)))")
             appendTelemetry("run_result", fields: [
-                "trigger": trigger, "result": "staged_no_updates",
-                "checked_filters": "\(updateResult.checkedCount)", "updated_filters": "0",
-                "error_count": "\(updateResult.errorCount)"
+                "trigger": trigger, "result": "staged_no_updates", "checked_filters": "\(updateResult.checkedCount)",
+                "updated_filters": "0", "error_count": "\(updateResult.errorCount)"
             ])
             return .noUpdates(checkedFilters: updateResult.checkedCount, hadErrors: updateResult.hadErrors)
         }
 
-        try Task.checkCancellation()
         await saveFilterListsToProtobuf(updateResult.updatedFilters, baseline: allFilters)
         try Task.checkCancellation()
-        // Without this marker the app applies nothing from the staged copies until its own rebuild runs.
         guard StagedFilterDownloads.save(filterIDs: updateResult.updatedFilters.map { $0.id.uuidString }) != nil else {
             appendSharedLog("Extension staging failed: could not save the staged-download marker")
             invalidateStatusCache()
             return .skipped(reason: "staging_marker_unavailable")
         }
-        try Task.checkCancellation()
         await ProtobufDataManager.shared.setAutoUpdateForceNext(true)
-        try Task.checkCancellation()
         await ProtobufDataManager.shared.setAutoUpdateNextEligibleTime(Int64(nextCheck))
-        try Task.checkCancellation()
         _ = await ProtobufDataManager.shared.saveDataImmediately()
         try Task.checkCancellation()
         invalidateStatusCache()
@@ -1882,27 +1588,16 @@ public actor SharedAutoUpdateManager {
         let preview = updateResult.updatedFilters.prefix(3).map(\.name).joined(separator: ", ")
         appendSharedLog("Extension staged \(updateResult.updatedFilters.count) filter update(s): \(preview)\(updateResult.updatedFilters.count > 3 ? ", ..." : ""). They apply when the app next opens.")
         appendTelemetry("run_result", fields: [
-            "trigger": trigger, "result": "staged_updates",
-            "checked_filters": "\(updateResult.checkedCount)",
-            "updated_filters": "\(updateResult.updatedFilters.count)",
-            "error_count": "\(updateResult.errorCount)"
+            "trigger": trigger, "result": "staged_updates", "checked_filters": "\(updateResult.checkedCount)",
+            "updated_filters": "\(updateResult.updatedFilters.count)", "error_count": "\(updateResult.errorCount)"
         ])
-        return .staged(
-            updatedFilters: updateResult.updatedFilters.count,
-            checkedFilters: updateResult.checkedCount,
-            hadErrors: updateResult.hadErrors
-        )
+        return .staged(updatedFilters: updateResult.updatedFilters.count, checkedFilters: updateResult.checkedCount, hadErrors: updateResult.hadErrors)
     }
 
-    // MARK: - Loading / Saving
     private func loadFilterListsFromProtobuf() async -> ([FilterList], [FilterList]) {
         await ProtobufDataManager.shared.waitUntilLoaded()
-        let allFilters = await hydrateMissingSourceRuleCountsIfNeeded(
-            await ProtobufDataManager.shared.getFilterLists()
-        )
-        let selectedFilters = allFilters.filter { $0.isSelected }
-
-        return (allFilters, selectedFilters)
+        let allFilters = await hydrateMissingSourceRuleCountsIfNeeded(await ProtobufDataManager.shared.getFilterLists())
+        return (allFilters, allFilters.filter(\.isSelected))
     }
 
     private func saveFilterListsToProtobuf(_ lists: [FilterList], baseline: [FilterList]) async {
@@ -1911,146 +1606,79 @@ public actor SharedAutoUpdateManager {
 
     private func hydrateMissingSourceRuleCountsIfNeeded(_ filters: [FilterList]) async -> [FilterList] {
         let filters = ContentBlockerMappingService.refreshingCompilationMetadata(snapshot: filters, latest: filters)
-        guard filters.contains(where: { $0.isSelected && $0.sourceRuleCount == nil }) else {
+        guard filters.contains(where: { $0.isSelected && $0.sourceRuleCount == nil }),
+              let containerURL = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: GroupIdentifier.shared.value) else {
             return filters
         }
-
-        guard let containerURL = FileManager.default.containerURL(
-            forSecurityApplicationGroupIdentifier: GroupIdentifier.shared.value
-        ) else {
-            return filters
-        }
-
         var hydratedFilters = filters
         var didHydrate = false
-
-        for index in hydratedFilters.indices
-        where hydratedFilters[index].isSelected && hydratedFilters[index].sourceRuleCount == nil {
-            guard let localData = localDataForComparison(
-                filter: hydratedFilters[index],
-                containerURL: containerURL
-            ) else {
-                continue
-            }
-
+        for index in hydratedFilters.indices where hydratedFilters[index].isSelected && hydratedFilters[index].sourceRuleCount == nil {
+            guard let localData = FilterListContentProcessing.localDataForComparison(filter: hydratedFilters[index], containerURL: containerURL) else { continue }
             hydratedFilters[index].sourceRuleCount = FilterList.countRules(in: String(decoding: localData, as: UTF8.self))
             didHydrate = true
         }
-
-        if didHydrate {
-            let latestPersistedFilters = await ProtobufDataManager.shared.getFilterLists()
-            let rebasedFilters = FilterSelectionRebaser.rebaseSelection(
-                snapshot: hydratedFilters,
-                latestPersisted: latestPersistedFilters
-            )
-            await saveFilterListsToProtobuf(hydratedFilters, baseline: filters)
-            return rebasedFilters
-        }
-
-        return hydratedFilters
+        guard didHydrate else { return hydratedFilters }
+        let rebased = FilterSelectionRebaser.rebaseSelection(snapshot: hydratedFilters, latestPersisted: await ProtobufDataManager.shared.getFilterLists())
+        await saveFilterListsToProtobuf(hydratedFilters, baseline: filters)
+        return rebased
     }
 
-    // MARK: - Update Detection & Fetch
     private struct UpdateFetchResult {
-        var updatedFilters: [FilterList]
-        var hadErrors: Bool
-        var errorCount: Int
-        var checkedCount: Int
-        var skippedCount: Int
-        /// Lists the extension left for the app to fetch, since they need `!#include` expansion.
-        var deferredToAppCount: Int
+        var updatedFilters: [FilterList]; var hadErrors: Bool; var errorCount: Int
+        var checkedCount: Int; var skippedCount: Int; var deferredToAppCount: Int
     }
 
     private enum FilterFetchOutcome {
         case noChange(uuid: String)
         case noChangeWithValidators(uuid: String, etag: String?, lastModified: String?)
         case updated(filter: FilterList, validators: (etag: String?, lastModified: String?))
-        /// A revision waiting to be applied stands in for a list whose check failed. The
-        /// staged copy is used, and the failed check still counts as an error.
         case staleCopy(filter: FilterList, validators: (etag: String?, lastModified: String?), filterName: String, error: Error)
-        /// The list needs `!#include` expansion, which the extension does not run. The app's run fetches it.
-        case deferredToApp
+        case deferredToApp, cancelled
         case error(filterName: String, error: Error)
-        case cancelled
     }
 
-    /// Lists due for a check, least recently checked first, so a run that expires partway
-    /// through does not check the same head of the list every time. A list is due when the
-    /// run is forced, a revision of it is waiting to be applied, it was never checked, or
-    /// the shorter of its advertised expiry and `intervalSeconds` has passed.
     private func checkAndFetchUpdates(
-        filters: [FilterList],
-        force: Bool,
-        isBackground: Bool,
-        deferIncludeExpansion: Bool = false,
-        intervalSeconds: TimeInterval = 0,
-        categoryEnabled: Bool = true
+        filters: [FilterList], force: Bool, isBackground: Bool,
+        deferIncludeExpansion: Bool = false, intervalSeconds: TimeInterval = 0, categoryEnabled: Bool = true
     ) async throws -> UpdateFetchResult {
         try Task.checkCancellation()
         let remoteFilters = filters.filter { $0.effectivelyUpdatesAutomatically(categoryEnabled: categoryEnabled) }
-
         guard let containerURL = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: GroupIdentifier.shared.value) else {
             throw AutoUpdateError.sharedContainerUnavailable
         }
 
         let lastCheckedByID: [String: Int64] = await MainActor.run {
             let manager = ProtobufDataManager.shared
-            return remoteFilters.reduce(into: [:]) { result, filter in
-                result[filter.id.uuidString] = manager.getFilterLastChecked(filter.id.uuidString) ?? 0
-            }
+            return Dictionary(uniqueKeysWithValues: remoteFilters.map { ($0.id.uuidString, manager.getFilterLastChecked($0.id.uuidString) ?? 0) })
         }
-        let pendingIDs = PendingFilterUpdateRevisions.pendingFilterIDs(
-            selectedFilterIDs: Set(remoteFilters.map { $0.id.uuidString })
-        )
+        let pendingIDs = PendingFilterUpdateRevisions.pendingFilterIDs(selectedFilterIDs: Set(remoteFilters.map { $0.id.uuidString }))
         let now = Date().timeIntervalSince1970
-        let due = remoteFilters.filter { filter in
-            let id = filter.id.uuidString
+        let due = remoteFilters.filter {
+            let id = $0.id.uuidString
             return Self.isFilterDueForCheck(
-                force: force,
-                hasPendingRevision: pendingIDs.contains(id),
-                lastChecked: lastCheckedByID[id],
-                expirySeconds: expirySeconds(for: filter, containerURL: containerURL),
-                intervalSeconds: intervalSeconds,
-                now: now
+                force: force, hasPendingRevision: pendingIDs.contains(id), lastChecked: lastCheckedByID[id],
+                expirySeconds: expirySeconds(for: $0, containerURL: containerURL), intervalSeconds: intervalSeconds, now: now
             )
-        }
-        .sorted { (lastCheckedByID[$0.id.uuidString] ?? 0) < (lastCheckedByID[$1.id.uuidString] ?? 0) }
+        }.sorted { (lastCheckedByID[$0.id.uuidString] ?? 0) < (lastCheckedByID[$1.id.uuidString] ?? 0) }
 
         let timeout = isBackground ? Self.backgroundCheckTimeout : Self.foregroundCheckTimeout
-        var updatedFilters: [FilterList] = []
-        var hadErrors = false
-        var errorCount = 0
+        var updatedFilters: [FilterList] = [], failures: [String] = []
+        var hadErrors = false, errorCount = 0, checkedCount = 0, deferredToAppCount = 0
         var validatorUpdates: [String: (etag: String?, lastModified: String?)] = [:]
         var checkedTimes: [String: Int64] = [:]
-        var checkedCount = 0
-        var deferredToAppCount = 0
-        var failures: [String] = []
         await reportRunProgress(.checking(done: 0, total: due.count))
 
-        // Saves what the finished checks learned. Runs between lists and before the run
-        // returns, so an expired background run keeps the 304s it already received.
         func persistCheckProgress() async {
             guard !validatorUpdates.isEmpty || !checkedTimes.isEmpty else { return }
-            await ProtobufDataManager.shared.recordFilterCheckProgress(
-                validators: validatorUpdates,
-                checkedTimes: checkedTimes
-            )
-            validatorUpdates = [:]
-            checkedTimes = [:]
+            await ProtobufDataManager.shared.recordFilterCheckProgress(validators: validatorUpdates, checkedTimes: checkedTimes)
+            validatorUpdates = [:]; checkedTimes = [:]
         }
 
         func recordFailure(filterName: String, error: Error) {
-            hadErrors = true
-            errorCount += 1
+            hadErrors = true; errorCount += 1
             let described = LogErrorDescriber.describe(error)
             failures.append("\(filterName): \(described)")
-            os_log(
-                "Update fetch error for %{public}@ – %{public}@",
-                log: log,
-                type: .error,
-                filterName,
-                described
-            )
+            os_log("Update fetch error for %{public}@ – %{public}@", log: log, type: .error, filterName, described)
         }
 
         let patches = FilterPatchCache()
@@ -2062,86 +1690,52 @@ public actor SharedAutoUpdateManager {
         }, onResult: { outcome in
             checkedCount += 1
             await self.reportRunProgress(.checking(done: checkedCount, total: due.count))
+            let ts = Int64(Date().timeIntervalSince1970)
             switch outcome {
-            case .noChange(let uuid):
-                checkedTimes[uuid] = Int64(Date().timeIntervalSince1970)
+            case .noChange(let uuid): checkedTimes[uuid] = ts
             case .noChangeWithValidators(let uuid, let etag, let lastModified):
-                validatorUpdates[uuid] = (etag: etag, lastModified: lastModified)
-                checkedTimes[uuid] = Int64(Date().timeIntervalSince1970)
+                validatorUpdates[uuid] = (etag, lastModified); checkedTimes[uuid] = ts
             case .updated(let filter, let validators):
-                updatedFilters.append(filter)
-                validatorUpdates[filter.id.uuidString] = validators
-                checkedTimes[filter.id.uuidString] = Int64(Date().timeIntervalSince1970)
+                updatedFilters.append(filter); validatorUpdates[filter.id.uuidString] = validators; checkedTimes[filter.id.uuidString] = ts
             case let .staleCopy(filter, validators, filterName, error):
-                updatedFilters.append(filter)
-                validatorUpdates[filter.id.uuidString] = validators
+                updatedFilters.append(filter); validatorUpdates[filter.id.uuidString] = validators
                 recordFailure(filterName: filterName, error: error)
-            case .deferredToApp:
-                deferredToAppCount += 1
-            case .cancelled:
-                break
-            case .error(let filterName, let error):
-                recordFailure(filterName: filterName, error: error)
+            case .deferredToApp: deferredToAppCount += 1
+            case .cancelled: break
+            case .error(let filterName, let error): recordFailure(filterName: filterName, error: error)
             }
-            if validatorUpdates.count + checkedTimes.count >= Self.checkPersistBatchSize {
-                await persistCheckProgress()
-            }
+            if validatorUpdates.count + checkedTimes.count >= Self.checkPersistBatchSize { await persistCheckProgress() }
         })
 
-        // Keep per-list failures in the shared log so a log export shows which lists failed.
         if !failures.isEmpty {
-            let noun = failures.count == 1 ? "filter" : "filters"
-            appendSharedLog("\(failures.count) \(noun) could not check for updates: " + failures.joined(separator: "; "))
+            appendSharedLog("\(failures.count) \(failures.count == 1 ? "filter" : "filters") could not check for updates: " + failures.joined(separator: "; "))
         }
-
         await persistCheckProgress()
         try Task.checkCancellation()
-
         return UpdateFetchResult(
-            updatedFilters: updatedFilters,
-            hadErrors: hadErrors,
-            errorCount: errorCount,
-            checkedCount: checkedCount,
-            skippedCount: max(0, remoteFilters.count - due.count),
-            deferredToAppCount: deferredToAppCount
+            updatedFilters: updatedFilters, hadErrors: hadErrors, errorCount: errorCount,
+            checkedCount: checkedCount, skippedCount: max(0, remoteFilters.count - due.count), deferredToAppCount: deferredToAppCount
         )
     }
 
-    /// The shorter of a list's `! Diff-Expires:` and `! Expires:` intervals, or nil when it advertises neither.
+    private func readFileHead(at url: URL, maxBytes: Int) -> Data? {
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
+        defer { try? handle.close() }
+        return try? handle.read(upToCount: maxBytes)
+    }
+
     private func expirySeconds(for filter: FilterList, containerURL: URL) -> TimeInterval? {
         guard FilterListFetchChain.hasLocalSource(filter, in: containerURL) else { return nil }
-        return [diffExpirySeconds(for: filter, containerURL: containerURL), listExpiresSeconds(for: filter, containerURL: containerURL)]
-            .compactMap { $0 }
-            .min()
+        let listExpiry = ContentBlockerIncrementalCache.existingLocalFileURL(for: filter, containerURL: containerURL)
+            .flatMap { readFileHead(at: $0, maxBytes: 4096) }
+            .flatMap { FilterListFetchChain.parseExpiresInterval(from: String(decoding: $0, as: UTF8.self)) }
+        let diffExpiry = readFileHead(at: FilterListFetchChain.diffBaselineURL(for: filter, containerURL: containerURL), maxBytes: 1024)
+            .flatMap { String(data: $0, encoding: .utf8) }
+            .flatMap { FilterDiffUpdater.parseMetadata(from: $0)?.diffExpiresSeconds }
+            .flatMap { $0 > 0 ? TimeInterval($0) : nil }
+        return [diffExpiry, listExpiry].compactMap { $0 }.min()
     }
 
-    /// The `! Expires:` interval in the saved list's header, or nil when it has none.
-    private func listExpiresSeconds(for filter: FilterList, containerURL: URL) -> TimeInterval? {
-        guard let url = ContentBlockerIncrementalCache.existingLocalFileURL(for: filter, containerURL: containerURL),
-              let handle = try? FileHandle(forReadingFrom: url)
-        else { return nil }
-        defer { try? handle.close() }
-        guard let head = try? handle.read(upToCount: 4096) else { return nil }
-        return FilterListFetchChain.parseExpiresInterval(from: String(decoding: head, as: UTF8.self))
-    }
-
-    /// The `! Diff-Expires:` interval of a list's last full download, or nil when it advertises none.
-    private func diffExpirySeconds(for filter: FilterList, containerURL: URL) -> TimeInterval? {
-        let baselineURL = FilterListFetchChain.diffBaselineURL(for: filter, containerURL: containerURL)
-        guard let handle = try? FileHandle(forReadingFrom: baselineURL) else { return nil }
-        defer { try? handle.close() }
-        // The directives sit in the first kilobyte, so the rest of the list is never read.
-        guard let head = try? handle.read(upToCount: 1024),
-              let text = String(data: head, encoding: .utf8),
-              let seconds = FilterDiffUpdater.parseMetadata(from: text)?.diffExpiresSeconds,
-              seconds > 0
-        else { return nil }
-        return TimeInterval(seconds)
-    }
-
-    /// A list a helper downloaded but could not apply is still checked against
-    /// the server, so the app never installs a copy that is already stale. The
-    /// staged copy is used only when nothing newer can be fetched.
     private func fetchIfUpdated(
         _ filter: FilterList, containerURL: URL, patches: FilterPatchCache,
         timeout: TimeInterval, deferIncludeExpansion: Bool, hedgedFallback: Bool
@@ -2155,13 +1749,11 @@ public actor SharedAutoUpdateManager {
         if case .cancelled = fetched { return fetched }
         guard let pending, FilterListFetchChain.hasLocalSource(filter, in: containerURL) else { return fetched }
         var updated = filter
-        if let data = localDataForComparison(filter: filter, containerURL: containerURL) {
+        if let data = FilterListContentProcessing.localDataForComparison(filter: filter, containerURL: containerURL) {
             updated.sourceRuleCount = FilterList.countRules(in: String(decoding: data, as: UTF8.self))
             updated.sourceSizeBytes = data.count
         }
-        if let version = pending.version, !version.isEmpty {
-            updated.version = version
-        }
+        if let version = pending.version, !version.isEmpty { updated.version = version }
         updated.lastUpdated = Date(timeIntervalSince1970: pending.downloadedAt)
         updated.etag = pending.etag
         updated.serverLastModified = pending.lastModified
@@ -2181,91 +1773,48 @@ public actor SharedAutoUpdateManager {
         do {
             let result = try await FilterListFetchChain.fetchList(
                 session: urlSession, filter: filter, containerURL: containerURL,
-                etag: etag, lastModified: lastModified, timeout: timeout,
-                patches: patches, hedgedFallback: hedgedFallback,
-                log: { await self.appendSharedLog("Diff update: \(filter.name) \($0)") })
-            let data = result.data
-            let http = result.response
+                etag: etag, lastModified: lastModified, timeout: timeout, patches: patches, hedgedFallback: hedgedFallback,
+                log: { await self.appendSharedLog("Diff update: \(filter.name) \($0)") }
+            )
+            let data = result.data, http = result.response
             let responseEtag = result.servedFallback ? nil : http.value(forHTTPHeaderField: "ETag")
             let responseLastModified = result.servedFallback ? nil : http.value(forHTTPHeaderField: "Last-Modified")
-            let hasValidatorUpdates = responseEtag != nil || responseLastModified != nil
-
-            if result.servedFallback {
-                await ProtobufDataManager.shared.setFilterValidators(uuid, etag: nil, lastModified: nil)
-            }
-            let responseStatus = FilterUpdateResponseClassifier.classify(
+            if result.servedFallback { await ProtobufDataManager.shared.setFilterValidators(uuid, etag: nil, lastModified: nil) }
+            switch FilterUpdateResponseClassifier.classify(
                 statusCode: http.statusCode, responseData: data,
-                localData: self.localDataForComparison(filter: filter, containerURL: containerURL),
+                localData: FilterListContentProcessing.localDataForComparison(filter: filter, containerURL: containerURL),
                 usedFallbackMirror: result.servedFallback,
-                localNormalizedDigest: FilterListNormalizedDigest.load(for: filter, containerURL: containerURL))
-
-            switch responseStatus {
-            case .notModified:
-                return .noChange(uuid: uuid)
+                localNormalizedDigest: FilterListNormalizedDigest.load(for: filter, containerURL: containerURL)
+            ) {
+            case .notModified: return .noChange(uuid: uuid)
             case .unchangedContent:
-                return hasValidatorUpdates
-                    ? .noChangeWithValidators(
-                        uuid: uuid,
-                        etag: responseEtag,
-                        lastModified: responseLastModified
-                    )
+                return (responseEtag != nil || responseLastModified != nil)
+                    ? .noChangeWithValidators(uuid: uuid, etag: responseEtag, lastModified: responseLastModified)
                     : .noChange(uuid: uuid)
-            case .invalidContent:
-                // Don't overwrite the on-disk list with HTML challenge pages or other garbage.
-                return .error(filterName: filter.name, error: URLError(.cannotParseResponse))
-            case .unexpectedStatus:
-                return .error(filterName: filter.name, error: URLError(.badServerResponse))
-            case .updatedContent:
-                break
+            case .invalidContent: return .error(filterName: filter.name, error: URLError(.cannotParseResponse))
+            case .unexpectedStatus: return .error(filterName: filter.name, error: URLError(.badServerResponse))
+            case .updatedContent: break
             }
 
-            // Expanding !#include / %include reads sub-lists over the network, which the extension does not do.
-            if deferIncludeExpansion,
-               data.range(of: Data("!#include".utf8)) != nil
-                || data.range(of: Data("%include ".utf8)) != nil
-            {
+            if deferIncludeExpansion, data.range(of: Data("!#include".utf8)) != nil || data.range(of: Data("%include ".utf8)) != nil {
                 return .deferredToApp
             }
 
             let processed = try await FilterDownloadProcessor.processAndPublish(
-                data: data,
-                sourceURL: result.sourceURL,
-                filter: filter,
-                containerURL: containerURL,
-                etag: responseEtag,
-                lastModified: responseLastModified,
-                urlSession: urlSession,
+                data: data, sourceURL: result.sourceURL, filter: filter, containerURL: containerURL,
+                etag: responseEtag, lastModified: responseLastModified, urlSession: urlSession,
                 onIncludeFetchError: { subURL, statusCode in
-                    let statusStr = statusCode.map { "\($0)" } ?? "network error"
-                    await self.appendSharedLog(
-                        "!#include fetch failed: filter=\(filter.name), subURL=\(subURL.absoluteString), status=\(statusStr)"
-                    )
+                    await self.appendSharedLog("!#include fetch failed: filter=\(filter.name), subURL=\(subURL.absoluteString), status=\(statusCode.map { "\($0)" } ?? "network error")")
                 }
             )
             if !processed.strippedDirectives.isEmpty {
-                appendSharedLog(
-                    "Stripped unknown directives: filter=\(filter.name), directives=\(processed.strippedDirectives.joined(separator: ", "))"
-                )
+                appendSharedLog("Stripped unknown directives: filter=\(filter.name), directives=\(processed.strippedDirectives.joined(separator: ", "))")
             }
-            return .updated(
-                filter: processed.filter,
-                validators: (etag: responseEtag, lastModified: responseLastModified)
-            )
+            return .updated(filter: processed.filter, validators: (responseEtag, responseLastModified))
         } catch {
-            if Task.isCancelled { return .cancelled }
-            return .error(filterName: filter.name, error: error)
+            return Task.isCancelled ? .cancelled : .error(filterName: filter.name, error: error)
         }
     }
-
-    private func localDataForComparison(filter: FilterList, containerURL: URL) -> Data? {
-        FilterListContentProcessing.localDataForComparison(
-            filter: filter,
-            containerURL: containerURL
-        )
-    }
-
-
-
 
     private var currentPlatform: Platform {
         #if os(iOS)
@@ -2276,59 +1825,89 @@ public actor SharedAutoUpdateManager {
     }
 
     private func contentBlockerOutputsNeedRepair() -> Bool {
-        guard let containerURL = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: GroupIdentifier.shared.value) else {
-            return false
+        guard let containerURL = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: GroupIdentifier.shared.value) else { return false }
+        return ContentBlockerTargetManager.shared.allTargets(forPlatform: currentPlatform).contains {
+            !FileManager.default.fileExists(atPath: containerURL.appendingPathComponent($0.rulesFilename).path)
         }
-
-        for target in ContentBlockerTargetManager.shared.allTargets(forPlatform: currentPlatform) {
-            let rulesURL = containerURL.appendingPathComponent(target.rulesFilename)
-            if !FileManager.default.fileExists(atPath: rulesURL.path) {
-                return true
-            }
-        }
-
-        return false
     }
 
     private func isExternalHelperTrigger(_ trigger: String) -> Bool {
-        switch trigger {
-        case "XPCService", "LaunchAgent", "LegacyLoginItem":
-            return true
-        default:
-            return false
-        }
+        trigger == "XPCService" || trigger == "LaunchAgent" || trigger == "LegacyLoginItem"
     }
 
-    /// Whether a blocker's persisted rules file holds rules rather than the inert placeholder.
-    /// The file size decides first: a real output is megabytes, so it is never read. Only a file
-    /// the size of the inert placeholder is read and compared with it.
     public static func outputFileContainsRules(at rulesURL: URL) -> Bool {
         let size = (try? rulesURL.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
         guard size > 0 else { return false }
         let inertBytes = Data(ContentBlockerService.inertContentBlockerRulesJSON.utf8)
         guard size == inertBytes.count else { return true }
-        guard let data = try? Data(contentsOf: rulesURL) else { return false }
-        return data != inertBytes
+        return (try? Data(contentsOf: rulesURL)) != inertBytes
     }
 
     private func contentBlockerOutputsContainRules() -> Bool {
-        guard let containerURL = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: GroupIdentifier.shared.value) else {
-            return false
-        }
-
-        return ContentBlockerTargetManager.shared.allTargets(forPlatform: currentPlatform).contains { target in
-            Self.outputFileContainsRules(at: containerURL.appendingPathComponent(target.rulesFilename))
+        guard let containerURL = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: GroupIdentifier.shared.value) else { return false }
+        return ContentBlockerTargetManager.shared.allTargets(forPlatform: currentPlatform).contains {
+            Self.outputFileContainsRules(at: containerURL.appendingPathComponent($0.rulesFilename))
         }
     }
 
-    /// Whether an app run should bypass the throttle for a downloaded revision it has not applied.
-    /// A helper cannot apply one, so helpers keep the throttle, or they would restage on every launch.
+    private static let failedPendingRebuildDefaultsKey = "wBlock.failedPendingRebuildRevisionsV1"
+    private static let interruptedRunCountDefaultsKey = "wBlock.autoUpdateConsecutiveInterruptedRunsV1"
+    #if os(iOS)
+    /// Allow one immediate foreground catch-up after an iOS background kill; back off on repeats.
+    private static let interruptedRunBackoffThreshold = 2
+    #else
+    private static let interruptedRunBackoffThreshold = 1
+    #endif
+
+    private static var sharedAutoUpdateDefaults: UserDefaults? {
+        UserDefaults(suiteName: GroupIdentifier.shared.value)
+    }
+
+    private static func consecutiveInterruptedRuns() -> Int {
+        sharedAutoUpdateDefaults?.integer(forKey: interruptedRunCountDefaultsKey) ?? 0
+    }
+
+    @discardableResult
+    private static func recordInterruptedRun() -> Int {
+        let next = consecutiveInterruptedRuns() + 1
+        sharedAutoUpdateDefaults?.set(next, forKey: interruptedRunCountDefaultsKey)
+        return next
+    }
+
+    private static func resetInterruptedRunCount() {
+        sharedAutoUpdateDefaults?.removeObject(forKey: interruptedRunCountDefaultsKey)
+    }
+
+    private static func markFailedPendingRebuild(_ snapshot: PendingFilterUpdateRevisions.Snapshot) {
+        guard !snapshot.isEmpty, let defaults = sharedAutoUpdateDefaults else { return }
+        var stored = defaults.dictionary(forKey: failedPendingRebuildDefaultsKey) as? [String: String] ?? [:]
+        for (filterID, token) in snapshot.tokensByFilterID { stored[filterID] = token }
+        defaults.set(stored, forKey: failedPendingRebuildDefaultsKey)
+    }
+
+    private static func clearFailedPendingRebuild(filterIDs: Set<String>) {
+        guard !filterIDs.isEmpty, let defaults = sharedAutoUpdateDefaults,
+              var stored = defaults.dictionary(forKey: failedPendingRebuildDefaultsKey) as? [String: String]
+        else { return }
+        for id in filterIDs { stored.removeValue(forKey: id) }
+        if stored.isEmpty {
+            defaults.removeObject(forKey: failedPendingRebuildDefaultsKey)
+        } else {
+            defaults.set(stored, forKey: failedPendingRebuildDefaultsKey)
+        }
+    }
+
+    /// Whether an app run should bypass the throttle for a downloaded revision it has not yet
+    /// tried and failed to apply. A helper cannot apply one, so helpers keep the throttle.
     private func hasPendingFilterRevisions(trigger: String) async -> Bool {
         guard !isExternalHelperTrigger(trigger) else { return false }
         let selectedIDs = Set(
             await ProtobufDataManager.shared.getFilterLists().filter(\.isSelected).map { $0.id.uuidString }
         )
-        return !PendingFilterUpdateRevisions.pendingFilterIDs(selectedFilterIDs: selectedIDs).isEmpty
+        let pending = PendingFilterUpdateRevisions.snapshotPublished(filterIDs: selectedIDs).tokensByFilterID
+        guard !pending.isEmpty else { return false }
+        let failed = Self.sharedAutoUpdateDefaults?.dictionary(forKey: Self.failedPendingRebuildDefaultsKey) as? [String: String] ?? [:]
+        return pending.contains { filterID, token in failed[filterID] != token }
     }
 
     private func clearPersistedBlockingOutputsForPause(reloadContentBlockers: Bool) async -> Bool {
@@ -2608,6 +2187,12 @@ public actor SharedAutoUpdateManager {
                         return result(budgetExpired: max(0, Int(deadline.timeIntervalSinceNow.rounded(.down))))
                     }
                     if request.isCancelled() || Task.isCancelled { return result() }
+                    if requests.count > 1 {
+                        _ = CompilationScope.reading("marked-rebuild-incomplete") {
+                            ContentBlockerService.setIncompleteRebuild(true, groupIdentifier: GroupIdentifier.shared.value)
+                            return true
+                        }
+                    }
                     do {
                         let outcome = try ContentBlockerService.compileTargetRules(
                             filters: request.filters,
@@ -2642,6 +2227,11 @@ public actor SharedAutoUpdateManager {
         } onCancel: {
             scope.cancel()
         }
+        if requests.count > 1,
+           results.count == requests.count,
+           results.allSatisfy({ $0.outcome != nil && $0.outcome!.truncatedRuleCount == 0 && $0.failureDescription == nil && $0.budgetExpired == nil }) {
+            ContentBlockerService.setIncompleteRebuild(false, groupIdentifier: GroupIdentifier.shared.value)
+        }
         return results
     }
 
@@ -2655,10 +2245,34 @@ public actor SharedAutoUpdateManager {
 
     /// Above this many rules a blocker is too heavy to compile in the background unless it is not the widest.
     private static let soleBlockerRuleCeiling = 120_000
+    /// Minimum remaining budget required to start rebuilding a single blocker in the background.
+    private static let soleBlockerMinimumTime: TimeInterval = 4.0
+
+    /// Runs `body` under `scope`, cancelling the engine scope on task cancellation or deadline expiry.
+    private nonisolated static func withCancellableScope<T>(
+        _ scope: CompilationScope,
+        deadline: Date?,
+        _ body: () throws -> T
+    ) async throws -> T {
+        let watcher: Task<Void, Never>? = deadline.map { deadline in
+            Task.detached(priority: .utility) {
+                let remaining = deadline.timeIntervalSinceNow
+                if remaining > 0 { try? await TaskSleep.sleep(for: .seconds(remaining)) }
+                guard !Task.isCancelled else { return }
+                scope.cancel()
+            }
+        }
+        defer { watcher?.cancel() }
+        return try await withTaskCancellationHandler {
+            try CompilationScope.$current.withValue(scope) { try body() }
+        } onCancel: {
+            scope.cancel()
+        }
+    }
 
     /// The one blocker a background run can bring up to date, or nil when the run must defer:
-    /// several blockers changed, the selection exceeds a limit, the blocker is the widest and
-    /// too large, its cost is unmeasured, or the time left does not cover it.
+    /// several blockers changed, the selection exceeds a limit, an earlier rebuild is incomplete,
+    /// the blocker is the widest and too large, its cost is unmeasured, or the time left does not cover it.
     private func soleBlockerForBackgroundRun(
         selectedFilters: [FilterList],
         policy: AutoUpdateExecutionPolicy
@@ -2666,11 +2280,16 @@ public actor SharedAutoUpdateManager {
         guard let containerURL = FileManager.default.containerURL(
             forSecurityApplicationGroupIdentifier: GroupIdentifier.shared.value
         ) else { return nil }
+        guard Self.conversionLimitError(selectedFilters) == nil,
+              !ContentBlockerService.hasIncompleteRebuild(groupIdentifier: GroupIdentifier.shared.value, containerURL: containerURL)
+        else { return nil }
         let targets = ContentBlockerTargetManager.shared.allTargets(forPlatform: currentPlatform)
         let disabledSites = await getDisabledSites()
         let zapper = await zapperRulesForCompilation()
         let scope = CompilationScope(extraRulesBySlot: zapper.flatMap { $0.isEmpty ? nil : [5: $0] } ?? [:])
-        let scan = try? CompilationScope.$current.withValue(scope) {
+        let scan = try? await Self.withCancellableScope(
+            scope, deadline: policy.deadline?.addingTimeInterval(-Self.soleBlockerMinimumTime)
+        ) {
             try ContentBlockerService.targetRebuildScan(
                 orderedSelectedFilters: selectedFilters, allTargets: targets, disabledSites: disabledSites,
                 extraRulesText: { $0.slot == 5 ? zapper : nil },
@@ -2685,7 +2304,7 @@ public actor SharedAutoUpdateManager {
         let target = targets[index]
         guard let expected = BlockerRebuildCost.expected(for: target.bundleIdentifier),
               let deadline = policy.deadline,
-              deadline.timeIntervalSinceNow >= max(expected * 1.5, 4.0)
+              deadline.timeIntervalSinceNow >= max(expected * 1.5, Self.soleBlockerMinimumTime)
         else { return nil }
         return SoleBlocker(target: target, scope: scope)
     }
@@ -2706,19 +2325,39 @@ public actor SharedAutoUpdateManager {
         let ordered = ContentBlockerMappingService.orderedForCompilation(selectedFilters)
         let target = blocker.target
         let compileStarted = Date()
-        let outcome = try CompilationScope.$current.withValue(blocker.scope) {
-            try ContentBlockerService.compileTargetRules(
-                filters: distribution.filtersByTarget[target] ?? [],
-                orderedSelectedFilters: ordered, targetInfo: target, allTargets: targets,
-                disabledSites: disabledSites, extraRulesText: target.slot == 5 ? zapper : nil,
-                groupIdentifier: GroupIdentifier.shared.value,
-                isCancelled: { Task.isCancelled }
+        let outcome: ContentBlockerService.ContentBlockerTargetOutcome
+        do {
+            outcome = try await Self.withCancellableScope(blocker.scope, deadline: policy.deadline) {
+                try ContentBlockerService.compileTargetRules(
+                    filters: distribution.filtersByTarget[target] ?? [],
+                    orderedSelectedFilters: ordered, targetInfo: target, allTargets: targets,
+                    disabledSites: disabledSites, extraRulesText: target.slot == 5 ? zapper : nil,
+                    groupIdentifier: GroupIdentifier.shared.value,
+                    isCancelled: { Task.isCancelled }
+                )
+            }
+        } catch is CancellationError where !Task.isCancelled {
+            throw AutoUpdateError.backgroundBudgetExpired(
+                phase: AutoUpdateBudgetPhase.conversionTarget,
+                remainingSeconds: max(0, Int((policy.deadline?.timeIntervalSinceNow ?? 0).rounded(.down)))
             )
         }
         malloc_zone_pressure_relief(nil, 0)
         let compileSeconds = Date().timeIntervalSince(compileStarted)
         if outcome.truncatedRuleCount > 0 {
             throw Self.truncationError(target, dropped: outcome.truncatedRuleCount)
+        }
+
+        // Re-read disabled sites after compile so a site switch made in Safari during
+        // conversion is not reverted when this blocker reloads.
+        let postCompileDisabledSites = await getDisabledSites()
+        if postCompileDisabledSites != disabledSites {
+            _ = try? ContentBlockerService.fastUpdateDisabledSites(
+                groupIdentifier: GroupIdentifier.shared.value,
+                targetRulesFilename: target.rulesFilename,
+                disabledSites: postCompileDisabledSites,
+                includeAdvancedRules: false
+            )
         }
 
         var snippets: [String] = []
@@ -2759,10 +2398,12 @@ public actor SharedAutoUpdateManager {
     /// The zapper rules the zapper blocker compiles. Nil while the zapper is paused.
     private func zapperRulesForCompilation() async -> String? {
         await MainActor.run {
-            BlockingPauseStore.isPaused(.elementZapper)
+            let manager = ProtobufDataManager.shared
+            return BlockingPauseStore.isPaused(.elementZapper)
                 ? nil
                 : ZapperContentBlockerRuleGenerator.generatedRulesText(
-                    from: ProtobufDataManager.shared.getActiveZapperRulesByHost()
+                    from: manager.getActiveZapperRulesByHost(),
+                    excludingDisabledHosts: manager.getDisabledZapperDomains()
                 )
         }
     }
@@ -2771,6 +2412,17 @@ public actor SharedAutoUpdateManager {
         ContentBlockerLimitError(message: String.localizedStringWithFormat(
             NSLocalizedString("%@ dropped %d rules at Safari's per-extension limit.", comment: "Truncated Safari rule count"),
             target.displayName, dropped))
+    }
+
+    /// Matches Apply's total-rule cap so background updates refuse oversized selections before planning.
+    private static func conversionLimitError(_ selectedFilters: [FilterList]) -> ContentBlockerLimitError? {
+        let rules = selectedFilters.reduce(0) { $0 + ($1.sourceRuleCount ?? 0) }
+        guard rules > FilterListTooLargeError.maxApplyRules else { return nil }
+        return ContentBlockerLimitError(message: String.localizedStringWithFormat(
+            NSLocalizedString(
+                "The enabled lists have %@ rules, more than wBlock can convert at once (%@). Turn off some lists and apply again.",
+                comment: "Apply refused: too many rules across enabled lists"),
+            rules.formatted(), FilterListTooLargeError.maxApplyRules.formatted()))
     }
 
     // MARK: - Conversion & Reload
@@ -2784,7 +2436,9 @@ public actor SharedAutoUpdateManager {
         guard FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: GroupIdentifier.shared.value) != nil else {
             throw AutoUpdateError.sharedContainerUnavailable
         }
-        let (disabledSites, dataManager, blockedCount, zapper) = await MainActor.run {
+        if let limitError = Self.conversionLimitError(selectedFilters) { throw limitError }
+        _ = await ProtobufDataManager.shared.refreshFromDiskIfModified()
+        let (initialDisabledSites, dataManager, blockedCount, zapper) = await MainActor.run {
             let manager = ProtobufDataManager.shared
             let disabled = DisabledSitesNormalizer.effectiveFilterDisabledDomains(
                 master: manager.disabledSites,
@@ -2792,11 +2446,28 @@ public actor SharedAutoUpdateManager {
             )
             let zapperText: String? = BlockingPauseStore.isPaused(.elementZapper)
                 ? nil
-                : ZapperContentBlockerRuleGenerator.generatedRulesText(from: manager.getActiveZapperRulesByHost())
+                : ZapperContentBlockerRuleGenerator.generatedRulesText(
+                    from: manager.getActiveZapperRulesByHost(),
+                    excludingDisabledHosts: manager.getDisabledZapperDomains()
+                )
             return (disabled, manager, manager.isBlockedRequestCountEnabled, zapperText)
+        }
+        var disabledSites = initialDisabledSites
+        let previousDNRSnapshot = RemoveParamDNRRuleGenerator.capturePublishedSnapshot(
+            groupIdentifier: GroupIdentifier.shared.value
+        )
+        var dnrPublishedForRebuild = false
+        func rollbackDNRIfNeeded() {
+            guard dnrPublishedForRebuild, let previousDNRSnapshot else { return }
+            dnrPublishedForRebuild = false
+            RemoveParamDNRRuleGenerator.restorePublishedSnapshot(
+                previousDNRSnapshot,
+                groupIdentifier: GroupIdentifier.shared.value
+            )
         }
         do {
             let summary = try RemoveParamDNRRuleGenerator.saveRules(for: selectedFilters, disabledSites: disabledSites, blockedCount: blockedCount, groupIdentifier: GroupIdentifier.shared.value)
+            dnrPublishedForRebuild = true
             appendSharedLog("Prepared removeparam DNR rules: generated=\(summary.generatedRules) source=\(summary.removeParamRules) exceptions=\(summary.exceptionRules) skipped=\(summary.skippedRules) truncated=\(summary.truncatedRules)")
         } catch { appendSharedLog("Failed to prepare removeparam DNR rules: \(error.localizedDescription)") }
         let ordered = ContentBlockerMappingService.orderedForCompilation(selectedFilters)
@@ -2820,39 +2491,84 @@ public actor SharedAutoUpdateManager {
             convertedCount += 1
             await self.reportRunProgress(.converting(done: convertedCount, total: requests.count))
         }
-        let results = Dictionary(uniqueKeysWithValues: compiled.map { ($0.target.bundleIdentifier, $0) })
+        var results = Dictionary(uniqueKeysWithValues: compiled.map { ($0.target.bundleIdentifier, $0) })
 
-        for target in targets {
-            guard let result = results[target.bundleIdentifier] else { throw CancellationError() }
-            if let remaining = result.budgetExpired {
-                throw AutoUpdateError.backgroundBudgetExpired(phase: AutoUpdateBudgetPhase.conversionTarget, remainingSeconds: remaining)
+        // Element Zapper rules join slot 5 after list packing; if they push slot 5 over
+        // Safari's limit, retry slot 5 without native Zapper rules so filter updates still apply.
+        if zapper != nil,
+           let slot5 = targets.first(where: { $0.slot == 5 }),
+           let slot5Result = results[slot5.bundleIdentifier],
+           slot5Result.sizeLimitError != nil || (slot5Result.outcome?.truncatedRuleCount ?? 0) > 0,
+           let slot5Request = requests.first(where: { $0.target == slot5 }) {
+            let withoutZapper = TargetCompilationRequest(
+                target: slot5Request.target, filters: slot5Request.filters, allTargets: slot5Request.allTargets,
+                disabledSites: slot5Request.disabledSites, orderedFilters: slot5Request.orderedFilters,
+                extraRulesText: nil, deadline: slot5Request.deadline, minimumTime: slot5Request.minimumTime,
+                isCancelled: slot5Request.isCancelled
+            )
+            if let retry = (await Self.compileTargets([withoutZapper])).first {
+                results[slot5.bundleIdentifier] = retry
+                appendSharedLog("Skipped native Element Zapper rules on \(slot5.displayName) to stay within Safari's limit")
             }
-            if let description = result.failureDescription {
-                if result.sizeLimitError != nil { throw ContentBlockerLimitError(message: description) }
-                throw NSError(domain: "SharedAutoUpdateManager.Conversion", code: 1, userInfo: [NSLocalizedDescriptionKey: description])
-            }
-            guard result.outcome != nil else { throw CancellationError() }
         }
 
-        for target in targets {
-            guard let conversion = results[target.bundleIdentifier]?.outcome else { throw CancellationError() }
-            if conversion.truncatedRuleCount > 0 {
-                throw Self.truncationError(target, dropped: conversion.truncatedRuleCount)
+        do {
+            for target in targets {
+                guard let result = results[target.bundleIdentifier] else { throw CancellationError() }
+                if let remaining = result.budgetExpired {
+                    throw AutoUpdateError.backgroundBudgetExpired(phase: AutoUpdateBudgetPhase.conversionTarget, remainingSeconds: remaining)
+                }
+                if let description = result.failureDescription {
+                    if result.sizeLimitError != nil { throw ContentBlockerLimitError(message: description) }
+                    throw NSError(domain: "SharedAutoUpdateManager.Conversion", code: 1, userInfo: [NSLocalizedDescriptionKey: description])
+                }
+                guard result.outcome != nil else { throw CancellationError() }
             }
-        }
-        // The per-page engine goes first, as in the app's apply: a Scripts
-        // extension that sees the new native rules then finds the matching engine.
-        var advanced: [String] = []
-        for target in targets {
-            guard let conversion = results[target.bundleIdentifier]?.outcome else { throw CancellationError() }
-            // A compile saves the advanced rules it returns, and a reuse returns the saved ones,
-            // so the outcome is what the cache holds; reading the cache again only cost time.
-            if let snippet = conversion.advancedRulesText?.trimmingCharacters(in: .whitespacesAndNewlines),
-               !snippet.isEmpty {
-                advanced.append(snippet)
+
+            for target in targets {
+                guard let conversion = results[target.bundleIdentifier]?.outcome else { throw CancellationError() }
+                if conversion.truncatedRuleCount > 0 {
+                    throw Self.truncationError(target, dropped: conversion.truncatedRuleCount)
+                }
             }
+
+            // Re-read disabled sites after compile so a site switch made in Safari during
+            // conversion is not reverted when the rebuilt blockers reload.
+            let postCompileDisabledSites = await getDisabledSites()
+            if postCompileDisabledSites != disabledSites {
+                disabledSites = postCompileDisabledSites
+                for target in targets {
+                    _ = try? ContentBlockerService.fastUpdateDisabledSites(
+                        groupIdentifier: GroupIdentifier.shared.value,
+                        targetRulesFilename: target.rulesFilename,
+                        disabledSites: disabledSites,
+                        includeAdvancedRules: false
+                    )
+                }
+                _ = try? RemoveParamDNRRuleGenerator.saveDisabledSiteRules(
+                    disabledSites,
+                    groupIdentifier: GroupIdentifier.shared.value
+                )
+            }
+
+            // The per-page engine goes first, as in the app's apply: a Scripts
+            // extension that sees the new native rules then finds the matching engine.
+            var advanced: [String] = []
+            for target in targets {
+                guard let conversion = results[target.bundleIdentifier]?.outcome else { throw CancellationError() }
+                // A compile saves the advanced rules it returns, and a reuse returns the saved ones,
+                // so the outcome is what the cache holds; reading the cache again only cost time.
+                if let snippet = conversion.advancedRulesText?.trimmingCharacters(in: .whitespacesAndNewlines),
+                   !snippet.isEmpty {
+                    advanced.append(snippet)
+                }
+            }
+            try publishAdvancedEngine(advancedRulesSnippets: advanced, policy: policy, failureLogPrefix: "Advanced engine publish failed after rebuilding content blockers")
+            dnrPublishedForRebuild = false
+        } catch {
+            rollbackDNRIfNeeded()
+            throw error
         }
-        try publishAdvancedEngine(advancedRulesSnippets: advanced, policy: policy, failureLogPrefix: "Advanced engine publish failed after rebuilding content blockers")
         var reloadResults: [String: ContentBlockerService.ReloadAttemptResult] = [:]
         if reloadContentBlockers {
             let counts = results.mapValues { $0.outcome?.safariRulesCount ?? 0 }

@@ -47,6 +47,7 @@ public enum ContentBlockerReloadPolicy {
         _ targets: [ContentBlockerTargetInfo],
         groupIdentifier: String,
         maxConcurrent: Int = 1,
+        failIfPaused: Bool = false,
         reload: (@Sendable (ContentBlockerTargetInfo) async -> ContentBlockerService.ReloadAttemptResult)? = nil,
         onResult: (TargetReload) async -> Void = { _ in }
     ) async -> (results: [TargetReload], durationMs: Int) {
@@ -55,7 +56,8 @@ public enum ContentBlockerReloadPolicy {
             await ContentBlockerService.reloadIfNeeded(
                 identifier: target.bundleIdentifier,
                 targetRulesFilename: target.rulesFilename,
-                groupIdentifier: groupIdentifier
+                groupIdentifier: groupIdentifier,
+                failIfPaused: failIfPaused
             )
         }
         var results: [TargetReload] = []

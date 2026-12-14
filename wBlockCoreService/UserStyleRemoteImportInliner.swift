@@ -21,6 +21,7 @@ import Foundation
 public enum UserStyleRemoteImportInliner {
 
     public static let maximumImportDepth = 4
+    public static let maximumImportCount = 32
 
     public struct InlineError: Error, LocalizedError, Sendable {
         public let message: String
@@ -52,20 +53,25 @@ public enum UserStyleRemoteImportInliner {
         fetch: (URL) async throws -> String
     ) async throws -> String {
         guard isLessUserStyle(content) else { return content }
+        var totalBytes = content.utf8.count
+        guard totalBytes <= UserStylePreprocessorService.maximumSourceBytes else {
+            throw InlineError.tooLarge
+        }
         var visited = Set<String>()
-        return try await inline(content, depth: maximumImportDepth, visited: &visited, fetch: fetch)
+        return try await inline(content, depth: maximumImportDepth, totalBytes: &totalBytes, visited: &visited, fetch: fetch)
     }
 
     private static func isLessUserStyle(_ content: String) -> Bool {
         guard UserStyleSupport.isUserStyleContent(content),
-              let metadata = UserStyleSupport.parsed(from: content, compiledBody: nil, compileSource: false)
+              let preprocessor = UserStyleSupport.declaredPreprocessor(in: content)
         else { return false }
-        return UserStylePreprocessorService.normalize(metadata.preprocessor) == "less"
+        return UserStylePreprocessorService.normalize(preprocessor) == "less"
     }
 
     private static func inline(
         _ content: String,
         depth: Int,
+        totalBytes: inout Int,
         visited: inout Set<String>,
         fetch: (URL) async throws -> String
     ) async throws -> String {
@@ -73,18 +79,23 @@ public enum UserStyleRemoteImportInliner {
         guard !imports.isEmpty else { return content }
         guard depth > 0 else { throw InlineError.nestedTooDeeply }
 
+        let maxBytes = UserStylePreprocessorService.maximumSourceBytes
         let bytes = Array(content.utf8)
         var pieces: [String] = []
         var cursor = 0
         for statement in imports {
             pieces.append(String(decoding: bytes[cursor..<statement.range.lowerBound], as: UTF8.self))
             cursor = statement.range.upperBound
+            let statementBytes = statement.range.count
             if visited.contains(statement.url) {
                 // Matches Less import-once semantics: repeated imports vanish.
+                totalBytes -= statementBytes
                 continue
             }
+            guard visited.count < maximumImportCount else { throw InlineError.tooLarge }
             visited.insert(statement.url)
-            guard let url = URL(string: statement.url) else {
+            guard let url = URL(string: statement.url),
+                  UserScriptDownloadRedirectDelegate.isPublicHTTPS(url) else {
                 throw InlineError.fetchFailed(statement.url)
             }
             let fetched: String
@@ -93,13 +104,20 @@ public enum UserStyleRemoteImportInliner {
             } catch {
                 throw InlineError.fetchFailed(statement.url)
             }
-            let resolved = try await inline(fetched, depth: depth - 1, visited: &visited, fetch: fetch)
-            pieces.append("/* wBlock inlined @import \"\(statement.url)\" */\n")
+            // Never let a remote Less library inject a userscript metadata block.
+            guard !UserScript.containsUserScriptMetadataBlock(fetched) else {
+                throw InlineError.fetchFailed(statement.url)
+            }
+            let marker = "/* wBlock inlined @import \"\(statement.url)\" */\n"
+            totalBytes += marker.utf8.count + fetched.utf8.count - statementBytes
+            guard totalBytes <= maxBytes else { throw InlineError.tooLarge }
+            let resolved = try await inline(fetched, depth: depth - 1, totalBytes: &totalBytes, visited: &visited, fetch: fetch)
+            pieces.append(marker)
             pieces.append(resolved)
         }
         pieces.append(String(decoding: bytes[cursor..<bytes.count], as: UTF8.self))
         let result = pieces.joined()
-        guard result.utf8.count <= UserStylePreprocessorService.maximumSourceBytes else {
+        guard result.utf8.count <= maxBytes else {
             throw InlineError.tooLarge
         }
         return result
@@ -187,6 +205,23 @@ public enum UserStyleRemoteImportInliner {
                 index = skipLineComment(from: index)
                 continue
             }
+            // Treat unquoted url(...) as an atomic token so url(//) does not start a line comment.
+            if (byte == UInt8(ascii: "u") || byte == UInt8(ascii: "U")),
+               index + 4 <= count,
+               (bytes[index + 1] == UInt8(ascii: "r") || bytes[index + 1] == UInt8(ascii: "R")),
+               (bytes[index + 2] == UInt8(ascii: "l") || bytes[index + 2] == UInt8(ascii: "L")),
+               bytes[index + 3] == UInt8(ascii: "(") {
+                var urlCursor = index + 4
+                while urlCursor < count, bytes[urlCursor] != UInt8(ascii: ")") {
+                    if bytes[urlCursor] == UInt8(ascii: "\"") || bytes[urlCursor] == UInt8(ascii: "'") {
+                        urlCursor = skipString(from: urlCursor)
+                        continue
+                    }
+                    urlCursor += 1
+                }
+                index = urlCursor < count ? urlCursor + 1 : count
+                continue
+            }
             guard byte == UInt8(ascii: "@"),
                   index + keyword.count <= count,
                   Array(bytes[index..<(index + keyword.count)]) == keyword
@@ -214,7 +249,7 @@ public enum UserStyleRemoteImportInliner {
                 let optionsStart = cursor + 1
                 var optionsEnd = optionsStart
                 while optionsEnd < count, bytes[optionsEnd] != UInt8(ascii: ")") { optionsEnd += 1 }
-                guard optionsEnd < count else { index = cursor; continue }
+                guard optionsEnd < count else { break }
                 options = String(decoding: bytes[optionsStart..<optionsEnd], as: UTF8.self)
                     .split(separator: ",")
                     .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
@@ -240,7 +275,7 @@ public enum UserStyleRemoteImportInliner {
                     }
                     argumentEnd += 1
                 }
-                guard argumentEnd < count else { index = cursor; continue }
+                guard argumentEnd < count else { break }
                 var argument = String(decoding: bytes[(cursor + 4)..<argumentEnd], as: UTF8.self)
                     .trimmingCharacters(in: .whitespacesAndNewlines)
                 if argument.count >= 2, let first = argument.first,
@@ -251,7 +286,7 @@ public enum UserStyleRemoteImportInliner {
                 cursor = argumentEnd + 1
             }
             guard let url = target, !url.isEmpty else {
-                index = statementStart + keyword.count
+                index = cursor
                 continue
             }
             cursor = skipWhitespace(from: cursor)
