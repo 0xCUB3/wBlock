@@ -43,6 +43,34 @@ const proxyApply = byName.get('proxy-apply.fn');
 if (!proxyApply) throw new Error('missing proxy-apply.fn');
 proxyApply.content = readFileSync(path.join(here, 'proxy-apply.js'), 'utf8');
 const source = r => (/^[A-Za-z0-9+/=\s]+$/.test(r.content) ? Buffer.from(r.content, 'base64').toString('utf8') : r.content);
+// Each scriptlet runs in its own file, so later scriptlets (e.g.
+// jsonl-edit-xhr-response after json-edit) would otherwise bind safe.JSON_parse
+// to an already-wrapped JSON.parse and miss edits when the inner parse prunes first.
+const safeSelfRes = byName.get('safe-self.fn');
+if (!safeSelfRes) throw new Error('missing safe-self.fn');
+const safeSelfSrc = source(safeSelfRes).replace(/\r\n/g, '\n');
+const safeJsonAnchor = `        'JSON_parse': Function.prototype.call.bind(self.JSON.parse, self.JSON),
+        'JSON_stringify': Function.prototype.call.bind(self.JSON.stringify, self.JSON),`;
+if (!safeSelfSrc.includes(safeJsonAnchor)) {
+  throw new Error('missing safe-self.fn JSON anchor');
+}
+safeSelfRes.content = safeSelfSrc.replace(
+  safeJsonAnchor,
+  `        'JSON_parse': (() => {
+            const k = Symbol.for('wbe.nativeJSONParse');
+            if ( typeof self[k] !== 'function' ) {
+                try { Object.defineProperty(self, k, { value: Function.prototype.call.bind(self.JSON.parse, self.JSON), configurable: true }); } catch {}
+            }
+            return typeof self[k] === 'function' ? self[k] : Function.prototype.call.bind(self.JSON.parse, self.JSON);
+        })(),
+        'JSON_stringify': (() => {
+            const k = Symbol.for('wbe.nativeJSONStringify');
+            if ( typeof self[k] !== 'function' ) {
+                try { Object.defineProperty(self, k, { value: Function.prototype.call.bind(self.JSON.stringify, self.JSON), configurable: true }); } catch {}
+            }
+            return typeof self[k] === 'function' ? self[k] : Function.prototype.call.bind(self.JSON.stringify, self.JSON);
+        })(),`
+);
 // uBO's remove-attr observes { attributes: true } but omits attribute records in mutationHandler.
 const removeAttr = byName.get('remove-attr.js');
 if (!removeAttr) throw new Error('missing remove-attr.js');
@@ -62,6 +90,79 @@ removeAttr.content = removeAttrSrc.replace(
                 }
                 continue;
             }`
+);
+// uBO's trusted-prevent-dom-bypass checks exact 'about:blank' (misses
+// 'about:blank#...' used by Facebook's ghost_owl), fails to reset me/it across
+// space-separated property chains, and cannot overwrite non-writable WebIDL
+// constructor `.prototype` properties (e.g. XMLHttpRequest.prototype).
+const preventDomBypass = byName.get('trusted-prevent-dom-bypass.js');
+if (!preventDomBypass) throw new Error('missing trusted-prevent-dom-bypass.js');
+const preventDomBypassSrc = source(preventDomBypass).replace(/\r\n/g, '\n');
+const bypassTarget = `        if ( elems.length === 0 ) { return r; }
+        for ( const elem of elems ) {
+            try {
+                if ( \`\${elem.contentWindow}\` !== '[object Window]' ) { continue; }
+                if ( elem.contentWindow.location.href !== 'about:blank' ) {
+                    if ( elem.contentWindow.location.href !== self.location.href ) {
+                        continue;
+                    }
+                }
+                if ( targetProp !== '' ) {
+                    const chains = targetProp.split(/\\s+/);
+                    let me = self, it = elem.contentWindow;
+                    for ( let chain of chains ) {
+                        for (;;) {
+                            const pos = chain.indexOf('.');
+                            if ( pos === -1 ) { break; }
+                            const prop = chain.slice(0, pos);
+                            me = me[prop]; it = it[prop];
+                            chain = chain.slice(pos+1);
+                        }
+                        it[chain] = me[chain];
+                    }
+                } else {`;
+if (!preventDomBypassSrc.includes(bypassTarget)) {
+  throw new Error('missing trusted-prevent-dom-bypass.js patch anchor');
+}
+preventDomBypass.content = preventDomBypassSrc.replace(
+  bypassTarget,
+  `        if ( elems.size === 0 ) { return r; }
+        for ( const elem of elems ) {
+            try {
+                if ( \`\${elem.contentWindow}\` !== '[object Window]' ) { continue; }
+                const href = elem.contentWindow.location.href;
+                if ( href !== 'about:blank' && !href.startsWith('about:blank#') && !href.startsWith('about:blank?') && href !== self.location.href ) {
+                    continue;
+                }
+                if ( targetProp !== '' ) {
+                    const chains = targetProp.split(/\\s+/);
+                    for ( let chain of chains ) {
+                        if ( !chain ) { continue; }
+                        try {
+                            let me = self, it = elem.contentWindow;
+                            let parentMe = null, parentIt = null, parentProp = '';
+                            for (;;) {
+                                const pos = chain.indexOf('.');
+                                if ( pos === -1 ) { break; }
+                                const prop = chain.slice(0, pos);
+                                parentMe = me; parentIt = it; parentProp = prop;
+                                me = me[prop]; it = it[prop];
+                                chain = chain.slice(pos+1);
+                            }
+                            try {
+                                it[chain] = me[chain];
+                            } catch {
+                                if ( chain === 'prototype' && parentIt && parentMe && parentProp ) {
+                                    parentIt[parentProp] = parentMe[parentProp];
+                                }
+                            }
+                            if ( chain === 'prototype' && it[chain] !== me[chain] && parentIt && parentMe && parentProp ) {
+                                parentIt[parentProp] = parentMe[parentProp];
+                            }
+                        } catch {
+                        }
+                    }
+                } else {`
 );
 
 // Dependencies first, each once.

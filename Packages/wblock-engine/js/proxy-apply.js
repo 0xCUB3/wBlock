@@ -11,7 +11,7 @@ function proxyApplyFn(
         const pos = prop.indexOf('.');
         if ( pos === -1 ) { break; }
         context = context[prop.slice(0, pos)];
-        if ( context instanceof Object === false ) { return; }
+        if ( context === null || (typeof context !== 'object' && typeof context !== 'function') ) { return; }
         prop = prop.slice(pos + 1);
     }
     const fn = context[prop];

@@ -170,7 +170,8 @@ private struct StoredTargetSourceRuleProvenance: Codable, Equatable {
     // 21: block Admiral rotating CDN domains (maptensor.com, landsizes.com) globally and extend Admiral scriptlet/modal fallbacks to wwmt.com and ABC affiliate sites (#1238).
     // 22: block CBS Admiral ad-reinsertion bootstrap/CDN (clearyoureyes.com) and disable CBS FreeWheel video ads.
     // 23: hide mobile top ad container on xnxx/xvideos.
-    public static let embeddedCompatibilityRulesVersion = "23"
+    // 24: strip Facebook Watch/Reels ad breaks and sponsored entries and close ghost_owl DOM iframe bypasses (#1264).
+    public static let embeddedCompatibilityRulesVersion = "24"
     /// The engine and Safari level outputs are compiled for; see SafariVersionDetection.
     public static var compilerIdentity: String { SafariVersionDetection.compilerIdentity }
     public static var upgradeSignature: String {
@@ -468,6 +469,28 @@ m.youtube.com,music.youtube.com,tv.youtube.com,www.youtube.com,youtubekids.com,y
 m.youtube.com,music.youtube.com,tv.youtube.com,www.youtube.com,youtubekids.com,youtube-nocookie.com#%#//scriptlet('set-constant', 'playerResponse.adSlots', 'undefined')
 m.youtube.com#%#//scriptlet('trusted-youtube-player-request')
 www.youtube.com#%#//scriptlet('trusted-youtube-backoff-recovery')
+
+! Facebook Watch / Reels in-stream ad breaks, sponsored entries, and ghost_owl DOM bypass (#1264)
+web.facebook.com,www.facebook.com,m.facebook.com##+js(json-edit, ..instream_video_ad_breaks_comet, matches, instream_video_ad_breaks_comet)
+web.facebook.com,www.facebook.com,m.facebook.com##+js(jsonl-edit-xhr-response, ..instream_video_ad_breaks_comet, propsToMatch, /graphql)
+web.facebook.com,www.facebook.com,m.facebook.com##+js(jsonl-edit-fetch-response, ..instream_video_ad_breaks_comet, propsToMatch, /graphql)
+web.facebook.com,www.facebook.com,m.facebook.com##+js(json-prune-xhr-response, data.viewer.instream_video_ads data.scrubber, , propsToMatch, /graphql)
+web.facebook.com,www.facebook.com,m.facebook.com##+js(json-prune-fetch-response, data.viewer.instream_video_ads data.scrubber, , propsToMatch, /graphql)
+web.facebook.com,www.facebook.com,m.facebook.com##+js(json-edit, ..node[?.*.__typename=="SposnoredDaat"], matches, SposnoredDaat)
+web.facebook.com,www.facebook.com,m.facebook.com##+js(jsonl-edit-xhr-response, ..node[?.*.__typename=="SposnoredDaat"], propsToMatch, /graphql)
+web.facebook.com,www.facebook.com,m.facebook.com##+js(jsonl-edit-fetch-response, ..node[?.*.__typename=="SposnoredDaat"], propsToMatch, /graphql)
+web.facebook.com,www.facebook.com,m.facebook.com##+js(json-edit, ..feed_unit[?.sponsored_data.ad_id], matches, sponsored_data)
+web.facebook.com,www.facebook.com,m.facebook.com##+js(jsonl-edit-xhr-response, ..feed_unit[?.sponsored_data.ad_id], propsToMatch, /graphql)
+web.facebook.com,www.facebook.com,m.facebook.com##+js(jsonl-edit-fetch-response, ..feed_unit[?.sponsored_data.ad_id], propsToMatch, /graphql)
+web.facebook.com,www.facebook.com,m.facebook.com##+js(json-edit, ..node[?.sponsored_data.ad_id], matches, sponsored_data)
+web.facebook.com,www.facebook.com,m.facebook.com##+js(jsonl-edit-xhr-response, ..node[?.sponsored_data.ad_id], propsToMatch, /graphql)
+web.facebook.com,www.facebook.com,m.facebook.com##+js(jsonl-edit-fetch-response, ..node[?.sponsored_data.ad_id], propsToMatch, /graphql)
+web.facebook.com,www.facebook.com,m.facebook.com##+js(trusted-prevent-dom-bypass, Node.prototype.appendChild, JSON.parse Function.prototype.toString Object.getOwnPropertyDescriptor XMLHttpRequest.prototype)
+web.facebook.com,www.facebook.com,m.facebook.com##+js(trusted-prevent-dom-bypass, Element.prototype.replaceWith, JSON.parse Function.prototype.toString Object.getOwnPropertyDescriptor XMLHttpRequest.prototype)
+web.facebook.com,www.facebook.com,m.facebook.com##+js(trusted-prevent-dom-bypass, Element.prototype.replaceChildren, JSON.parse Function.prototype.toString Object.getOwnPropertyDescriptor XMLHttpRequest.prototype)
+web.facebook.com,www.facebook.com,m.facebook.com##+js(trusted-prevent-dom-bypass, Node.prototype.replaceChild, JSON.parse Function.prototype.toString Object.getOwnPropertyDescriptor XMLHttpRequest.prototype)
+web.facebook.com,www.facebook.com,m.facebook.com##+js(trusted-prevent-dom-bypass, CharacterData.prototype.replaceWith, JSON.parse Function.prototype.toString Object.getOwnPropertyDescriptor XMLHttpRequest.prototype)
+web.facebook.com,www.facebook.com,m.facebook.com##+js(trusted-prevent-dom-bypass, Range.prototype.insertNode, JSON.parse Function.prototype.toString Object.getOwnPropertyDescriptor XMLHttpRequest.prototype)
 """
 
     private static let compatibilityRulesFingerprintHex: String = DigestSupport.sha256Hex(
