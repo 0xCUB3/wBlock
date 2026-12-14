@@ -8,6 +8,8 @@
 
 use bitflags::bitflags;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
+use std::ops::Bound;
 
 /// Where a rule came from: index of the list in the compile input and the
 /// 1-based line number inside that list.
@@ -79,15 +81,19 @@ impl DomainMatcher {
 }
 
 /// Include and exclude lists. Empty `include` means "everywhere".
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 pub struct DomainList {
     pub include: Vec<DomainMatcher>,
     pub exclude: Vec<DomainMatcher>,
+    /// Sites where this rule is turned off by user/list scoping without
+    /// altering other rules or lists.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skip: Vec<DomainMatcher>,
 }
 
 impl DomainList {
     pub fn is_empty(&self) -> bool {
-        self.include.is_empty() && self.exclude.is_empty()
+        self.include.is_empty() && self.exclude.is_empty() && self.skip.is_empty()
     }
 
     /// Drops excludes that share no host with any include, so `a.com,~b.com`
@@ -103,19 +109,85 @@ impl DomainList {
                 _ => None,
             })
             .collect();
-        let Some(hosts) = hosts.filter(|h| !h.is_empty()) else {
+        let Some(hosts) = hosts.filter(|h| !h.is_empty() && !self.exclude.is_empty()) else {
             return self;
         };
-        let within = |a: &str, b: &str| a == b || a.strip_suffix(b).is_some_and(|p| p.ends_with('.'));
-        let reachable = |x: &str| hosts.iter().any(|h| within(x, h) || within(h, x));
+        let hosts: HostSet = hosts.into_iter().collect();
         let kept = self
             .exclude
             .iter()
-            .filter(|m| !matches!(m, DomainMatcher::Hostname(x) if !reachable(x)))
+            .filter(|m| !matches!(m, DomainMatcher::Hostname(x) if !hosts.related(x)))
             .cloned()
             .collect();
         self.exclude = kept;
         self
+    }
+}
+
+/// Set of hostnames supporting O(log n) ancestor/descendant checks.
+#[derive(Debug, Default)]
+pub(crate) struct HostSet {
+    keys: BTreeSet<String>,
+}
+
+impl HostSet {
+    fn key(host: &str) -> String {
+        host.rsplit('.').flat_map(|label| [label, "."]).collect()
+    }
+
+    fn covers_key(&self, key: &str) -> bool {
+        let upto = (Bound::Unbounded, Bound::Included(key));
+        self.keys
+            .range::<str, _>(upto)
+            .next_back()
+            .is_some_and(|k| key.starts_with(k.as_str()))
+    }
+
+    fn inside_key(&self, key: &str) -> Option<&String> {
+        let from = (Bound::Included(key), Bound::Unbounded);
+        self.keys
+            .range::<str, _>(from)
+            .next()
+            .filter(|k| k.starts_with(key))
+    }
+
+    fn insert_key(&mut self, key: String) {
+        if self.covers_key(&key) {
+            return;
+        }
+        while let Some(inside) = self.inside_key(&key).cloned() {
+            self.keys.remove(&inside);
+        }
+        self.keys.insert(key);
+    }
+
+    pub(crate) fn insert(&mut self, host: &str) {
+        self.insert_key(Self::key(host));
+    }
+
+    pub(crate) fn merge(&mut self, other: HostSet) {
+        other.keys.into_iter().for_each(|key| self.insert_key(key));
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.keys.is_empty()
+    }
+
+    pub(crate) fn covers(&self, host: &str) -> bool {
+        self.covers_key(&Self::key(host))
+    }
+
+    pub(crate) fn related(&self, host: &str) -> bool {
+        let key = Self::key(host);
+        self.covers_key(&key) || self.inside_key(&key).is_some()
+    }
+}
+
+impl<S: AsRef<str>> FromIterator<S> for HostSet {
+    fn from_iter<I: IntoIterator<Item = S>>(hosts: I) -> Self {
+        let mut set = Self::default();
+        hosts.into_iter().for_each(|h| set.insert(h.as_ref()));
+        set
     }
 }
 
@@ -239,7 +311,7 @@ pub struct MethodList {
     pub exclude: Vec<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
 pub struct NetworkRule {
     pub source: SourceRef,
     /// The line as written (after AdGuard normalization), for provenance
@@ -258,6 +330,9 @@ pub struct NetworkRule {
     pub negated_types: ResourceTypes,
     /// `$domain=` / `$from=`.
     pub from: DomainList,
+    /// `$top=`: top-frame document domains (when distinct from `$from=`).
+    #[serde(default, skip_serializing_if = "DomainList::is_empty")]
+    pub top: DomainList,
     /// `$to=`.
     pub to: DomainList,
     /// `$denyallow=`, hostnames only.
@@ -313,4 +388,24 @@ pub struct ScriptletRule {
     pub domains: DomainList,
     pub name: String,
     pub args: Vec<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn host_set_agrees_with_pairwise_scan() {
+        let within = |a: &str, b: &str| a == b || a.strip_suffix(b).is_some_and(|p| p.ends_with('.'));
+        let hosts = ["com", "a.com", "b.a.com", "c.b.a.com", "ba.com", "a-b.com", "a.b.com", "a.org", ""];
+        for subset in 0u32..1 << hosts.len() {
+            let members: Vec<&str> = (0..hosts.len()).filter(|i| subset >> i & 1 == 1).map(|i| hosts[i]).collect();
+            for set in [members.iter().collect::<HostSet>(), members.iter().rev().collect()] {
+                for x in hosts {
+                    assert_eq!(set.covers(x), members.iter().any(|m| within(x, m)));
+                    assert_eq!(set.related(x), members.iter().any(|m| within(x, m) || within(m, x)));
+                }
+            }
+        }
+    }
 }

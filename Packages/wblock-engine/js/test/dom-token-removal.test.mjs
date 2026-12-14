@@ -1,6 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { JSDOM } from 'jsdom';
 
 const resources = new URL('../../../../wBlock Scripts (iOS)/Resources/scriptlets/', import.meta.url);
@@ -140,4 +144,45 @@ test('asap stay and empty selectors remove asynchronously added attributes and c
     await tick();
     assert.equal(classEnv.document.body.classList.contains('cp-banner-visible'), false);
   } finally { classEnv.dom.window.close(); }
+});
+
+test('SUWI2V1E: built remove-attr and remove-class defer mutations out of observer callbacks', async () => {
+  const outDir = mkdtempSync(path.join(tmpdir(), 'wbe-scriptlets-'));
+  try {
+    const builder = fileURLToPath(new URL('../build-scriptlets.mjs', import.meta.url));
+    execFileSync(process.execPath, [builder, outDir]);
+    for (const [name, args] of [
+      ['remove-attr', ['inert', '.shield', 'asap stay']],
+      ['remove-attr', ['inert', 'main > .shield', 'asap stay']],
+      ['remove-class', ['locked', '.shield', 'asap stay']],
+    ]) {
+      const dom = new JSDOM('<html><head></head><body><main><div class="shield"></div></main></body></html>', {
+        runScripts: 'outside-only', pretendToBeVisual: true,
+      });
+      try {
+        const win = dom.window;
+        win.Request = Request;
+        win.fetch = fetch;
+        win.CSS = { escape: value => value };
+        win.requestIdleCallback = cb => win.setTimeout(cb, 0);
+        win.cancelIdleCallback = win.clearTimeout;
+        win.__wbeScriptletCalls = { [name]: [args] };
+        win.eval(readFileSync(path.join(outDir, `${name}.js`), 'utf8'));
+        const shield = win.document.querySelector('.shield');
+        const classes = name === 'remove-class';
+        let reactions = 0;
+        const limit = 200;
+        const has = () => (classes ? shield.classList.contains('locked') : shield.hasAttribute('inert'));
+        const obs = new win.MutationObserver(() => {
+          if (reactions >= limit || has()) return;
+          reactions++;
+          if (classes) shield.classList.add('locked'); else shield.setAttribute('inert', '');
+        });
+        obs.observe(shield, { attributes: true });
+        if (classes) shield.classList.add('locked'); else shield.setAttribute('inert', '');
+        await tick();
+        assert.ok(reactions > 0 && reactions < limit, `${name} ${JSON.stringify(args)} reactions=${reactions}`);
+      } finally { dom.window.close(); }
+    }
+  } finally { rmSync(outDir, { recursive: true, force: true }); }
 });

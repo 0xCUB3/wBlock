@@ -12,6 +12,47 @@ use std::ffi::{c_char, CStr, CString};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::ptr;
 
+unsafe fn free_box<T>(p: *mut T) {
+    if !p.is_null() {
+        drop(Box::from_raw(p));
+    }
+}
+
+unsafe fn plan_target_extras<'a>(
+    plan: *const WbePlan,
+    target: usize,
+    extras_json: *const c_char,
+) -> Result<(&'a WbePlan, Vec<Extra>), String> {
+    let plan = plan.as_ref().ok_or("plan is NULL")?;
+    if target >= plan.0.target_count() {
+        return Err("target index out of bounds".into());
+    }
+    let extras = serde_json::from_str(cstr(extras_json, "extras_json")?).map_err(|e| e.to_string())?;
+    Ok((plan, extras))
+}
+
+unsafe fn write_out_bytes(
+    out: *mut *mut u8,
+    out_len: *mut usize,
+    f: impl FnOnce() -> Result<Vec<u8>, String>,
+) -> bool {
+    if out.is_null() || out_len.is_null() {
+        set_error("out is NULL");
+        return false;
+    }
+    *out = ptr::null_mut();
+    *out_len = 0;
+    guard(false, || {
+        let bytes = f()?;
+        if !bytes.is_empty() {
+            let boxed = bytes.into_boxed_slice();
+            *out_len = boxed.len();
+            *out = Box::into_raw(boxed) as *mut u8;
+        }
+        Ok(true)
+    })
+}
+
 pub struct WbeCancel(CancelToken);
 
 #[no_mangle]
@@ -32,9 +73,7 @@ pub unsafe extern "C" fn wbe_cancel(cancel: *const WbeCancel) {
 /// `cancel` must be NULL or a live pointer from `wbe_cancel_new`, not yet freed.
 #[no_mangle]
 pub unsafe extern "C" fn wbe_cancel_free(cancel: *mut WbeCancel) {
-    if !cancel.is_null() {
-        drop(Box::from_raw(cancel));
-    }
+    free_box(cancel);
 }
 
 #[no_mangle]
@@ -131,14 +170,8 @@ pub unsafe extern "C" fn wbe_plan_compile_target(
     guard(ptr::null_mut(), || {
         crate::cancel::with_token(token, || {
             crate::cancel::check();
-            let plan = plan.as_ref().ok_or("plan is NULL")?;
-            if target >= plan.0.target_count() {
-                return Err("target index out of bounds".into());
-            }
-            let extras: Vec<Extra> = serde_json::from_str(cstr(extras_json, "extras_json")?)
-                .map_err(|error| error.to_string())?;
-            let known = has_known_fingerprint.then_some(known_fingerprint);
-            let Some(compiled) = plan.0.compile_unless(target, &extras, known) else {
+            let (plan, extras) = plan_target_extras(plan, target, extras_json)?;
+            let Some(compiled) = plan.0.compile_unless(target, &extras, has_known_fingerprint.then_some(known_fingerprint)) else {
                 return Ok(Box::into_raw(Box::new(WbeCompileResult {
                     webkit: CString::default(),
                     runtime: CString::default(),
@@ -146,15 +179,12 @@ pub unsafe extern "C" fn wbe_plan_compile_target(
                     unchanged: true,
                 })));
             };
-            // An over-capacity plan still compiles each target, so its sizes can be
-            // measured; callers must not ship its output (see wbe_plan_capacity_json).
+            // An over-capacity plan still compiles each target for measurement; callers must not ship it.
             if plan.1.is_none() {
                 plan.0.check_output(&compiled.output)?;
             }
-            let mut stats =
-                serde_json::to_value(&compiled.output.stats).map_err(|error| error.to_string())?;
-            stats["admitted"] =
-                serde_json::to_value(compiled.admitted).map_err(|error| error.to_string())?;
+            let mut stats = serde_json::to_value(&compiled.output.stats).map_err(|e| e.to_string())?;
+            stats["admitted"] = serde_json::to_value(compiled.admitted).map_err(|e| e.to_string())?;
             // A string: JSON readers may round integers above 2^53.
             stats["fingerprint"] = compiled.fingerprint.to_string().into();
             Ok(Box::into_raw(Box::new(WbeCompileResult {
@@ -167,13 +197,9 @@ pub unsafe extern "C" fn wbe_plan_compile_target(
     })
 }
 
-/// The fingerprint `wbe_plan_compile_target` compares with a known one for
-/// blocker `target` compiled with `extras_json`. On an invalid target or extras
-/// it returns 0 and sets `wbe_last_error`.
-///
+/// The fingerprint `wbe_plan_compile_target` compares with a known one. Returns 0 on error.
 /// # Safety
-/// `plan` must be a live pointer from `wbe_plan_new` and `extras_json` a valid
-/// C string.
+/// `plan` must be from `wbe_plan_new` and `extras_json` a valid C string.
 #[no_mangle]
 pub unsafe extern "C" fn wbe_plan_target_fingerprint(
     plan: *const WbePlan,
@@ -181,19 +207,12 @@ pub unsafe extern "C" fn wbe_plan_target_fingerprint(
     extras_json: *const c_char,
 ) -> u64 {
     guard(0, || {
-        let plan = plan.as_ref().ok_or("plan is NULL")?;
-        if target >= plan.0.target_count() {
-            return Err("target index out of bounds".into());
-        }
-        let extras: Vec<Extra> = serde_json::from_str(cstr(extras_json, "extras_json")?)
-            .map_err(|error| error.to_string())?;
+        let (plan, extras) = plan_target_extras(plan, target, extras_json)?;
         Ok(plan.0.fingerprint(target, &extras))
     })
 }
 
-/// True when `wbe_plan_compile_target` found the known fingerprint: the result
-/// has no output, and its accessors return empty strings.
-///
+/// True when `wbe_plan_compile_target` found the known fingerprint.
 /// # Safety
 /// `result` must be NULL or a live pointer from `wbe_plan_compile_target`.
 #[no_mangle]
@@ -201,8 +220,7 @@ pub unsafe extern "C" fn wbe_compile_unchanged(result: *const WbeCompileResult) 
     result.as_ref().is_some_and(|r| r.unchanged)
 }
 
-/// Drops the parsed lists kept between plans. Plans still in use keep theirs,
-/// and the next plan parses every list again.
+/// Drops the parsed lists kept between plans.
 #[no_mangle]
 pub extern "C" fn wbe_clear_parse_cache() {
     crate::apply::clear_parse_cache();
@@ -210,9 +228,7 @@ pub extern "C" fn wbe_clear_parse_cache() {
 
 #[no_mangle]
 pub unsafe extern "C" fn wbe_plan_free(plan: *mut WbePlan) {
-    if !plan.is_null() {
-        drop(Box::from_raw(plan));
-    }
+    free_box(plan);
 }
 
 thread_local! {
@@ -318,36 +334,21 @@ pub unsafe extern "C" fn wbe_compile_stats_json(result: *const WbeCompileResult)
 /// Pointers from the accessors become invalid.
 #[no_mangle]
 pub unsafe extern "C" fn wbe_compile_free(result: *mut WbeCompileResult) {
-    if !result.is_null() {
-        drop(Box::from_raw(result));
-    }
+    free_box(result);
 }
 
-/// Builds an engine from runtime rules text and serializes it. On success
-/// `*out` owns `*out_len` bytes; release them with `wbe_bytes_free`.
-///
+/// Builds an engine from runtime rules text and serializes it.
 /// # Safety
-/// `runtime_text` must be a valid NUL-terminated string;
-/// `out` and `out_len` must be valid pointers.
+/// `runtime_text` must be a valid C string; `out` and `out_len` must be valid pointers.
 #[no_mangle]
 pub unsafe extern "C" fn wbe_engine_build(
     runtime_text: *const c_char,
     out: *mut *mut u8,
     out_len: *mut usize,
 ) -> bool {
-    if out.is_null() || out_len.is_null() {
-        set_error("out is NULL");
-        return false;
-    }
-    *out = ptr::null_mut();
-    *out_len = 0;
-    guard(false, || {
-        let text = cstr(runtime_text, "runtime_text")?;
-        let lines: Vec<String> = text.lines().map(str::to_owned).collect();
-        let bytes = Engine::build(&lines).serialize().into_boxed_slice();
-        *out_len = bytes.len();
-        *out = Box::into_raw(bytes) as *mut u8;
-        Ok(true)
+    write_out_bytes(out, out_len, || {
+        let lines: Vec<String> = cstr(runtime_text, "runtime_text")?.lines().map(str::to_owned).collect();
+        Ok(Engine::build(&lines).serialize())
     })
 }
 
@@ -396,9 +397,7 @@ pub unsafe extern "C" fn wbe_engine_lookup(
 /// `engine` must be NULL or a live handle from `wbe_engine_open`, not yet freed.
 #[no_mangle]
 pub unsafe extern "C" fn wbe_engine_free(engine: *mut Engine) {
-    if !engine.is_null() {
-        drop(Box::from_raw(engine));
-    }
+    free_box(engine);
 }
 
 pub const WBE_LINE_KIND_IGNORED: u8 = 0;
@@ -465,13 +464,9 @@ fn classify_lines_str(text: &str) -> Vec<u8> {
     tags
 }
 
-/// Classifies every newline-delimited line in `text` in a single FFI call,
-/// writing packed 1-byte `WBE_LINE_KIND_*` tags into `*out`.
-///
+/// Classifies every newline-delimited line in `text`, writing packed `WBE_LINE_KIND_*` tags.
 /// # Safety
-/// `text` must be readable for `text_len` bytes when `text_len > 0` (and
-/// non-NULL even when empty); `out` and `out_len` must be valid pointers.
-/// Release `*out` with `wbe_bytes_free(*out, *out_len)`.
+/// `text` must be readable for `text_len` bytes (non-NULL); `out`/`out_len` valid pointers.
 #[no_mangle]
 pub unsafe extern "C" fn wbe_classify_lines(
     text: *const u8,
@@ -479,25 +474,13 @@ pub unsafe extern "C" fn wbe_classify_lines(
     out: *mut *mut u8,
     out_len: *mut usize,
 ) -> bool {
-    if out.is_null() || out_len.is_null() {
-        set_error("out is NULL");
-        return false;
-    }
-    *out = ptr::null_mut();
-    *out_len = 0;
-    guard(false, || {
+    write_out_bytes(out, out_len, || {
         if text.is_null() {
             return Err("text is NULL".into());
         }
         let bytes = std::slice::from_raw_parts(text, text_len);
         let text = std::str::from_utf8(bytes).map_err(|_| "text is not UTF-8".to_string())?;
-        let tags = classify_lines_str(text);
-        if !tags.is_empty() {
-            let boxed = tags.into_boxed_slice();
-            *out_len = boxed.len();
-            *out = Box::into_raw(boxed) as *mut u8;
-        }
-        Ok(true)
+        Ok(classify_lines_str(text))
     })
 }
 
@@ -507,18 +490,27 @@ pub extern "C" fn wbe_output_version() -> u32 {
     crate::OUTPUT_VERSION
 }
 
+unsafe fn map_host(host: *const c_char, f: impl FnOnce(&str) -> Option<String>) -> *mut c_char {
+    guard(ptr::null_mut(), || match f(cstr(host, "host")?) {
+        Some(out) => Ok(to_c(out)?.into_raw()),
+        None => Ok(ptr::null_mut()),
+    })
+}
+
 /// The registrable domain of `host` (`wbe::registrable_domain`), or NULL.
-///
 /// # Safety
 /// `host` must be a valid NUL-terminated string.
 #[no_mangle]
 pub unsafe extern "C" fn wbe_registrable_domain(host: *const c_char) -> *mut c_char {
-    guard(ptr::null_mut(), || {
-        match crate::registrable_domain(cstr(host, "host")?) {
-            Some(root) => Ok(to_c(root.to_string())?.into_raw()),
-            None => Ok(ptr::null_mut()),
-        }
-    })
+    map_host(host, |h| crate::registrable_domain(h).map(str::to_owned))
+}
+
+/// Lowercase ASCII (punycode) form of `host` (`wbe::ascii_domain`), or NULL.
+/// # Safety
+/// `host` must be a valid NUL-terminated string.
+#[no_mangle]
+pub unsafe extern "C" fn wbe_ascii_domain(host: *const c_char) -> *mut c_char {
+    map_host(host, crate::ascii_domain)
 }
 
 /// # Safety
@@ -545,11 +537,22 @@ mod tests {
         s
     }
 
+    unsafe fn cstr_ref(p: *const c_char) -> &'static str {
+        CStr::from_ptr(p).to_str().unwrap()
+    }
+
     unsafe fn last_error() -> String {
-        CStr::from_ptr(wbe_last_error())
-            .to_str()
-            .unwrap()
-            .to_owned()
+        cstr_ref(wbe_last_error()).to_owned()
+    }
+
+    unsafe fn json_val(p: *const c_char) -> serde_json::Value {
+        serde_json::from_str(cstr_ref(p)).unwrap()
+    }
+
+    unsafe fn new_plan(req: &str) -> *mut WbePlan {
+        let p = wbe_plan_new(c(req).as_ptr(), ptr::null());
+        assert!(!p.is_null(), "{}", last_error());
+        p
     }
 
     /// A file holding `header` and then the engine for `rules`, and the
@@ -572,16 +575,9 @@ mod tests {
             assert!(!engine.is_null(), "{}", last_error());
             // A publish replaces the file; the open engine keeps its mapping.
             std::fs::remove_file(path.to_str().unwrap()).unwrap();
-            let url = c("https://example.com/");
-            let json = take(wbe_engine_lookup(engine, url.as_ptr(), ptr::null()));
-            assert!(json.contains(r#""hide":[".ad"]"#), "{json}");
-            assert!(
-                json.contains(r#""scriptlets":[["set-constant","a","true"]]"#),
-                "{json}"
-            );
-            assert!(json.contains(r#""urlScoped":false"#), "{json}");
-            let scoped_url = c("https://scoped.example/other");
-            let scoped_json = take(wbe_engine_lookup(engine, scoped_url.as_ptr(), ptr::null()));
+            let json = take(wbe_engine_lookup(engine, c("https://example.com/").as_ptr(), ptr::null()));
+            assert!(json.contains(r#""hide":[".ad"]"#) && json.contains(r#""scriptlets":[["set-constant","a","true"]]"#) && json.contains(r#""urlScoped":false"#), "{json}");
+            let scoped_json = take(wbe_engine_lookup(engine, c("https://scoped.example/other").as_ptr(), ptr::null()));
             assert!(scoped_json.contains(r#""urlScoped":true"#), "{scoped_json}");
             wbe_engine_free(engine);
         }
@@ -592,13 +588,11 @@ mod tests {
         unsafe {
             let (mut out, mut len) = (ptr::null_mut(), 0);
             assert!(!wbe_engine_build(ptr::null(), &mut out, &mut len));
-            assert!(last_error().contains("runtime_text is NULL"));
-            assert!(out.is_null());
+            assert!(last_error().contains("runtime_text is NULL") && out.is_null());
 
             assert!(wbe_engine_open(ptr::null(), 0).is_null());
             let (junk, _) = build_file("junk", b"", "");
-            assert!(wbe_engine_open(junk.as_ptr(), 3).is_null());
-            assert!(last_error().contains("engine"));
+            assert!(wbe_engine_open(junk.as_ptr(), 3).is_null() && last_error().contains("engine"));
             assert!(wbe_engine_open(c("/nonexistent/engine").as_ptr(), 0).is_null());
 
             assert!(wbe_engine_lookup(ptr::null(), c("https://a/").as_ptr(), ptr::null()).is_null());
@@ -609,7 +603,6 @@ mod tests {
             wbe_engine_free(engine);
 
             assert!(wbe_classify_line(ptr::null()).is_null());
-
             wbe_engine_free(ptr::null_mut());
             wbe_compile_free(ptr::null_mut());
             wbe_string_free(ptr::null_mut());
@@ -621,40 +614,28 @@ mod tests {
     fn invalid_utf8_is_an_error() {
         unsafe {
             let bad: [c_char; 3] = [0x66, -1, 0];
-            assert!(wbe_classify_line(bad.as_ptr()).is_null());
-            assert!(last_error().contains("not UTF-8"));
+            assert!(wbe_classify_line(bad.as_ptr()).is_null() && last_error().contains("not UTF-8"));
         }
     }
 
     #[test]
     fn plan_rejects_invalid_shards_and_compiles_admissions() {
         unsafe {
-            let invalid = c(
-                r#"{"safari":[18,0],"lists":[{"id":"list","text":"||example.com^"}],"targets":[{"slot":1,"lists":[{"list":0,"shard":[0,0]}]}]}"#,
-            );
+            let invalid = c(r#"{"safari":[18,0],"lists":[{"id":"list","text":"||example.com^"}],"targets":[{"slot":1,"lists":[{"list":0,"shard":[0,0]}]}]}"#);
             assert!(wbe_plan_new(invalid.as_ptr(), ptr::null()).is_null());
             assert!(last_error().contains("invalid target shard"));
 
-            let request = c(
-                r#"{"safari":[18,0],"lists":[{"id":"list","text":"||example.com^"}],"targets":[{"slot":1,"lists":[{"list":0}]}]}"#,
-            );
-            let plan = wbe_plan_new(request.as_ptr(), ptr::null());
-            assert!(!plan.is_null(), "{}", last_error());
+            let plan = new_plan(r#"{"safari":[18,0],"lists":[{"id":"list","text":"||example.com^"}],"targets":[{"slot":1,"lists":[{"list":0}]}]}"#);
             let result = wbe_plan_compile_target(plan, 0, c("[]").as_ptr(), false, 0, ptr::null());
-            assert!(!result.is_null(), "{}", last_error());
-            assert!(!wbe_compile_unchanged(result));
-            let stats = CStr::from_ptr(wbe_compile_stats_json(result))
-                .to_str()
-                .unwrap();
-            let stats: serde_json::Value = serde_json::from_str(stats).unwrap();
+            assert!(!result.is_null() && !wbe_compile_unchanged(result), "{}", last_error());
+            let stats = json_val(wbe_compile_stats_json(result));
             assert_eq!(stats["admitted"]["list"], 1);
-            // The fingerprint the output was compiled with leaves nothing to compile.
             let fingerprint: u64 = stats["fingerprint"].as_str().unwrap().parse().unwrap();
             wbe_compile_free(result);
-            let result = wbe_plan_compile_target(plan, 0, c("[]").as_ptr(), true, fingerprint, ptr::null());
-            assert!(!result.is_null(), "{}", last_error());
-            assert!(wbe_compile_unchanged(result));
-            wbe_compile_free(result);
+
+            let unchanged = wbe_plan_compile_target(plan, 0, c("[]").as_ptr(), true, fingerprint, ptr::null());
+            assert!(!unchanged.is_null() && wbe_compile_unchanged(unchanged), "{}", last_error());
+            wbe_compile_free(unchanged);
             assert!(wbe_plan_compile_target(plan, 1, c("[]").as_ptr(), false, 0, ptr::null()).is_null());
             assert!(last_error().contains("target index out of bounds"));
             wbe_plan_free(plan);
@@ -664,21 +645,13 @@ mod tests {
     #[test]
     fn plan_target_fingerprint_matches_the_compiled_one() {
         unsafe {
-            let request = c(
-                r#"{"safari":[18,0],"lists":[{"id":"list","text":"||fingerprint.example^"}],"targets":[{"slot":1,"lists":[{"list":0}]}]}"#,
-            );
-            let plan = wbe_plan_new(request.as_ptr(), ptr::null());
-            assert!(!plan.is_null(), "{}", last_error());
-            let fingerprint = wbe_plan_target_fingerprint(plan, 0, c("[]").as_ptr());
-            assert_ne!(fingerprint, 0, "{}", last_error());
+            let plan = new_plan(r#"{"safari":[18,0],"lists":[{"id":"list","text":"||fingerprint.example^"}],"targets":[{"slot":1,"lists":[{"list":0}]}]}"#);
+            let fp = wbe_plan_target_fingerprint(plan, 0, c("[]").as_ptr());
+            assert_ne!(fp, 0, "{}", last_error());
             let result = wbe_plan_compile_target(plan, 0, c("[]").as_ptr(), false, 0, ptr::null());
-            let stats = CStr::from_ptr(wbe_compile_stats_json(result)).to_str().unwrap();
-            let stats: serde_json::Value = serde_json::from_str(stats).unwrap();
-            assert_eq!(stats["fingerprint"], fingerprint.to_string());
+            assert_eq!(json_val(wbe_compile_stats_json(result))["fingerprint"], fp.to_string());
             wbe_compile_free(result);
-            // A different extras text is a different blocker.
-            let other = wbe_plan_target_fingerprint(plan, 0, c(r#"[{"text":"||other.example^"}]"#).as_ptr());
-            assert_ne!(other, fingerprint);
+            assert_ne!(wbe_plan_target_fingerprint(plan, 0, c(r#"[{"text":"||other.example^"}]"#).as_ptr()), fp);
             assert_eq!(wbe_plan_target_fingerprint(plan, 1, c("[]").as_ptr()), 0);
             assert!(last_error().contains("target index out of bounds"));
             assert_eq!(wbe_plan_target_fingerprint(plan, 0, ptr::null()), 0);
@@ -691,35 +664,26 @@ mod tests {
     #[test]
     fn plan_reports_capacity_errors_before_returning_output() {
         unsafe {
-            let request = |text: &str| c(&serde_json::json!({
+            let plan = new_plan(&serde_json::json!({
                 "safari": [18, 0], "limits": {"rules": 1},
-                "lists": [{"id": "list", "text": text}],
+                "lists": [{"id": "list", "text": "||one.example^$script\n||two.example^$script\n||three.example^$script"}],
                 "targets": [{"slot": 1, "lists": [{"list": 0}]}, {"slot": 2, "lists": []}]
             }).to_string());
-            // Three blocks cannot fit two blockers of one rule each; two could.
-            let plan = wbe_plan_new(request("||one.example^$script\n||two.example^$script\n||three.example^$script").as_ptr(), ptr::null());
-            assert!(!plan.is_null(), "{}", last_error());
-            let capacity = CStr::from_ptr(wbe_plan_capacity_json(plan)).to_str().unwrap();
-            let capacity: serde_json::Value = serde_json::from_str(capacity).unwrap();
-            assert_eq!(capacity["rules"], 1);
-            assert_eq!(capacity["slots"].as_array().unwrap().len(), 2);
-            assert_eq!(capacity["slots"][0]["rules"], 3);
-            assert!(capacity["slots"][0]["bytes"].as_u64().unwrap() > 0);
-            assert_eq!(capacity["slots"][1]["rules"], 0);
-            let message = CStr::from_ptr(wbe_plan_capacity_message(plan)).to_str().unwrap();
-            assert!(message.contains("exceeds content blocker budgets"), "{message}");
+            let cap = json_val(wbe_plan_capacity_json(plan));
+            assert_eq!((&cap["rules"], cap["slots"].as_array().unwrap().len(), &cap["slots"][0]["rules"], &cap["slots"][1]["rules"]),
+                (&serde_json::json!(1), 2, &serde_json::json!(3), &serde_json::json!(0)));
+            assert!(cap["slots"][0]["bytes"].as_u64().unwrap() > 0);
+            let msg = cstr_ref(wbe_plan_capacity_message(plan));
+            assert!(msg.contains("exceeds content blocker budgets"), "{msg}");
             // Measuring an over-capacity selection still compiles each target.
             let result = wbe_plan_compile_target(plan, 0, c("[]").as_ptr(), false, 0, ptr::null());
             assert!(!result.is_null(), "{}", last_error());
             wbe_compile_free(result);
             wbe_plan_free(plan);
 
-            let request = c(r#"{"safari":[18,0],"limits":{"rules":1},"lists":[{"id":"list","text":"||one.example^$script"}],"targets":[{"slot":1,"lists":[{"list":0}]}]}"#);
-            let plan = wbe_plan_new(request.as_ptr(), ptr::null());
-            assert!(!plan.is_null(), "{}", last_error());
+            let plan = new_plan(r#"{"safari":[18,0],"limits":{"rules":1},"lists":[{"id":"list","text":"||one.example^$script"}],"targets":[{"slot":1,"lists":[{"list":0}]}]}"#);
             assert!(wbe_plan_capacity_json(plan).is_null());
-            let extras = c(r#"[{"text":"||two.example^$script"}]"#);
-            assert!(wbe_plan_compile_target(plan, 0, extras.as_ptr(), false, 0, ptr::null()).is_null());
+            assert!(wbe_plan_compile_target(plan, 0, c(r#"[{"text":"||two.example^$script"}]"#).as_ptr(), false, 0, ptr::null()).is_null());
             assert!(last_error().contains("capacity exceeded"));
             wbe_plan_free(plan);
         }
@@ -728,23 +692,14 @@ mod tests {
     #[test]
     fn plan_compiles_targets_concurrently() {
         unsafe {
-            let request = c(
-                r#"{"safari":[18,0],"lists":[{"id":"list","text":"||example.com^"}],"targets":[{"slot":1,"lists":[{"list":0}]},{"slot":2,"lists":[{"list":0}]}]}"#,
-            );
-            let plan = wbe_plan_new(request.as_ptr(), ptr::null());
-            assert!(!plan.is_null(), "{}", last_error());
+            let plan = new_plan(r#"{"safari":[18,0],"lists":[{"id":"list","text":"||example.com^"}],"targets":[{"slot":1,"lists":[{"list":0}]},{"slot":2,"lists":[{"list":0}]}]}"#);
             let shared = &*plan;
             std::thread::scope(|scope| {
                 for target in 0..2 {
                     scope.spawn(move || {
                         let result = wbe_plan_compile_target(shared, target, c("[]").as_ptr(), false, 0, ptr::null());
                         assert!(!result.is_null(), "{}", last_error());
-                        let stats = CStr::from_ptr(wbe_compile_stats_json(result))
-                            .to_str()
-                            .unwrap();
-                        assert!(serde_json::from_str::<serde_json::Value>(stats).unwrap()
-                            ["admitted"]
-                            .is_object());
+                        assert!(json_val(wbe_compile_stats_json(result))["admitted"].is_object());
                         wbe_compile_free(result);
                     });
                 }
@@ -756,27 +711,16 @@ mod tests {
     #[test]
     fn cancelled_token_aborts_plan_and_compile_cleanly() {
         unsafe {
-            let request = c(
-                r#"{"safari":[18,0],"lists":[{"id":"list","text":"||cancel.example^\n||other.example^"}],"targets":[{"slot":1,"lists":[{"list":0}]}]}"#,
-            );
+            let req = r#"{"safari":[18,0],"lists":[{"id":"list","text":"||cancel.example^\n||other.example^"}],"targets":[{"slot":1,"lists":[{"list":0}]}]}"#;
             let cancel = wbe_cancel_new();
             wbe_cancel(cancel);
-            assert!(wbe_plan_new(request.as_ptr(), cancel).is_null());
-            assert!(wbe_last_error_is_cancelled());
+            assert!(wbe_plan_new(c(req).as_ptr(), cancel).is_null() && wbe_last_error_is_cancelled());
 
-            // Fresh plan without cancellation still compiles identically (caches intact).
-            let plan = wbe_plan_new(request.as_ptr(), ptr::null());
-            assert!(!plan.is_null(), "{}", last_error());
+            let plan = new_plan(req);
             assert!(!wbe_last_error_is_cancelled());
-
-            // Pre-cancelled target compile stops cleanly and sets cancelled flag.
-            assert!(wbe_plan_compile_target(plan, 0, c("[]").as_ptr(), false, 0, cancel).is_null());
-            assert!(wbe_last_error_is_cancelled());
-
-            // Uncancelled compile on the same plan still succeeds.
+            assert!(wbe_plan_compile_target(plan, 0, c("[]").as_ptr(), false, 0, cancel).is_null() && wbe_last_error_is_cancelled());
             let result = wbe_plan_compile_target(plan, 0, c("[]").as_ptr(), false, 0, ptr::null());
-            assert!(!result.is_null(), "{}", last_error());
-            assert!(!wbe_last_error_is_cancelled());
+            assert!(!result.is_null() && !wbe_last_error_is_cancelled(), "{}", last_error());
             wbe_compile_free(result);
             wbe_plan_free(plan);
             wbe_cancel_free(cancel);
@@ -787,51 +731,29 @@ mod tests {
     fn classify_lines_matches_single_line_classification() {
         unsafe {
             let lines = [
-                "! Title: Sample",
-                "[Adblock Plus 2.0]",
-                "",
-                "||ads.example.com^",
-                "example.com##.banner",
-                "example.com#?#.card:has(> .ad)",
+                "! Title: Sample", "[Adblock Plus 2.0]", "", "||ads.example.com^",
+                "example.com##.banner", "example.com#?#.card:has(> .ad)",
                 "example.com#$#body { overflow: auto !important; }",
                 "example.com#%#//scriptlet('set-constant', 'adsEnabled', 'false')",
-                "||",
-                "@@||example.com^$jsinject",
+                "||", "@@||example.com^$jsinject",
             ];
-            let expected: Vec<u8> = lines
-                .iter()
-                .map(|line| {
-                    let c_line = c(line);
-                    let json = take(wbe_classify_line(c_line.as_ptr()));
-                    let parsed: serde_json::Value = serde_json::from_str(&json).unwrap();
-                    match parsed["status"].as_str() {
-                        Some("ignored") => WBE_LINE_KIND_IGNORED,
-                        Some("rule") => match parsed["kind"].as_str() {
-                            Some("network") => WBE_LINE_KIND_NETWORK,
-                            Some("cosmetic") => {
-                                if parsed["body"]["type"].as_str() == Some("hide") {
-                                    WBE_LINE_KIND_ELEMENT_HIDING
-                                } else {
-                                    WBE_LINE_KIND_ADVANCED
-                                }
-                            }
-                            _ => WBE_LINE_KIND_ADVANCED,
-                        },
-                        _ => WBE_LINE_KIND_UNSUPPORTED,
-                    }
-                })
-                .collect();
+            let expected: Vec<u8> = lines.iter().map(|line| {
+                let parsed: serde_json::Value = serde_json::from_str(&take(wbe_classify_line(c(line).as_ptr()))).unwrap();
+                match parsed["status"].as_str() {
+                    Some("ignored") => WBE_LINE_KIND_IGNORED,
+                    Some("rule") => match parsed["kind"].as_str() {
+                        Some("network") => WBE_LINE_KIND_NETWORK,
+                        Some("cosmetic") if parsed["body"]["type"].as_str() == Some("hide") => WBE_LINE_KIND_ELEMENT_HIDING,
+                        _ => WBE_LINE_KIND_ADVANCED,
+                    },
+                    _ => WBE_LINE_KIND_UNSUPPORTED,
+                }
+            }).collect();
 
             for joined in [lines.join("\n"), format!("{}\n", lines.join("\n")), lines.join("\r\n")] {
                 let (mut out, mut len) = (ptr::null_mut(), 0);
-                assert!(
-                    wbe_classify_lines(joined.as_ptr(), joined.len(), &mut out, &mut len),
-                    "{}",
-                    last_error()
-                );
-                assert_eq!(len, expected.len());
-                let actual = std::slice::from_raw_parts(out, len).to_vec();
-                assert_eq!(actual, expected);
+                assert!(wbe_classify_lines(joined.as_ptr(), joined.len(), &mut out, &mut len), "{}", last_error());
+                assert_eq!(std::slice::from_raw_parts(out, len), expected.as_slice());
                 wbe_bytes_free(out, len);
             }
         }
@@ -841,26 +763,12 @@ mod tests {
     fn classify_lines_handles_empty_null_and_invalid_utf8() {
         unsafe {
             let (mut out, mut len) = (ptr::null_mut(), 0);
-            let empty = b"";
-            assert!(wbe_classify_lines(empty.as_ptr(), 0, &mut out, &mut len));
-            assert!(out.is_null());
-            assert_eq!(len, 0);
-
-            assert!(!wbe_classify_lines(empty.as_ptr(), 0, ptr::null_mut(), &mut len));
-            assert!(last_error().contains("out is NULL"));
-            assert!(!wbe_classify_lines(empty.as_ptr(), 0, &mut out, ptr::null_mut()));
-            assert!(last_error().contains("out is NULL"));
-
-            assert!(!wbe_classify_lines(ptr::null(), 0, &mut out, &mut len));
-            assert!(last_error().contains("text is NULL"));
-            assert!(out.is_null());
-            assert_eq!(len, 0);
-
+            assert!(wbe_classify_lines(b"".as_ptr(), 0, &mut out, &mut len) && out.is_null() && len == 0);
+            assert!(!wbe_classify_lines(b"".as_ptr(), 0, ptr::null_mut(), &mut len) && last_error().contains("out is NULL"));
+            assert!(!wbe_classify_lines(b"".as_ptr(), 0, &mut out, ptr::null_mut()) && last_error().contains("out is NULL"));
+            assert!(!wbe_classify_lines(ptr::null(), 0, &mut out, &mut len) && last_error().contains("text is NULL") && out.is_null() && len == 0);
             let bad = [0x66_u8, 0xff_u8];
-            assert!(!wbe_classify_lines(bad.as_ptr(), bad.len(), &mut out, &mut len));
-            assert!(last_error().contains("text is not UTF-8"));
-            assert!(out.is_null());
-            assert_eq!(len, 0);
+            assert!(!wbe_classify_lines(bad.as_ptr(), bad.len(), &mut out, &mut len) && last_error().contains("text is not UTF-8") && out.is_null() && len == 0);
         }
     }
 
@@ -868,34 +776,20 @@ mod tests {
     fn classify_lines_parallel_matches_serial() {
         unsafe {
             let sample = [
-                "! Comment line",
-                "",
-                "||ads.example.com/banner.js$script,third-party,domain=site.example",
-                "example.com##.ad-box",
-                "example.com#?#.card:has(> .ad)",
-                "example.com#%#//scriptlet('set-constant', 'a', '1')",
-                "||café.example^\r",
-                "||",
+                "! Comment line", "", "||ads.example.com/banner.js$script,third-party,domain=site.example",
+                "example.com##.ad-box", "example.com#?#.card:has(> .ad)",
+                "example.com#%#//scriptlet('set-constant', 'a', '1')", "||café.example^\r", "||",
             ];
             let mut text = String::with_capacity(340 * 1024);
             for i in 0..1600 {
-                for line in sample {
-                    text.push_str(line);
-                    text.push_str(if i % 3 == 0 { "\r\n" } else { "\n" });
-                }
+                let sep = if i % 3 == 0 { "\r\n" } else { "\n" };
+                for line in sample { text.push_str(line); text.push_str(sep); }
             }
             assert!(text.len() >= 256 * 1024);
             let expected: Vec<u8> = text.lines().map(classify_line_tag).collect();
-
             let (mut out, mut len) = (ptr::null_mut(), 0);
-            assert!(
-                wbe_classify_lines(text.as_ptr(), text.len(), &mut out, &mut len),
-                "{}",
-                last_error()
-            );
-            assert_eq!(len, expected.len());
-            let actual = std::slice::from_raw_parts(out, len).to_vec();
-            assert_eq!(actual, expected);
+            assert!(wbe_classify_lines(text.as_ptr(), text.len(), &mut out, &mut len), "{}", last_error());
+            assert_eq!(std::slice::from_raw_parts(out, len), expected.as_slice());
             wbe_bytes_free(out, len);
         }
     }
@@ -908,17 +802,25 @@ mod tests {
                 "lists": [{"id": "ads", "text": "||ffi-scan.example^"}],
                 "targets": [{"slot": 1, "lists": [{"list": 0}]}, {"slot": 5, "lists": [], "extras": [{"text": "zapped.example##.ad", "trusted": true}]}]
             });
-            let scan = wbe_plan_new(c(&body.to_string()).as_ptr(), ptr::null());
+            let scan = new_plan(&body.to_string());
             assert!(wbe_plan_measured_slots_json(scan).is_null() && wbe_plan_capacity_json(scan).is_null());
             let (fp0, fp1) = (wbe_plan_target_fingerprint(scan, 0, c("[]").as_ptr()), wbe_plan_target_fingerprint(scan, 1, c(r#"[{"text":"zapped.example##.ad","trusted":true}]"#).as_ptr()));
             wbe_plan_free(scan);
             body["skip_pack"] = serde_json::json!(false);
-            let plan = wbe_plan_new(c(&body.to_string()).as_ptr(), ptr::null());
-            let slots: serde_json::Value = serde_json::from_str(CStr::from_ptr(wbe_plan_measured_slots_json(plan)).to_str().unwrap()).unwrap();
+            let plan = new_plan(&body.to_string());
+            let slots = json_val(wbe_plan_measured_slots_json(plan));
             assert_eq!((slots.as_array().unwrap().len(), &slots[0]["rules"], &slots[1]["rules"]), (2, &serde_json::json!(2), &serde_json::json!(1)));
             assert_eq!((fp0, fp1), (wbe_plan_target_fingerprint(plan, 0, c("[]").as_ptr()), wbe_plan_target_fingerprint(plan, 1, c(r#"[{"text":"zapped.example##.ad","trusted":true}]"#).as_ptr())));
             wbe_plan_free(plan);
             assert!(wbe_plan_measured_slots_json(ptr::null()).is_null());
+        }
+    }
+
+    #[test]
+    fn ascii_domain_ffi() {
+        unsafe {
+            assert_eq!(take(wbe_ascii_domain(c("bücher.example").as_ptr())), "xn--bcher-kva.example");
+            assert!(wbe_ascii_domain(c("bad/host").as_ptr()).is_null());
         }
     }
 }

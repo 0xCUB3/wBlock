@@ -723,6 +723,22 @@ pub(crate) fn parse_one(
             stats.drop("untrusted trusted-* scriptlet");
             None
         }
+        ParsedLine::Rule(Rule::Scriptlet(r)) if !trusted && !r.exception => {
+            if let Some(reason) = crate::parse::cosmetic::untrusted_scriptlet_unsafe(&r) {
+                stats.drop(reason);
+                return None;
+            }
+            stats.rules += 1;
+            Some(Rule::Scriptlet(r))
+        }
+        ParsedLine::Rule(Rule::Cosmetic(r)) if !trusted && !r.exception => {
+            if let Some(reason) = crate::parse::cosmetic::untrusted_cosmetic_unsafe(&r) {
+                stats.drop(reason);
+                return None;
+            }
+            stats.rules += 1;
+            Some(Rule::Cosmetic(r))
+        }
         ParsedLine::Rule(rule) => {
             stats.rules += 1;
             Some(rule)

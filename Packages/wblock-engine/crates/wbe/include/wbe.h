@@ -103,6 +103,9 @@ void wbe_engine_free(WbeEngine *engine);
 /* Registrable domain (eTLD+1) of host, or NULL for a public suffix; free with wbe_string_free. */
 char *wbe_registrable_domain(const char *host);
 
+/* Lowercase ASCII (punycode) form of host, or NULL if invalid; free with wbe_string_free. */
+char *wbe_ascii_domain(const char *host);
+
 /* ParsedLine JSON for one filter line, for the rule editor. */
 char *wbe_classify_line(const char *line);
 void wbe_string_free(char *s);

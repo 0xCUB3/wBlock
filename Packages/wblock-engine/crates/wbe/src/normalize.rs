@@ -71,7 +71,7 @@ pub fn adguard_to_ubo(line: &str) -> Cow<'_, str> {
             .filter(|(sel, plain)| *plain || sel.ends_with(":remove()") || marker.contains('?') || path_mod.is_some())
         {
             Some((sel, _)) => Some(format!("{domains}{prefix}{}", with_path(&rewrite_ops(&sel, marker.contains('?'))))),
-            None if has_mod => Some(format!("{domains}{marker}{body}")),
+            None if has_mod && path_mod.is_none() => Some(format!("{domains}{marker}{body}")),
             None => None,
         },
         // uBO translates `##selector { style }` too (`isStyleInjectionFilter`).
@@ -159,19 +159,7 @@ fn parse_cosmetic_modifiers(raw_domains: &str) -> Option<(String, Option<String>
             return None;
         }
         match key {
-            "domain" => {
-                if val.starts_with('/') && val.ends_with('/') && val.len() >= 2 {
-                    domains_out.push(val);
-                } else {
-                    for d in val.split('|') {
-                        let d = d.trim();
-                        if d.is_empty() {
-                            return None;
-                        }
-                        domains_out.push(d.to_string());
-                    }
-                }
-            }
+            "domain" => domains_out.extend(split_domain_list(&val)?),
             "path" => {
                 if path_out.is_some() {
                     return None;
@@ -185,6 +173,49 @@ fn parse_cosmetic_modifiers(raw_domains: &str) -> Option<(String, Option<String>
         domains_out.push(rest.to_string());
     }
     Some((domains_out.join(","), path_out))
+}
+
+/// Splits a `$domain=` value at `|`, keeping `|` inside `/regex/` entries.
+fn split_domain_list(val: &str) -> Option<Vec<String>> {
+    let mut out = Vec::new();
+    let mut rest = val;
+    loop {
+        let item = rest.trim_start();
+        let body = item.strip_prefix('~').unwrap_or(item);
+        let is_regex = body.starts_with('/');
+        let end = if is_regex {
+            let b = item.as_bytes();
+            let mut i = item.len() - body.len() + 1;
+            let mut in_class = false;
+            loop {
+                match *b.get(i)? {
+                    b'\\' => i += 1,
+                    b'[' => in_class = true,
+                    b']' => in_class = false,
+                    b'/' if !in_class => {
+                        let after = item[i + 1..].trim_start();
+                        if after.is_empty() || after.starts_with('|') {
+                            break i + 1;
+                        }
+                    }
+                    _ => {}
+                }
+                i += 1;
+            }
+        } else {
+            item.find('|').unwrap_or(item.len())
+        };
+        let entry = item[..end].trim_end();
+        let unsplittable = if is_regex { entry.contains("/,") } else { entry.contains('\\') };
+        if entry.is_empty() || unsplittable {
+            return None;
+        }
+        out.push(if is_regex { entry.replace("\\|", "|") } else { entry.to_string() });
+        match item[end..].trim_start().strip_prefix('|') {
+            Some(next) => rest = next,
+            None => return Some(out),
+        }
+    }
 }
 
 fn unescape_modifier_commas(s: &str) -> String {
@@ -368,345 +399,131 @@ mod tests {
                 bad.push(format!("{line:?}\n   want {want}\n   got  {got}"));
             }
             if got == *line {
-                assert!(
-                    matches!(got, Cow::Borrowed(_)),
-                    "unchanged but owned: {line}"
-                );
+                assert!(matches!(got, Cow::Borrowed(_)), "unchanged but owned: {line}");
             }
         }
-        assert!(
-            bad.is_empty(),
-            "{} mismatches:\n{}",
-            bad.len(),
-            bad.join("\n")
-        );
+        assert!(bad.is_empty(), "{} mismatches:\n{}", bad.len(), bad.join("\n"));
+    }
+
+    fn unchanged(lines: &[&str]) {
+        let cases: Vec<_> = lines.iter().map(|&l| (l, l)).collect();
+        check(&cases);
     }
 
     #[test]
     fn unchanged_lines_are_borrowed() {
-        check(&[
-            ("##.ad", "##.ad"),
-            ("example.com##.ad", "example.com##.ad"),
-            ("#@#.ad", "#@#.ad"),
-            ("||example.com/#foo", "||example.com/#foo"),
-            ("||example.com^$third-party", "||example.com^$third-party"),
-            ("! comment ##.x", "! comment ##.x"),
-            ("# comment ##.x", "# comment ##.x"),
-            ("#### section", "#### section"),
-            (
-                "example.com$$script[tag-content=\"x\"]",
-                "example.com$$script[tag-content=\"x\"]",
-            ),
-            (
-                "example.com$@$script[tag-content=\"x\"]",
-                "example.com$@$script[tag-content=\"x\"]",
-            ),
-            (
-                "example.com##div:-abp-has(span)",
-                "example.com##div:-abp-has(span)",
-            ),
-            (
-                "example.com##div:matches-css-before(content: x)",
-                "example.com##div:matches-css-before(content: x)",
-            ),
-            ("example.com##^script", "example.com##^script"),
-            ("example.com##+js(aopr, a)", "example.com##+js(aopr, a)"),
-            ("example.com#$#log 'x'", "example.com#$#log 'x'"),
-            ("example.com#$#.a {}", "example.com#$#.a {}"),
-            (
-                "example.com#$#.a { color: red } extra",
-                "example.com#$#.a { color: red } extra",
-            ),
-            ("example.com#$#", "example.com#$#"),
+        unchanged(&[
+            "##.ad", "example.com##.ad", "#@#.ad", "||example.com/#foo", "||example.com^$third-party",
+            "! comment ##.x", "# comment ##.x", "#### section",
+            "example.com$$script[tag-content=\"x\"]", "example.com$@$script[tag-content=\"x\"]",
+            "example.com##div:-abp-has(span)", "example.com##div:matches-css-before(content: x)",
+            "example.com##^script", "example.com##+js(aopr, a)", "example.com#$#log 'x'",
+            "example.com#$#.a {}", "example.com#$#.a { color: red } extra", "example.com#$#",
         ]);
     }
 
     #[test]
     fn adguard_scriptlets() {
         check(&[
-            (
-                "example.com#%#//scriptlet('abort-on-property-read', 'x')",
-                "example.com##+js(abort-on-property-read, x)",
-            ),
-            (
-                "#@%#//scriptlet('set-constant', 'a', 'true')",
-                "#@#+js(set-constant, a, true)",
-            ),
-            (
-                "example.com#%#//scriptlet('abort-current-inline-script', 'document.getElementsByTagName', '$$$')",
-                "example.com##+js(abort-current-script, document.getElementsByTagName, $$$)",
-            ),
-            (
-                "example.com#%#//scriptlet('abort-on-property-read', 'a', 'b')",
-                "example.com##+js(abort-on-property-read, a, b)",
-            ),
-            (
-                "example.com#%#//scriptlet('abort-on-property-read', 'it\\'s')",
-                "example.com##+js(abort-on-property-read, \"it's\")",
-            ),
-            (
-                "example.com#%#//scriptlet('abort-on-property-read', 'a,b')",
-                "example.com##+js(abort-on-property-read, 'a,b')",
-            ),
-            (
-                "example.com#%#//scriptlet('abort-on-property-read', ' x ')",
-                "example.com##+js(abort-on-property-read, ' x ')",
-            ),
-            (
-                "example.com#%#//scriptlet('abort-on-property-read', '')",
-                "example.com##+js(abort-on-property-read, '')",
-            ),
-            (
-                "example.com#%#//scriptlet('set-constant', 'a', 'undefined')",
-                "example.com##+js(set-constant, a, undefined)",
-            ),
+            ("example.com#%#//scriptlet('abort-on-property-read', 'x')", "example.com##+js(abort-on-property-read, x)"),
+            ("#@%#//scriptlet('set-constant', 'a', 'true')", "#@#+js(set-constant, a, true)"),
+            ("example.com#%#//scriptlet('abort-current-inline-script', 'document.getElementsByTagName', '$$$')", "example.com##+js(abort-current-script, document.getElementsByTagName, $$$)"),
+            ("example.com#%#//scriptlet('abort-on-property-read', 'a', 'b')", "example.com##+js(abort-on-property-read, a, b)"),
+            ("example.com#%#//scriptlet('abort-on-property-read', 'it\\'s')", "example.com##+js(abort-on-property-read, \"it's\")"),
+            ("example.com#%#//scriptlet('abort-on-property-read', 'a,b')", "example.com##+js(abort-on-property-read, 'a,b')"),
+            ("example.com#%#//scriptlet('abort-on-property-read', ' x ')", "example.com##+js(abort-on-property-read, ' x ')"),
+            ("example.com#%#//scriptlet('abort-on-property-read', '')", "example.com##+js(abort-on-property-read, '')"),
+            ("example.com#%#//scriptlet('set-constant', 'a', 'undefined')", "example.com##+js(set-constant, a, undefined)"),
             ("example.com#%#//scriptlet('set', 'a', '1')", "example.com##+js(set-constant, a, 1)"),
             ("example.com#%#//scriptlet('sid', 'x')", "example.com##+js(prevent-setInterval, x)"),
             ("example.com#%#//scriptlet('std', 'x')", "example.com##+js(prevent-setTimeout, x)"),
             ("example.com#%#//scriptlet('abp-json-prune', 'a')", "example.com##+js(json-prune, a)"),
-            (
-                "example.com#%#//scriptlet('abp-override-property-read', 'a')",
-                "example.com##+js(set-constant, a)",
-            ),
-            (
-                "example.com#%#//scriptlet('abp-prevent-listener', 'click')",
-                "example.com##+js(prevent-addEventListener, click)",
-            ),
-            (
-                "example.com#%#//scriptlet('prevent-eval-if', 'x')",
-                "example.com##+js(noeval-if, x)",
-            ),
-            (
-                "example.com#%#//scriptlet('trusted-click-element', 'div > button')",
-                "example.com##+js(trusted-click-element, div > button)",
-            ),
-            (
-                "example.com#%#//scriptlet('trusted-click-element', '#btn', '!cookie:consent', '500')",
-                "example.com##+js(trusted-click-element, #btn, !cookie:consent, 500)",
-            ),
-            (
-                "example.com#%#//scriptlet('trusted-click-element', '#btn', 'containsText:Reject')",
-                "example.com#%#//scriptlet('trusted-click-element', '#btn', 'containsText:Reject')",
-            ),
-            (
-                "example.com#%#//scriptlet('trusted-click-element', '#btn', '', '', 'reloadAfterClick:200')",
-                "example.com#%#//scriptlet('trusted-click-element', '#btn', '', '', 'reloadAfterClick:200')",
-            ),
-            (
-                "example.com#%#//scriptlet('trusted-set-cookie', 'consent', '1', '', '/', 'example.com')",
-                "example.com##+js(trusted-set-cookie, consent, 1, '', /, domain, example.com)",
-            ),
-            (
-                "example.com#%#//scriptlet('trusted-set-cookie-reload', 'consent', '1', '1day', '/', 'example.com')",
-                "example.com##+js(trusted-set-cookie-reload, consent, 1, 1day, /, domain, example.com)",
-            ),
-            (
-                "example.com#%#//scriptlet('trusted-set-cookie', 'consent', '1', '', '/', 'example.com', 'true')",
-                "example.com#%#//scriptlet('trusted-set-cookie', 'consent', '1', '', '/', 'example.com', 'true')",
-            ),
-            (
-                "example.com#%#//scriptlet('set-cookie', 'consent', '1', '/', 'example.com')",
-                "example.com#%#//scriptlet('set-cookie', 'consent', '1', '/', 'example.com')",
-            ),
-            (
-                "example.com#%#//scriptlet('set-cookie-reload', 'consent', '1', '/', 'example.com')",
-                "example.com#%#//scriptlet('set-cookie-reload', 'consent', '1', '/', 'example.com')",
-            ),
-            (
-                "example.com#%#//scriptlet('remove-attr.js', 'x')",
-                "example.com##+js(remove-attr, x, '', asap stay)",
-            ),
-            (
-                "vodafone.de#%#//scriptlet('remove-attr', 'inert', '.wrapper')",
-                "vodafone.de##+js(remove-attr, inert, .wrapper, asap stay)",
-            ),
-            (
-                "example.com#%#//scriptlet('remove-attr', 'inert', '.wrapper', 'complete')",
-                "example.com##+js(remove-attr, inert, .wrapper, complete)",
-            ),
-            (
-                "example.com#%#//scriptlet('remove-class', 'locked')",
-                "example.com##+js(remove-class, locked, '', asap stay)",
-            ),
-            (
-                "focus.it#%#//scriptlet('remove-class', 'cp-banner-visible', 'body')",
-                "focus.it##+js(remove-class, cp-banner-visible, body, asap stay)",
-            ),
-            (
-                "focus.it#%#//scriptlet('remove-class', 'cp-banner-visible', 'body', 'stay')",
-                "focus.it##+js(remove-class, cp-banner-visible, body, stay)",
-            ),
-            (
-                "example.com#%#//scriptlet('abort-on-property-read.js')",
-                "example.com##+js(abort-on-property-read)",
-            ),
-            (
-                "example.com#@%#//scriptlet('prevent-fetch', 'x')",
-                "example.com#@#+js(prevent-fetch, x)",
-            ),
-            ("example.com#%#//scriptlet('nosuch', 'x')", "example.com#%#//scriptlet('nosuch', 'x')"),
-            ("example.com#%#//scriptlet('noeval')", "example.com#%#//scriptlet('noeval')"),
-            (
-                "youtube.com#%#//scriptlet('json-prune-fetch-response', 'a b', '', 'player?')",
-                "youtube.com##+js(json-prune-fetch-response, a b, '', propsToMatch, player?)",
-            ),
-            (
-                "youtube.com#%#//scriptlet('json-prune-xhr-response', 'a', '', '', 'stack')",
-                "youtube.com##+js(json-prune-xhr-response, a, '', stackToMatch, stack)",
-            ),
-            (
-                "www.youtube.com#%#//scriptlet('trusted-youtube-backoff-recovery')",
-                "www.youtube.com##+js(trusted-youtube-backoff-recovery)",
-            ),
-            (
-                "example.com#%#//scriptlet('ubo-aopr', 'x')",
-                "example.com##+js(abort-on-property-read, x)",
-            ),
+            ("example.com#%#//scriptlet('abp-override-property-read', 'a')", "example.com##+js(set-constant, a)"),
+            ("example.com#%#//scriptlet('abp-prevent-listener', 'click')", "example.com##+js(prevent-addEventListener, click)"),
+            ("example.com#%#//scriptlet('prevent-eval-if', 'x')", "example.com##+js(noeval-if, x)"),
+            ("example.com#%#//scriptlet('trusted-click-element', 'div > button')", "example.com##+js(trusted-click-element, div > button)"),
+            ("example.com#%#//scriptlet('trusted-click-element', '#btn', '!cookie:consent', '500')", "example.com##+js(trusted-click-element, #btn, !cookie:consent, 500)"),
+            ("example.com#%#//scriptlet('trusted-set-cookie', 'consent', '1', '', '/', 'example.com')", "example.com##+js(trusted-set-cookie, consent, 1, '', /, domain, example.com)"),
+            ("example.com#%#//scriptlet('trusted-set-cookie-reload', 'consent', '1', '1day', '/', 'example.com')", "example.com##+js(trusted-set-cookie-reload, consent, 1, 1day, /, domain, example.com)"),
+            ("example.com#%#//scriptlet('remove-attr.js', 'x')", "example.com##+js(remove-attr, x, '', asap stay)"),
+            ("vodafone.de#%#//scriptlet('remove-attr', 'inert', '.wrapper')", "vodafone.de##+js(remove-attr, inert, .wrapper, asap stay)"),
+            ("example.com#%#//scriptlet('remove-attr', 'inert', '.wrapper', 'complete')", "example.com##+js(remove-attr, inert, .wrapper, complete)"),
+            ("example.com#%#//scriptlet('remove-class', 'locked')", "example.com##+js(remove-class, locked, '', asap stay)"),
+            ("focus.it#%#//scriptlet('remove-class', 'cp-banner-visible', 'body')", "focus.it##+js(remove-class, cp-banner-visible, body, asap stay)"),
+            ("focus.it#%#//scriptlet('remove-class', 'cp-banner-visible', 'body', 'stay')", "focus.it##+js(remove-class, cp-banner-visible, body, stay)"),
+            ("example.com#%#//scriptlet('abort-on-property-read.js')", "example.com##+js(abort-on-property-read)"),
+            ("example.com#@%#//scriptlet('prevent-fetch', 'x')", "example.com#@#+js(prevent-fetch, x)"),
+            ("youtube.com#%#//scriptlet('json-prune-fetch-response', 'a b', '', 'player?')", "youtube.com##+js(json-prune-fetch-response, a b, '', propsToMatch, player?)"),
+            ("youtube.com#%#//scriptlet('json-prune-xhr-response', 'a', '', '', 'stack')", "youtube.com##+js(json-prune-xhr-response, a, '', stackToMatch, stack)"),
+            ("www.youtube.com#%#//scriptlet('trusted-youtube-backoff-recovery')", "www.youtube.com##+js(trusted-youtube-backoff-recovery)"),
+            ("example.com#%#//scriptlet('ubo-aopr', 'x')", "example.com##+js(abort-on-property-read, x)"),
             ("example.com#%#//scriptlet('ubo-acis.js', 'x')", "example.com##+js(abort-current-script, x)"),
-            ("example.com#%#//scriptlet('ubo-nosuch', 'x')", "example.com#%#//scriptlet('ubo-nosuch', 'x')"),
-            (
-                "example.com#%#//scriptlet(abort-on-property-read, x)",
-                "example.com#%#//scriptlet(abort-on-property-read, x)",
-            ),
-            (
-                "example.com#%#//scriptlet('abort-on-property-read', 'x', y)",
-                "example.com#%#//scriptlet('abort-on-property-read', 'x', y)",
-            ),
-            (
-                "example.com#%#//scriptlet('abort-on-property-read', 'x'",
-                "example.com#%#//scriptlet('abort-on-property-read', 'x'",
-            ),
-            (
-                "example.com#%#var a = 1;",
-                "example.com#%#var a = 1;",
-            ),
+        ]);
+        unchanged(&[
+            "example.com#%#//scriptlet('trusted-click-element', '#btn', 'containsText:Reject')",
+            "example.com#%#//scriptlet('trusted-click-element', '#btn', '', '', 'reloadAfterClick:200')",
+            "example.com#%#//scriptlet('trusted-set-cookie', 'consent', '1', '', '/', 'example.com', 'true')",
+            "example.com#%#//scriptlet('set-cookie', 'consent', '1', '/', 'example.com')",
+            "example.com#%#//scriptlet('set-cookie-reload', 'consent', '1', '/', 'example.com')",
+            "example.com#%#//scriptlet('nosuch', 'x')",
+            "example.com#%#//scriptlet('noeval')",
+            "example.com#%#//scriptlet('ubo-nosuch', 'x')",
+            "example.com#%#//scriptlet(abort-on-property-read, x)",
+            "example.com#%#//scriptlet('abort-on-property-read', 'x', y)",
+            "example.com#%#//scriptlet('abort-on-property-read', 'x'",
+            "example.com#%#var a = 1;",
         ]);
     }
 
     #[test]
     fn adguard_css_injection() {
+        unchanged(&[
+            "example.com#@$#.ad { color: red; }",
+            "example.com#$#.pub { display: block !important; }",
+            "example.com#$#.a { color : red }",
+            "example.com#$#.a { background: url(x.png) }",
+            "example.com#$#body > * { filter: none !important; }",
+            "#$#body { color: red }",
+            "example.com#$#div { color: red; }{ x }",
+        ]);
         check(&[
-            ("example.com#@$#.ad { color: red; }", "example.com#@$#.ad { color: red; }"),
-            (
-                "example.com#$#.pub { display: block !important; }",
-                "example.com#$#.pub { display: block !important; }",
-            ),
-            (
-                "example.com#$#.ad { display: none !important; }",
-                "example.com##.ad",
-            ),
-            (
-                "example.com#$#.ad{display:none!important}",
-                "example.com##.ad",
-            ),
-            (
-                "example.com#$#.ad { remove: true; }",
-                "example.com##.ad:remove()",
-            ),
-            (
-                "example.com#$#.ad { remove: true }",
-                "example.com##.ad:remove()",
-            ),
-            (
-                "example.com#$?#div:has-text(x) { display: none !important; }",
-                "example.com##div:has-text(x)",
-            ),
-            (
-                "example.com#$?#html > div { remove: true; }",
-                "example.com##html > div:remove()",
-            ),
-            (
-                "example.com#$#.a { color : red }",
-                "example.com#$#.a { color : red }",
-            ),
-            (
-                "example.com#$#.a { background: url(x.png) }",
-                "example.com#$#.a { background: url(x.png) }",
-            ),
-            (
-                "example.com#$#body > * { filter: none !important; }",
-                "example.com#$#body > * { filter: none !important; }",
-            ),
-            ("#$#body { color: red }", "#$#body { color: red }"),
-            // EasyList's `##selector { style }`, translated as uBO does.
+            ("example.com#$#.ad { display: none !important; }", "example.com##.ad"),
+            ("example.com#$#.ad{display:none!important}", "example.com##.ad"),
+            ("example.com#$#.ad { remove: true; }", "example.com##.ad:remove()"),
+            ("example.com#$#.ad { remove: true }", "example.com##.ad:remove()"),
+            ("example.com#$?#div:has-text(x) { display: none !important; }", "example.com##div:has-text(x)"),
+            ("example.com#$?#html > div { remove: true; }", "example.com##html > div:remove()"),
             ("example.com##.a {top:0;}", "example.com##.a:style(top:0;)"),
             ("example.com###b {remove:true;}", "example.com###b:remove()"),
             ("example.com#@#.a { display: none !important; }", "example.com#@#.a"),
-            (
-                "example.com#@$#.ad { display: none !important; }",
-                "example.com#@#.ad",
-            ),
-            (
-                "example.com#@$?#.ad { display: none !important; }",
-                "example.com#@#.ad",
-            ),
-            // uBO translates a trailing `{ style }` whatever the marker (EasyList uses `##`).
+            ("example.com#@$#.ad { display: none !important; }", "example.com#@#.ad"),
+            ("example.com#@$?#.ad { display: none !important; }", "example.com#@#.ad"),
             ("euronews.com##.a {remove:true;}", "euronews.com##.a:remove()"),
-            ("example.com##.a {top:0;}", "example.com##.a:style(top:0;)"),
-            ("example.com#@#.a { display: none !important; }", "example.com#@#.a"),
             ("example.com#?#.a:-abp-has(.b) {top:0}", "example.com##.a:has(.b):style(top:0)"),
-            // Preserve complete stylesheets instead of treating a block as a selector.
-            (
-                "example.com#$#div { color: red; }{ x }",
-                "example.com#$#div { color: red; }{ x }",
-            ),
         ]);
     }
 
     #[test]
     fn procedural_markers_and_operators() {
         check(&[
-            (
-                "example.com#?#.a:has-text(x)",
-                "example.com##.a:has-text(x)",
-            ),
-            (
-                "example.com#@?#.a:has-text(x)",
-                "example.com#@#.a:has-text(x)",
-            ),
-            (
-                "deliveroo.*#?#a[role=\"button\"]:has(p:has-text(Sponsored))",
-                "deliveroo.*##a[role=\"button\"]:has(p:has-text(Sponsored))",
-            ),
-            (
-                "example.com#?#div:-abp-has(span)",
-                "example.com##div:has(span)",
-            ),
-            (
-                "example.com#?#div:-abp-contains(x)",
-                "example.com##div:has-text(x)",
-            ),
-            (
-                "example.com#?#div:-abp-properties(x)",
-                "example.com##div:-abp-properties(x)",
-            ),
-            (
-                "example.com##div:contains(x)",
-                "example.com##div:has-text(x)",
-            ),
-            (
-                "example.com##div:nth-ancestor(2)",
-                "example.com##div:upward(2)",
-            ),
-            (
-                "example.com##a:watch-attrs(href)",
-                "example.com##a:watch-attr(href)",
-            ),
+            ("example.com#?#.a:has-text(x)", "example.com##.a:has-text(x)"),
+            ("example.com#@?#.a:has-text(x)", "example.com#@#.a:has-text(x)"),
+            ("deliveroo.*#?#a[role=\"button\"]:has(p:has-text(Sponsored))", "deliveroo.*##a[role=\"button\"]:has(p:has-text(Sponsored))"),
+            ("example.com#?#div:-abp-has(span)", "example.com##div:has(span)"),
+            ("example.com#?#div:-abp-contains(x)", "example.com##div:has-text(x)"),
+            ("example.com#?#div:-abp-properties(x)", "example.com##div:-abp-properties(x)"),
+            ("example.com##div:contains(x)", "example.com##div:has-text(x)"),
+            ("example.com##div:nth-ancestor(2)", "example.com##div:upward(2)"),
+            ("example.com##a:watch-attrs(href)", "example.com##a:watch-attr(href)"),
             ("example.com##.a:contains(b)", "example.com##.a:has-text(b)"),
-            (
-                "example.com##.a:contains(b):nth-ancestor(1)",
-                "example.com##.a:has-text(b):upward(1)",
-            ),
-            (
-                "example.com##div:matches-css-after(content: x)",
-                "example.com##div:matches-css-after(content: x)",
-            ),
+            ("example.com##.a:contains(b):nth-ancestor(1)", "example.com##.a:has-text(b):upward(1)"),
+            ("example.com##div:matches-css-after(content: x)", "example.com##div:matches-css-after(content: x)"),
         ]);
     }
 
     #[test]
     fn rewritten_lines_parse_as_ubo_rules() {
-        let cases = [
+        for line in [
             "example.com#%#//scriptlet('abort-current-inline-script', 'document.getElementsByTagName', '$$$')",
             "vodafone.de#%#//scriptlet('remove-attr', 'inert', '.wrapper')",
             "example.com#%#//scriptlet('remove-attr', 'inert')",
@@ -714,67 +531,32 @@ mod tests {
             "example.com#$#.ad { display: none !important; }",
             "example.com#?#div:-abp-contains(x)",
             "example.com#@$#.ad { display: none !important; }",
-        ];
-        for line in cases {
+        ] {
             let normalized = adguard_to_ubo(line);
             let parsed = parse_line(&normalized, SourceRef::default());
-            assert!(
-                matches!(
-                    parsed,
-                    ParsedLine::Rule(Rule::Cosmetic(_)) | ParsedLine::Rule(Rule::Scriptlet(_))
-                ),
-                "{line} -> {normalized} -> {parsed:?}"
-            );
+            assert!(matches!(parsed, ParsedLine::Rule(Rule::Cosmetic(_)) | ParsedLine::Rule(Rule::Scriptlet(_))),
+                "{line} -> {normalized} -> {parsed:?}");
         }
-        let ParsedLine::Rule(Rule::Cosmetic(c)) =
-            parse_line("example.com##div:has-text(x)", SourceRef::default())
-        else {
-            panic!("not a cosmetic rule");
-        };
-        assert!(matches!(c.body, CosmeticBody::Procedural(_)));
+        assert!(matches!(
+            parse_line("example.com##div:has-text(x)", SourceRef::default()),
+            ParsedLine::Rule(Rule::Cosmetic(c)) if matches!(c.body, CosmeticBody::Procedural(_))
+        ));
     }
 
     #[test]
     fn adguard_cosmetic_modifiers_path_and_domain() {
         check(&[
-            (
-                "[$path=/forum]heise.de##.ad",
-                "heise.de##:matches-path(/forum) .ad",
-            ),
-            (
-                r"[$path=/\/(search|tag)\//]www.nicovideo.jp#$#.ad { display: none !important; }",
-                r"www.nicovideo.jp##:matches-path(/\/(search|tag)\//) .ad",
-            ),
-            (
-                "[$path=/news]example.com#$#.box { color: red !important; }",
-                "example.com##:matches-path(/news) .box:style(color: red !important;)",
-            ),
-            (
-                r#"[$domain=/^(www\.)?dizibay\d+\.net$/]##div[class*="mobile-app-"]"#,
-                r#"/^(www\.)?dizibay\d+\.net$/##div[class*="mobile-app-"]"#,
-            ),
-            (
-                r#"[$domain=/r+[4-9]f[a-z]{4}rof\.com/]#$#div[id^="ad_"] { zoom: 4% !important; }"#,
-                r#"/r+[4-9]f[a-z]{4}rof\.com/#$#div[id^="ad_"] { zoom: 4% !important; }"#,
-            ),
-            (
-                "[$domain=a.com|b.com,path=/p]##.ad",
-                "a.com,b.com##:matches-path(/p) .ad",
-            ),
-            // Scriptlets with $path= stay untouched so the path guard is never dropped.
-            (
-                "[$path=/images]ya.ru#%#//scriptlet('abort-on-property-read', 'x')",
-                "[$path=/images]ya.ru#%#//scriptlet('abort-on-property-read', 'x')",
-            ),
-            // Unsupported or bare modifiers stay untouched.
-            (
-                "[$url=/^https:\\/\\/example\\.com\\//]##.ad",
-                "[$url=/^https:\\/\\/example\\.com\\//]##.ad",
-            ),
-            (
-                "[$path]fontanka.ru##.ad",
-                "[$path]fontanka.ru##.ad",
-            ),
+            ("[$path=/forum]heise.de##.ad", "heise.de##:matches-path(/forum) .ad"),
+            (r"[$path=/\/(search|tag)\//]www.nicovideo.jp#$#.ad { display: none !important; }", r"www.nicovideo.jp##:matches-path(/\/(search|tag)\//) .ad"),
+            ("[$path=/news]example.com#$#.box { color: red !important; }", "example.com##:matches-path(/news) .box:style(color: red !important;)"),
+            (r#"[$domain=/^(www\.)?dizibay\d+\.net$/]##div[class*="mobile-app-"]"#, r#"/^(www\.)?dizibay\d+\.net$/##div[class*="mobile-app-"]"#),
+            (r#"[$domain=/r+[4-9]f[a-z]{4}rof\.com/]#$#div[id^="ad_"] { zoom: 4% !important; }"#, r#"/r+[4-9]f[a-z]{4}rof\.com/#$#div[id^="ad_"] { zoom: 4% !important; }"#),
+            ("[$domain=a.com|b.com,path=/p]##.ad", "a.com,b.com##:matches-path(/p) .ad"),
+        ]);
+        unchanged(&[
+            "[$path=/images]ya.ru#%#//scriptlet('abort-on-property-read', 'x')",
+            r"[$url=/^https:\/\/example\.com\//]##.ad",
+            "[$path]fontanka.ru##.ad",
         ]);
         for line in [
             "[$path=/forum]heise.de##.ad",
@@ -783,11 +565,7 @@ mod tests {
             "[$path=/news]example.com#$#.box { color: red !important; }",
         ] {
             let normalized = adguard_to_ubo(line);
-            let parsed = parse_line(&normalized, SourceRef::default());
-            assert!(
-                matches!(parsed, ParsedLine::Rule(Rule::Cosmetic(_))),
-                "{line} -> {normalized} -> {parsed:?}"
-            );
+            assert!(matches!(parse_line(&normalized, SourceRef::default()), ParsedLine::Rule(Rule::Cosmetic(_))), "{line} -> {normalized}");
         }
     }
 }

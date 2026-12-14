@@ -16,29 +16,43 @@ function removeDOMTokens(kind, raw = '', selector = '', behavior = '', ...extra)
   if (selector.includes('#')) attributes.add('id');
   const className = selector ? /\.([\w-]+)/.exec(selector)?.[1] : (classes && tokens.length === 1 ? tokens[0] : undefined);
   const tagName = selector ? /^[a-zA-Z][\w-]*/.exec(selector)?.[0] : undefined;
+  const matches = element => {
+    if (className && !element.classList.contains(className)) return false;
+    if (selector && !element.matches(selector)) return false;
+    return tokens.some(token => (classes ? element.classList.contains(token) : element.hasAttribute(token)));
+  };
   const remove = element => {
-    if (className && !element.classList.contains(className)) return;
-    if (selector && !element.matches(selector)) return;
-    if (classes) {
-      if (tokens.some(token => element.classList.contains(token))) element.classList.remove(...tokens);
-    } else {
-      for (const token of tokens) if (element.hasAttribute(token)) element.removeAttribute(token);
-    }
+    if (!matches(element)) return;
+    if (classes) element.classList.remove(...tokens);
+    else for (const token of tokens) element.removeAttribute(token);
+  };
+  // Defer mutation responses to idle time so a page that restores the token
+  // cannot trap the observer in an infinite microtask loop.
+  const pending = new Set();
+  let timer;
+  const flush = () => {
+    timer = undefined;
+    const elements = [...pending];
+    pending.clear();
+    for (const element of elements) if (element.isConnected) remove(element);
+  };
+  const defer = element => {
+    if (!matches(element)) return;
+    pending.add(element);
+    if (timer === undefined) timer = onIdleFn(flush, { timeout: 17 });
   };
   const visit = root => {
     if (root.nodeType !== 1 || !root.isConnected) return;
-    // Snapshot live collections before removing attributes that determine membership.
-    const descendants = Array.from(className ? root.getElementsByClassName(className)
-      : tagName ? root.getElementsByTagName(tagName) : root.querySelectorAll(querySelector));
-    remove(root);
-    for (const element of descendants) remove(element);
+    defer(root);
+    for (const element of className ? root.getElementsByClassName(className)
+      : tagName ? root.getElementsByTagName(tagName) : root.querySelectorAll(querySelector)) defer(element);
   };
   runAt(() => {
     for (const element of document.querySelectorAll(querySelector)) remove(element);
     new MutationObserver(records => {
       for (const record of records) {
         if (record.type === 'attributes') {
-          if (record.target.isConnected) remove(record.target);
+          defer(record.target);
         } else {
           for (const node of record.addedNodes) visit(node);
         }
