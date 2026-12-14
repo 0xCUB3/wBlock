@@ -6,33 +6,20 @@ import wBlockCoreService
 /// Members are derived directly from `FilterListLoader.recommendedFilterNames`
 /// split by category so there is never a duplicate filter table.
 enum CoreProtectionBundle: String, CaseIterable, Identifiable, Hashable, Sendable {
-    case ads
-    case privacy
-    case security
+    case ads, privacy, security
 
     var id: String { rawValue }
+    var tint: Color { .accentColor }
 
     var category: FilterListCategory {
-        switch self {
-        case .ads: .ads
-        case .privacy: .privacy
-        case .security: .security
-        }
+        switch self { case .ads: .ads; case .privacy: .privacy; case .security: .security }
     }
 
-    /// Keep the real category name ("Privacy", not a synonym) so Basic and
-    /// Advanced never give two names to one thing.
     var titleKey: String {
-        switch self {
-        case .ads: "Ads"
-        case .privacy: "Privacy"
-        case .security: "Security"
-        }
+        switch self { case .ads: "Ads"; case .privacy: "Privacy"; case .security: "Security" }
     }
 
-    var localizedTitle: String {
-        NSLocalizedString(titleKey, comment: "Core protection bundle title")
-    }
+    var localizedTitle: String { NSLocalizedString(titleKey, comment: "Core protection bundle title") }
 
     var toggleTitle: String {
         switch self {
@@ -44,49 +31,35 @@ enum CoreProtectionBundle: String, CaseIterable, Identifiable, Hashable, Sendabl
 
     var subtitle: String {
         switch self {
-        case .ads:
-            NSLocalizedString("Blocks most ads on websites and videos.", comment: "Ads core bundle description")
-        case .privacy:
-            NSLocalizedString("Stops most trackers that follow you around the web and strips tracking from links.", comment: "Privacy core bundle description")
-        case .security:
-            NSLocalizedString("Blocks sites known to carry malware, scams, and phishing attempts.", comment: "Security core bundle description")
+        case .ads: NSLocalizedString("Blocks most ads on websites and videos.", comment: "Ads core bundle description")
+        case .privacy: NSLocalizedString("Stops most trackers that follow you around the web and strips tracking from links.", comment: "Privacy core bundle description")
+        case .security: NSLocalizedString("Blocks sites known to carry malware, scams, and phishing attempts.", comment: "Security core bundle description")
         }
     }
 
     var examples: [String] {
         switch self {
-        case .ads:
-            [
-                NSLocalizedString("Stops online ads from bothering you", comment: "Ads example 1"),
-                NSLocalizedString("Prevents sneaky hidden ads", comment: "Ads example 2"),
-                NSLocalizedString("Removes annoying banner ads", comment: "Ads example 3"),
-            ]
-        case .privacy:
-            [
-                NSLocalizedString("Keeps your info safe from trackers", comment: "Privacy example 1"),
-                NSLocalizedString("Blocks websites from spying on you", comment: "Privacy example 2"),
-                NSLocalizedString("Limits how much is tracked about you", comment: "Privacy example 3"),
-            ]
-        case .security:
-            [
-                NSLocalizedString("Guards against dangerous website tricks", comment: "Security example 1"),
-                NSLocalizedString("Shields your device from bad sites", comment: "Security example 2"),
-                NSLocalizedString("Reduces the risk of nasty surprises online", comment: "Security example 3"),
-            ]
+        case .ads: [
+            NSLocalizedString("Stops online ads from bothering you", comment: "Ads example 1"),
+            NSLocalizedString("Prevents sneaky hidden ads", comment: "Ads example 2"),
+            NSLocalizedString("Removes annoying banner ads", comment: "Ads example 3"),
+        ]
+        case .privacy: [
+            NSLocalizedString("Keeps your info safe from trackers", comment: "Privacy example 1"),
+            NSLocalizedString("Blocks websites from spying on you", comment: "Privacy example 2"),
+            NSLocalizedString("Limits how much is tracked about you", comment: "Privacy example 3"),
+        ]
+        case .security: [
+            NSLocalizedString("Guards against dangerous website tricks", comment: "Security example 1"),
+            NSLocalizedString("Shields your device from bad sites", comment: "Security example 2"),
+            NSLocalizedString("Reduces the risk of nasty surprises online", comment: "Security example 3"),
+        ]
         }
     }
 
     /// Shield glyphs are reserved strictly for the Hero medallion.
     var symbolName: String {
-        switch self {
-        case .ads: "nosign"
-        case .privacy: "eye.slash.fill"
-        case .security: "lock.fill"
-        }
-    }
-
-    var tint: Color {
-        .accentColor
+        switch self { case .ads: "nosign"; case .privacy: "eye.slash.fill"; case .security: "lock.fill" }
     }
 }
 
@@ -172,34 +145,19 @@ extension AnnoyanceChoice {
         includeMobileAppBanners ? [.cookies, .popups, .banners] : [.cookies, .popups]
     }
 
-    /// Opinionated / stricter annoyance bundles housed behind the expandable
-    /// "Stricter Blocking" row in Standard Filters.
     static let basicStricterChoices: [AnnoyanceChoice] = [.social, .chat, .general, .ai]
+    static var defaultIncludesMobileAppBanners: Bool { true }
 
-    static var defaultIncludesMobileAppBanners: Bool {
-        true
-    }
-
-    /// Legacy EasyList names that swap into this choice, derived from `FilterListLoader`
-    /// so there is no second hardcoded table.
     var legacyEquivalentFilterNames: Set<String> {
-        var names = Set<String>()
         let targets = Set(filterNames)
-        for (oldName, newName) in FilterListLoader.adGuardAnnoyanceSwaps where targets.contains(newName) {
-            names.insert(oldName)
-        }
-        for (oldName, newNames) in FilterListLoader.adGuardTopicAnnoyanceSwaps where !targets.isDisjoint(with: newNames) {
-            names.insert(oldName)
-        }
+        var names = Set(FilterListLoader.adGuardAnnoyanceSwaps.compactMap { targets.contains($1) ? $0 : nil })
+        names.formUnion(FilterListLoader.adGuardTopicAnnoyanceSwaps.compactMap { targets.isDisjoint(with: $1) ? nil : $0 })
         return names
     }
 }
 
-/// Derived activation state for a Basic mode bundle. Never persisted.
 enum BasicBundleState: Equatable, Sendable {
-    case off
-    case on
-    case partlyOn
+    case off, on, partlyOn
 
     var accessibilityLabel: String {
         switch self {
@@ -210,74 +168,22 @@ enum BasicBundleState: Equatable, Sendable {
     }
 }
 
-/// Unified identifier and pure derivation engine for Basic mode bundles.
 enum BasicBundle: Hashable, Identifiable, Sendable {
     case core(CoreProtectionBundle)
     case annoyance(AnnoyanceChoice)
 
     var id: String {
-        switch self {
-        case .core(let core): "core.\(core.rawValue)"
-        case .annoyance(let choice): "annoyance.\(choice.rawValue)"
-        }
+        switch self { case .core(let c): "core.\(c.rawValue)"; case .annoyance(let a): "annoyance.\(a.rawValue)" }
     }
-
-    static var allCases: [BasicBundle] {
-        CoreProtectionBundle.allCases.map(Self.core) + AnnoyanceChoice.allCases.map(Self.annoyance)
-    }
-
-    var titleKey: String {
-        switch self {
-        case .core(let core): core.titleKey
-        case .annoyance(let choice): choice.title
-        }
-    }
-
-    var localizedTitle: String {
-        NSLocalizedString(titleKey, comment: "Basic bundle title")
-    }
-
-    var toggleTitle: String {
-        switch self {
-        case .core(let core): core.toggleTitle
-        case .annoyance(let choice): choice.toggleTitle
-        }
-    }
-
-    var subtitle: String {
-        switch self {
-        case .core(let core): core.subtitle
-        case .annoyance(let choice): choice.subtitle
-        }
-    }
-
-    var examples: [String] {
-        switch self {
-        case .core(let core): core.examples
-        case .annoyance(let choice): choice.examples
-        }
-    }
-
-    var symbolName: String {
-        switch self {
-        case .core(let core): core.symbolName
-        case .annoyance(let choice): choice.symbolName
-        }
-    }
-
-    var tint: Color {
-        switch self {
-        case .core(let core): core.tint
-        case .annoyance(let choice): choice.tint
-        }
-    }
-
-    var category: FilterListCategory {
-        switch self {
-        case .core(let core): core.category
-        case .annoyance: .annoyances
-        }
-    }
+    static var allCases: [BasicBundle] { CoreProtectionBundle.allCases.map(Self.core) + AnnoyanceChoice.allCases.map(Self.annoyance) }
+    var titleKey: String { switch self { case .core(let c): c.titleKey; case .annoyance(let a): a.title } }
+    var localizedTitle: String { NSLocalizedString(titleKey, comment: "Basic bundle title") }
+    var toggleTitle: String { switch self { case .core(let c): c.toggleTitle; case .annoyance(let a): a.toggleTitle } }
+    var subtitle: String { switch self { case .core(let c): c.subtitle; case .annoyance(let a): a.subtitle } }
+    var examples: [String] { switch self { case .core(let c): c.examples; case .annoyance(let a): a.examples } }
+    var symbolName: String { switch self { case .core(let c): c.symbolName; case .annoyance(let a): a.symbolName } }
+    var tint: Color { switch self { case .core(let c): c.tint; case .annoyance(let a): a.tint } }
+    var category: FilterListCategory { switch self { case .core(let c): c.category; case .annoyance: .annoyances } }
 
     /// Built-in lists owned by this bundle.
     func ownedFilters(
@@ -512,66 +418,38 @@ enum BasicBundle: Hashable, Identifiable, Sendable {
         return selectedIDs
     }
 
-    /// Derives the checked language codes for Standard mode's Languages picker
-    /// from the live selected `.foreign` filters without expanding single-choice
-    /// or fallback selections into sibling languages of shared lists.
-    static func activeRegionalLanguageCodes(
-        in filters: [FilterList],
-        storedCodes: Set<String>
-    ) -> Set<String> {
+    private static func expandedStoredCodes(_ storedCodes: Set<String>) -> (normalized: Set<String>, expanded: [String: Set<String>]) {
+        let normalized = Set(storedCodes.map(RegionalLanguageOption.canonicalCode))
+        let expanded = Dictionary(uniqueKeysWithValues: normalized.map { ($0, RegionalLanguageOption.expanding([$0])) })
+        return (normalized, expanded)
+    }
+
+    static func activeRegionalLanguageCodes(in filters: [FilterList], storedCodes: Set<String>) -> Set<String> {
         let foreignSelected = filters.filter { !$0.isCustom && $0.category == .foreign && $0.isSelected }
         guard !foreignSelected.isEmpty else { return [] }
-
-        let normalizedStored = Set(storedCodes.map(RegionalLanguageOption.canonicalCode))
-        let expandedByStored = Dictionary(
-            uniqueKeysWithValues: normalizedStored.map { ($0, RegionalLanguageOption.expanding([$0])) }
-        )
+        let (normalizedStored, expandedByStored) = expandedStoredCodes(storedCodes)
         var active = Set<String>()
-
         for filter in foreignSelected {
             let filterCodes = Set(filter.languages.map(RegionalLanguageOption.canonicalCode))
-            let matchedStored = normalizedStored.filter { code in
-                !(expandedByStored[code] ?? [code]).isDisjoint(with: filterCodes)
-            }
-            if !matchedStored.isEmpty {
-                active.formUnion(matchedStored)
-            } else {
-                active.formUnion(filterCodes)
-            }
+            let matchedStored = normalizedStored.filter { !(expandedByStored[$0] ?? [$0]).isDisjoint(with: filterCodes) }
+            active.formUnion(matchedStored.isEmpty ? filterCodes : matchedStored)
         }
         return active
     }
 
-    /// Computes the next stored language codes after a toggle in the Languages
-    /// picker so unchecking any language from an externally-enabled multi-language
-    /// list disables that list cleanly instead of getting re-pinned by siblings.
     static func updatedStoredRegionalLanguageCodes(
         previousVisible: Set<String>,
         newVisible: Set<String>,
         storedCodes: Set<String>,
         in filters: [FilterList]
     ) -> Set<String> {
-        let normalizedStored = Set(storedCodes.map(RegionalLanguageOption.canonicalCode))
-        let expandedByStored = Dictionary(
-            uniqueKeysWithValues: normalizedStored.map { ($0, RegionalLanguageOption.expanding([$0])) }
-        )
+        let (normalizedStored, expandedByStored) = expandedStoredCodes(storedCodes)
         let removed = previousVisible.subtracting(newVisible)
-        let added = newVisible.subtracting(previousVisible)
-
-        var next = normalizedStored.intersection(previousVisible)
-        next.formUnion(added)
-        next.subtract(removed)
-
-        let foreignSelected = filters.filter { !$0.isCustom && $0.category == .foreign && $0.isSelected }
-        for filter in foreignSelected {
+        var next = normalizedStored.intersection(previousVisible).union(newVisible.subtracting(previousVisible)).subtracting(removed)
+        for filter in filters where !filter.isCustom && filter.category == .foreign && filter.isSelected {
             let filterCodes = Set(filter.languages.map(RegionalLanguageOption.canonicalCode))
-            let hasMatchedStored = normalizedStored.contains { code in
-                !(expandedByStored[code] ?? [code]).isDisjoint(with: filterCodes)
-            }
-            guard !hasMatchedStored else { continue }
-            if filterCodes.isDisjoint(with: removed) {
-                next.formUnion(filterCodes.intersection(newVisible))
-            }
+            guard !normalizedStored.contains(where: { !(expandedByStored[$0] ?? [$0]).isDisjoint(with: filterCodes) }) else { continue }
+            if filterCodes.isDisjoint(with: removed) { next.formUnion(filterCodes.intersection(newVisible)) }
         }
         return next
     }
@@ -623,8 +501,10 @@ enum BasicBundle: Hashable, Identifiable, Sendable {
 struct BasicBundleToggleMemory: Sendable {
     private var snapshots: [String: Set<UUID>] = [:]
 
-    /// Computes the exact filter selection changes `(id, selected)` for toggling
-    /// `bundle` to `turnOn`. Mutates snapshot memory in place.
+    private static func diffSelection(_ scoped: [FilterList], targetIDs: Set<UUID>) -> [(id: UUID, selected: Bool)] {
+        scoped.compactMap { let desired = targetIDs.contains($0.id); return $0.isSelected == desired ? nil : ($0.id, desired) }
+    }
+
     mutating func selectionChanges(
         for bundle: BasicBundle,
         turnOn: Bool,
@@ -632,37 +512,20 @@ struct BasicBundleToggleMemory: Sendable {
         recommendedNames: Set<String> = FilterListLoader.recommendedFilterNames
     ) -> [(id: UUID, selected: Bool)] {
         let scoped = bundle.scopedFilters(in: filters, recommendedNames: recommendedNames)
-        let scopedIDs = Set(scoped.map(\.id))
-        let currentState = bundle.state(in: filters, recommendedNames: recommendedNames)
-
         if !turnOn {
-            if currentState == .partlyOn {
+            if bundle.state(in: filters, recommendedNames: recommendedNames) == .partlyOn {
                 snapshots[bundle.id] = Set(scoped.filter(\.isSelected).map(\.id))
             } else {
                 snapshots.removeValue(forKey: bundle.id)
             }
             return scoped.filter(\.isSelected).map { ($0.id, false) }
-        } else {
-            let targetIDs: Set<UUID>
-            if let saved = snapshots.removeValue(forKey: bundle.id) {
-                let valid = saved.intersection(scopedIDs)
-                if !valid.isEmpty {
-                    targetIDs = valid
-                } else {
-                    targetIDs = Set(bundle.memberFilters(in: filters, recommendedNames: recommendedNames).map(\.id))
-                }
-            } else {
-                targetIDs = Set(bundle.memberFilters(in: filters, recommendedNames: recommendedNames).map(\.id))
-            }
-            return scoped.compactMap { filter in
-                let desired = targetIDs.contains(filter.id)
-                return filter.isSelected == desired ? nil : (filter.id, desired)
-            }
         }
+        let validSaved = snapshots.removeValue(forKey: bundle.id)?.intersection(Set(scoped.map(\.id)))
+        let targetIDs = (validSaved?.isEmpty == false ? validSaved! : nil)
+            ?? Set(bundle.memberFilters(in: filters, recommendedNames: recommendedNames).map(\.id))
+        return Self.diffSelection(scoped, targetIDs: targetIDs)
     }
 
-    /// Normalizes a bundle to its recommended `members` (including disabling
-    /// custom lists placed in the category) and clears any snapshot.
     mutating func resetToRecommendedChanges(
         for bundle: BasicBundle,
         in filters: [FilterList],
@@ -671,13 +534,8 @@ struct BasicBundleToggleMemory: Sendable {
         snapshots.removeValue(forKey: bundle.id)
         let scoped = bundle.scopedFilters(in: filters, recommendedNames: recommendedNames)
         let memberIDs = Set(bundle.memberFilters(in: filters, recommendedNames: recommendedNames).map(\.id))
-        return scoped.compactMap { filter in
-            let desired = memberIDs.contains(filter.id)
-            return filter.isSelected == desired ? nil : (filter.id, desired)
-        }
+        return Self.diffSelection(scoped, targetIDs: memberIDs)
     }
 
-    func hasSnapshot(for bundle: BasicBundle) -> Bool {
-        snapshots[bundle.id] != nil
-    }
+    func hasSnapshot(for bundle: BasicBundle) -> Bool { snapshots[bundle.id] != nil }
 }

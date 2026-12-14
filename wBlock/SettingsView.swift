@@ -63,34 +63,14 @@ struct SettingsView: View {
     #endif
 
     // Computed properties backed by protobuf
-    private var autoUpdateEnabled: Bool {
-        dataManager.autoUpdateFiltersEnabled || dataManager.autoUpdateUserScriptsEnabled
-    }
-
-    private var autoUpdateFiltersEnabled: Bool {
-        dataManager.autoUpdateFiltersEnabled
-    }
-
-    private var autoUpdateUserScriptsEnabled: Bool {
-        dataManager.autoUpdateUserScriptsEnabled
-    }
-
-    private var isAutoUpdateScheduleActive: Bool {
-        dataManager.isAutoUpdateScheduleActive
-    }
-
-    private var autoUpdateIntervalHours: Double {
-        dataManager.autoUpdateIntervalHours
-    }
-
-    private var autoUpdateDiagnostics: AutoUpdateDiagnosticsSnapshot {
-        dataManager.autoUpdateDiagnostics
-    }
-
+    private var autoUpdateEnabled: Bool { dataManager.autoUpdateFiltersEnabled || dataManager.autoUpdateUserScriptsEnabled }
+    private var autoUpdateFiltersEnabled: Bool { dataManager.autoUpdateFiltersEnabled }
+    private var autoUpdateUserScriptsEnabled: Bool { dataManager.autoUpdateUserScriptsEnabled }
+    private var isAutoUpdateScheduleActive: Bool { dataManager.isAutoUpdateScheduleActive }
+    private var autoUpdateIntervalHours: Double { BackgroundUpdateSchedule.intervalHours(dataManager.autoUpdateIntervalHours) }
+    private var autoUpdateDiagnostics: AutoUpdateDiagnosticsSnapshot { dataManager.autoUpdateDiagnostics }
     #if os(macOS)
-    private var backgroundAgentDisabled: Bool {
-        dataManager.backgroundAgentDisabled
-    }
+    private var backgroundAgentDisabled: Bool { dataManager.backgroundAgentDisabled }
     #endif
 
     var body: some View {
@@ -135,10 +115,7 @@ struct SettingsView: View {
         } message: {
             Text("Safari counts matching rules, not individual blocked elements. Counts include repeated requests and may be much lower than expected. wBlock applies the same blocking rules regardless of this count.")
         }
-        .alert("iCloud Sync", isPresented: Binding(
-            get: { syncProbeError != nil },
-            set: { if !$0 { syncProbeError = nil } }
-        )) {
+        .alert("iCloud Sync", isPresented: Binding(isPresented: $syncProbeError)) {
             Button("OK", role: .cancel) { syncProbeError = nil }
         } message: {
             Text(syncProbeError ?? "")
@@ -149,16 +126,10 @@ struct SettingsView: View {
             Text(backupStatusMessage ?? "")
         }
         .onChangeCompat(of: showingBackupStatus) { _, shown in
-            if shown {
-                Haptics.play(.failure)
-            }
+            if shown { Haptics.play(.failure) }
         }
-        .fileImporter(
-            isPresented: $showingImportDialog,
-            allowedContentTypes: [.json],
-            allowsMultipleSelection: false
-        ) { result in
-            handleImportResult(result)
+        .fileImporter(isPresented: $showingImportDialog, allowedContentTypes: [.json], allowsMultipleSelection: false) {
+            handleImportResult($0)
         }
         #if os(iOS)
         .fileExporter(
@@ -174,13 +145,7 @@ struct SettingsView: View {
             case .failure(let error):
                 let failure = error as NSError
                 Task { await ConcurrentLogManager.shared.operation("settings-export", fields: ["result": "failed", "domain": failure.domain, "code": String(failure.code)], level: .error) }
-            }
-            if case .failure(let error) = result {
-                backupStatusMessage = String.localizedStringWithFormat(
-                    NSLocalizedString("Export failed: %@", comment: "Backup export failure"),
-                    error.localizedDescription
-                )
-                showingBackupStatus = true
+                showBackupError("Export failed: %@", comment: "Backup export failure", error: error)
             }
         }
         #endif
@@ -195,7 +160,7 @@ struct SettingsView: View {
                         trigger: "Settings-AdoptRemote"
                     )
                     if !applied {
-                        syncManager.setEnabled(true)
+                        await syncManager.syncNow(trigger: "Settings-AdoptRemoteFallback")
                     }
                 }
             }
@@ -222,67 +187,41 @@ struct SettingsView: View {
 
     // MARK: - Shared section builders
 
-    private var autoUpdateToggleBinding: Binding<Bool> {
-        Binding(
-            get: { autoUpdateEnabled },
-            set: { newValue in
-                Task {
-                    await dataManager.setAutoUpdateEnabled(newValue)
-                    await handleAutoUpdateConfigChange()
-                    await MainActor.run {
-                        if dataManager.isAutoUpdateScheduleActive { startTimer() } else { stopTimer() }
-                    }
+    private func autoUpdateToggle(get: @escaping () -> Bool, update: @escaping (Bool) async -> Void) -> Binding<Bool> {
+        Binding(get: get) { newValue in
+            Task {
+                await update(newValue)
+                await handleAutoUpdateConfigChange()
+                await MainActor.run {
+                    if dataManager.isAutoUpdateScheduleActive { startTimer() } else { stopTimer() }
                 }
             }
-        )
+        }
+    }
+
+    private var autoUpdateToggleBinding: Binding<Bool> {
+        autoUpdateToggle(get: { autoUpdateEnabled }) { await dataManager.setAutoUpdateEnabled($0) }
     }
 
     private var autoUpdateFiltersToggleBinding: Binding<Bool> {
-        Binding(
-            get: { autoUpdateFiltersEnabled },
-            set: { newValue in
-                Task {
-                    await dataManager.setAutoUpdateCategories(
-                        filtersEnabled: newValue,
-                        userScriptsEnabled: autoUpdateUserScriptsEnabled
-                    )
-                    await handleAutoUpdateConfigChange()
-                    await MainActor.run {
-                        if dataManager.isAutoUpdateScheduleActive { startTimer() } else { stopTimer() }
-                    }
-                }
-            }
-        )
+        autoUpdateToggle(get: { autoUpdateFiltersEnabled }) {
+            await dataManager.setAutoUpdateCategories(filtersEnabled: $0, userScriptsEnabled: autoUpdateUserScriptsEnabled)
+        }
     }
 
     private var autoUpdateUserScriptsToggleBinding: Binding<Bool> {
-        Binding(
-            get: { autoUpdateUserScriptsEnabled },
-            set: { newValue in
-                Task {
-                    await dataManager.setAutoUpdateCategories(
-                        filtersEnabled: autoUpdateFiltersEnabled,
-                        userScriptsEnabled: newValue
-                    )
-                    await handleAutoUpdateConfigChange()
-                    await MainActor.run {
-                        if dataManager.isAutoUpdateScheduleActive { startTimer() } else { stopTimer() }
-                    }
-                }
-            }
-        )
+        autoUpdateToggle(get: { autoUpdateUserScriptsEnabled }) {
+            await dataManager.setAutoUpdateCategories(filtersEnabled: autoUpdateFiltersEnabled, userScriptsEnabled: $0)
+        }
     }
 
     private var autoUpdateIntervalBinding: Binding<Double> {
-        Binding(
-            get: { Self.nearestPreset(to: autoUpdateIntervalHours) },
-            set: { newValue in
-                Task {
-                    await dataManager.setAutoUpdateIntervalHours(newValue)
-                    await handleAutoUpdateConfigChange()
-                }
+        Binding(get: { Self.nearestPreset(to: autoUpdateIntervalHours) }) { newValue in
+            Task {
+                await dataManager.setAutoUpdateIntervalHours(newValue)
+                await handleAutoUpdateConfigChange()
             }
-        )
+        }
     }
 
     #if os(macOS)
@@ -481,94 +420,63 @@ struct SettingsView: View {
         )
     }
 
+    private func protectionToggle(
+        _ title: LocalizedStringKey, detail: LocalizedStringKey, isOn: Binding<Bool>, disabled: Bool = true
+    ) -> some View {
+        Toggle(isOn: isOn) { rowLabel(title, detail: Text(detail)) }
+            .disabled(disabled && filterManager.isReloadBusy)
+    }
+
     @ViewBuilder
     private var protectionSection: some View {
         Section {
-            Toggle(isOn: masterProtectionBinding) {
-                rowLabel(
-                    "wBlock",
-                    detail: Text("Turns every protection component on or off. The Pause button in the toolbar does the same thing.")
-                )
-            }
-            .disabled(filterManager.isReloadBusy)
+            protectionToggle("wBlock", detail: "Turns every protection component on or off. The Pause button in the toolbar does the same thing.", isOn: masterProtectionBinding)
         } header: {
             sectionHeader(.protection)
         }
         .settingsAnchor(.protection)
 
         Section {
-            Toggle(isOn: componentEnabledBinding(.filters)) {
-                rowLabel(
-                    "Content Filtering",
-                    detail: Text("Blocks ads, trackers, and annoyances with your enabled filter lists.")
-                )
-            }
-            .disabled(filterManager.isReloadBusy)
+            protectionToggle("Content Filtering", detail: "Blocks ads, trackers, and annoyances with your enabled filter lists.", isOn: componentEnabledBinding(.filters))
 
             if !filterManager.pausedComponents.contains(.filters) {
-                cosmeticFilteringRow
-                    .disabled(filterManager.isReloadBusy)
-
+                cosmeticFilteringRow.disabled(filterManager.isReloadBusy)
                 if cosmeticFilteringEnabled && isCosmeticFilteringExpanded {
-                    Toggle(isOn: cosmeticGenericRulesBinding) {
-                        rowLabel(
-                            "Generic Rules",
-                            detail: Text("Hides elements on every site with rules that don't name one. Turning this off keeps site-specific hiding and makes pages lighter.")
-                        )
-                    }
-                    .disabled(filterManager.isReloadBusy)
+                    protectionToggle("Generic Rules", detail: "Hides elements on every site with rules that don't name one. Turning this off keeps site-specific hiding and makes pages lighter.", isOn: cosmeticGenericRulesBinding)
                 }
             }
 
-            Toggle(isOn: componentEnabledBinding(.userScripts)) {
-                rowLabel(
-                    "Userscripts & Userstyles",
-                    detail: Text("Runs your enabled userscripts and userstyles.")
-                )
-            }
-            .disabled(filterManager.isReloadBusy)
-
-            Toggle(isOn: componentEnabledBinding(.elementZapper)) {
-                rowLabel(
-                    "Element Zapper",
-                    detail: Text("Applies the rules you made by zapping page elements.")
-                )
-            }
-            .disabled(filterManager.isReloadBusy)
+            protectionToggle("Userscripts & Userstyles", detail: "Runs your enabled userscripts and userstyles.", isOn: componentEnabledBinding(.userScripts))
+            protectionToggle("Element Zapper", detail: "Applies the rules you made by zapping page elements.", isOn: componentEnabledBinding(.elementZapper))
 
             if filterManager.pausedComponents != .all {
-                Toggle(isOn: blockAutoplayBinding) {
-                    rowLabel(
-                        "Block Autoplay",
-                        detail: Text("Blocks video and audio from starting automatically until you interact with the page. Off uses Safari's default behavior.")
-                    )
-                }
+                protectionToggle("Block Autoplay", detail: "Blocks video and audio from starting automatically until you interact with the page. Off uses Safari's default behavior.", isOn: blockAutoplayBinding, disabled: false)
             }
         } footer: {
             Text("These defaults apply to every website. To make an exception for one site, open it in Safari and use the wBlock button.")
         }
     }
 
-    private var cosmeticFilteringRow: some View {
-        Toggle(isOn: cosmeticFilteringBinding) {
+    private func expandableToggleRow<Label: View>(
+        isOn: Binding<Bool>,
+        isExpanded: Binding<Bool>,
+        canExpand: Bool = true,
+        @ViewBuilder label: () -> Label
+    ) -> some View {
+        Toggle(isOn: isOn) {
             Button {
-                guard cosmeticFilteringEnabled else { return }
+                guard canExpand else { return }
                 Haptics.play(.toggle)
-                withMotion(.layout, reduceMotion: reduceMotion) {
-                    isCosmeticFilteringExpanded.toggle()
-                }
+                withMotion(.layout, reduceMotion: reduceMotion) { isExpanded.wrappedValue.toggle() }
             } label: {
                 HStack(spacing: 8) {
-                    rowLabel(
-                        "Cosmetic Filtering",
-                        detail: Text("Hides ad placeholders and other page elements using CSS rules from your filter lists.")
-                    )
+                    label()
                     Spacer(minLength: 8)
-                    if cosmeticFilteringEnabled {
+                    if canExpand {
                         Image(systemName: "chevron.down")
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(.tertiary)
-                            .rotationEffect(.degrees(isCosmeticFilteringExpanded ? 180 : 0))
+                            .rotationEffect(.degrees(isExpanded.wrappedValue ? 180 : 0))
                             .accessibilityHidden(true)
                     }
                 }
@@ -577,6 +485,15 @@ struct SettingsView: View {
             }
             .buttonStyle(.plain)
             .noFocusRingCompat()
+        }
+    }
+
+    private var cosmeticFilteringRow: some View {
+        expandableToggleRow(isOn: cosmeticFilteringBinding, isExpanded: $isCosmeticFilteringExpanded, canExpand: cosmeticFilteringEnabled) {
+            rowLabel(
+                "Cosmetic Filtering",
+                detail: Text("Hides ad placeholders and other page elements using CSS rules from your filter lists.")
+            )
         }
     }
 
@@ -862,32 +779,12 @@ struct SettingsView: View {
     }
 
     private var autoUpdateMasterRow: some View {
-        Toggle(isOn: autoUpdateToggleBinding) {
-            Button {
-                Haptics.play(.toggle)
-                withMotion(.layout, reduceMotion: reduceMotion) {
-                    isAutoUpdateCategoriesExpanded.toggle()
-                }
-            } label: {
-                HStack(spacing: 8) {
-                    if let detail = autoUpdateMasterDetail {
-                        rowLabel("Automatic Updates", detail: detail)
-                    } else {
-                        Text("Automatic Updates")
-                            .foregroundStyle(.primary)
-                    }
-                    Spacer(minLength: 8)
-                    Image(systemName: "chevron.down")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.tertiary)
-                        .rotationEffect(.degrees(isAutoUpdateCategoriesExpanded ? 180 : 0))
-                        .accessibilityHidden(true)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(Rectangle())
+        expandableToggleRow(isOn: autoUpdateToggleBinding, isExpanded: $isAutoUpdateCategoriesExpanded) {
+            if let detail = autoUpdateMasterDetail {
+                rowLabel("Automatic Updates", detail: detail)
+            } else {
+                Text("Automatic Updates").foregroundStyle(.primary)
             }
-            .buttonStyle(.plain)
-            .noFocusRingCompat()
         }
     }
 
@@ -988,6 +885,29 @@ struct SettingsView: View {
     }
 
 
+    private func syncOptionToggle(
+        _ title: LocalizedStringKey,
+        detail: LocalizedStringKey,
+        isOn: Binding<Bool>
+    ) -> some View {
+        Toggle(isOn: isOn) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title)
+                Text(detail)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                // Changing what syncs mid-cycle would change what that cycle merges (#936).
+                if syncManager.isSyncing {
+                    Text("Available when the current sync finishes.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+        .disabled(syncManager.isSyncing)
+    }
+
     @ViewBuilder
     private var syncSection: some View {
         Section {
@@ -995,46 +915,18 @@ struct SettingsView: View {
                 .disabled(!syncManager.isCloudKitAvailable)
 
             if syncManager.isCloudKitAvailable && syncManager.isEnabled {
-                Toggle(isOn: Binding(
-                    get: { syncManager.syncUserScriptEnabledStates },
-                    set: { syncManager.setSyncUserScriptEnabledStates($0) }
-                )) {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("Sync Userscript Enabled States")
-                        Text("When on, userscript on/off choices sync through iCloud. Turn this off to keep those choices on this device.")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                        // Changing what syncs mid-cycle would change what that cycle
-                        // merges, so the switch waits; say so instead of looking stuck (#936).
-                        if syncManager.isSyncing {
-                            Text("Available when the current sync finishes.")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                }
-                .disabled(syncManager.isSyncing)
+                syncOptionToggle(
+                    "Sync Userscript Enabled States",
+                    detail: "When on, userscript on/off choices sync through iCloud. Turn this off to keep those choices on this device.",
+                    isOn: Binding(get: { syncManager.syncUserScriptEnabledStates }, set: { syncManager.setSyncUserScriptEnabledStates($0) })
+                )
 
                 if ProtobufDataManager.safariSupportsRegexRedirects {
-                    Toggle(isOn: Binding(
-                        get: { syncManager.syncRegexRedirects },
-                        set: { syncManager.setSyncRegexRedirects($0) }
-                    )) {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text("Sync Regex Redirects")
-                            Text("When on, regex redirect rules sync through iCloud. Turn this off to keep redirects on this device.")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                                .fixedSize(horizontal: false, vertical: true)
-                            if syncManager.isSyncing {
-                                Text("Available when the current sync finishes.")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
-                    }
-                    .disabled(syncManager.isSyncing)
+                    syncOptionToggle(
+                        "Sync Regex Redirects",
+                        detail: "When on, regex redirect rules sync through iCloud. Turn this off to keep redirects on this device.",
+                        isOn: Binding(get: { syncManager.syncRegexRedirects }, set: { syncManager.setSyncRegexRedirects($0) })
+                    )
                 }
 
                 #if os(macOS)
@@ -1111,21 +1003,9 @@ struct SettingsView: View {
             .background(MacHelpMenuAnchorView())
             #else
             Menu {
-                Button {
-                    openURL(Self.reportIssueURL)
-                } label: {
-                    Label("Report an Issue", systemImage: "exclamationmark.triangle")
-                }
-                Button {
-                    openURL(Self.featureRequestURL)
-                } label: {
-                    Label("Request a Feature", systemImage: "lightbulb")
-                }
-                Button {
-                    openURL(Self.contactURL)
-                } label: {
-                    Label("Discord", systemImage: "bubble.left")
-                }
+                Button { openURL(Self.reportIssueURL) } label: { Label("Report an Issue", systemImage: "exclamationmark.triangle") }
+                Button { openURL(Self.featureRequestURL) } label: { Label("Request a Feature", systemImage: "lightbulb") }
+                Button { openURL(Self.contactURL) } label: { Label("Discord", systemImage: "bubble.left") }
             } label: {
                 SettingsRowLabel("Help & Support", accessory: .popover)
             }
@@ -1219,21 +1099,8 @@ struct SettingsView: View {
         }
     }
 
-    @ViewBuilder
     private var settingsContent: some View {
-        #if os(macOS)
-        CompatibleNavigationStack {
-            settingsRootContent
-        }
-        #else
-        if #available(iOS 18.0, *) {
-            settingsRootContent
-        } else {
-            CompatibleNavigationStack {
-                settingsRootContent
-            }
-        }
-        #endif
+        CompatibleTabNavigationStack { settingsRootContent }
     }
 
     private var settingsRootContent: some View {
@@ -1398,6 +1265,14 @@ extension SettingsView {
         return "wBlock-Backup-\(formatter.string(from: Date())).json"
     }
 
+    private func showBackupError(_ formatKey: String, comment: String, error: Error) {
+        backupStatusMessage = String.localizedStringWithFormat(
+            NSLocalizedString(formatKey, comment: comment),
+            error.localizedDescription
+        )
+        showingBackupStatus = true
+    }
+
     private func exportBackup() {
         Task { @MainActor in
             let data: Data
@@ -1408,17 +1283,12 @@ extension SettingsView {
                 }.value
             } catch {
                 await ConcurrentLogManager.shared.operation("settings-export", fields: ["result": "creation-failed"], level: .error)
-                backupStatusMessage = String.localizedStringWithFormat(
-                    NSLocalizedString("Export failed: %@", comment: "Backup export failure"),
-                    error.localizedDescription
-                )
-                showingBackupStatus = true
+                showBackupError("Export failed: %@", comment: "Backup export failure", error: error)
                 return
             }
 
             #if os(macOS)
-            // Attach the save panel to the window as a sheet. A free-floating
-            // panel let every extra click on Export stack another dialog (#625).
+            // Attach the save panel to the window as a sheet (#625).
             guard let window = NSApp.keyWindow ?? NSApp.mainWindow, window.attachedSheet == nil else { return }
             let panel = NSSavePanel()
             panel.allowedContentTypes = [.json]
@@ -1429,18 +1299,12 @@ extension SettingsView {
                     return
                 }
                 do {
-                    try url.withSecurityScopedAccess { accessibleURL in
-                        try data.write(to: accessibleURL, options: .atomic)
-                    }
+                    try url.withSecurityScopedAccess { try data.write(to: $0, options: .atomic) }
                     Task { await ConcurrentLogManager.shared.operation("settings-export", fields: ["result": "saved", "bytes": String(data.count)]) }
                 } catch {
                     let failure = error as NSError
                     Task { await ConcurrentLogManager.shared.operation("settings-export", fields: ["result": "failed", "domain": failure.domain, "code": String(failure.code)], level: .error) }
-                    backupStatusMessage = String.localizedStringWithFormat(
-                        NSLocalizedString("Export failed: %@", comment: "Backup export failure"),
-                        error.localizedDescription
-                    )
-                    showingBackupStatus = true
+                    showBackupError("Export failed: %@", comment: "Backup export failure", error: error)
                 }
             }
             #else
@@ -1456,27 +1320,16 @@ extension SettingsView {
             guard let url = urls.first else { return }
             Task { @MainActor in
                 do {
-                    let backup = try await Task.detached(priority: .utility) {
-                        try url.withSecurityScopedAccess { accessibleURL in
-                            try BackupManager.importData(from: Data(contentsOf: accessibleURL))
-                        }
+                    pendingBackup = try await Task.detached(priority: .utility) {
+                        try url.withSecurityScopedAccess { try BackupManager.importData(from: Data(contentsOf: $0)) }
                     }.value
-                    pendingBackup = backup
                     showingRestoreBackupConfirmation = true
                 } catch {
-                    backupStatusMessage = String.localizedStringWithFormat(
-                        NSLocalizedString("Failed to read backup: %@", comment: "Backup import read failure"),
-                        error.localizedDescription
-                    )
-                    showingBackupStatus = true
+                    showBackupError("Failed to read backup: %@", comment: "Backup import read failure", error: error)
                 }
             }
         case .failure(let error):
-            backupStatusMessage = String.localizedStringWithFormat(
-                NSLocalizedString("Import failed: %@", comment: "Backup import failure"),
-                error.localizedDescription
-            )
-            showingBackupStatus = true
+            showBackupError("Import failed: %@", comment: "Backup import failure", error: error)
         }
     }
 
@@ -1487,22 +1340,14 @@ extension SettingsView {
             do {
                 try await BackupManager.restoreBackup(backup, filterManager: filterManager)
             } catch {
-                backupStatusMessage = String.localizedStringWithFormat(
-                    NSLocalizedString("Import failed: %@", comment: "Backup import failure"),
-                    error.localizedDescription
-                )
-                showingBackupStatus = true
+                showBackupError("Import failed: %@", comment: "Backup import failure", error: error)
                 return
             }
             #if os(iOS)
             PortraitOrientationLock.apply()
             #endif
-            await MainActor.run {
-                syncCosmeticFilteringState()
-            }
+            await MainActor.run { syncCosmeticFilteringState() }
             await SharedAutoUpdateManager.shared.resetScheduleAfterConfigurationChange()
-            // Apply straight away instead of asking for a manual Apply tap (#630).
-            // The Apply sheet reports progress; an alert here would race it for the presenter.
             filterManager.forceApplyChanges(checkForUpdates: true)
         }
     }
@@ -1542,7 +1387,8 @@ extension SettingsView {
         autoUpdateIntervalPresets.min(by: { abs($0 - hours) < abs($1 - hours) }) ?? 6
     }
 
-    private func intervalDescription(hours: Double) -> String {
+    private func intervalDescription(hours rawHours: Double) -> String {
+        let hours = BackgroundUpdateSchedule.intervalHours(rawHours)
         if hours.truncatingRemainder(dividingBy: 24) == 0 {
             let days = Int(hours / 24)
             return localizedIntervalCount("Every %d days", count: days)
@@ -1699,55 +1545,32 @@ extension SettingsView {
         ) else {
             return value.replacingOccurrences(of: "_", with: " ").localizedCapitalized
         }
-
         switch result {
-        case .registered:
-            return String(localized: "Registered")
-        case .failed:
-            return String(localized: "Failed")
-        case .submitted:
-            return String(localized: "Submitted")
-        case .infoPlistMissing:
-            return String(localized: "Info.plist missing")
-        case .tooManyPending:
-            return String(localized: "Too many pending tasks")
-        case .unavailable:
-            return String(localized: "Unavailable")
-        case .schedulerError:
-            return String(localized: "Scheduler error")
-        case .submitFailed:
-            return String(localized: "Submit failed")
-        case .completed:
-            return String(localized: "Completed")
-        case .timedOut:
-            return String(localized: "Timed out")
-        case .deferred:
-            return String(localized: "Deferred")
-        case .overdue:
-            return String(localized: "Overdue catch-up")
-        case .dueSoon:
-            return String(localized: "Due soon catch-up")
-        case .recorded:
-            return String(localized: "Recorded")
-        @unknown default:
-            return value.replacingOccurrences(of: "_", with: " ").localizedCapitalized
+        case .registered: return String(localized: "Registered")
+        case .failed: return String(localized: "Failed")
+        case .submitted: return String(localized: "Submitted")
+        case .infoPlistMissing: return String(localized: "Info.plist missing")
+        case .tooManyPending: return String(localized: "Too many pending tasks")
+        case .unavailable: return String(localized: "Unavailable")
+        case .schedulerError: return String(localized: "Scheduler error")
+        case .submitFailed: return String(localized: "Submit failed")
+        case .completed: return String(localized: "Completed")
+        case .timedOut: return String(localized: "Timed out")
+        case .deferred: return String(localized: "Deferred")
+        case .overdue: return String(localized: "Overdue catch-up")
+        case .dueSoon: return String(localized: "Due soon catch-up")
+        case .recorded: return String(localized: "Recorded")
+        @unknown default: return value.replacingOccurrences(of: "_", with: " ").localizedCapitalized
         }
     }
-
 
     private var syncFooterLine: String {
-        if syncManager.lastErrorMessage != nil {
-            return syncManager.statusLine
-        }
-
+        if syncManager.lastErrorMessage != nil { return syncManager.statusLine }
         switch syncManager.status {
-        case .checking, .downloading, .uploading, .working:
-            return syncManager.statusLine
-        default:
-            return syncManager.lastSyncLine
+        case .checking, .downloading, .uploading, .working: return syncManager.statusLine
+        default: return syncManager.lastSyncLine
         }
     }
-
 
     private func updateScheduleLine(shouldTriggerOverdue: Bool = true) async {
         #if os(macOS)
@@ -1760,59 +1583,37 @@ extension SettingsView {
         let launchAgentApproval = agentIntentionallyOff ? false : launchAgentStatus.needsApproval
         #endif
 
-        guard isAutoUpdateScheduleActive else {
-            await MainActor.run {
-                nextScheduleLine = String(localized: "Disabled")
-                nextUpdateValue = String(localized: "Off")
-                isOverdue = false
-                #if os(macOS)
-                launchAgentStatusLine = launchAgentDetail
-                launchAgentNeedsApproval = launchAgentApproval
-                #endif
-            }
-            return
-        }
+        let status = isAutoUpdateScheduleActive ? await SharedAutoUpdateManager.shared.nextScheduleStatus() : nil
+        let scheduleDescription = status.map {
+            formatSchedule(scheduledAt: $0.scheduledAt, remaining: $0.remaining, isOverdue: $0.isOverdue, isRunning: $0.isRunning)
+        } ?? String(localized: "Disabled")
+        let shortDescription = status.map(shortSchedule) ?? String(localized: "Off")
+        let overdue = status?.isOverdue ?? false
 
-        let status = await SharedAutoUpdateManager.shared.nextScheduleStatus()
-
-        let scheduleDescription = formatSchedule(
-            scheduledAt: status.scheduledAt, remaining: status.remaining,
-            isOverdue: status.isOverdue, isRunning: status.isRunning)
-        let shortDescription = shortSchedule(status)
         await MainActor.run {
             nextScheduleLine = scheduleDescription
             nextUpdateValue = shortDescription
-            isOverdue = status.isOverdue
+            isOverdue = overdue
             #if os(macOS)
             launchAgentStatusLine = launchAgentDetail
             launchAgentNeedsApproval = launchAgentApproval
             #endif
         }
 
-        // Trigger overdue updates ONLY on first call (not recursive)
-        if shouldTriggerOverdue && status.isOverdue && !status.isRunning {
-            await SharedAutoUpdateManager.shared.maybeRunAutoUpdate(
-                trigger: "SettingsOverdueDetection", force: true)
-            // Refresh display WITHOUT retriggering overdue check
+        if let status, shouldTriggerOverdue && status.isOverdue && !status.isRunning {
+            await SharedAutoUpdateManager.shared.maybeRunAutoUpdate(trigger: "SettingsOverdueDetection", force: true)
             await updateScheduleLine(shouldTriggerOverdue: false)
         }
     }
 
     @MainActor
     private func startTimer() {
-        guard isAutoUpdateScheduleActive else {
-            scheduleRefreshTimer.stop()
-            return
-        }
-        scheduleRefreshTimer.start(interval: 30) {
-            await updateScheduleLine(shouldTriggerOverdue: false)
-        }
+        guard isAutoUpdateScheduleActive else { scheduleRefreshTimer.stop(); return }
+        scheduleRefreshTimer.start(interval: 30) { await updateScheduleLine(shouldTriggerOverdue: false) }
     }
 
     @MainActor
-    private func stopTimer() {
-        scheduleRefreshTimer.stop()
-    }
+    private func stopTimer() { scheduleRefreshTimer.stop() }
 }
 
 /// Owns the settings schedule-refresh timer so it can be invalidated without
@@ -1911,11 +1712,9 @@ struct PauseBlockingBanner: View {
             .accessibilityLabel("Resume Blocking")
         }
         #if os(macOS)
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
+        .padding(.horizontal, 16).padding(.vertical, 10)
         #else
-        .padding(.horizontal, 14)
-        .padding(.vertical, 8)
+        .padding(.horizontal, 14).padding(.vertical, 8)
         #endif
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .contain)
@@ -1924,28 +1723,19 @@ struct PauseBlockingBanner: View {
 
 private struct CapsuleButtonShapeCompat: ViewModifier {
     func body(content: Content) -> some View {
-        if #available(iOS 15.0, macOS 14.0, *) {
-            content.buttonBorderShape(.capsule)
-        } else {
-            content
-        }
+        if #available(iOS 15.0, macOS 14.0, *) { content.buttonBorderShape(.capsule) } else { content }
     }
 }
 
-/// The pause control every tab shows in the same leading spot. A tap pauses or
-/// resumes every component; individual defaults live in Settings > Protection.
+/// The pause control every tab shows in the same leading spot.
 struct PauseBlockingToolbarItem: ToolbarContent {
     @ObservedObject var filterManager: AppFilterManager
 
     var body: some ToolbarContent {
         #if os(macOS)
-        ToolbarItem(placement: .navigation) {
-            PauseBlockingButton(filterManager: filterManager)
-        }
+        ToolbarItem(placement: .navigation) { PauseBlockingButton(filterManager: filterManager) }
         #else
-        ToolbarItem(placement: .topBarLeading) {
-            PauseBlockingButton(filterManager: filterManager)
-        }
+        ToolbarItem(placement: .topBarLeading) { PauseBlockingButton(filterManager: filterManager) }
         #endif
     }
 }
@@ -1953,24 +1743,14 @@ struct PauseBlockingToolbarItem: ToolbarContent {
 struct PauseBlockingButton: View {
     @ObservedObject var filterManager: AppFilterManager
 
-    private func setPaused(_ pause: Bool) {
-        if pause {
-            Haptics.play(.paused)
-        }
-        Task { await filterManager.setBlockingPaused(pause) }
-    }
-
     var body: some View {
         let isPaused = !filterManager.pausedComponents.isEmpty
         let title: LocalizedStringKey = isPaused ? "Resume Blocking" : "Pause Blocking"
-        let pauseBinding = Binding(
-            get: { isPaused },
-            set: { newValue in
-                guard newValue != isPaused else { return }
-                setPaused(newValue)
-            }
-        )
-        return Toggle(isOn: pauseBinding) {
+        Toggle(isOn: Binding(get: { isPaused }) { newValue in
+            guard newValue != isPaused else { return }
+            if newValue { Haptics.play(.paused) }
+            Task { await filterManager.setBlockingPaused(newValue) }
+        }) {
             Label(title, systemImage: "pause.fill")
         }
         .toggleStyle(.button)
@@ -1993,9 +1773,7 @@ private struct SiteOverridesDeepLinkModifier: ViewModifier {
             }
         } else {
             content.sheet(isPresented: $isPresented) {
-                CompatibleNavigationStack {
-                    SiteOverridesView(filterManager: filterManager, initialHost: host)
-                }
+                CompatibleNavigationStack { SiteOverridesView(filterManager: filterManager, initialHost: host) }
             }
         }
     }
@@ -2007,14 +1785,14 @@ enum SettingsSection: Hashable {
 
     var title: LocalizedStringKey {
         switch self {
-        case .general: return "General"
-        case .protection: return "Protection"
-        case .websites: return "Advanced"
-        case .autoUpdate: return "Auto-Update"
-        case .sync: return "Sync & Backup"
-        case .advanced: return "Diagnostics"
-        case .about: return "About"
-        case .reset: return "Reset"
+        case .general: "General"
+        case .protection: "Protection"
+        case .websites: "Advanced"
+        case .autoUpdate: "Auto-Update"
+        case .sync: "Sync & Backup"
+        case .advanced: "Diagnostics"
+        case .about: "About"
+        case .reset: "Reset"
         }
     }
 }
@@ -2037,15 +1815,11 @@ private struct SettingsTopTrackingModifier: ViewModifier {
 
     func body(content: Content) -> some View {
         if #available(iOS 18.0, *) {
-            content.onScrollGeometryChange(for: Bool.self) { geometry in
-                geometry.contentOffset.y + geometry.contentInsets.top <= 40
+            content.onScrollGeometryChange(for: Bool.self) {
+                $0.contentOffset.y + $0.contentInsets.top <= 40
             } action: { _, nearTop in
-                if isNearTop != nearTop {
-                    isNearTop = nearTop
-                }
-                if nearTop {
-                    onReachTop()
-                }
+                if isNearTop != nearTop { isNearTop = nearTop }
+                if nearTop { onReachTop() }
             }
         } else {
             content
@@ -2067,18 +1841,13 @@ private struct MacHelpMenuAnchorView: NSViewRepresentable {
         MacHelpMenuAnchor.shared.view = view
         return view
     }
-
-    func updateNSView(_ nsView: NSView, context: Context) {
-        MacHelpMenuAnchor.shared.view = nsView
-    }
+    func updateNSView(_ nsView: NSView, context: Context) { MacHelpMenuAnchor.shared.view = nsView }
 }
 
 private final class MacURLMenuTarget: NSObject {
     static let shared = MacURLMenuTarget()
-
     @objc func open(_ sender: NSMenuItem) {
-        guard let url = sender.representedObject as? URL else { return }
-        NSWorkspace.shared.open(url)
+        if let url = sender.representedObject as? URL { NSWorkspace.shared.open(url) }
     }
 }
 #endif

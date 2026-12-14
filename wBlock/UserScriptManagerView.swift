@@ -186,40 +186,30 @@ struct UserScriptManagerView: View {
     @State private var handledAddRequest = 0
     @State private var handledSearchRequest = 0
 
-    private var totalScriptsCount: Int {
-        scripts.filter { !$0.isUserStyle }.count
-    }
-
-    private var totalStylesCount: Int {
-        scripts.filter(\.isUserStyle).count
-    }
-
+    private var totalScriptsCount: Int { scripts.filter { !$0.isUserStyle }.count }
+    private var totalStylesCount: Int { scripts.filter(\.isUserStyle).count }
     private var enabledScriptsCount: Int {
-        scripts.filter { script in
-            userScriptManager.userScriptToggleState(for: script.id)?.desired ?? script.isEnabled
-        }.count
+        scripts.filter { userScriptManager.userScriptToggleState(for: $0.id)?.desired ?? $0.isEnabled }.count
     }
-
-    private var trimmedSearchText: String {
-        searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
+    private var trimmedSearchText: String { searchText.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     private var displayedScripts: [UserScriptListItem] {
-        let filteredByEnabled = showOnlyEnabled ? orderedScripts.filter(\.isEnabled) : orderedScripts
+        let base = showOnlyEnabled ? orderedScripts.filter(\.isEnabled) : orderedScripts
         let query = trimmedSearchText
-        guard !query.isEmpty else { return filteredByEnabled }
-        return filteredByEnabled.filter { script in
-            script.localizedDisplayName.localizedCaseInsensitiveContains(query)
-                || script.localizedDisplayDescription.localizedCaseInsensitiveContains(query)
-                || (script.url?.absoluteString.localizedCaseInsensitiveContains(query) ?? false)
-                || (script.updateURL?.localizedCaseInsensitiveContains(query) ?? false)
+        guard !query.isEmpty else { return base }
+        return base.filter {
+            $0.localizedDisplayName.localizedCaseInsensitiveContains(query)
+                || $0.localizedDisplayDescription.localizedCaseInsensitiveContains(query)
+                || ($0.url?.absoluteString.localizedCaseInsensitiveContains(query) ?? false)
+                || ($0.updateURL?.localizedCaseInsensitiveContains(query) ?? false)
         }
     }
 
     private var orderedScripts: [UserScriptListItem] {
-        ListDisplayOrder.sorted(scripts.sorted {
-            $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending
-        }, order: scriptDisplayOrder)
+        ListDisplayOrder.sorted(
+            scripts.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending },
+            order: scriptDisplayOrder
+        )
     }
 
     private func displayedScriptSections(
@@ -296,18 +286,12 @@ struct UserScriptManagerView: View {
             handledSearchRequest = searchRequest
             showSearch = true
         }
-        .alert("Import Failed", isPresented: Binding(
-            get: { dropErrorMessage != nil },
-            set: { newValue in if !newValue { dropErrorMessage = nil } }
-        )) {
+        .alert("Import Failed", isPresented: Binding(isPresented: $dropErrorMessage)) {
             Button("OK", role: .cancel) { dropErrorMessage = nil }
         } message: {
             Text(dropErrorMessage ?? "")
         }
-        .alert("Enable Beta Userscript?", isPresented: Binding(
-            get: { pendingBetaEnableScript != nil },
-            set: { newValue in if !newValue { pendingBetaEnableScript = nil } }
-        ), presenting: pendingBetaEnableScript) { script in
+        .alert("Enable Beta Userscript?", isPresented: Binding(isPresented: $pendingBetaEnableScript), presenting: pendingBetaEnableScript) { script in
             Button("Cancel", role: .cancel) { pendingBetaEnableScript = nil }
             Button("Enable") {
                 pendingBetaEnableScript = nil
@@ -511,48 +495,27 @@ struct UserScriptManagerView: View {
         guard let provider = providers.first(where: { $0.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) }) else {
             return false
         }
-
         provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, error in
             if let error {
-                Task {
-                    await ConcurrentLogManager.shared.error(.userScript, LocalizedStrings.text("Failed to load dropped item"), metadata: ["error": LogErrorDescriber.describe(error)])
-                }
+                Task { await ConcurrentLogManager.shared.error(.userScript, LocalizedStrings.text("Failed to load dropped item"), metadata: ["error": LogErrorDescriber.describe(error)]) }
                 return
             }
-
-            var url: URL?
-            if let data = item as? Data {
-                url = URL(dataRepresentation: data, relativeTo: nil)
-            } else if let droppedURL = item as? URL {
-                url = droppedURL
-            }
-
+            let url = (item as? Data).flatMap { URL(dataRepresentation: $0, relativeTo: nil) } ?? (item as? URL)
             guard let resolvedURL = url else {
-                Task {
-                    await ConcurrentLogManager.shared.error(.userScript, LocalizedStrings.text("Could not resolve URL from dropped item."))
-                }
+                Task { await ConcurrentLogManager.shared.error(.userScript, LocalizedStrings.text("Could not resolve URL from dropped item.")) }
                 return
             }
-
             Task {
                 await MainActor.run { isDropProcessing = true }
-
-                let error = await userScriptManager.addUserScript(fromLocalFile: resolvedURL)
-                if let error {
+                if let error = await userScriptManager.addUserScript(fromLocalFile: resolvedURL) {
                     await ConcurrentLogManager.shared.error(.userScript, LocalizedStrings.text("Failed to import dropped userscript"), metadata: ["error": LogErrorDescriber.describe(error)])
-                    await MainActor.run {
-                        dropErrorMessage = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
-                    }
+                    await MainActor.run { dropErrorMessage = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription }
                 } else {
-                    await MainActor.run {
-                        refreshScripts()
-                    }
+                    await MainActor.run { refreshScripts() }
                 }
-
                 await MainActor.run { isDropProcessing = false }
             }
         }
-
         return true
     }
     #endif
@@ -717,52 +680,16 @@ struct UserScriptManagerView: View {
             }
         }
 
-        let scriptInlineControls = Group {
-            if script.isDarkReader {
-                DarkReaderAppearancePicker(
-                    followsSystemAppearance: Binding(
-                        get: { userScriptManager.darkReaderFollowsSystemAppearance },
-                        set: { userScriptManager.setDarkReaderFollowsSystemAppearance($0) }
-                    ),
-                    pureBlack: Binding(
-                        get: { userScriptManager.darkReaderPureBlack },
-                        set: { userScriptManager.setDarkReaderPureBlack($0) }
-                    )
-                )
-            }
-
-            if script.isTubeCleaner {
-                // Side by side when the column is wide enough, stacked otherwise.
-                if #available(iOS 16.0, macOS 13.0, *) {
-                    ViewThatFits(in: .horizontal) {
-                        HStack(spacing: 6) { tubeCleanerControls(script) }
-                        VStack(alignment: .leading, spacing: 4) { tubeCleanerControls(script) }
-                    }
-                } else {
-                    VStack(alignment: .leading, spacing: 4) { tubeCleanerControls(script) }
-                }
-            }
-            if script.isPlayerCleaner {
-                PlayerCleanerFeaturesPicker(
-                    features: Binding(
-                        get: { userScriptManager.playerCleanerFeatures },
-                        set: { userScriptManager.setPlayerCleanerFeatures($0) }
-                    )
-                )
-            }
-            if script.isDeArrow {
-                DeArrowSettingsPicker(
-                    settings: Binding(
-                        get: { userScriptManager.tubeCleanerDeArrow },
-                        set: { userScriptManager.setTubeCleanerDeArrow($0) }
-                    )
-                )
-            }
-        }
+        let scriptInlineControls = UserScriptInlineControls(
+            scriptID: script.id,
+            isDarkReader: script.isDarkReader,
+            isTubeCleaner: script.isTubeCleaner,
+            isPlayerCleaner: script.isPlayerCleaner,
+            isDeArrow: script.isDeArrow,
+            userScriptManager: userScriptManager
+        )
 
         return HStack(alignment: .center, spacing: 10) {
-            // Keep the iOS info button on the text block so it matches Standard mode's
-            // press highlight without intercepting switch or inline-picker taps.
             #if os(iOS)
             VStack(alignment: .leading, spacing: 4) {
                 Button {
@@ -785,18 +712,14 @@ struct UserScriptManagerView: View {
             #else
             HStack(spacing: 0) {
                 VStack(alignment: .leading, spacing: 4) {
-                    scriptTextDetails
-                        .macListRowPressHighlight()
+                    scriptTextDetails.macListRowPressHighlight()
                     scriptInlineControls
                 }
-
                 Spacer(minLength: 0)
             }
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.isButton)
-            .accessibilityAction {
-                selectedScriptInfo = SelectedUserScript(id: script.id, action: .info)
-            }
+            .accessibilityAction { selectedScriptInfo = SelectedUserScript(id: script.id, action: .info) }
             .contentShape(.interaction, Rectangle())
             #endif
 
@@ -820,27 +743,10 @@ struct UserScriptManagerView: View {
         }
         .id(script.id)
         .disabled(isApplying)
+        .contextMenu { scriptMenuItems(script) }
         #if os(macOS)
-        .contextMenu { scriptMenuItems(script) }
         .padding(16)
-        #else
-        // iOS keeps one control flush right. The chevron by the title says
-        // the row opens; the Info sheet lists every action, and long press
-        // is a shortcut to the same actions.
-        .contextMenu { scriptMenuItems(script) }
-
         #endif
-    }
-
-    @ViewBuilder
-    private func tubeCleanerControls(_ script: UserScriptListItem) -> some View {
-        SponsorBlockTransferButton(scriptID: script.id)
-        TubeCleanerFeaturesPicker(
-            features: Binding(
-                get: { userScriptManager.tubeCleanerFeatures },
-                set: { userScriptManager.setTubeCleanerFeatures($0) }
-            )
-        )
     }
 
     private func removeScript(_ managedScript: UserScript, name: String) {
@@ -854,49 +760,18 @@ struct UserScriptManagerView: View {
     @ViewBuilder
     private func scriptMenuItems(_ script: UserScriptListItem) -> some View {
         let actions = ContextMenuActionAvailability.userScriptActions(
-            isBuiltIn: script.isBuiltIn,
-            isLocal: script.isLocal,
-            isDownloaded: script.isDownloaded,
-            hasMatchPatterns: script.hasMatchPatterns,
+            isBuiltIn: script.isBuiltIn, isLocal: script.isLocal,
+            isDownloaded: script.isDownloaded, hasMatchPatterns: script.hasMatchPatterns,
             hasFallbacks: script.hasFallbacks
         )
-        if actions.contains(.info) {
-            Button { selectedScriptInfo = SelectedUserScript(id: script.id, action: .info) } label: {
-                Label("Info", systemImage: "info.circle")
-            }
-        }
-        if actions.contains(.settings) {
-            Button { selectedScriptInfo = SelectedUserScript(id: script.id, action: .settings) } label: {
-                Label("Websites", systemImage: "globe")
-            }
-        }
-        if actions.contains(.matchPatterns) {
-            Button { selectedScriptInfo = SelectedUserScript(id: script.id, action: .matchPatterns) } label: {
-                Label(script.isUserStyle ? "Applies To" : "URL Patterns", systemImage: "list.bullet")
-            }
-        }
-        if actions.contains(.fallbacks) {
-            Button { selectedScriptInfo = SelectedUserScript(id: script.id, action: .fallbacks) } label: {
-                Label("Fallbacks", systemImage: "point.topleft.down.curvedto.point.bottomright.up")
-            }
-        }
-        if actions.contains(.viewContent) {
-            Button { selectedScript = SelectedUserScript(id: script.id, action: .viewContent) } label: {
-                Label("View Content", systemImage: "doc.text")
-            }
-        }
-        if actions.contains(.editContent) {
-            Button { selectedScript = SelectedUserScript(id: script.id, action: .editContent) } label: {
-                Label("Edit Content", systemImage: "pencil")
-            }
-        }
-        if actions.contains(.editInfo) {
-            Button { selectedScript = SelectedUserScript(id: script.id, action: .editInfo) } label: {
-                Label("Edit Info", systemImage: "square.and.pencil")
-            }
-        }
-        if actions.contains(.deleteScript),
-           let managedScript = userScriptManager.userScript(withId: script.id) {
+        if actions.contains(.info) { Button { selectedScriptInfo = SelectedUserScript(id: script.id, action: .info) } label: { Label("Info", systemImage: "info.circle") } }
+        if actions.contains(.settings) { Button { selectedScriptInfo = SelectedUserScript(id: script.id, action: .settings) } label: { Label("Websites", systemImage: "globe") } }
+        if actions.contains(.matchPatterns) { Button { selectedScriptInfo = SelectedUserScript(id: script.id, action: .matchPatterns) } label: { Label(script.isUserStyle ? "Applies To" : "URL Patterns", systemImage: "list.bullet") } }
+        if actions.contains(.fallbacks) { Button { selectedScriptInfo = SelectedUserScript(id: script.id, action: .fallbacks) } label: { Label("Fallbacks", systemImage: "point.topleft.down.curvedto.point.bottomright.up") } }
+        if actions.contains(.viewContent) { Button { selectedScript = SelectedUserScript(id: script.id, action: .viewContent) } label: { Label("View Content", systemImage: "doc.text") } }
+        if actions.contains(.editContent) { Button { selectedScript = SelectedUserScript(id: script.id, action: .editContent) } label: { Label("Edit Content", systemImage: "pencil") } }
+        if actions.contains(.editInfo) { Button { selectedScript = SelectedUserScript(id: script.id, action: .editInfo) } label: { Label("Edit Info", systemImage: "square.and.pencil") } }
+        if actions.contains(.deleteScript), let managedScript = userScriptManager.userScript(withId: script.id) {
             Button(role: .destructive) {
                 pendingDeletion = .userScript(named: script.name, isUserStyle: script.isUserStyle) {
                     removeScript(managedScript, name: script.name)
@@ -1036,16 +911,20 @@ struct UserScriptInfoView: View {
         self.initialTab = initialTab
         self.isCompactMode = isCompactMode
         self.onAction = onAction
-        let persisted = userScriptManager.userScript(withId: scriptId)
-        let hasPatterns = !isCompactMode && !(persisted?.matches.isEmpty ?? true)
-        let hasFallbacks = !isCompactMode && (persisted.map { !Self.fallbackURLs(for: $0).isEmpty } ?? false)
-        let resolvedTab: Tab = switch initialTab {
-        case .sites: .sites
-        case .patterns where hasPatterns: .patterns
-        case .fallbacks where hasFallbacks: .fallbacks
-        default: .info
+        _selectedTab = State(initialValue: Self.resolveTab(
+            initialTab, script: userScriptManager.userScript(withId: scriptId), isCompactMode: isCompactMode
+        ))
+    }
+
+    private static func resolveTab(_ tab: Tab, script: UserScript?, isCompactMode: Bool) -> Tab {
+        let hasPatterns = !isCompactMode && !(script?.matches.isEmpty ?? true)
+        let hasFallbacks = !isCompactMode && (script.map { !fallbackURLs(for: $0).isEmpty } ?? false)
+        switch tab {
+        case .sites: return .sites
+        case .patterns where hasPatterns: return .patterns
+        case .fallbacks where hasFallbacks: return .fallbacks
+        default: return .info
         }
-        _selectedTab = State(initialValue: resolvedTab)
     }
 
     private static func fallbackURLs(for script: UserScript) -> [URL] {
@@ -1113,41 +992,27 @@ struct UserScriptInfoView: View {
                         infoContent(for: script)
                     }
                 }
-                #if os(macOS)
-                .frame(width: 460)
-                #endif
             } else {
                 VStack(spacing: 0) {
                     InfoSheetHeader { EmptyView() } onDismiss: { dismiss() }
                     Group {
-                        if isLoading {
-                            ProgressView()
-                        } else {
-                            Text("Unable to load script").foregroundStyle(.secondary)
-                        }
+                        if isLoading { ProgressView() }
+                        else { Text("Unable to load script").foregroundStyle(.secondary) }
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
-                #if os(macOS)
-                .frame(width: 460)
-                #endif
             }
         }
-        #if os(iOS)
+        #if os(macOS)
+        .frame(width: 460)
+        #else
         .expandableInfoSheetPresentationCompat(
             isExpanded: $isExpanded,
             allowsCompactScroll: selectedTab != .info
         )
         #endif
         .onChangeCompat(of: initialTab) { _, tab in
-            let hasPatterns = !isCompactMode && !(liveScript?.matches.isEmpty ?? true)
-            let hasFallbacks = !isCompactMode && (liveScript.map { !Self.fallbackURLs(for: $0).isEmpty } ?? false)
-            selectedTab = switch tab {
-            case .sites: .sites
-            case .patterns where hasPatterns: .patterns
-            case .fallbacks where hasFallbacks: .fallbacks
-            default: .info
-            }
+            selectedTab = Self.resolveTab(tab, script: liveScript, isCompactMode: isCompactMode)
         }
         .sheet(isPresented: $showingMetadataEditor, onDismiss: {
             Task { script = await userScriptManager.userScriptEditorSnapshot(withId: scriptId) }
@@ -1495,10 +1360,11 @@ private struct UserScriptMetadataSheet: View {
         _editedDescription = State(initialValue: script.description)
         _editedAuthor = State(initialValue: script.author ?? "")
         _editedHomepage = State(initialValue: script.homepage ?? "")
-        let initialCategory = script.category.isUserScriptOnly
-            ? script.category.normalizedUserScriptCategory
-            : (script.isUserStyle ? .scriptAppearance : .scriptOther)
-        _selectedCategory = State(initialValue: initialCategory)
+        _selectedCategory = State(initialValue: Self.defaultCategory(for: script))
+    }
+
+    private static func defaultCategory(for script: UserScript) -> FilterListCategory {
+        script.category.isUserScriptOnly ? script.category.normalizedUserScriptCategory : (script.isUserStyle ? .scriptAppearance : .scriptOther)
     }
 
     var body: some View {
@@ -1525,12 +1391,9 @@ private struct UserScriptMetadataSheet: View {
     }
 
     private var hasChanges: Bool {
-        let initialCategory = script.category.isUserScriptOnly
-            ? script.category.normalizedUserScriptCategory
-            : (script.isUserStyle ? .scriptAppearance : .scriptOther)
-        return editedName != script.name || editedDescription != script.description
+        editedName != script.name || editedDescription != script.description
             || editedAuthor != (script.author ?? "") || editedHomepage != (script.homepage ?? "")
-            || selectedCategory != initialCategory
+            || selectedCategory != Self.defaultCategory(for: script)
     }
 
     @MainActor private func save() async {
@@ -1584,21 +1447,77 @@ struct DarkReaderAppearancePicker: View {
     }
 }
 
-/// Per-feature switches for Tube Cleaner (#671). Ad handling and native
-/// controls are the script's purpose, so they are not listed.
+struct UserScriptInlineControls: View {
+    let scriptID: UUID
+    let isDarkReader: Bool
+    let isTubeCleaner: Bool
+    let isPlayerCleaner: Bool
+    let isDeArrow: Bool
+    @ObservedObject var userScriptManager: UserScriptManager
+
+    var body: some View {
+        if isDarkReader {
+            DarkReaderAppearancePicker(
+                followsSystemAppearance: Binding(
+                    get: { userScriptManager.darkReaderFollowsSystemAppearance },
+                    set: { userScriptManager.setDarkReaderFollowsSystemAppearance($0) }
+                ),
+                pureBlack: Binding(
+                    get: { userScriptManager.darkReaderPureBlack },
+                    set: { userScriptManager.setDarkReaderPureBlack($0) }
+                )
+            )
+        }
+        if isTubeCleaner {
+            let stacked = VStack(alignment: .leading, spacing: 4) { tubeCleanerControls }
+            if #available(iOS 16.0, macOS 13.0, *) {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 6) { tubeCleanerControls }
+                    stacked
+                }
+            } else {
+                stacked
+            }
+        }
+        if isPlayerCleaner {
+            PlayerCleanerFeaturesPicker(features: Binding(
+                get: { userScriptManager.playerCleanerFeatures },
+                set: { userScriptManager.setPlayerCleanerFeatures($0) }
+            ))
+        }
+        if isDeArrow {
+            DeArrowSettingsPicker(settings: Binding(
+                get: { userScriptManager.tubeCleanerDeArrow },
+                set: { userScriptManager.setTubeCleanerDeArrow($0) }
+            ))
+        }
+    }
+
+    @ViewBuilder
+    private var tubeCleanerControls: some View {
+        SponsorBlockTransferButton(scriptID: scriptID)
+        TubeCleanerFeaturesPicker(features: Binding(
+            get: { userScriptManager.tubeCleanerFeatures },
+            set: { userScriptManager.setTubeCleanerFeatures($0) }
+        ))
+    }
+}
+
+private func cleanerFeaturesSummary(allEnabled: Bool, disabledCount: Int) -> String {
+    allEnabled
+        ? String(localized: "Features: All")
+        : String.localizedStringWithFormat(
+            NSLocalizedString("Features: %d off", comment: "Tube Cleaner feature picker label with the number of disabled features"),
+            disabledCount
+        )
+}
+
+/// Per-feature switches for Tube Cleaner (#671).
 struct TubeCleanerFeaturesPicker: View {
     @Binding var features: TubeCleanerDeArrowPreference.Features
 
-    private var summary: String {
-        features.allEnabled
-            ? String(localized: "Features: All")
-            : String.localizedStringWithFormat(
-                NSLocalizedString("Features: %d off", comment: "Tube Cleaner feature picker label with the number of disabled features"),
-                features.disabledCount
-            )
-    }
-
     var body: some View {
+        let summary = cleanerFeaturesSummary(allEnabled: features.allEnabled, disabledCount: features.disabledCount)
         Menu {
             Toggle("Chapters", isOn: $features.chapters)
             Toggle("Captions in Native Player", isOn: $features.captions)
@@ -1624,16 +1543,8 @@ struct TubeCleanerFeaturesPicker: View {
 struct PlayerCleanerFeaturesPicker: View {
     @Binding var features: PlayerCleanerPreference.Features
 
-    private var summary: String {
-        features.allEnabled
-            ? String(localized: "Features: All")
-            : String.localizedStringWithFormat(
-                NSLocalizedString("Features: %d off", comment: "Tube Cleaner feature picker label with the number of disabled features"),
-                features.disabledCount
-            )
-    }
-
     var body: some View {
+        let summary = cleanerFeaturesSummary(allEnabled: features.allEnabled, disabledCount: features.disabledCount)
         Menu {
             Toggle("Automatic Picture in Picture", isOn: $features.autoPictureInPicture)
             Toggle("Background Playback", isOn: $features.backgroundPlayback)
@@ -1689,8 +1600,7 @@ struct AddUserScriptView: View {
     @State private var urlInput: String = ""
     @State private var validationState: ValidationState = .idle
     @State private var urlImportError: String?
-    private enum URLEntryMode { case single, bulk }
-    @State private var urlEntryMode: URLEntryMode = .single
+    @State private var urlEntryMode: AddContentURLEntryMode = .single
     @State private var isReviewingURLs = false
     @State private var isReviewingText = false
     @State private var urlNames: [String: String] = [:]
@@ -1746,24 +1656,17 @@ struct AddUserScriptView: View {
         _existingURLKeys = State(initialValue: Set(userScriptManager.userScripts.compactMap(\.url).map(FilterListURLSupport.identityKey(for:))))
     }
 
-    private struct StagedScriptFile {
-        let filename: String
-        let content: String
-        let parsed: UserScript
-    }
+    private struct StagedScriptFile { let filename: String; let content: String; let parsed: UserScript }
 
     private enum AddMode: String, CaseIterable, Identifiable, AddContentMode {
-        case url = "URL"
-        case text = "Text"
-        case file = "File"
-
+        case url = "URL", text = "Text", file = "File"
         var id: String { rawValue }
         var localizedTitle: LocalizedStringKey { LocalizedStringKey(rawValue) }
         var systemImage: String {
             switch self {
-            case .url: return "link"
-            case .text: return "text.alignleft"
-            case .file: return "doc"
+            case .url: "link"
+            case .text: "text.alignleft"
+            case .file: "doc"
             }
         }
     }
@@ -1899,13 +1802,7 @@ struct AddUserScriptView: View {
                 }
             } else {
                 Section {
-                    Picker("URL entry mode", selection: $urlEntryMode) {
-                        Text("Single URL").tag(URLEntryMode.single)
-                        Text("Bulk URLs").tag(URLEntryMode.bulk)
-                    }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .disabled(isAdding)
+                    AddContentURLEntryModePicker(selection: $urlEntryMode, isDisabled: isAdding)
                     urlInputEditor
                 } footer: {
                     validationMessage
@@ -1987,27 +1884,19 @@ struct AddUserScriptView: View {
     }
 
     private var validationMessage: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Group {
-                switch urlValidationFeedback {
-                case .idle:
-                    Text("wBlock will fetch and enable the script automatically.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                case .invalid(let message):
-                    Text(message)
-                        .font(.caption)
-                        .foregroundStyle(.orange)
-                case .valid:
-                    Text("Content will be checked when you tap Add.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
+        Group {
+            switch urlValidationFeedback {
+            case .idle:
+                Text("wBlock will fetch and enable the script automatically.").foregroundStyle(.secondary)
+            case .invalid(let message):
+                Text(message).foregroundStyle(.orange)
+            case .valid:
+                Text("Content will be checked when you tap Add.").foregroundStyle(.secondary)
             }
         }
+        .font(.caption)
         .motion(.micro, value: validationState)
     }
-
 
     private var canSubmit: Bool {
         if isAdding || (addMode == .url && isReviewingURLs && urlReview.isFetchingMetadata) { return false }
@@ -2018,9 +1907,7 @@ struct AddUserScriptView: View {
         case .text:
             return !textInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         case .file:
-            return !isStagingFile
-                && stagedFile != nil
-                && !stagedName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            return !isStagingFile && stagedFile != nil && !stagedName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         }
     }
 
@@ -2086,58 +1973,38 @@ struct AddUserScriptView: View {
                     descriptionOverride: stagedDescription,
                     category: selectedCategory
                 )
-                if let error {
-                    await MainActor.run {
-                        fileImportError = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
-                        isAdding = false
-                        Haptics.play(.failure)
-                    }
-                } else {
-                    await MainActor.run {
-                        isAdding = false
-                        finishAdding()
-                    }
-                }
+                await completeAdd(error: error) { fileImportError = $0 }
+            }
+        }
+    }
+
+    private func completeAdd(error: Error?, onError: @escaping @MainActor (String) -> Void) async {
+        await MainActor.run {
+            isAdding = false
+            if let error {
+                onError((error as? LocalizedError)?.errorDescription ?? error.localizedDescription)
+                Haptics.play(.failure)
+            } else {
+                finishAdding()
             }
         }
     }
 
     private var allowedImportTypes: [UTType] {
-        var types: [UTType] = []
-
-        types.append(UTType.javaScript)
-
-        // Add fallback for .js extension
-        if let jsExt = UTType(filenameExtension: "js") {
-            types.append(jsExt)
+        var types: [UTType] = [.javaScript]
+        if let jsExt = UTType(filenameExtension: "js") { types.append(jsExt) }
+        for ext in ["css", "less", "styl"] { types.append(UTType(filenameExtension: ext) ?? .plainText) }
+        for tag in ["user.js", "user.css"] {
+            let matches = UTType.types(tag: tag, tagClass: .filenameExtension, conformingTo: nil)
+            if !matches.isEmpty { types.append(contentsOf: matches) }
+            else if let fallback = UTType(filenameExtension: tag, conformingTo: .data) { types.append(fallback) }
         }
-
-        let userJsTypes = UTType.types(tag: "user.js", tagClass: .filenameExtension, conformingTo: nil)
-        if !userJsTypes.isEmpty {
-            types.append(contentsOf: userJsTypes)
-        } else if let userJsExt = UTType(filenameExtension: "user.js", conformingTo: .data) {
-            types.append(userJsExt)
-        }
-
-        // Userstyles (.user.css / .css and offline compiler formats)
-        types.append(UTType(filenameExtension: "css") ?? .plainText)
-        types.append(UTType(filenameExtension: "less") ?? .plainText)
-        types.append(UTType(filenameExtension: "styl") ?? .plainText)
-
-        let userCssTypes = UTType.types(tag: "user.css", tagClass: .filenameExtension, conformingTo: nil)
-        if !userCssTypes.isEmpty {
-            types.append(contentsOf: userCssTypes)
-        } else if let userCssExt = UTType(filenameExtension: "user.css", conformingTo: .data) {
-            types.append(userCssExt)
-        }
-
         return types
     }
 
     private func addScriptFromText() {
         isAdding = true
         editorImportError = nil
-
         Task(priority: .userInitiated) {
             let content = textInput
             let metadata = editorMetadataOverrides(for: content)
@@ -2147,21 +2014,10 @@ struct AddUserScriptView: View {
                 descriptionOverride: metadata.description,
                 category: selectedCategory
             )
-
-            if let error {
-                await MainActor.run {
-                    editorImportError = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
-                    isAdding = false
-                    Haptics.play(.failure)
-                }
-            } else {
+            if error == nil {
                 await ConcurrentLogManager.shared.info(.userScript, LocalizedStrings.text("Added userscript from editor"))
-
-                await MainActor.run {
-                    isAdding = false
-                    finishAdding()
-                }
             }
+            await completeAdd(error: error) { editorImportError = $0 }
         }
     }
 

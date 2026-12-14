@@ -2,6 +2,11 @@ import Foundation
 import wBlockCoreService
 
 enum FilterListSetup {
+    /// Categories a user's filter list has a visible row for in both the Filters tab and popup.
+    static func normalizedUserListCategory(_ category: FilterListCategory) -> FilterListCategory {
+        category != .all && category != .scripts && !category.isUserScriptOnly ? category : .custom
+    }
+
     static func hydrate(_ filters: [FilterList], defaults: [FilterList]) -> [FilterList] {
         let defaultsByURL = Dictionary(defaults.map { ($0.url, $0) }, uniquingKeysWith: { first, _ in first })
         var defaultsByIdentity: [String: URL] = [:]
@@ -39,6 +44,9 @@ enum FilterListSetup {
                     // Names taken from list headers before titles dropped emoji.
                     filter.name = filter.name.removingEmoji
                 }
+            }
+            if filter.isCustom {
+                filter.category = Self.normalizedUserListCategory(filter.category)
             }
             if !filter.isCustom {
                 if let index = result.firstIndex(where: { !$0.isCustom && $0.url == filter.url }) {

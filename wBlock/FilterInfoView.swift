@@ -39,20 +39,20 @@ struct FilterInfoView: View {
         self.filterManager = filterManager
         self.initialTab = initialTab
         self.onAction = onAction
-        let isRemote = ["http", "https"].contains(filter.url.scheme?.lowercased())
-        let resolvedTab: Tab = switch initialTab {
+        _selectedTab = State(initialValue: Self.resolveTab(initialTab, isRemote: filter.isRemoteURL))
+    }
+
+    private static func resolveTab(_ tab: Tab, isRemote: Bool) -> Tab {
+        switch tab {
         case .sites: .sites
         case .fallbacks where isRemote: .fallbacks
         default: .info
         }
-        _selectedTab = State(initialValue: resolvedTab)
     }
 
     private var showsAllDetails: Bool {
         #if os(iOS)
-        if #available(iOS 16.0, *) {
-            return isExpanded
-        }
+        if #available(iOS 16.0, *) { return isExpanded }
         return true
         #else
         return true
@@ -60,11 +60,8 @@ struct FilterInfoView: View {
     }
 
     private var isDownloaded: Bool { filterManager.loader.filterFileExists(liveFilter) }
-    private var isRemote: Bool { ["http", "https"].contains(liveFilter.url.scheme?.lowercased()) }
-
-    private var liveFilter: FilterList {
-        filterManager.filterLists.first(where: { $0.id == filter.id }) ?? filter
-    }
+    private var isRemote: Bool { liveFilter.isRemoteURL }
+    private var liveFilter: FilterList { filterManager.filterLists.first { $0.id == filter.id } ?? filter }
 
     private var sourceRuleDetail: String? {
         if liveFilter.isSelected, let submitted = liveFilter.uniqueRuleCount {
@@ -134,11 +131,7 @@ struct FilterInfoView: View {
         )
         #endif
         .onChangeCompat(of: initialTab) { _, tab in
-            selectedTab = switch tab {
-            case .sites: .sites
-            case .fallbacks where isRemote: .fallbacks
-            default: .info
-            }
+            selectedTab = Self.resolveTab(tab, isRemote: isRemote)
         }
         .sheet(isPresented: $showingMetadataEditor) {
             EditCustomFilterView(filterManager: filterManager, filter: liveFilter)
@@ -546,49 +539,45 @@ struct FilterRulesView: View {
 
     static func title(for kind: FilterRuleKind) -> String {
         switch kind {
-        case .comment: return String(localized: "Comments")
-        case .network: return String(localized: "Network Rules")
-        case .elementHiding: return String(localized: "Element Hiding")
-        case .advanced: return String(localized: "Needs wBlock Scripts")
-        case .removeParam: return String(localized: "URL Parameters")
-        case .unsupported: return String(localized: "Unsupported")
-        case .duplicate: return String(localized: "Duplicates")
+        case .comment: String(localized: "Comments")
+        case .network: String(localized: "Network Rules")
+        case .elementHiding: String(localized: "Element Hiding")
+        case .advanced: String(localized: "Needs wBlock Scripts")
+        case .removeParam: String(localized: "URL Parameters")
+        case .unsupported: String(localized: "Unsupported")
+        case .duplicate: String(localized: "Duplicates")
         }
     }
 
-    /// A symbol baked in a color. Menus draw symbol images as one-color
-    /// templates, so a plain tinted symbol lost its color there.
+    /// A symbol baked in a color so menus preserve its tint.
     private static func menuIcon(_ name: String, color: Color) -> Image {
         #if os(macOS)
-        // One palette color painted the check the color of its circle, so the
-        // menu showed dots; a white check draws a checkmark as iOS does (#1099).
         let tint = NSColor(color)
-        let configuration = NSImage.SymbolConfiguration(paletteColors: name == "circle" ? [tint] : [.white, tint])
-        guard let image = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
-            .withSymbolConfiguration(configuration) else { return Image(systemName: name) }
+        let config = NSImage.SymbolConfiguration(paletteColors: name == "circle" ? [tint] : [.white, tint])
+        guard let image = NSImage(systemSymbolName: name, accessibilityDescription: nil)?.withSymbolConfiguration(config) else {
+            return Image(systemName: name)
+        }
         image.isTemplate = false
         return Image(nsImage: image)
         #else
-        guard let image = UIImage(systemName: name)?
-            .withTintColor(UIColor(color), renderingMode: .alwaysOriginal) else { return Image(systemName: name) }
+        guard let image = UIImage(systemName: name)?.withTintColor(UIColor(color), renderingMode: .alwaysOriginal) else {
+            return Image(systemName: name)
+        }
         return Image(uiImage: image)
         #endif
     }
 
     static func color(for kind: FilterRuleKind) -> Color {
         switch kind {
-        // Menus bake the icon color, so .secondary came out dark on dark menus.
-        case .comment: return .gray
-        case .network: return .green
-        case .elementHiding: return .orange
-        case .advanced: return .blue
-        // Pink, since teal read as the same blue as wBlock Scripts.
-        case .removeParam: return .pink
-        case .unsupported: return .red
-        case .duplicate: return .indigo
+        case .comment: .gray
+        case .network: .green
+        case .elementHiding: .orange
+        case .advanced: .blue
+        case .removeParam: .pink
+        case .unsupported: .red
+        case .duplicate: .indigo
         }
     }
-
 }
 
 #if os(macOS)

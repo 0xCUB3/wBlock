@@ -85,7 +85,8 @@ struct ContentBlockerCacheFastPathsTests {
         let updatedDisabled = ["allowed.example", "second.example"]
         let updatedRun = try fastUpdate(updatedDisabled)
         let updatedText = String(decoding: try Data(contentsOf: outputURL), as: UTF8.self)
-        check(updatedRun.outputChanged && updatedRun.safariRulesCount == compiled.safariRulesCount && updatedText.contains("*second.example"),
+        check(updatedRun.outputChanged && updatedRun.safariRulesCount == compiled.safariRulesCount
+              && updatedText.contains("if-top-url") && updatedText.contains("second\\\\.example"),
               "changed disabledSites updates output and batches into single ignore rule")
         let updatedRepeat = try fastUpdate(updatedDisabled)
         check(!updatedRepeat.outputChanged && updatedRepeat.safariRulesCount == updatedRun.safariRulesCount,
@@ -136,7 +137,7 @@ struct ContentBlockerCacheFastPathsTests {
         check(largePrimed.outputChanged && largePrimed.safariRulesCount == 50_001, "50k base primes PublishedOutputState")
         let largeToggled = try fastUpdate(updatedDisabled + ["third.example"])
         let largeToggledText = String(decoding: try Data(contentsOf: outputURL), as: UTF8.self)
-        check(largeToggled.outputChanged && largeToggled.safariRulesCount == 50_001 && largeToggledText.contains("*third.example"),
+        check(largeToggled.outputChanged && largeToggled.safariRulesCount == 50_001 && largeToggledText.contains("third\\\\.example"),
               "verified 50k base toggles site without re-counting")
 
         try smallBase.write(to: baseURL, options: .atomic)

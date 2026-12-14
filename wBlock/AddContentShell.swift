@@ -75,8 +75,7 @@ struct AddContentSheet<Mode: AddContentMode, Content: View>: View {
     private func page(_ mode: Mode) -> some View {
         #if os(iOS)
         CompatibleNavigationStack {
-            Form { content(mode) }
-                .groupedFormStyleCompat()
+            CompatibleGroupedForm { content(mode) }
                 .disabled(isLoading)
                 .navigationTitle(title)
                 .navigationBarTitleDisplayMode(.inline)
@@ -89,8 +88,7 @@ struct AddContentSheet<Mode: AddContentMode, Content: View>: View {
                 }
         }
         #else
-        CompatibleGroupedForm { content(mode) }
-            .disabled(isLoading)
+        CompatibleGroupedForm { content(mode) }.disabled(isLoading)
         #endif
     }
 
@@ -98,15 +96,31 @@ struct AddContentSheet<Mode: AddContentMode, Content: View>: View {
         Button(action: action) { Label("Back", systemImage: "chevron.left") }.disabled(isLoading)
     }
 
-    private var cancelButton: some View {
-        Button("Cancel", action: onDismiss).disabled(isLoading)
-    }
+    private var cancelButton: some View { Button("Cancel", action: onDismiss).disabled(isLoading) }
 
     private var submitButton: some View {
-        Button(action: onSubmit) {
-            AddContentSubmitLabel(title: submitTitle, isLoading: isLoading)
+        Button(action: onSubmit) { AddContentSubmitLabel(title: submitTitle, isLoading: isLoading) }
+            .disabled(isSubmitDisabled)
+    }
+}
+
+enum AddContentURLEntryMode: String, CaseIterable, Identifiable {
+    case single, bulk
+    var id: String { rawValue }
+}
+
+struct AddContentURLEntryModePicker: View {
+    @Binding var selection: AddContentURLEntryMode
+    let isDisabled: Bool
+
+    var body: some View {
+        Picker("URL entry mode", selection: $selection) {
+            Text("Single URL").tag(AddContentURLEntryMode.single)
+            Text("Bulk URLs").tag(AddContentURLEntryMode.bulk)
         }
-        .disabled(isSubmitDisabled)
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .disabled(isDisabled)
     }
 }
 
@@ -170,27 +184,22 @@ struct AnnoyanceTopicPicker: View {
     @Binding var selection: AnnoyanceTopic
 
     var body: some View {
-        Picker(selection: $selection) {
+        Picker("Subcategory", selection: $selection) {
             ForEach(AnnoyanceTopic.allCases) { topic in
                 Text(LocalizedStringKey(topic.title)).tag(topic)
             }
-        } label: {
-            Text("Subcategory")
         }
         .pickerStyle(.menu)
     }
 }
 
-/// Edit Filter List and a script's Edit Info share this sheet, so they keep
-/// the same controls (cameren, Discord). On iOS, Cancel and Save sit in the
-/// navigation bar like the Add sheets. macOS shows a header and a bottom Save.
+/// Edit Filter List and a script's Edit Info share this sheet.
 struct MetadataEditSheet<Content: View>: View {
     let title: String
     var isSaving = false
     let canSave: Bool
     let onSave: () -> Void
     @ViewBuilder let content: () -> Content
-
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -228,10 +237,7 @@ struct MetadataEditSheet<Content: View>: View {
         .interactiveDismissDisabled(isSaving)
     }
 
-    private var form: some View {
-        CompatibleGroupedForm { content() }
-            .disabled(isSaving)
-    }
+    private var form: some View { CompatibleGroupedForm { content() }.disabled(isSaving) }
 }
 
 /// Fills metadata fields from source headers until the user edits them.
@@ -242,32 +248,19 @@ struct EditorMetadataAutofillState: Equatable {
     private(set) var descriptionWasManuallyEdited = false
 
     mutating func autofill(
-        name metadataName: String,
-        description metadataDescription: String,
-        currentName: String,
-        currentDescription: String
+        name metadataName: String, description metadataDescription: String,
+        currentName: String, currentDescription: String
     ) -> (name: String, description: String) {
-        let name = metadataName.trimmingCharacters(in: .whitespacesAndNewlines)
-        let description = metadataDescription.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !nameWasManuallyEdited {
-            lastAutofilledName = name
-        }
-        if !descriptionWasManuallyEdited {
-            lastAutofilledDescription = description
-        }
+        if !nameWasManuallyEdited { lastAutofilledName = metadataName.trimmingCharacters(in: .whitespacesAndNewlines) }
+        if !descriptionWasManuallyEdited { lastAutofilledDescription = metadataDescription.trimmingCharacters(in: .whitespacesAndNewlines) }
         return (
             nameWasManuallyEdited ? currentName : lastAutofilledName,
             descriptionWasManuallyEdited ? currentDescription : lastAutofilledDescription
         )
     }
 
-    mutating func noteNameEdit(_ value: String) {
-        if value != lastAutofilledName { nameWasManuallyEdited = true }
-    }
-
-    mutating func noteDescriptionEdit(_ value: String) {
-        if value != lastAutofilledDescription { descriptionWasManuallyEdited = true }
-    }
+    mutating func noteNameEdit(_ value: String) { if value != lastAutofilledName { nameWasManuallyEdited = true } }
+    mutating func noteDescriptionEdit(_ value: String) { if value != lastAutofilledDescription { descriptionWasManuallyEdited = true } }
 }
 
 /// One reviewed URL with the same metadata fields as local imports.
@@ -284,14 +277,13 @@ struct AddContentURLMetadataSection<Footer: View>: View {
 
     var body: some View {
         Section {
-            AddContentMetadataFields(name: $name, description: $description, category: $category,
-                                     categories: categories, categoryName: categoryName,
-                                     annoyanceTopic: annoyanceTopic, languages: languages)
+            AddContentMetadataFields(
+                name: $name, description: $description, category: $category,
+                categories: categories, categoryName: categoryName,
+                annoyanceTopic: annoyanceTopic, languages: languages
+            )
         } header: {
-            Text(verbatim: url.absoluteString)
-                .textCase(nil)
-                .lineLimit(1)
-                .truncationMode(.middle)
+            Text(verbatim: url.absoluteString).textCase(nil).lineLimit(1).truncationMode(.middle)
         } footer: {
             footer()
         }
@@ -362,12 +354,8 @@ struct ContentCategoryPicker: View {
     var categoryName: (FilterListCategory) -> String = { $0.localizedName }
 
     var body: some View {
-        Picker(selection: $selection) {
-            ForEach(categories) { category in
-                Text(categoryName(category)).tag(category)
-            }
-        } label: {
-            Text("Category")
+        Picker("Category", selection: $selection) {
+            ForEach(categories) { Text(categoryName($0)).tag($0) }
         }
         .pickerStyle(.menu)
     }
@@ -385,50 +373,43 @@ struct AddContentURLInput: View {
     var isImportingFile = false
 
     var body: some View {
-        if isBulk {
-            ZStack(alignment: .topLeading) {
-                TextEditor(text: $text)
-                    .hideEditorBackgroundCompat()
-                    .font(.body)
-                    .autocorrectionDisabled()
-                    .focused($isFocused)
-                    #if os(iOS)
-                    .textInputAutocapitalization(.never)
-                    .keyboardType(.URL)
-                    #endif
-                if text.isEmpty {
-                    placeholder
+        Group {
+            if isBulk {
+                ZStack(alignment: .topLeading) {
+                    TextEditor(text: $text)
+                        .hideEditorBackgroundCompat()
                         .font(.body)
-                        #if os(iOS)
-                        .foregroundStyle(Color(uiColor: .placeholderText))
-                        #else
-                        .foregroundStyle(Color(nsColor: .placeholderTextColor))
-                        #endif
-                        .padding(.horizontal, 5)
-                        #if os(iOS)
-                        .padding(.vertical, 8)
-                        #endif
-                        .allowsHitTesting(false)
+                    if text.isEmpty {
+                        placeholder
+                            .font(.body)
+                            #if os(iOS)
+                            .foregroundStyle(Color(uiColor: .placeholderText))
+                            .padding(.vertical, 8)
+                            #else
+                            .foregroundStyle(Color(nsColor: .placeholderTextColor))
+                            #endif
+                            .padding(.horizontal, 5)
+                            .allowsHitTesting(false)
+                    }
                 }
+                .addContentEditorBox()
+                .frame(minHeight: 96, maxHeight: 140)
+                .accessibilityLabel(label)
+            } else {
+                TextField(label, text: $text, prompt: placeholder)
+                    .labelsHidden()
+                    #if os(macOS)
+                    .textFieldStyle(.roundedBorder)
+                    #endif
             }
-            .addContentEditorBox()
-            .frame(minHeight: 96, maxHeight: 140)
-            .accessibilityLabel(label)
-        } else {
-            // Forms on macOS put the label beside the field, which pushed it out
-            // of line with the bulk and text editors; the placeholder names it.
-            TextField(label, text: $text, prompt: placeholder)
-                .labelsHidden()
-                #if os(macOS)
-                .textFieldStyle(.roundedBorder)
-                #endif
-                .autocorrectionDisabled()
-                .focused($isFocused)
-                #if os(iOS)
-                .textInputAutocapitalization(.never)
-                .keyboardType(.URL)
-                #endif
         }
+        .autocorrectionDisabled()
+        .focused($isFocused)
+        #if os(iOS)
+        .textInputAutocapitalization(.never)
+        .keyboardType(.URL)
+        #endif
+
         if isBulk {
             Button(action: onImportFile) {
                 HStack {
@@ -451,17 +432,12 @@ struct AddContentFileSelectionButton: View {
         HStack {
             if let filename {
                 Label { Text(verbatim: filename) } icon: { Image(systemName: "doc") }
-                    .lineLimit(1)
-                    .truncationMode(.middle)
+                    .lineLimit(1).truncationMode(.middle)
                 Spacer()
             }
             if isLoading { ProgressView().controlSize(.small) }
             Button(action: onSelect) {
-                if filename == nil {
-                    Label("Choose File", systemImage: "doc")
-                } else {
-                    Text("Change File")
-                }
+                if filename == nil { Label("Choose File", systemImage: "doc") } else { Text("Change File") }
             }
             .disabled(isDisabled)
         }

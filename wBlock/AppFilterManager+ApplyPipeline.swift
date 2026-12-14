@@ -12,23 +12,9 @@ private enum ApplyCancellation {
     private static let lock = NSLock()
     private static var cancelled = false
 
-    static func reset() {
-        lock.lock()
-        cancelled = false
-        lock.unlock()
-    }
-
-    static func cancel() {
-        lock.lock()
-        cancelled = true
-        lock.unlock()
-    }
-
-    static var isCancelled: Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        return cancelled
-    }
+    static func reset() { lock.lock(); cancelled = false; lock.unlock() }
+    static func cancel() { lock.lock(); cancelled = true; lock.unlock() }
+    static var isCancelled: Bool { lock.lock(); defer { lock.unlock() }; return cancelled }
 }
 
 #if os(iOS)
@@ -37,17 +23,13 @@ private final class ApplyBackgroundTaskHandle {
     private let application: UIApplication
     private var identifier: UIBackgroundTaskIdentifier = .invalid
 
-    init(application: UIApplication) {
-        self.application = application
-    }
+    init(application: UIApplication) { self.application = application }
 
     @discardableResult
     func start(name: String, onExpiration: @escaping @Sendable () -> Void) -> Bool {
         identifier = application.beginBackgroundTask(withName: name) { [weak self] in
             onExpiration()
-            Task { @MainActor in
-                self?.end()
-            }
+            Task { @MainActor in self?.end() }
         }
         return identifier != .invalid
     }
@@ -61,20 +43,28 @@ private final class ApplyBackgroundTaskHandle {
 #endif
 
 extension AppFilterManager {
-    // MARK: - Helper Methods
-
     private enum ApplyPipelineError: LocalizedError {
         case emptyRulesSaveFailed(targetName: String)
         case emptyRulesReloadFailed(targetName: String)
 
         var errorDescription: String? {
             switch self {
-            case let .emptyRulesSaveFailed(targetName):
-                return "Failed to save cleared rules for \(targetName)."
-            case let .emptyRulesReloadFailed(targetName):
-                return "Failed to reload \(targetName) after clearing rules."
+            case let .emptyRulesSaveFailed(targetName): "Failed to save cleared rules for \(targetName)."
+            case let .emptyRulesReloadFailed(targetName): "Failed to reload \(targetName) after clearing rules."
             }
         }
+    }
+
+    private func clearRuleCountsAndSave() async {
+        lastRuleCount = 0
+        ruleCountsByExtension.removeAll()
+        extensionsApproachingLimit.removeAll()
+        await saveRuleCounts()
+    }
+
+    private func removeDeselectedPendingRevisions(previouslyApplied: Set<UUID>) {
+        let deselectedIDs = Set(filterLists.filter { previouslyApplied.contains($0.id) && !$0.isSelected }.map { $0.id.uuidString })
+        PendingFilterUpdateRevisions.remove(filterIDs: deselectedIDs)
     }
 
     private func failApplyRun(
@@ -84,48 +74,30 @@ extension AppFilterManager {
         dismissProgressSheet: Bool = false,
         marksUpgradeFailed: Bool = true
     ) async {
-        await ConcurrentLogManager.shared.error(
-            .filterApply,
-            logMessage,
-            metadata: metadata
-        )
+        await ConcurrentLogManager.shared.error(.filterApply, logMessage, metadata: metadata)
 
         // The sheet shows this. A bare "Failed" left the reason in the logs.
         let resolvedStatusMessage = statusMessage ?? metadata["error"].map {
             LocalizedStrings.format("%@: %@", comment: "Apply failed: what failed, then why", logMessage, $0)
         } ?? logMessage
-        await MainActor.run {
-            self.autoApplyTask?.cancel()
-            self.autoApplyTask = nil
-            if marksUpgradeFailed {
-                self.persistFailedUpgradeRebuildSignature()
-            }
-            self.lastApplySucceeded = false
-            self.hasError = true
-            self.statusDescription = resolvedStatusMessage
-            self.isLoading = false
-            self.applyProgressViewModel.markFailed(message: resolvedStatusMessage)
-            if dismissProgressSheet {
-                self.showingApplyProgressSheet = false
-            }
-        }
+        autoApplyTask?.cancel()
+        autoApplyTask = nil
+        if marksUpgradeFailed { persistFailedUpgradeRebuildSignature() }
+        lastApplySucceeded = false
+        hasError = true
+        statusDescription = resolvedStatusMessage
+        isLoading = false
+        applyProgressViewModel.markFailed(message: resolvedStatusMessage)
+        if dismissProgressSheet { showingApplyProgressSheet = false }
     }
 
     private func unwindApplyAfterUserCancel() async {
         await ConcurrentLogManager.shared.info(
-            .filterApply,
-            LocalizedStrings.text(
-                "Apply cancelled by user",
-                comment: "Apply pipeline user cancel"
-            ),
-            metadata: [:]
-        )
-        await MainActor.run {
-            self.isLoading = false
-            self.showingApplyProgressSheet = false
-            self.applyProgressViewModel.announcesOutcome = false
-            self.applyProgressViewModel.updateIsLoading(false)
-        }
+            .filterApply, LocalizedStrings.text("Apply cancelled by user", comment: "Apply pipeline user cancel"), metadata: [:])
+        isLoading = false
+        showingApplyProgressSheet = false
+        applyProgressViewModel.announcesOutcome = false
+        applyProgressViewModel.updateIsLoading(false)
     }
 
     /// Reports the compiled allocation, distinguishing Safari's rule-count cap
@@ -167,71 +139,61 @@ extension AppFilterManager {
         let candidates = selected.sorted { ($0.sourceRuleCount ?? 0) > ($1.sourceRuleCount ?? 0) }
         let model = applyProgressViewModel
         let amount: (Int, Int) -> String = { bytes, rules in inMegabytes ? Self.megabytes(bytes) : rules.formatted() }
-        await MainActor.run {
-            model.showLimitFixes(candidates.map { ApplyLimitFix(id: $0.id, name: $0.name) })
-            limitPreviewTask?.cancel()
-            // Speculative work that compiles every list again: it yields to the
-            // UI like the catch-up, which a dual-core iPad needs (1558).
-            limitPreviewTask = Task.detached(priority: .utility) {
-                let group = GroupIdentifier.shared.value
-                let cancelled = { Task.isCancelled }
-                await ContentBlockerService.withCompilationScope {
-                    var sizes: [UUID: Int] = [:]
-                    ContentBlockerService.measureListSizes(
-                        candidates: candidates, targets: targets, disabledSites: disabledSites,
-                        groupIdentifier: group, isCancelled: cancelled
-                    ) { id, bytes, rules in
-                        sizes[id] = inMegabytes ? bytes : rules
-                        let text = inMegabytes
-                            ? LocalizedStrings.format("Across all blockers: %@ MB", comment: "Over-limit fix row: generated JSON size across all blockers", amount(bytes, rules))
-                            : LocalizedStrings.format("Across all blockers: %@ rules", comment: "Over-limit fix row: emitted rules across all blockers", amount(bytes, rules))
-                        Task { @MainActor in model.updateLimitFix(id) { $0.size = text } }
-                    }
-                    // Biggest first, then measure what turning each one off gives.
-                    let ordered = candidates.enumerated().sorted { a, b in
-                        let (l, r) = (sizes[a.element.id] ?? -1, sizes[b.element.id] ?? -1)
-                        return l != r ? l > r : a.offset < b.offset
-                    }.map(\.element)
-                    await MainActor.run { model.orderLimitFixes(ordered.map(\.id)) }
-                    ContentBlockerService.previewListRemovals(
-                        candidates: ordered, selectedFilters: selected, targets: targets, disabledSites: disabledSites,
-                        extraRulesText: { $0.slot == 5 ? zapperRulesText : nil },
-                        groupIdentifier: group, isCancelled: cancelled
-                    ) { preview in
-                        let value = amount(preview.largestBytes, preview.largestRules)
-                        let detail: String = switch (preview.fits, inMegabytes) {
-                        case (true, true): LocalizedStrings.format("Turning it off is enough. The largest blocker would be %@ MB.", comment: "Over-limit fix row", value)
-                        case (false, true): LocalizedStrings.format("Turning it off isn't enough. The largest blocker would be %@ MB.", comment: "Over-limit fix row", value)
-                        case (true, false): LocalizedStrings.format("Turning it off is enough. The largest blocker would have %@ rules.", comment: "Over-limit fix row", value)
-                        case (false, false): LocalizedStrings.format("Turning it off isn't enough. The largest blocker would have %@ rules.", comment: "Over-limit fix row", value)
-                        }
-                        Task { @MainActor in model.updateLimitFix(preview.filterID) { $0.detail = detail; $0.fits = preview.fits } }
-                    }
+        model.showLimitFixes(candidates.map { ApplyLimitFix(id: $0.id, name: $0.name) })
+        limitPreviewTask?.cancel()
+        // Speculative work that compiles every list again: it yields to the
+        // UI like the catch-up, which a dual-core iPad needs (1558).
+        limitPreviewTask = Task.detached(priority: .utility) {
+            let group = GroupIdentifier.shared.value
+            let cancelled = { Task.isCancelled }
+            await ContentBlockerService.withCompilationScope {
+                var sizes: [UUID: Int] = [:]
+                ContentBlockerService.measureListSizes(
+                    candidates: candidates, targets: targets, disabledSites: disabledSites,
+                    groupIdentifier: group, isCancelled: cancelled
+                ) { id, bytes, rules in
+                    sizes[id] = inMegabytes ? bytes : rules
+                    let text = inMegabytes
+                        ? LocalizedStrings.format("Across all blockers: %@ MB", comment: "Over-limit fix row: generated JSON size across all blockers", amount(bytes, rules))
+                        : LocalizedStrings.format("Across all blockers: %@ rules", comment: "Over-limit fix row: emitted rules across all blockers", amount(bytes, rules))
+                    Task { @MainActor in model.updateLimitFix(id) { $0.size = text } }
                 }
-                await MainActor.run { model.finishLimitFixes() }
+                let ordered = candidates.enumerated().sorted { a, b in
+                    let (l, r) = (sizes[a.element.id] ?? -1, sizes[b.element.id] ?? -1)
+                    return l != r ? l > r : a.offset < b.offset
+                }.map(\.element)
+                await MainActor.run { model.orderLimitFixes(ordered.map(\.id)) }
+                ContentBlockerService.previewListRemovals(
+                    candidates: ordered, selectedFilters: selected, targets: targets, disabledSites: disabledSites,
+                    extraRulesText: { $0.slot == 5 ? zapperRulesText : nil },
+                    groupIdentifier: group, isCancelled: cancelled
+                ) { preview in
+                    let value = amount(preview.largestBytes, preview.largestRules)
+                    let detail: String = switch (preview.fits, inMegabytes) {
+                    case (true, true): LocalizedStrings.format("Turning it off is enough. The largest blocker would be %@ MB.", comment: "Over-limit fix row", value)
+                    case (false, true): LocalizedStrings.format("Turning it off isn't enough. The largest blocker would be %@ MB.", comment: "Over-limit fix row", value)
+                    case (true, false): LocalizedStrings.format("Turning it off is enough. The largest blocker would have %@ rules.", comment: "Over-limit fix row", value)
+                    case (false, false): LocalizedStrings.format("Turning it off isn't enough. The largest blocker would have %@ rules.", comment: "Over-limit fix row", value)
+                    }
+                    Task { @MainActor in model.updateLimitFix(preview.filterID) { $0.detail = detail; $0.fits = preview.fits } }
+                }
             }
+            await MainActor.run { model.finishLimitFixes() }
         }
     }
 
-    /// Fails the in-flight apply when cancelled for iOS suspension.
     private func failApplyIfCancelled() async -> Bool {
-        guard ApplyCancellation.isCancelled || Task.isCancelled else {
-            return false
-        }
+        guard ApplyCancellation.isCancelled || Task.isCancelled else { return false }
         #if os(iOS)
         // An apply cut short by suspension did not fail, so the next launch may retry the upgrade rebuild.
         await failApplyRun(
-            logMessage: LocalizedStrings.text(
-                "Apply cancelled to release file locks before suspension",
-                comment: "Apply pipeline suspension cancel"
-            ),
+            logMessage: LocalizedStrings.text("Apply cancelled to release file locks before suspension", comment: "Apply pipeline suspension cancel"),
             marksUpgradeFailed: false
         )
-        return true
         #else
         await unwindApplyAfterUserCancel()
-        return true
         #endif
+        return true
     }
 
     // MARK: - Delegated methods
@@ -240,88 +202,48 @@ extension AppFilterManager {
     /// On iOS the session also holds a suspension shield so closing the app
     /// mid-apply can unwind shared-container locks instead of dying (0xDEAD10CC).
     @discardableResult
-    func performExclusiveApply(_ work: @escaping () async -> Void) async -> Bool {
+    func performExclusiveApply(_ work: @escaping @MainActor () async -> Void) async -> Bool {
         if isApplyInFlight {
             await ConcurrentLogManager.shared.warning(
-                .filterApply,
-                LocalizedStrings.text(
-                    "Skipped overlapping apply request",
-                    comment: "Apply pipeline concurrency guard"
-                ),
-                metadata: [:]
-            )
+                .filterApply, LocalizedStrings.text("Skipped overlapping apply request", comment: "Apply pipeline concurrency guard"), metadata: [:])
             return false
         }
 
         limitPreviewTask?.cancel()
         limitPreviewTask = nil
         isApplyInFlight = true
-        // An auto-update run in this process holds no lease on iOS; this claim
-        // is what keeps the two from rebuilding the same targets at once.
         await SharedAutoUpdateManager.shared.beginForegroundWork()
         #if os(macOS)
-        // Keep FilterUpdateAgent from rebuilding the same targets mid-apply.
-        // Await without blocking the main actor; refuse the apply if ownership
-        // cannot be obtained before the bounded deadline.
-        statusDescription = LocalizedStrings.text(
-            "Checking for updates...",
-            comment: "Apply pipeline waiting for background update lease"
-        )
-        guard let lease = await SharedAutoUpdateLease.acquire(
-            groupIdentifier: GroupIdentifier.shared.value,
-            timeout: 60
-        ) else {
+        statusDescription = LocalizedStrings.text("Checking for updates...", comment: "Apply pipeline waiting for background update lease")
+        guard let lease = await SharedAutoUpdateLease.acquire(groupIdentifier: GroupIdentifier.shared.value, timeout: 60) else {
             isApplyInFlight = false
             await SharedAutoUpdateManager.shared.endForegroundWork()
             await ConcurrentLogManager.shared.warning(
-                .filterApply,
-                LocalizedStrings.text(
-                    "Apply already in progress.",
-                    comment: "Apply pipeline lease contention status"
-                ),
-                metadata: ["reason": "background_update_lease_timeout"]
-            )
+                .filterApply, LocalizedStrings.text("Apply already in progress.", comment: "Apply pipeline lease contention status"),
+                metadata: ["reason": "background_update_lease_timeout"])
             return false
         }
         defer { withExtendedLifetime(lease) {} }
         #endif
         defer {
             isApplyInFlight = false
-            // Store notifications that arrived during the apply were skipped. One reconcile
-            // here shows the store: the counts this run committed, or the previous ones
-            // when the run was cancelled before it committed. A refused commit keeps the
-            // run's counts on screen instead (see saveRuleCounts).
             refreshRuleCountsFromStore()
             let shouldTriggerDeferredCatchUp = lastApplySucceeded && !hasError
             Task {
                 await SharedAutoUpdateManager.shared.endForegroundWork()
-                if shouldTriggerDeferredCatchUp {
-                    await MainActor.run {
-                        AppDelegate.current?.triggerDeferredForegroundCatchUpIfNeeded()
-                    }
-                }
+                if shouldTriggerDeferredCatchUp { AppDelegate.current?.triggerDeferredForegroundCatchUpIfNeeded() }
             }
         }
         ApplyCancellation.reset()
-        let applyTask = Task {
-            await work()
-        }
+        let applyTask = Task { await work() }
         #if os(iOS)
-        let shield = SuspensionShield(reason: "wBlock apply") {
-            ApplyCancellation.cancel()
-            applyTask.cancel()
-        }
+        let cancelApply: @Sendable () -> Void = { ApplyCancellation.cancel(); applyTask.cancel() }
+        let shield = SuspensionShield(reason: "wBlock apply", onExpiration: cancelApply)
         let backgroundTask = ApplyBackgroundTaskHandle(application: .shared)
-        backgroundTask.start(name: "wBlock apply") {
-            ApplyCancellation.cancel()
-            applyTask.cancel()
-        }
-        defer { shield.release() }
-        defer { backgroundTask.end() }
-        await applyTask.value
-        #else
-        await applyTask.value
+        backgroundTask.start(name: "wBlock apply", onExpiration: cancelApply)
+        defer { shield.release(); backgroundTask.end() }
         #endif
+        await applyTask.value
         return true
     }
 
@@ -331,34 +253,21 @@ extension AppFilterManager {
         skipPreApplyUpdates: Bool = false,
         allowPausedResume: Bool = false
     ) async {
-        // When prepareState is false, the caller already holds the exclusive apply session
-        // (e.g. selected-update download → apply).
         if prepareState {
             let started = await performExclusiveApply {
                 await self.completeAdGuardHandover()
                 await self.applyChangesUnlocked(
-                    allowUserInteraction: allowUserInteraction,
-                    prepareState: true,
-                    skipPreApplyUpdates: skipPreApplyUpdates,
-                    allowPausedResume: allowPausedResume
+                    allowUserInteraction: allowUserInteraction, prepareState: true,
+                    skipPreApplyUpdates: skipPreApplyUpdates, allowPausedResume: allowPausedResume
                 )
             }
-            if !started {
-                await MainActor.run {
-                    // Avoid leaving the UI stuck in a loading state if a second apply was requested.
-                    if self.isLoading && !self.showingApplyProgressSheet {
-                        self.isLoading = false
-                    }
-                }
-            }
+            if !started, isLoading && !showingApplyProgressSheet { isLoading = false }
             return
         }
 
         await applyChangesUnlocked(
-            allowUserInteraction: allowUserInteraction,
-            prepareState: false,
-            skipPreApplyUpdates: skipPreApplyUpdates,
-            allowPausedResume: allowPausedResume
+            allowUserInteraction: allowUserInteraction, prepareState: false,
+            skipPreApplyUpdates: skipPreApplyUpdates, allowPausedResume: allowPausedResume
         )
     }
 
@@ -376,19 +285,13 @@ extension AppFilterManager {
         let disabledScriptIDs = Set(userScriptManager.userScripts.filter { !$0.isEnabled }.map(\.id))
 
         if prepareState {
-            await MainActor.run {
-                self.prepareApplyRunState()
-                if !allowUserInteraction { self.showingApplyProgressSheet = true }
-            }
+            prepareApplyRunState()
+            if !allowUserInteraction { showingApplyProgressSheet = true }
         }
-        let pausedComponents: BlockingPauseComponents = allowPausedResume
-            ? []
-            : BlockingPauseStore.pausedComponents()
-        let runSnapshot = activeApplySnapshot ?? ApplyRunSnapshot(
-            filters: filterLists,
-            configurations: filterConfigurations,
-            selectedFilterIDs: selectedFilterIDs,
-            customFilterKeys: customFilterKeys,
+        let pausedComponents: BlockingPauseComponents = allowPausedResume ? [] : BlockingPauseStore.pausedComponents()
+        var runSnapshot = activeApplySnapshot ?? ApplyRunSnapshot(
+            filters: filterLists, configurations: filterConfigurations,
+            selectedFilterIDs: selectedFilterIDs, customFilterKeys: customFilterKeys,
             disabledSites: effectiveFilterDisabledSites(),
             activeZapperRules: dataManager.getActiveZapperRulesByHost(),
             disabledZapperDomains: Set(dataManager.getDisabledZapperDomains()),
@@ -398,54 +301,24 @@ extension AppFilterManager {
 
         // When both output-producing components are paused, keep the content blockers and
         // advanced engine inert. A userscript-only pause must still apply filter rules.
-        if pausedComponents.contains(.filters)
-            && pausedComponents.contains(.elementZapper)
-            && !allowPausedResume {
-            await MainActor.run {
-                self.statusDescription = LocalizedStrings.text(
-                    "Blocking is paused",
-                    comment: "Apply pipeline pause status"
-                )
-                self.applyProgressViewModel.updateStageDescription(
-                    LocalizedStrings.text(
-                        "Blocking is paused",
-                        comment: "Apply pipeline stage"
-                    )
-                )
-                self.applyProgressViewModel.updatePhaseCompletion(
-                    updating: true,
-                    scripts: true
-                )
-            }
+        if pausedComponents.contains(.filters) && pausedComponents.contains(.elementZapper) && !allowPausedResume {
+            statusDescription = LocalizedStrings.text("Blocking is paused", comment: "Apply pipeline pause status")
+            applyProgressViewModel.updateStageDescription(LocalizedStrings.text("Blocking is paused", comment: "Apply pipeline stage"))
+            applyProgressViewModel.updatePhaseCompletion(updating: true, scripts: true)
+            markNonSelectionChangesPending(persist: false)
             let cleared = await clearAllExtensionsAndEngine()
-            let cleanupSucceeded: Bool
-            if cleared {
-                cleanupSucceeded = await clearDownloadedStateForDeselectedRemoteFilters(
-                    appliedFilters: runSnapshot.filters,
-                    disabledScriptIDs: disabledScriptIDs
-                )
-            } else {
-                cleanupSucceeded = false
-            }
-            await MainActor.run {
-                self.lastRuleCount = 0
-                self.ruleCountsByExtension.removeAll()
-                self.extensionsApproachingLimit.removeAll()
-            }
-            await saveRuleCounts()
-            await MainActor.run {
-                self.isLoading = false
-                self.showingApplyProgressSheet = !(cleared && cleanupSucceeded)
-                if cleared && cleanupSucceeded {
-                    self.lastApplySucceeded = true
-                    self.persistUpgradeRebuildSignature()
-                    self.clearFailedUpgradeRebuildSignature()
-                    self.commitApplySnapshot(runSnapshot)
-                    let deselectedAppliedIDs = Set(self.filterLists.filter {
-                        previouslyAppliedFilterIDs.contains($0.id) && !$0.isSelected
-                    }.map { $0.id.uuidString })
-                    PendingFilterUpdateRevisions.remove(filterIDs: deselectedAppliedIDs)
-                }
+            let cleanupSucceeded = cleared
+                ? await clearDownloadedStateForDeselectedRemoteFilters(appliedFilters: runSnapshot.filters, disabledScriptIDs: disabledScriptIDs)
+                : false
+            await clearRuleCountsAndSave()
+            isLoading = false
+            showingApplyProgressSheet = !(cleared && cleanupSucceeded)
+            if cleared && cleanupSucceeded {
+                lastApplySucceeded = true
+                persistUpgradeRebuildSignature()
+                clearFailedUpgradeRebuildSignature()
+                commitApplySnapshot(runSnapshot)
+                removeDeselectedPendingRevisions(previouslyApplied: previouslyAppliedFilterIDs)
             }
             return
         }
@@ -457,114 +330,67 @@ extension AppFilterManager {
             metadata: ["platform": currentPlatform == .macOS ? "macOS" : "iOS"])
 
         if skipPreApplyUpdates {
-            // Selected updates were already downloaded in the review flow. Keep those counts and
-            // jump straight into conversion so the user's selection is respected.
-            await MainActor.run {
-                self.applyProgressViewModel.updatePhaseCompletion(updating: true, scripts: true, reading: false)
-                self.statusDescription = LocalizedStrings.text(
-                    "Applying filters...\n(This may take a while)",
-                    comment: "Apply pipeline filter application status"
-                )
-                self.applyProgressViewModel.updateStageDescription(
-                    LocalizedStrings.text("Applying filters...", comment: "Apply pipeline stage")
-                )
-            }
+            applyProgressViewModel.updatePhaseCompletion(updating: true, scripts: true, reading: false)
+            statusDescription = LocalizedStrings.text("Applying filters...\n(This may take a while)", comment: "Apply pipeline filter application status")
+            applyProgressViewModel.updateStageDescription(LocalizedStrings.text("Applying filters...", comment: "Apply pipeline stage"))
         } else {
-            // First, check for and download updates for enabled filters
-            await MainActor.run {
-                self.statusDescription = LocalizedStrings.text("Checking for updates...", comment: "Apply pipeline status")
-                self.applyProgressViewModel.updateStageDescription(
-                    LocalizedStrings.text("Checking for updates...", comment: "Apply pipeline stage")
-                )
-                self.applyProgressViewModel.updatePhaseCompletion(updating: false)  // Mark as active
-            }
+            statusDescription = LocalizedStrings.text("Checking for updates...", comment: "Apply pipeline status")
+            applyProgressViewModel.updateStageDescription(LocalizedStrings.text("Checking for updates...", comment: "Apply pipeline stage"))
+            applyProgressViewModel.updatePhaseCompletion(updating: false)
 
             await updateVersionsAndCounts()
 
-            let enabledFilters = pausedComponents.contains(.filters)
-                ? []
-                : runSnapshot.filters.filter { $0.isSelected }
+            let enabledFilters = pausedComponents.contains(.filters) ? [] : runSnapshot.filters.filter { $0.isSelected }
             if !enabledFilters.isEmpty {
                 await dataManager.waitUntilLoaded()
                 _ = await dataManager.refreshFromDiskIfModified()
             }
-            let filtersToRefresh = enabledFilters.isEmpty
-                ? []
-                : await filterUpdater.filtersNeedingRefresh(enabledFilters)
-            let plannedFiltersCount = filtersToRefresh.count
-            let plannedScriptsCount: Int
-            if !pausedComponents.contains(.userScripts),
-               let userScriptManager = filterUpdater.userScriptManager {
-                plannedScriptsCount = await userScriptManager.autoUpdateCandidateCount(skipFresh: true)
-            } else {
-                plannedScriptsCount = 0
-            }
-            if plannedFiltersCount > 0 || plannedScriptsCount > 0 {
-                await MainActor.run {
-                    self.applyProgressViewModel.updateFiltersChecked(0, total: plannedFiltersCount)
-                    self.applyProgressViewModel.updateScriptsChecked(0, total: plannedScriptsCount)
-                }
+            let filtersToRefresh = enabledFilters.isEmpty ? [] : await filterUpdater.filtersNeedingRefresh(enabledFilters)
+            let plannedScriptsCount: Int = if !pausedComponents.contains(.userScripts), let userScriptManager = filterUpdater.userScriptManager {
+                await userScriptManager.autoUpdateCandidateCount(skipFresh: true)
+            } else { 0 }
+            if !filtersToRefresh.isEmpty || plannedScriptsCount > 0 {
+                applyProgressViewModel.updateFiltersChecked(0, total: filtersToRefresh.count)
+                applyProgressViewModel.updateScriptsChecked(0, total: plannedScriptsCount)
             }
             if !filtersToRefresh.isEmpty {
                 let refreshResult = await filterUpdater.refreshFiltersIfNeeded(
                     filtersToRefresh, progressCallback: { prog in
                         await MainActor.run {
                             self.progress = prog.fraction * 0.1
-                            self.applyProgressViewModel.updateFiltersChecked(
-                                prog.completed, total: prog.total
-                            )
+                            self.applyProgressViewModel.updateFiltersChecked(prog.completed, total: prog.total)
                         }
                     }
                 )
                 let updatedFilters = refreshResult.updated
-
-                await MainActor.run {
-                    self.applyProgressViewModel.updateFilterUpdatesFound(updatedFilters.count)
-                }
+                applyProgressViewModel.updateFilterUpdatesFound(updatedFilters.count)
 
                 if refreshResult.failedCount > 0 {
                     await ConcurrentLogManager.shared.warning(
                         .filterApply,
-                        LocalizedStrings.text(
-                            "Some pre-apply filter updates failed; continuing with available lists",
-                            comment: "Apply pipeline soft-fail for pre-apply updates"
-                        ),
-                        metadata: [
-                            "failed": "\(refreshResult.failedCount)",
-                            "updated": "\(updatedFilters.count)",
-                        ]
+                        LocalizedStrings.text("Some pre-apply filter updates failed; continuing with available lists", comment: "Apply pipeline soft-fail for pre-apply updates"),
+                        metadata: ["failed": "\(refreshResult.failedCount)", "updated": "\(updatedFilters.count)"]
                     )
                 }
-
                 if !updatedFilters.isEmpty {
                     await saveFilterLists()
                     await ConcurrentLogManager.shared.info(
                         .filterApply, LocalizedStrings.text("Downloaded updates before applying"),
                         metadata: ["count": "\(updatedFilters.count)"])
                 } else {
-                    await ConcurrentLogManager.shared.info(
-                        .filterApply, LocalizedStrings.text("No updates available"), metadata: [:])
+                    await ConcurrentLogManager.shared.info(.filterApply, LocalizedStrings.text("No updates available"), metadata: [:])
                 }
             } else if !enabledFilters.isEmpty {
-                await MainActor.run {
-                    self.applyProgressViewModel.updateFilterUpdatesFound(0)
-                }
-                await ConcurrentLogManager.shared.info(
-                    .filterApply, LocalizedStrings.text("No updates available"), metadata: [:])
+                applyProgressViewModel.updateFilterUpdatesFound(0)
+                await ConcurrentLogManager.shared.info(.filterApply, LocalizedStrings.text("No updates available"), metadata: [:])
             }
 
-            // Clear the last filter name before userscripts/userstyles report theirs.
-            await MainActor.run {
-                self.applyProgressViewModel.updateCurrentFilter("")
-                self.applyProgressViewModel.updatePhaseCompletion(updating: true, scripts: false)
-            }
+            applyProgressViewModel.updateCurrentFilter("")
+            applyProgressViewModel.updatePhaseCompletion(updating: true, scripts: false)
 
-            // Auto-update enabled userscripts as part of Apply Changes (helps YouTube, etc.).
-            if !pausedComponents.contains(.userScripts),
-               let userScriptManager = filterUpdater.userScriptManager {
+            if !pausedComponents.contains(.userScripts), let userScriptManager = filterUpdater.userScriptManager {
                 let scriptsResult = await userScriptManager.autoUpdateEnabledUserScripts(
-                    skipFresh: true,
-                    removeDisabledDownloads: false,
+                    skipFresh: true, removeDisabledDownloads: false,
                     progressCallback: { prog in
                         let fraction: Float = prog.total > 0 ? Float(prog.completed) / Float(prog.total) : 1
                         self.progress = 0.1 + fraction * 0.05
@@ -573,39 +399,16 @@ extension AppFilterManager {
                     }
                 )
                 for error in scriptsResult.errors {
-                    await ConcurrentLogManager.shared.error(
-                        .userScript, LocalizedStrings.text("Failed to update script"),
-                        metadata: ["error": error]
-                    )
+                    await ConcurrentLogManager.shared.error(.userScript, LocalizedStrings.text("Failed to update script"), metadata: ["error": error])
                 }
-                await MainActor.run {
-                    self.applyProgressViewModel.updateCurrentScript("")
-                    self.applyProgressViewModel.updateScriptsUpdateResult(
-                        updated: scriptsResult.updated,
-                        failed: scriptsResult.failed
-                    )
-                    self.statusDescription = LocalizedStrings.text(
-                        "Applying filters...\n(This may take a while)",
-                        comment: "Apply pipeline filter application status"
-                    )
-                    self.applyProgressViewModel.updateStageDescription(
-                        LocalizedStrings.text("Applying filters...", comment: "Apply pipeline stage")
-                    )
-                    self.applyProgressViewModel.updatePhaseCompletion(scripts: true, reading: false)
-                }
+                applyProgressViewModel.updateCurrentScript("")
+                applyProgressViewModel.updateScriptsUpdateResult(updated: scriptsResult.updated, failed: scriptsResult.failed)
             } else {
-                await MainActor.run {
-                    self.applyProgressViewModel.updateScriptsUpdateResult(updated: 0, failed: 0)
-                    self.statusDescription = LocalizedStrings.text(
-                        "Applying filters...\n(This may take a while)",
-                        comment: "Apply pipeline filter application status"
-                    )
-                    self.applyProgressViewModel.updateStageDescription(
-                        LocalizedStrings.text("Applying filters...", comment: "Apply pipeline stage")
-                    )
-                    self.applyProgressViewModel.updatePhaseCompletion(scripts: true, reading: false)
-                }
+                applyProgressViewModel.updateScriptsUpdateResult(updated: 0, failed: 0)
             }
+            statusDescription = LocalizedStrings.text("Applying filters...\n(This may take a while)", comment: "Apply pipeline filter application status")
+            applyProgressViewModel.updateStageDescription(LocalizedStrings.text("Applying filters...", comment: "Apply pipeline stage"))
+            applyProgressViewModel.updatePhaseCompletion(scripts: true, reading: false)
         }
 
         if await failApplyIfCancelled() { return }
@@ -634,7 +437,8 @@ extension AppFilterManager {
         let generatedZapperRules = pausedComponents.contains(.elementZapper)
             ? []
             : ZapperContentBlockerRuleGenerator.generatedRules(
-                from: runSnapshot.activeZapperRules
+                from: runSnapshot.activeZapperRules,
+                excludingDisabledHosts: Array(runSnapshot.disabledZapperDomains)
             )
         let generatedZapperRulesText = generatedZapperRules.isEmpty
             ? nil
@@ -645,53 +449,6 @@ extension AppFilterManager {
         // Kept on the run snapshot so a later reload retry acks only what this compile used.
         activeApplySnapshot?.pendingRevisionsSnapshot = pendingRevisionSnapshot
 
-        if allSelectedFilters.isEmpty && generatedZapperRules.isEmpty {
-            await MainActor.run {
-                self.statusDescription = LocalizedStrings.text(
-                    "No filter lists selected. Clearing rules from all extensions.",
-                    comment: "Apply pipeline no filters status"
-                )
-            }
-            await ConcurrentLogManager.shared.info(
-                .filterApply, LocalizedStrings.text("No filters selected - clearing all extensions"), metadata: [:])
-
-            let cleared = await clearAllExtensionsAndEngine()
-            let cleanupSucceeded: Bool
-            if cleared {
-                cleanupSucceeded = await clearDownloadedStateForDeselectedRemoteFilters(
-                    appliedFilters: runSnapshot.filters,
-                    disabledScriptIDs: disabledScriptIDs
-                )
-            } else {
-                cleanupSucceeded = false
-            }
-            await MainActor.run {
-                self.isLoading = false
-                self.showingApplyProgressSheet = !(cleared && cleanupSucceeded)
-                if cleared && cleanupSucceeded {
-                    self.lastApplySucceeded = true
-                    self.persistUpgradeRebuildSignature()
-                    self.clearFailedUpgradeRebuildSignature()
-                    self.commitApplySnapshot(runSnapshot)
-                    let deselectedAppliedIDs = Set(self.filterLists.filter {
-                        previouslyAppliedFilterIDs.contains($0.id) && !$0.isSelected
-                    }.map { $0.id.uuidString })
-                    PendingFilterUpdateRevisions.remove(filterIDs: deselectedAppliedIDs)
-                    self.lastRuleCount = 0
-                    self.ruleCountsByExtension.removeAll()
-                    self.extensionsApproachingLimit.removeAll()
-                    for index in self.filterLists.indices {
-                        self.filterLists[index].uniqueRuleCount = nil
-                    }
-                }
-            }
-            if cleared && cleanupSucceeded {
-                await saveRuleCounts()
-                await saveFilterLists()
-            }
-            return
-        }
-
         let platformTargets = ContentBlockerTargetManager.shared.allTargets(forPlatform: self.currentPlatform)
         let orderedSelectedFilters = ContentBlockerMappingService.orderedForCompilation(allSelectedFilters)
 
@@ -701,106 +458,103 @@ extension AppFilterManager {
         )
 
         let totalFiltersCount = platformTargets.count
-        await MainActor.run {
-            self.sourceRulesCount = allSelectedFilters.reduce(0) {
-                $0 + ($1.sourceRuleCount ?? 0)
-            } + generatedZapperRules.count
-
-            // Update ViewModel
-            self.applyProgressViewModel.updateProcessedCount(0, total: totalFiltersCount)
-            self.applyProgressViewModel.updateConvertingDone(0)
-            self.applyProgressViewModel.updateReloadingDone(0)
-            self.applyProgressViewModel.updateStageDescription(
-                LocalizedStrings.text("Starting conversion...", comment: "Apply pipeline stage")
-            )
-        }
+        sourceRulesCount = allSelectedFilters.reduce(0) { $0 + ($1.sourceRuleCount ?? 0) } + generatedZapperRules.count
+        applyProgressViewModel.updateProcessedCount(0, total: totalFiltersCount)
+        applyProgressViewModel.updateConvertingDone(0)
+        applyProgressViewModel.updateReloadingDone(0)
+        applyProgressViewModel.updateStageDescription(LocalizedStrings.text("Starting conversion...", comment: "Apply pipeline stage"))
 
         if totalFiltersCount == 0 {
-            await MainActor.run {
-                self.statusDescription = LocalizedStrings.text(
-                    "No matching extensions for selected filters.",
-                    comment: "Apply pipeline no matching extensions status"
-                )
-                self.isLoading = false
-                self.showingApplyProgressSheet = false
-            }
+            statusDescription = LocalizedStrings.text("No matching extensions for selected filters.", comment: "Apply pipeline no matching extensions status")
+            isLoading = false
+            showingApplyProgressSheet = false
             return
         }
 
         var overallSafariRulesApplied = 0
         let overallConversionStartTime = Date()
         var conversionMetrics: [TargetConversionMetrics] = []
-
-        await MainActor.run {
-            self.processedFiltersCount = 0
-
-            self.applyProgressViewModel.updateConvertingDone(0)
-        }
-        // Per-blocker counts of this run. They are staged here and shown only with the total,
-        // at the point the run's rules reach Safari; a staged file that never loads is not shown.
+        processedFiltersCount = 0
+        applyProgressViewModel.updateConvertingDone(0)
         var stagedRuleCounts: [String: Int] = [:]
         var stagedApproachingLimit: Set<String> = []
-
-        // Collect advanced rules by target bundle ID (single storage)
-        var advancedRulesByTarget: [String: String] = [:]  // bundleIdentifier -> advanced rules
+        var advancedRulesByTarget: [String: String] = [:]
 
         let ruleLimit = ContentBlockerService.safariContentBlockerRuleLimit
         let warningThreshold = ContentBlockerService.approachingRuleLimitThreshold
 
-        let disabledSites = runSnapshot.disabledSites
-        let blockedCount = await MainActor.run { dataManager.isBlockedRequestCountEnabled }
+        // Re-read disabled sites right before writing outputs so site switches made in
+        // Safari during downloads are not reverted.
+        _ = await dataManager.refreshFromDiskIfModified()
+        var disabledSites = effectiveFilterDisabledSites()
+        runSnapshot.disabledSites = disabledSites
+        activeApplySnapshot?.disabledSites = disabledSites
+        let blockedCount = dataManager.isBlockedRequestCountEnabled
         if await failApplyIfCancelled() { return }
-        let removeParamDNRResult = await Task.detached(priority: .utility) {
-            Result {
-                try RemoveParamDNRRuleGenerator.saveRules(
-                    for: allSelectedFilters,
-                    disabledSites: disabledSites,
-                    blockedCount: blockedCount,
-                    groupIdentifier: GroupIdentifier.shared.value
-                )
+        let previousConfigByID = Dictionary(appliedFilterConfigurations.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let previouslyAppliedFilters: [FilterList] = compilationFilters.compactMap { filter in
+            guard previouslyAppliedFilterIDs.contains(filter.id) else { return nil }
+            var previous = filter
+            previous.isSelected = true
+            if let config = previousConfigByID[filter.id] {
+                previous.excludedSites = config.excludedSites
+                previous.selectedSites = config.selectedSites ?? []
+                previous.onlySelectedSites = config.selectedSites != nil
             }
-        }.value
+            return previous
+        }
+        func saveDNRRules(for filters: [FilterList], sites: [String]) async -> Result<RemoveParamDNRRuleGenerator.Summary, Error> {
+            await Task.detached(priority: .utility) {
+                Result {
+                    try RemoveParamDNRRuleGenerator.saveRules(
+                        for: filters, disabledSites: sites, blockedCount: blockedCount, groupIdentifier: GroupIdentifier.shared.value)
+                }
+            }.value
+        }
+        let removeParamDNRResult = await saveDNRRules(for: allSelectedFilters, sites: disabledSites)
+        var dnrRulesPublishedForNewSelection = false
+        let rollbackDNRRulesIfNeeded: @MainActor () async -> Void = {
+            guard dnrRulesPublishedForNewSelection else { return }
+            dnrRulesPublishedForNewSelection = false
+            let sites = self.effectiveFilterDisabledSites()
+            if case .success = await saveDNRRules(for: previouslyAppliedFilters, sites: sites) {
+                Self.notifyDNRRulesChanged()
+                if previouslyAppliedFilters.count != previouslyAppliedFilterIDs.count { self.markNonSelectionChangesPending(persist: false) }
+            } else {
+                self.markNonSelectionChangesPending(persist: false)
+            }
+        }
         var removeParamTruncatedRules = 0
-        if case .success(let removeParamDNRSummary) = removeParamDNRResult {
+        if case .success(let summary) = removeParamDNRResult {
+            dnrRulesPublishedForNewSelection = true
             Self.notifyDNRRulesChanged()
-            removeParamTruncatedRules = removeParamDNRSummary.truncatedRules
+            removeParamTruncatedRules = summary.truncatedRules
             await ConcurrentLogManager.shared.info(
-                .filterApply,
-                LocalizedStrings.text("Prepared removeparam DNR rules"),
+                .filterApply, LocalizedStrings.text("Prepared removeparam DNR rules"),
                 metadata: [
-                    "generated": "\(removeParamDNRSummary.generatedRules)",
-                    "sourceRemoveparam": "\(removeParamDNRSummary.removeParamRules)",
-                    "exceptions": "\(removeParamDNRSummary.exceptionRules)",
-                    "skipped": "\(removeParamDNRSummary.skippedRules)",
-                    "truncated": "\(removeParamDNRSummary.truncatedRules)",
-                    "disabledAllow": "\(removeParamDNRSummary.disabledSiteAllowRules)",
-                    "resourceRedirects": "\(removeParamDNRSummary.resourceRedirectRules)",
-                    "redirectCarveOuts": "\(removeParamDNRSummary.redirectCarveOuts)",
+                    "generated": "\(summary.generatedRules)", "sourceRemoveparam": "\(summary.removeParamRules)",
+                    "exceptions": "\(summary.exceptionRules)", "skipped": "\(summary.skippedRules)",
+                    "truncated": "\(summary.truncatedRules)", "disabledAllow": "\(summary.disabledSiteAllowRules)",
+                    "resourceRedirects": "\(summary.resourceRedirectRules)", "redirectCarveOuts": "\(summary.redirectCarveOuts)",
                 ]
             )
-            if removeParamDNRSummary.truncatedRules > 0 {
+            if summary.truncatedRules > 0 {
                 await ConcurrentLogManager.shared.warning(
-                    .filterApply,
-                    LocalizedStrings.text("Dropped removeparam rules over Safari's dynamic rule limit"),
-                    metadata: [
-                        "truncated": "\(removeParamDNRSummary.truncatedRules)",
-                        "limit": "\(RemoveParamDNRRuleGenerator.maxGeneratedRules)",
-                    ]
+                    .filterApply, LocalizedStrings.text("Dropped removeparam rules over Safari's dynamic rule limit"),
+                    metadata: ["truncated": "\(summary.truncatedRules)", "limit": "\(RemoveParamDNRRuleGenerator.maxGeneratedRules)"]
                 )
             }
         } else if case .failure(let error) = removeParamDNRResult {
             await ConcurrentLogManager.shared.warning(
-                .filterApply,
-                LocalizedStrings.text("Failed to prepare removeparam DNR rules"),
-                error: error,
-                metadata: ["filters": "\(allSelectedFilters.count)"]
-            )
+                .filterApply, LocalizedStrings.text("Failed to prepare removeparam DNR rules"),
+                error: error, metadata: ["filters": "\(allSelectedFilters.count)"])
         }
-        if await failApplyIfCancelled() { return }
+        if await failApplyIfCancelled() {
+            await rollbackDNRRulesIfNeeded()
+            return
+        }
 
-        await MainActor.run {
-            self.applyProgressViewModel.updatePhaseCompletion(reading: true, converting: false)
-        }
+        applyProgressViewModel.updatePhaseCompletion(reading: true, converting: false)
 
         #if os(iOS)
         let isConversionCancelled: @Sendable () -> Bool = { ApplyCancellation.isCancelled || Task.isCancelled }
@@ -871,11 +625,66 @@ extension AppFilterManager {
                 )
             }
         }
+        // Element Zapper rules join slot 5; if they push slot 5 over Safari's limits,
+        // retry without native Zapper rules so filter updates still apply.
+        var skippedNativeZapperRules = false
+        if generatedZapperRulesText != nil,
+           let slot5 = platformTargets.first(where: { $0.slot == 5 }),
+           let slot5Completion = conversionCompletions[slot5],
+           let slot5Request = compilationRequests.first(where: { $0.target == slot5 }),
+           slot5Completion.sizeLimitError != nil
+               || (slot5Completion.outcome?.truncatedRuleCount ?? 0) > 0
+               || (slot5Completion.failureDescription?.localizedCaseInsensitiveContains("capacity") == true) {
+            let otherTargetsFailed = platformTargets.contains {
+                $0 != slot5 && (conversionCompletions[$0]?.failureDescription != nil
+                    || (conversionCompletions[$0]?.outcome?.truncatedRuleCount ?? 0) > 0)
+            }
+            let withoutExtra: (SharedAutoUpdateManager.TargetCompilationRequest) -> SharedAutoUpdateManager.TargetCompilationRequest = { req in
+                SharedAutoUpdateManager.TargetCompilationRequest(
+                    target: req.target, filters: req.filters, allTargets: req.allTargets,
+                    disabledSites: req.disabledSites, orderedFilters: req.orderedFilters,
+                    extraRulesText: nil, deadline: req.deadline, minimumTime: req.minimumTime, isCancelled: req.isCancelled
+                )
+            }
+            let retryRequests: [SharedAutoUpdateManager.TargetCompilationRequest]
+            if otherTargetsFailed {
+                let otherOversized = platformTargets.contains { $0 != slot5 && conversionCompletions[$0]?.sizeLimitError != nil }
+                retryRequests = otherOversized ? [] : compilationRequests.map(withoutExtra)
+            } else {
+                retryRequests = [withoutExtra(slot5Request)]
+            }
+            if !retryRequests.isEmpty {
+                let retries = await SharedAutoUpdateManager.compileTargets(retryRequests, interactive: true)
+                let allRetriedOK = retries.count == retryRequests.count && retries.allSatisfy {
+                    $0.failureDescription == nil && ($0.outcome?.truncatedRuleCount ?? 0) == 0 && $0.outcome != nil
+                }
+                if allRetriedOK {
+                    for retry in retries {
+                        conversionCompletions[retry.target] = retry
+                        if let outcome = retry.outcome {
+                            stagedRuleCounts[retry.target.bundleIdentifier] = outcome.safariRulesCount
+                            if outcome.safariRulesCount >= warningThreshold { stagedApproachingLimit.insert(retry.target.bundleIdentifier) }
+                            else { stagedApproachingLimit.remove(retry.target.bundleIdentifier) }
+                        }
+                    }
+                    skippedNativeZapperRules = true
+                    overLimitStatus = nil
+                    hasError = false
+                    await ConcurrentLogManager.shared.warning(
+                        .filterApply, LocalizedStrings.text("Skipped native Element Zapper rules to stay within Safari's limit"),
+                        metadata: ["blocker": slot5.displayName])
+                }
+            }
+        }
+
         if let missingOutcomeTarget = platformTargets.first(where: { targetInfo in
             guard let completion = conversionCompletions[targetInfo] else { return true }
             return completion.outcome == nil && completion.failureDescription == nil
         }) {
-            if await failApplyIfCancelled() { return }
+            if await failApplyIfCancelled() {
+                await rollbackDNRRulesIfNeeded()
+                return
+            }
             await failApplyRun(
                 logMessage: LocalizedStrings.text("Failed to convert rules for blocker"),
                 metadata: [
@@ -883,10 +692,14 @@ extension AppFilterManager {
                     "error": "Conversion returned no result.",
                 ]
             )
+            await rollbackDNRRulesIfNeeded()
             return
         }
 
-        if await failApplyIfCancelled() { return }
+        if await failApplyIfCancelled() {
+            await rollbackDNRRulesIfNeeded()
+            return
+        }
 
         if let failedTarget = platformTargets.first(where: {
             conversionCompletions[$0]?.failureDescription != nil
@@ -910,10 +723,11 @@ extension AppFilterManager {
                     )
                 }
             )
+            await rollbackDNRRulesIfNeeded()
             if fullest != nil {
                 await showListRemovalPreviews(
                     inMegabytes: true, selected: allSelectedFilters, targets: platformTargets,
-                    disabledSites: disabledSites, zapperRulesText: generatedZapperRulesText
+                    disabledSites: disabledSites, zapperRulesText: skippedNativeZapperRules ? nil : generatedZapperRulesText
                 )
             }
             return
@@ -926,6 +740,7 @@ extension AppFilterManager {
                     logMessage: LocalizedStrings.text("Missing conversion result for blocker"),
                     metadata: ["blocker": targetInfo.displayName]
                 )
+                await rollbackDNRRulesIfNeeded()
                 return
             }
             let filters = filtersByTargetInfo[completion.target] ?? []
@@ -963,28 +778,22 @@ extension AppFilterManager {
 
             overallSafariRulesApplied += ruleCountForThisTarget
         }
-        await MainActor.run {
-            self.lastConversionTime = String(
-                format: "%.2fs", Date().timeIntervalSince(overallConversionStartTime))
-        }
+        lastConversionTime = String(format: "%.2fs", Date().timeIntervalSince(overallConversionStartTime))
         await ConcurrentLogManager.shared.info(
             .filterApply, LocalizedStrings.text("Conversion phase summary"),
             metadata: [
                 "targets": "\(conversionMetrics.count)",
                 "assignedFilters": "\(conversionMetrics.reduce(0) { $0 + $1.filterCount })",
-                "cacheHits": "\(conversionMetrics.filter { $0.reusedCachedBase }.count)",
+                "cacheHits": "\(conversionMetrics.filter(\.reusedCachedBase).count)",
                 "cacheMisses": "\(conversionMetrics.filter { !$0.reusedCachedBase }.count)",
                 "changedOutputs": "\(conversionMetrics.filter(\.outputChanged).count)",
                 "unchangedOutputs": "\(conversionMetrics.filter { !$0.outputChanged }.count)",
                 "totalRules": "\(conversionMetrics.reduce(0) { $0 + $1.safariRules })",
                 "advancedRules": "\(conversionMetrics.reduce(0) { $0 + $1.advancedRules })",
                 "truncatedRules": "\(conversionMetrics.reduce(0) { $0 + $1.truncatedRules })",
-                "conversionTime": await MainActor.run { self.lastConversionTime },
-                "avgTargetMs": conversionMetrics.isEmpty
-                    ? "0"
-                    : "\(conversionMetrics.reduce(0) { $0 + $1.durationMs } / conversionMetrics.count)",
-                "slowestTarget": conversionMetrics.max(by: { $0.durationMs < $1.durationMs })
-                    .map { "\($0.blockerName)@\($0.durationMs)ms" } ?? "n/a",
+                "conversionTime": lastConversionTime,
+                "avgTargetMs": conversionMetrics.isEmpty ? "0" : "\(conversionMetrics.reduce(0) { $0 + $1.durationMs } / conversionMetrics.count)",
+                "slowestTarget": conversionMetrics.max(by: { $0.durationMs < $1.durationMs }).map { "\($0.blockerName)@\($0.durationMs)ms" } ?? "n/a",
             ])
 
         let totalTruncatedRules = conversionMetrics.reduce(0) { $0 + $1.truncatedRules }
@@ -994,191 +803,162 @@ extension AppFilterManager {
                 metadata: ["truncatedRules": "\(totalTruncatedRules)", "ruleLimit": "\(ruleLimit)"],
                 statusMessage: overLimitStatus
             )
+            await rollbackDNRRulesIfNeeded()
             await showListRemovalPreviews(
                 inMegabytes: false, selected: allSelectedFilters, targets: platformTargets,
-                disabledSites: disabledSites, zapperRulesText: generatedZapperRulesText
+                disabledSites: disabledSites, zapperRulesText: skippedNativeZapperRules ? nil : generatedZapperRulesText
             )
             return
+        }
+
+        // Catch site switches made in Safari during conversion before reloading.
+        _ = await dataManager.refreshFromDiskIfModified()
+        let postCompileDisabledSites = effectiveFilterDisabledSites()
+        if postCompileDisabledSites != disabledSites {
+            disabledSites = postCompileDisabledSites
+            runSnapshot.disabledSites = disabledSites
+            activeApplySnapshot?.disabledSites = disabledSites
+            _ = await Self.fastUpdateDisabledSitesTargets(platformTargets, disabledSites: disabledSites)
+            if case .success = await saveDNRRules(for: allSelectedFilters, sites: disabledSites) { Self.notifyDNRRulesChanged() }
         }
 
         let publishedRuleCounts = stagedRuleCounts
         let publishedApproachingLimit = stagedApproachingLimit
-        await MainActor.run {
-            self.progress = 0.7
-            self.applyProgressViewModel.updatePhaseCompletion(converting: true, reloading: false)
-        }
+        progress = 0.7
+        applyProgressViewModel.updatePhaseCompletion(converting: true, reloading: false)
 
-        // The per-page engine goes first: it is quick, and a Scripts extension
-        // that sees the new native rules then finds the matching engine. A failed
-        // publish ends the run before any native reload, so Safari keeps the rules
-        // it already had.
+        // The per-page engine goes first so a Scripts extension that sees new native rules
+        // finds the matching engine. A failed publish ends the run before any native reload.
         do {
+            let combinedAdvancedRules: String
             if !advancedRulesByTarget.isEmpty {
-                await MainActor.run {
-                    self.applyProgressViewModel.updateStageDescription(
-                        LocalizedStrings.text("Building combined filter engine...", comment: "Apply pipeline stage")
-                    )
-                }
-
-                let orderedAdvancedRules = platformTargets.compactMap {
-                    advancedRulesByTarget[$0.bundleIdentifier]
-                }
-
+                applyProgressViewModel.updateStageDescription(LocalizedStrings.text("Building combined filter engine...", comment: "Apply pipeline stage"))
+                combinedAdvancedRules = platformTargets.compactMap { advancedRulesByTarget[$0.bundleIdentifier] }.joined(separator: "\n")
                 let totalLines = conversionMetrics.reduce(0) { $0 + $1.advancedRules }
-                try await Task.detached {
-                    let combinedAdvancedRules = orderedAdvancedRules.joined(separator: "\n")
-                    await ConcurrentLogManager.shared.info(
-                        .filterApply, LocalizedStrings.text("Building filter engine"),
-                        metadata: [
-                            "targetCount": "\(advancedRulesByTarget.count)",
-                            "totalLines": "\(totalLines)",
-                        ])
-
-                    try ContentBlockerService.publishCombinedFilterEngine(
-                        combinedAdvancedRules: combinedAdvancedRules,
-                        groupIdentifier: GroupIdentifier.shared.value
-                    )
-                }.value
+                await ConcurrentLogManager.shared.info(
+                    .filterApply, LocalizedStrings.text("Building filter engine"),
+                    metadata: ["targetCount": "\(advancedRulesByTarget.count)", "totalLines": "\(totalLines)"])
             } else {
-                await ConcurrentLogManager.shared.debug(
-                    .filterApply, LocalizedStrings.text("No advanced rules found, clearing filter engine"), metadata: [:])
-                try await Task.detached {
-                    try ContentBlockerService.publishCombinedFilterEngine(
-                        combinedAdvancedRules: "",
-                        groupIdentifier: GroupIdentifier.shared.value
-                    )
-                }.value
+                combinedAdvancedRules = ""
+                await ConcurrentLogManager.shared.debug(.filterApply, LocalizedStrings.text("No advanced rules found, clearing filter engine"), metadata: [:])
             }
+            try await Task.detached {
+                try ContentBlockerService.publishCombinedFilterEngine(
+                    combinedAdvancedRules: combinedAdvancedRules, groupIdentifier: GroupIdentifier.shared.value)
+            }.value
         } catch {
             await failApplyRun(
                 logMessage: LocalizedStrings.text("Advanced engine publish failed"),
-                metadata: ["error": LogErrorDescriber.describe(error)],
-                dismissProgressSheet: false
-            )
+                metadata: ["error": LogErrorDescriber.describe(error)], dismissProgressSheet: false)
+            await rollbackDNRRulesIfNeeded()
             return
         }
+        // Safari's published outputs now diverge from the old baseline; mark pending before reloading.
+        dnrRulesPublishedForNewSelection = false
+        markNonSelectionChangesPending(persist: false)
 
-        // Reloading phase
-        await MainActor.run {
-            self.processedFiltersCount = 0
-            self.applyProgressViewModel.updateStageDescription(
-                LocalizedStrings.text("Reloading Safari extensions...", comment: "Apply pipeline stage")
-            )
-            self.applyProgressViewModel.updateProcessedCount(0, total: totalFiltersCount)
-            self.applyProgressViewModel.updateReloadingDone(0)
-            self.applyProgressViewModel.updateCurrentFilter("")
-        }
+        processedFiltersCount = 0
+        applyProgressViewModel.updateStageDescription(LocalizedStrings.text("Reloading Safari extensions...", comment: "Apply pipeline stage"))
+        applyProgressViewModel.updateProcessedCount(0, total: totalFiltersCount)
+        applyProgressViewModel.updateReloadingDone(0)
+        applyProgressViewModel.updateCurrentFilter("")
 
         let reloadSummary: ReloadPhaseSummary
-        if allowPausedResume {
-            // Safari's extension reads the shared pause state, not this run's
-            // allowPausedResume override. The resume window lets it load the
-            // prepared rules rather than certify another inert list as a successful resume.
+        var resumeWindowExpired = false
+        let needsResumeWindow = allowPausedResume
+            && (BlockingPauseStore.isPaused(.filters) || BlockingPauseStore.isPaused(.elementZapper))
+        if needsResumeWindow {
             BlockingPauseStore.setResumeApplying()
-            reloadSummary = await BlockingPauseStore.withContentBlockingResumed {
-                await reloadContentBlockers(platformTargets, ruleCounts: publishedRuleCounts)
+            let (summary, windowOpen) = await BlockingPauseStore.withContentBlockingResumed {
+                let heartbeat = Task.detached(priority: .utility) {
+                    let key = BlockingPauseStore.contentBlockingResumingUntilKey
+                    let stepNs = UInt64(max(10, BlockingPauseStore.resumeTimeout / 4) * 1_000_000_000)
+                    while !Task.isCancelled {
+                        try? await Task.sleep(nanoseconds: stepNs)
+                        guard !Task.isCancelled else { break }
+                        let now = Date().timeIntervalSince1970
+                        guard let defaults = GroupIdentifier.shared.userDefaults(for: GroupIdentifier.shared.value),
+                              defaults.double(forKey: key) > now else { break }
+                        defaults.set(now + BlockingPauseStore.resumeTimeout, forKey: key)
+                        BlockingPauseStore.setResumeApplying()
+                    }
+                }
+                defer { heartbeat.cancel() }
+                let summary = await reloadContentBlockers(platformTargets, ruleCounts: publishedRuleCounts, failIfPaused: true)
+                let stillOpen = (GroupIdentifier.shared.userDefaults(for: GroupIdentifier.shared.value)?
+                    .double(forKey: BlockingPauseStore.contentBlockingResumingUntilKey) ?? 0) > Date().timeIntervalSince1970
+                return (summary, stillOpen)
+            }
+            reloadSummary = summary
+            resumeWindowExpired = !windowOpen
+            if resumeWindowExpired {
+                hasError = true
+                statusDescription = LocalizedStrings.text("Resuming blocking timed out. Try again.", comment: "Apply pipeline resume timeout status")
             }
         } else {
             reloadSummary = await reloadContentBlockers(platformTargets, ruleCounts: publishedRuleCounts)
         }
-        let allReloadsSuccessful = reloadSummary.allSuccessful
+        let allReloadsSuccessful = reloadSummary.allSuccessful && !resumeWindowExpired
         let activeReloads = reloadSummary.metrics.filter { !$0.skipped }
         let reloadDurationMs = reloadSummary.durationMs
-
-        await MainActor.run {
-            self.lastReloadTime = String(format: "%.2fs", Double(reloadDurationMs) / 1000)
-        }
+        lastReloadTime = String(format: "%.2fs", Double(reloadDurationMs) / 1000)
 
         let failedReloads = activeReloads.filter { !$0.success && !$0.disabledInSafari }
         let failedReloadNames = Set(failedReloads.map(\.blockerName))
         let failedReloadIDs = Set(platformTargets.filter { failedReloadNames.contains($0.displayName) }.map(\.bundleIdentifier))
-        await MainActor.run {
-            self.failedReloadTargets = platformTargets.filter { failedReloadNames.contains($0.displayName) }
-            // Keep previously loaded counts for any blocker whose reload failed.
-            var mergedCounts = self.ruleCountsByExtension
-            var mergedApproaching = self.extensionsApproachingLimit
-            for target in platformTargets where !failedReloadIDs.contains(target.bundleIdentifier) {
-                let id = target.bundleIdentifier
-                if let count = publishedRuleCounts[id] {
-                    mergedCounts[id] = count
-                }
-                if publishedApproachingLimit.contains(id) {
-                    mergedApproaching.insert(id)
-                } else {
-                    mergedApproaching.remove(id)
-                }
-            }
-            self.ruleCountsByExtension = mergedCounts
-            self.extensionsApproachingLimit = mergedApproaching
-            self.lastRuleCount = platformTargets.reduce(0) { $0 + (mergedCounts[$1.bundleIdentifier] ?? 0) }
+        failedReloadTargets = platformTargets.filter { failedReloadNames.contains($0.displayName) }
+        // Keep previously loaded counts for any blocker whose reload failed.
+        var mergedCounts = ruleCountsByExtension
+        var mergedApproaching = extensionsApproachingLimit
+        for target in platformTargets where !failedReloadIDs.contains(target.bundleIdentifier) {
+            let id = target.bundleIdentifier
+            if let count = publishedRuleCounts[id] { mergedCounts[id] = count }
+            if publishedApproachingLimit.contains(id) { mergedApproaching.insert(id) } else { mergedApproaching.remove(id) }
         }
+        ruleCountsByExtension = mergedCounts
+        extensionsApproachingLimit = mergedApproaching
+        lastRuleCount = platformTargets.reduce(0) { $0 + (mergedCounts[$1.bundleIdentifier] ?? 0) }
+
         let skippedReloads = reloadSummary.metrics.filter(\.skipped)
         let retriedReloads = activeReloads.filter { $0.attempts > 1 }
         let totalReloadAttempts = activeReloads.reduce(0) { $0 + $1.attempts }
         let reloadMetadata: [String: String] = [
-            "targets": "\(reloadSummary.metrics.count)",
-            "activeTargets": "\(activeReloads.count)",
-            "failedTargets": "\(failedReloads.count)",
-            "retriedTargets": "\(retriedReloads.count)",
+            "targets": "\(reloadSummary.metrics.count)", "activeTargets": "\(activeReloads.count)",
+            "failedTargets": "\(failedReloads.count)", "retriedTargets": "\(retriedReloads.count)",
             "totalAttempts": "\(totalReloadAttempts)",
-            "avgAttempts": activeReloads.isEmpty ? "0" : String(
-                format: "%.2f",
-                Double(totalReloadAttempts) / Double(activeReloads.count)
-            ),
-            "reloadTime": await MainActor.run { self.lastReloadTime },
-            "slowestTarget": activeReloads.max(by: { $0.durationMs < $1.durationMs })
-                .map { "\($0.blockerName)@\($0.durationMs)ms" } ?? "n/a",
+            "avgAttempts": activeReloads.isEmpty ? "0" : String(format: "%.2f", Double(totalReloadAttempts) / Double(activeReloads.count)),
+            "reloadTime": lastReloadTime,
+            "slowestTarget": activeReloads.max(by: { $0.durationMs < $1.durationMs }).map { "\($0.blockerName)@\($0.durationMs)ms" } ?? "n/a",
             "reloadDurationMs": "\(reloadDurationMs)",
             "failedNames": failedReloads.prefix(3).map(\.blockerName).joined(separator: ","),
-            "skippedTargets": "\(skippedReloads.count)",
-            "skippedNames": skippedReloads.map(\.blockerName).joined(separator: ","),
+            "skippedTargets": "\(skippedReloads.count)", "skippedNames": skippedReloads.map(\.blockerName).joined(separator: ","),
             "disabledTargets": "\(reloadSummary.disabledInSafariNames.count)",
             "disabledNames": reloadSummary.disabledInSafariNames.joined(separator: ","),
         ]
-
         if allReloadsSuccessful {
-            await ConcurrentLogManager.shared.info(
-                .filterApply, LocalizedStrings.text("Reload phase summary"),
-                metadata: reloadMetadata)
+            await ConcurrentLogManager.shared.info(.filterApply, LocalizedStrings.text("Reload phase summary"), metadata: reloadMetadata)
         } else {
             await ConcurrentLogManager.shared.warning(
-                .filterApply,
-                LocalizedStrings.text("Reload phase had failures; continuing with advanced rules processing"),
-                metadata: reloadMetadata)
+                .filterApply, LocalizedStrings.text("Reload phase had failures; continuing with advanced rules processing"), metadata: reloadMetadata)
         }
 
         if await failApplyIfCancelled() { return }
 
-        await MainActor.run {
-            self.progress = 0.9
-            self.applyProgressViewModel.updatePhaseCompletion(reloading: true, saving: false)
-        }
+        progress = 0.9
+        applyProgressViewModel.updatePhaseCompletion(reloading: true, saving: false)
 
-        let advancedEngineStatus = advancedRulesByTarget.isEmpty
-            ? "cleared"
-            : "\(advancedRulesByTarget.count) targets combined"
-        await MainActor.run {
-            self.progress = 1.0
-            // The applied state is committed as the run ends, so pending
-            // changes never outlive it and Apply can't flash (#1088). Ending
-            // later showed the raw status line in the update banner (#1087).
-            if allReloadsSuccessful && !self.hasError {
-                self.commitApplySnapshot(runSnapshot)
-            }
-            self.isLoading = false
+        let advancedEngineStatus = advancedRulesByTarget.isEmpty ? "cleared" : "\(advancedRulesByTarget.count) targets combined"
+        progress = 1.0
+        if allReloadsSuccessful && !hasError { commitApplySnapshot(runSnapshot) }
+        isLoading = false
 
-            // Hard failure already presented (e.g. advanced engine). Keep that terminal state.
-            if self.applyProgressViewModel.state.mode == .failed {
-                self.applyProgressViewModel.updateIsLoading(false)
-                return
-            }
-
-            let advancedEngineAvailable = !self.hasError
+        if applyProgressViewModel.state.mode == .failed {
+            applyProgressViewModel.updateIsLoading(false)
+        } else {
+            let advancedEngineAvailable = !hasError
             var resultWarning: String?
-
             if allReloadsSuccessful && advancedEngineAvailable {
-                self.statusDescription =
-                    "Applied rules to \(filtersByTargetInfo.keys.count) blocker(s). Total: \(overallSafariRulesApplied) Safari rules. Advanced engine: \(advancedEngineStatus)."
+                statusDescription = "Applied rules to \(filtersByTargetInfo.keys.count) blocker(s). Total: \(overallSafariRulesApplied) Safari rules. Advanced engine: \(advancedEngineStatus)."
                 if !reloadSummary.disabledInSafariNames.isEmpty {
                     resultWarning = LocalizedStrings.format(
                         "%@ turned off in Safari. Enable them in Safari settings to load the applied rules.",
@@ -1189,85 +969,60 @@ extension AppFilterManager {
                     resultWarning = LocalizedStrings.format(
                         "%d URL parameter rules were dropped: Safari allows at most %d.",
                         comment: "Apply pipeline warning when removeparam rules exceed Safari's dynamic rule limit",
-                        removeParamTruncatedRules,
-                        RemoveParamDNRRuleGenerator.maxGeneratedRules
+                        removeParamTruncatedRules, RemoveParamDNRRuleGenerator.maxGeneratedRules
                     )
                 }
             } else if !allReloadsSuccessful {
-                // Prefer the concrete reload failure names when available.
-                if self.statusDescription.lowercased().contains("failed to reload") {
-                    resultWarning = self.statusDescription
+                if statusDescription.lowercased().contains("failed to reload") {
+                    resultWarning = statusDescription
                 } else {
                     resultWarning = LocalizedStrings.text(
                         "Converted rules, but one or more extensions failed to reload after 5 attempts.",
                         comment: "Apply pipeline partial reload failure warning"
                     )
-                    self.statusDescription = resultWarning ?? self.statusDescription
+                    statusDescription = resultWarning ?? statusDescription
                 }
             } else if !advancedEngineAvailable {
-                resultWarning = self.statusDescription
+                resultWarning = statusDescription
             }
-
-            self.applyProgressViewModel.markFinished(
-                statusMessage: self.statusDescription,
-                resultWarning: resultWarning
-            )
-            self.applyProgressViewModel.updateIsLoading(false)
+            applyProgressViewModel.markFinished(statusMessage: statusDescription, resultWarning: resultWarning)
+            applyProgressViewModel.updateIsLoading(false)
         }
 
-        let applySucceeded = await MainActor.run {
-            allReloadsSuccessful && !self.hasError
-        }
-        if applySucceeded {
+        if allReloadsSuccessful && !hasError {
             PendingFilterUpdateRevisions.acknowledge(pendingRevisionSnapshot)
+            removeDeselectedPendingRevisions(previouslyApplied: previouslyAppliedFilterIDs)
             // Cleanup is deliberately post-success: a failed conversion/reload/engine publish
             // must leave the previous downloadable baseline and validators intact.
             let cleanupSucceeded = await clearDownloadedStateForDeselectedRemoteFilters(
-                appliedFilters: runSnapshot.filters,
-                disabledScriptIDs: disabledScriptIDs
+                appliedFilters: runSnapshot.filters, disabledScriptIDs: disabledScriptIDs
             )
-            await MainActor.run {
-                if cleanupSucceeded {
-                    self.lastApplySucceeded = true
-                    self.persistUpgradeRebuildSignature()
-                    self.clearFailedUpgradeRebuildSignature()
-                    CosmeticFilteringPreference.recordCompiledSites(runSnapshot.cosmeticSites)
-                } else {
-                    // Leftover downloads of turned-off lists need another apply.
-                    self.markNonSelectionChangesPending()
-                }
+            if cleanupSucceeded {
+                lastApplySucceeded = true
+                persistUpgradeRebuildSignature()
+                clearFailedUpgradeRebuildSignature()
+                CosmeticFilteringPreference.recordCompiledSites(runSnapshot.cosmeticSites)
+            } else {
+                markNonSelectionChangesPending()
             }
-            await refreshAppliedSourceRuleCounts(
-                for: allSelectedFilters,
-                admittedCountsByFilterID: appliedSourceRuleCountsByFilterID
-            )
+            await refreshAppliedSourceRuleCounts(for: allSelectedFilters, admittedCountsByFilterID: appliedSourceRuleCountsByFilterID)
+            _ = await dataManager.refreshFromDiskIfModified()
+            if !allSelectedFilters.isEmpty, effectiveFilterDisabledSites() != disabledSites,
+               await performFastDisabledSitesApply(), cleanupSucceeded {
+                runSnapshot.disabledSites = lastKnownDisabledSites
+                commitApplySnapshot(runSnapshot)
+            }
         }
 
-        // Keep showingApplyProgressSheet = true until user dismisses it if it was successful or had errors.
-        // Or: showingApplyProgressSheet = false // if you want it to auto-dismiss on error
-
         await saveFilterLists()
-
-        // Persist the counts this run loaded into Safari. A run cancelled before here
-        // returned above and commits nothing, so the counts fall back to the stored ones.
-        // Limit: a cancel during the reload phase can leave Safari holding new rules for
-        // blockers that reloaded before the cancel, and their counts lag until the next apply.
-        // Reload failures still commit, as before.
         await saveRuleCounts()
 
-        // Final summary log
-        let (hasErrorValueForLog, statusDesc) = await MainActor.run { (self.hasError, self.statusDescription) }
-
-        if allReloadsSuccessful && !hasErrorValueForLog {
-            await ConcurrentLogManager.shared.info(
-                .filterApply, LocalizedStrings.text("Process completed successfully"), metadata: ["status": statusDesc])
-        } else if !hasErrorValueForLog {
-            await ConcurrentLogManager.shared.warning(
-                .filterApply, LocalizedStrings.text("Process completed with reload issues"),
-                metadata: ["status": statusDesc])
+        if allReloadsSuccessful && !hasError {
+            await ConcurrentLogManager.shared.info(.filterApply, LocalizedStrings.text("Process completed successfully"), metadata: ["status": statusDescription])
+        } else if !hasError {
+            await ConcurrentLogManager.shared.warning(.filterApply, LocalizedStrings.text("Process completed with reload issues"), metadata: ["status": statusDescription])
         } else {
-            await ConcurrentLogManager.shared.error(
-                .filterApply, LocalizedStrings.text("Process completed with errors"), metadata: ["status": statusDesc])
+            await ConcurrentLogManager.shared.error(.filterApply, LocalizedStrings.text("Process completed with errors"), metadata: ["status": statusDescription])
         }
     }
 
@@ -1354,73 +1109,43 @@ extension AppFilterManager {
 
         let started = await performExclusiveApply { [self] in
             lastApplySucceeded = false
-            if normalized == .all {
-                BlockingPauseStore.setPaused(true)
-            } else {
-                BlockingPauseStore.setPausedComponents(normalized)
-            }
+            if normalized == .all { BlockingPauseStore.setPaused(true) }
+            else { BlockingPauseStore.setPausedComponents(normalized) }
             UserScriptManager.invalidateDocumentStartExecutionCache()
-            if normalized.contains(.elementZapper) {
-                ZapperRuleManager.notifySafariRulesChanged()
-            }
-            await MainActor.run {
-                self.hasError = false
-                self.pausedComponents = normalized
-                self.isBlockingPaused = true
-                self.statusDescription = LocalizedStrings.text(
-                    "Pausing blocking...",
-                    comment: "Apply pipeline pause status"
-                )
-                self.applyProgressViewModel.updateStageDescription(
-                    LocalizedStrings.text("Pausing blocking...", comment: "Apply pipeline stage")
-                )
-                self.applyProgressViewModel.updatePhaseCompletion(updating: true, scripts: true)
-            }
+            if normalized.contains(.elementZapper) { ZapperRuleManager.notifySafariRulesChanged() }
+            hasError = false
+            pausedComponents = normalized
+            isBlockingPaused = true
+            statusDescription = LocalizedStrings.text("Pausing blocking...", comment: "Apply pipeline pause status")
+            applyProgressViewModel.updateStageDescription(LocalizedStrings.text("Pausing blocking...", comment: "Apply pipeline stage"))
+            applyProgressViewModel.updatePhaseCompletion(updating: true, scripts: true)
 
             if normalized == .all {
-                let cleared = await self.clearAllExtensionsAndEngine()
-                await MainActor.run {
-                    self.lastRuleCount = 0
-                    self.ruleCountsByExtension.removeAll()
-                    self.extensionsApproachingLimit.removeAll()
-                }
-                await self.saveRuleCounts()
-                await MainActor.run {
-                    self.isLoading = false
-                    self.showingApplyProgressSheet = false
-                    if cleared {
-                        self.lastApplySucceeded = true
-                        self.persistUpgradeRebuildSignature()
-                        self.clearFailedUpgradeRebuildSignature()
-                        self.markCurrentStateApplied()
-                        self.statusDescription = LocalizedStrings.text(
-                            "Blocking paused", comment: "Apply pipeline pause status"
-                        )
-                    }
+                let cleared = await clearAllExtensionsAndEngine()
+                await clearRuleCountsAndSave()
+                isLoading = false
+                showingApplyProgressSheet = false
+                if cleared {
+                    lastApplySucceeded = true
+                    persistUpgradeRebuildSignature()
+                    clearFailedUpgradeRebuildSignature()
+                    markCurrentStateApplied()
+                    statusDescription = LocalizedStrings.text("Blocking paused", comment: "Apply pipeline pause status")
                 }
             } else {
-                await applyChangesUnlocked(
-                    allowUserInteraction: false,
-                    prepareState: true,
-                    skipPreApplyUpdates: false,
-                    allowPausedResume: false
-                )
+                await applyChangesUnlocked(allowUserInteraction: false, prepareState: true, skipPreApplyUpdates: false, allowPausedResume: false)
             }
         }
 
         if !started {
             let persisted = BlockingPauseStore.pausedComponents()
-            self.pausedComponents = persisted
-            self.isBlockingPaused = !persisted.isEmpty
+            pausedComponents = persisted
+            isBlockingPaused = !persisted.isEmpty
         }
 
         let succeeded = started && lastApplySucceeded && !hasError
-        if started && !succeeded {
-            await failClosedAfterStartedPauseTransition()
-        }
-        if !succeeded {
-            Haptics.play(.failure)
-        }
+        if started && !succeeded { await failClosedAfterStartedPauseTransition() }
+        if !succeeded { Haptics.play(.failure) }
         await ConcurrentLogManager.shared.operation("pause-result", fields: ["result": succeeded ? "succeeded" : "failed", "started": String(started), "components": String(BlockingPauseStore.pausedComponents().rawValue)], level: succeeded ? .info : .error)
         return succeeded
     }
@@ -1428,16 +1153,9 @@ extension AppFilterManager {
     private func failClosedAfterStartedPauseTransition() async {
         BlockingPauseStore.setPaused(true)
         UserScriptManager.invalidateDocumentStartExecutionCache()
-        await MainActor.run {
-            self.pausedComponents = .all
-            self.isBlockingPaused = true
-            if self.statusDescription.isEmpty {
-                self.statusDescription = LocalizedStrings.text(
-                    "Failed",
-                    comment: "Apply pipeline pause failure status"
-                )
-            }
-        }
+        pausedComponents = .all
+        isBlockingPaused = true
+        if statusDescription.isEmpty { statusDescription = LocalizedStrings.text("Failed", comment: "Apply pipeline pause failure status") }
     }
 
     @discardableResult
@@ -1447,81 +1165,49 @@ extension AppFilterManager {
 
     private func resumeBlocking() async -> Bool {
         guard !BlockingPauseStore.pausedComponents().isEmpty else {
-            await MainActor.run {
-                self.pausedComponents = []
-                self.isBlockingPaused = false
-            }
+            pausedComponents = []
+            isBlockingPaused = false
             return true
         }
 
         let started = await performExclusiveApply { [self] in
+            let priorPaused = BlockingPauseStore.pausedComponents()
+            let wasContentBlockingPaused = priorPaused.contains(.filters) && priorPaused.contains(.elementZapper)
             lastApplySucceeded = false
             BlockingPauseStore.setResumeApplying()
-            // Keep shared consumers paused while preparing the rules. The reload
-            // phase temporarily lets Safari read them before we commit the resume.
-            BlockingPauseStore.setPaused(true)
+            BlockingPauseStore.setPausedComponents(priorPaused)
             UserScriptManager.invalidateDocumentStartExecutionCache()
-            await MainActor.run {
-                self.pausedComponents = []
-                self.isBlockingPaused = false
-                self.statusDescription = LocalizedStrings.text(
-                    "Applying filters...\n(This may take a while)",
-                    comment: "Apply pipeline resume status"
-                )
-            }
+            pausedComponents = []
+            isBlockingPaused = false
+            statusDescription = LocalizedStrings.text("Applying filters...\n(This may take a while)", comment: "Apply pipeline resume status")
             await Task.yield()
-            await applyChangesUnlocked(
-                allowUserInteraction: false,
-                prepareState: true,
-                skipPreApplyUpdates: false,
-                allowPausedResume: true
-            )
+            await applyChangesUnlocked(allowUserInteraction: false, prepareState: true, skipPreApplyUpdates: false, allowPausedResume: true)
 
-            let succeeded = lastApplySucceeded && !hasError
-                && !Task.isCancelled && !ApplyCancellation.isCancelled
+            let succeeded = lastApplySucceeded && !hasError && !Task.isCancelled && !ApplyCancellation.isCancelled
             if succeeded {
                 BlockingPauseStore.setPaused(false)
                 UserScriptManager.invalidateDocumentStartExecutionCache()
                 ZapperRuleManager.notifySafariRulesChanged()
-                await MainActor.run {
-                    self.pausedComponents = []
-                    self.isBlockingPaused = false
-                    self.statusDescription = LocalizedStrings.text(
-                        "Blocking resumed", comment: "Apply pipeline resume status"
-                    )
-                }
+                pausedComponents = []
+                isBlockingPaused = false
+                statusDescription = LocalizedStrings.text("Blocking resumed", comment: "Apply pipeline resume status")
             } else {
-                BlockingPauseStore.setPaused(true)
+                BlockingPauseStore.setPausedComponents(priorPaused)
                 UserScriptManager.invalidateDocumentStartExecutionCache()
                 ZapperRuleManager.notifySafariRulesChanged()
-                // Some targets may already have loaded active rules. Undo that
-                // even on cancellation; changing the flag alone cannot change
-                // Safari's compiled lists. Cleanup runs in its own detached task.
-                _ = await clearAllExtensionsAndEngine(ignoringCancellation: true)
+                if wasContentBlockingPaused { _ = await clearAllExtensionsAndEngine(ignoringCancellation: true) }
                 lastApplySucceeded = false
-                await MainActor.run {
-                    self.pausedComponents = .all
-                    self.isBlockingPaused = true
-                    if self.statusDescription.isEmpty {
-                        self.statusDescription = LocalizedStrings.text(
-                            "Failed to resume blocking.",
-                            comment: "Apply pipeline resume failure status"
-                        )
-                    }
+                pausedComponents = priorPaused
+                isBlockingPaused = !priorPaused.isEmpty
+                if statusDescription.isEmpty {
+                    statusDescription = LocalizedStrings.text("Failed to resume blocking.", comment: "Apply pipeline resume failure status")
                 }
             }
         }
         let resumed = started && lastApplySucceeded && !BlockingPauseStore.isPaused()
-        // An in-app resume must also end the shared status; left at applying, the
-        // Safari popup would keep reading "Resuming" after a failure.
         if started {
-            if resumed {
-                BlockingPauseStore.setResumeSucceeded()
-            } else {
-                BlockingPauseStore.setResumeFailed(
-                    statusDescription.isEmpty ? "Failed to resume blocking." : statusDescription
-                )
-            }
+            if resumed { BlockingPauseStore.setResumeSucceeded() }
+            else { BlockingPauseStore.setResumeFailed(statusDescription.isEmpty ? "Failed to resume blocking." : statusDescription) }
         }
         return resumed
     }
@@ -1575,24 +1261,16 @@ extension AppFilterManager {
         admittedCountsByFilterID: [UUID: Int]
     ) async {
         let selectedIDs = Set(selectedFilters.map(\.id))
-        await MainActor.run {
-            for index in self.filterLists.indices {
-                let filterID = self.filterLists[index].id
-                if let count = admittedCountsByFilterID[filterID] {
-                    self.filterLists[index].uniqueRuleCount = count
-                } else if selectedIDs.contains(filterID) || !self.filterLists[index].isSelected {
-                    self.filterLists[index].uniqueRuleCount = nil
-                }
+        for index in filterLists.indices {
+            let filterID = filterLists[index].id
+            if let count = admittedCountsByFilterID[filterID] {
+                filterLists[index].uniqueRuleCount = count
+            } else if selectedIDs.contains(filterID) || !filterLists[index].isSelected {
+                filterLists[index].uniqueRuleCount = nil
             }
         }
     }
 
-    /// Reloads only the blockers that failed on the last apply (#648). Rules on
-    /// disk are already current, so this skips conversion and just asks Safari
-    /// again, with the full attempt budget for each remaining target. It runs in
-    /// the same exclusive apply session as a normal run. A clean reload commits the
-    /// snapshot that run took and acknowledges the revisions that run compiled.
-    /// Revisions published after that compile stay pending.
     func retryFailedReloads() {
         let targets = failedReloadTargets
         guard !targets.isEmpty, !isLoading, !isApplyInFlight else { return }
@@ -1600,60 +1278,47 @@ extension AppFilterManager {
         isLoading = true
         applyProgressViewModel.announcesOutcome = true
         applyProgressViewModel.updateIsLoading(true)
-        // Nothing before the reload runs again, so the sheet opens on that
-        // phase instead of replaying the update check from zero.
-        applyProgressViewModel.updatePhaseCompletion(
-            updating: true, reading: true, converting: true, reloading: false)
+        applyProgressViewModel.updatePhaseCompletion(updating: true, reading: true, converting: true, reloading: false)
         applyProgressViewModel.updateProcessedCount(0, total: targets.count)
         applyProgressViewModel.updateReloadingDone(0)
         applyProgressViewModel.updateCurrentFilter("")
-        applyProgressViewModel.updateStageDescription(
-            LocalizedStrings.text("Reloading Safari extensions...", comment: "Apply pipeline stage")
-        )
+        applyProgressViewModel.updateStageDescription(LocalizedStrings.text("Reloading Safari extensions...", comment: "Apply pipeline stage"))
         Task {
             let started = await performExclusiveApply { [self] in
                 let summary = await reloadContentBlockers(targets)
-                let stillFailing = Set(summary.metrics.filter { !$0.success && !$0.disabledInSafari }.map(\.blockerName))
-                await MainActor.run {
-                    self.failedReloadTargets = targets.filter { stillFailing.contains($0.displayName) }
-                    self.lastReloadTime = String(format: "%.2fs", Double(summary.durationMs) / 1000)
-                    let warning: String?
-                    if self.failedReloadTargets.isEmpty {
-                        warning = nil
-                        self.hasError = false
-                        self.lastApplySucceeded = true
-                        if let snapshot = self.activeApplySnapshot {
-                            self.commitApplySnapshot(snapshot)
-                            if let pendingRevisions = snapshot.pendingRevisionsSnapshot {
-                                PendingFilterUpdateRevisions.acknowledge(pendingRevisions)
-                            }
+                let settled = Set(summary.metrics.filter { $0.success || $0.disabledInSafari }.map(\.blockerName))
+                failedReloadTargets = targets.filter { !settled.contains($0.displayName) }
+                lastReloadTime = String(format: "%.2fs", Double(summary.durationMs) / 1000)
+                let warning: String?
+                if failedReloadTargets.isEmpty {
+                    warning = nil
+                    hasError = false
+                    lastApplySucceeded = true
+                    if let snapshot = activeApplySnapshot {
+                        commitApplySnapshot(snapshot)
+                        if let pendingRevisions = snapshot.pendingRevisionsSnapshot {
+                            PendingFilterUpdateRevisions.acknowledge(pendingRevisions)
                         }
-                        self.persistUpgradeRebuildSignature()
-                        self.clearFailedUpgradeRebuildSignature()
-                        self.statusDescription = LocalizedStrings.text(
-                            "All extensions reloaded.", comment: "Targeted reload retry succeeded")
-                    } else {
-                        warning = LocalizedStrings.format(
-                            "%@ still failed to reload. Safari may need a restart.",
-                            comment: "Targeted reload retry still failing",
-                            self.failedReloadTargets.map(\.displayName).joined(separator: ", ")
-                        )
-                        self.statusDescription = warning ?? self.statusDescription
                     }
-                    self.applyProgressViewModel.markFinished(
-                        statusMessage: self.statusDescription,
-                        resultWarning: warning
+                    persistUpgradeRebuildSignature()
+                    clearFailedUpgradeRebuildSignature()
+                    statusDescription = LocalizedStrings.text("All extensions reloaded.", comment: "Targeted reload retry succeeded")
+                } else {
+                    warning = LocalizedStrings.format(
+                        "%@ still failed to reload. Safari may need a restart.",
+                        comment: "Targeted reload retry still failing",
+                        failedReloadTargets.map(\.displayName).joined(separator: ", ")
                     )
-                    self.isLoading = false
+                    statusDescription = warning ?? statusDescription
                 }
+                applyProgressViewModel.markFinished(statusMessage: statusDescription, resultWarning: warning)
+                isLoading = false
                 await saveRuleCounts()
             }
             if !started {
-                await MainActor.run {
-                    self.isLoading = false
-                    self.showingApplyProgressSheet = false
-                    self.applyProgressViewModel.cancelProgressRun()
-                }
+                isLoading = false
+                showingApplyProgressSheet = false
+                applyProgressViewModel.cancelProgressRun()
             }
         }
     }
@@ -1665,13 +1330,10 @@ extension AppFilterManager {
         let disabledInSafariNames: [String]
         let durationMs: Int
     }
-
-
-
-
     func reloadContentBlockers(
         _ targets: [ContentBlockerTargetInfo],
-        ruleCounts: [String: Int]? = nil
+        ruleCounts: [String: Int]? = nil,
+        failIfPaused: Bool = false
     ) async -> ReloadPhaseSummary {
         let totalCount = targets.count
 
@@ -1686,6 +1348,7 @@ extension AppFilterManager {
             ),
             groupIdentifier: groupIdentifier,
             maxConcurrent: ContentBlockerReloadPolicy.defaultConcurrency(interactive: true),
+            failIfPaused: failIfPaused,
             onResult: { item in
             completed += 1
             let name = item.target.displayName
@@ -1702,7 +1365,7 @@ extension AppFilterManager {
         // Preserve slot order for stable logging/UI.
         let orderedResults = pass.results.sorted { $0.target.slot < $1.target.slot }
 
-        var allSuccessful = true
+        var allSuccessful = orderedResults.count == targets.count
         var metrics: [TargetReloadMetrics] = []
         var failedNames: [String] = []
         var disabledInSafariNames: [String] = []
@@ -1755,16 +1418,12 @@ extension AppFilterManager {
             )
         }
 
-        await MainActor.run {
-            guard !failedNames.isEmpty else { return }
-            if !self.hasError {
-                self.statusDescription = LocalizedStrings.format(
-                    "Failed to reload %@.",
-                    comment: "Apply pipeline reload failure status",
-                    failedNames.joined(separator: ", ")
-                )
+        if !failedNames.isEmpty {
+            if !hasError {
+                statusDescription = LocalizedStrings.format(
+                    "Failed to reload %@.", comment: "Apply pipeline reload failure status", failedNames.joined(separator: ", "))
             }
-            self.hasError = true
+            hasError = true
         }
 
         return ReloadPhaseSummary(

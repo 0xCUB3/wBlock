@@ -15,14 +15,7 @@ struct LogsView: View {
     @Environment(\.appearsActive) private var appearsActive
     #endif
     private static let availableCategories: [LogCategory] = [
-        .system,
-        .filterUpdate,
-        .filterApply,
-        .userScript,
-        .network,
-        .whitelist,
-        .autoUpdate,
-        .startup,
+        .system, .filterUpdate, .filterApply, .userScript, .network, .whitelist, .autoUpdate, .startup,
     ]
 
     @State private var entries: [LogEntry] = []
@@ -51,34 +44,17 @@ struct LogsView: View {
 
     // Cached filtered entries to avoid repeated filtering on scroll
     @State private var cachedFilteredEntries: [LogEntry] = []
-
-    private var filteredEntries: [LogEntry] {
-        cachedFilteredEntries
-    }
+    private var filteredEntries: [LogEntry] { cachedFilteredEntries }
 
     private func updateFilteredEntries() {
-        var result = entries
-
-        // Filter by level (exact match)
-        if let level = selectedLevel {
-            result = result.filter { $0.level == level }
-        }
-
-        // Filter by category
-        if let category = selectedCategory {
-            result = result.filter { $0.category == category }
-        }
-
-        // Search filter
-        if !searchText.isEmpty {
-            result = result.filter {
-                $0.message.localizedCaseInsensitiveContains(searchText) ||
-                $0.category.rawValue.localizedCaseInsensitiveContains(searchText) ||
-                ($0.metadata?.values.contains(where: { $0.localizedCaseInsensitiveContains(searchText) }) ?? false)
-            }
-        }
-
-        cachedFilteredEntries = result.reversed() // Show newest first
+        cachedFilteredEntries = entries.filter { entry in
+            if let level = selectedLevel, entry.level != level { return false }
+            if let category = selectedCategory, entry.category != category { return false }
+            guard !searchText.isEmpty else { return true }
+            return entry.message.localizedCaseInsensitiveContains(searchText)
+                || entry.category.rawValue.localizedCaseInsensitiveContains(searchText)
+                || (entry.metadata?.values.contains { $0.localizedCaseInsensitiveContains(searchText) } ?? false)
+        }.reversed()
     }
 
     var body: some View {
@@ -99,18 +75,10 @@ struct LogsView: View {
             updateFilteredEntries()
             hasLoadedLogs = true
         }
-        .onChangeCompat(of: entries) { _, _ in
-            updateFilteredEntries()
-        }
-        .onChangeCompat(of: selectedLevel) { _, _ in
-            updateFilteredEntries()
-        }
-        .onChangeCompat(of: selectedCategory) { _, _ in
-            updateFilteredEntries()
-        }
-        .onChangeCompat(of: searchText) { _, _ in
-            updateFilteredEntries()
-        }
+        .onChangeCompat(of: entries) { _, _ in updateFilteredEntries() }
+        .onChangeCompat(of: selectedLevel) { _, _ in updateFilteredEntries() }
+        .onChangeCompat(of: selectedCategory) { _, _ in updateFilteredEntries() }
+        .onChangeCompat(of: searchText) { _, _ in updateFilteredEntries() }
         .onChangeCompat(of: retentionPeriodRawValue) { _, _ in
             Task {
                 await ConcurrentLogManager.shared.applyRetentionPolicy()
@@ -118,9 +86,7 @@ struct LogsView: View {
             }
         }
         #if os(iOS)
-        .sheet(item: $exportFile) { file in
-            ShareSheet(items: [file.url])
-        }
+        .sheet(item: $exportFile) { ShareSheet(items: [$0.url]) }
         #endif
     }
 
@@ -428,21 +394,21 @@ struct LogEntryRow: View {
 
     private var levelColor: Color {
         switch entry.level {
-        case .trace: return .gray
-        case .debug: return .purple
-        case .info: return .blue
-        case .warning: return .orange
-        case .error: return .red
+        case .trace: .gray
+        case .debug: .purple
+        case .info: .blue
+        case .warning: .orange
+        case .error: .red
         }
     }
 
     private var levelSymbol: String {
         switch entry.level {
-        case .trace: return "magnifyingglass.circle.fill"
-        case .debug: return "ant.circle.fill"
-        case .info: return "info.circle.fill"
-        case .warning: return "exclamationmark.triangle.fill"
-        case .error: return "xmark.octagon.fill"
+        case .trace: "magnifyingglass.circle.fill"
+        case .debug: "ant.circle.fill"
+        case .info: "info.circle.fill"
+        case .warning: "exclamationmark.triangle.fill"
+        case .error: "xmark.octagon.fill"
         }
     }
 

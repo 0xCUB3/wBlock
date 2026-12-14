@@ -7,29 +7,79 @@ import assert from "node:assert/strict";
 import vm from "node:vm";
 import { readFileSync } from "node:fs";
 import {
-  BACKGROUND_FILES,
-  createSuite,
-  deferred,
-  makeBackgroundHarness,
-  readRepo,
-  settle,
-  sleep,
+  BACKGROUND_FILES, createSuite, deferred, makeBackgroundHarness, readRepo, settle, sleep,
 } from "./helpers/extension-harness.mjs";
 
 const suite = createSuite("background config cache, retention, and frame-style checks");
 const { check } = suite;
-
 const canonicalSource = readRepo("extension-src", "background.js");
 const bundleSource = readRepo("wBlock Scripts (iOS)", "Resources", "background.js");
-
 const CACHE_KEY = "wblockConfigCacheV2";
 const WARMUP_URL = "https://warmup.wblock.invalid/";
-const makeConfig = (css, engineTimestamp, procedural = [], scriptlets = [], extra = {}) => ({
-  css, procedural, scriptlets, engineTimestamp, ...extra,
-});
+const makeConfig = (css, engineTimestamp, procedural = [], scriptlets = [], extra = {}) => ({ css, procedural, scriptlets, engineTimestamp, ...extra });
 const topFrameSender = (url) => ({ url, frameId: 0, tab: { id: 7, url } });
-const frameSender = (url, topUrl, frameId = 1) => ({ url, frameId, tab: { id: 7, url: topUrl } });
-const loadBg = (opts = {}) => makeBackgroundHarness({ source: bundleSource, tabs: [{ id: 7 }], ...opts });
+const frameSender = (url, topUrl, frameId = 1, extra = {}) => ({ url, frameId, tab: { id: 7, url: topUrl }, ...extra });
+const initTop = (st, url, extra = {}) => st.onMessage({ type: "InitContentScript", ...extra }, topFrameSender(url));
+const hasCss = (st, s) => st.cssInserted.some((i) => String(i.css).includes(s));
+const makeFakeIDB = (initial = {}) => {
+  const dbs = new Map(Object.entries(initial).map(([db, st]) => [db, new Map(Object.entries(st).map(([s, o]) => [s, new Map(Object.entries(o))]))]));
+  return {
+    dbs,
+    open(name) {
+      const req = { result: null, onupgradeneeded: null, onsuccess: null, onerror: null };
+      queueMicrotask(() => {
+        const created = !dbs.has(name);
+        const stores = dbs.get(name) || dbs.set(name, new Map()).get(name);
+        req.result = {
+          objectStoreNames: { contains: (s) => stores.has(s) },
+          createObjectStore: (s) => { if (!stores.has(s)) stores.set(s, new Map()); },
+          transaction(s) {
+            const map = stores.get(s) || stores.set(s, new Map()).get(s);
+            const tx = { oncomplete: null, onerror: null, onabort: null };
+            const done = (r = {}) => { queueMicrotask(() => tx.oncomplete?.()); return r; };
+            tx.objectStore = () => ({
+              get: (k) => done({ result: map.get(k) }),
+              put: (v, k) => (map.set(k, structuredClone(v)), done()),
+              delete: (k) => (map.delete(k), done()),
+            });
+            return tx;
+          },
+          close() {},
+        };
+        if (created) req.onupgradeneeded?.();
+        req.onsuccess?.();
+      });
+      return req;
+    },
+    getConfigCache: () => dbs.get("wblockConfigCache")?.get("cache")?.get("topFrames"),
+    getZapperSite: (host) => dbs.get("wblockZapperState")?.get("sites")?.get(host),
+  };
+};
+const withFakeIDB = async (initial, fn) => {
+  const orig = globalThis.indexedDB;
+  const idb = makeFakeIDB(initial);
+  globalThis.indexedDB = idb;
+  try { return await fn(idb); }
+  finally { if (orig === undefined) delete globalThis.indexedDB; else globalThis.indexedDB = orig; }
+};
+const loadBg = (opts = {}) => {
+  const frameOrigins = new Map(), userExec = opts.executeScript;
+  const h = makeBackgroundHarness({
+    source: bundleSource, tabs: [{ id: 7 }], ...opts,
+    executeScript: async (inj) => typeof inj.func === "function" && (!inj.args?.length) && /location\.origin/.test(String(inj.func))
+      ? [{ result: frameOrigins.get(`${inj.target?.tabId}:${inj.target?.frameIds?.[0] ?? 0}`) }]
+      : (userExec ? userExec(inj) : [{}]),
+  });
+  const orig = h.onMessage;
+  h.onMessage = (msg, sender) => {
+    if (sender?.tab?.id && typeof sender.url === "string" && /^https?:\/\//i.test(sender.url)) {
+      try { frameOrigins.set(`${sender.tab.id}:${sender.frameId ?? 0}`, new URL(sender.url).origin); } catch {}
+    }
+    return orig(msg, sender);
+  };
+  h.setFrameOrigin = (tabId, frameId, origin) => frameOrigins.set(`${tabId}:${frameId}`, origin);
+  return h;
+};
 
 // 1. Native userscript relays use authenticated frame/site metadata, never content-supplied fields.
 {
@@ -116,77 +166,60 @@ const loadBg = (opts = {}) => makeBackgroundHarness({ source: bundleSource, tabs
   check("cached frame config follows its tab's site state", disabledResult.disabled === true && frameState.cssInserted.length === cssBefore);
 }
 
-// 3. Persistent cache: cold-start hydration while native hangs, engine invalidation, re-persist, clearCache, first-run miss.
+// 3. Persistent cache (extension-origin IndexedDB): cold-start hydration while native hangs, engine invalidation, re-persist, clearCache, first-run miss.
 {
   const pageUrl = "https://example.com/";
-  const cold = loadBg({
-    storage: { [CACHE_KEY]: { schemaVersion: 2, engineTimestamp: 111, entries: [[`${pageUrl}#`, makeConfig(["#ad-banner"], 111)]] } },
-    nativeHandler: (m) => {
-      if (m?.action === "getBlockingState") return { disabled: false, paused: false };
-      if (m?.payload?.url === WARMUP_URL) return { payload: makeConfig([], 111) };
-      return new Promise(() => {});
-    },
+  const seedIDB = (css) => ({ wblockConfigCache: { cache: { topFrames: { schemaVersion: 2, engineTimestamp: 111, entries: [[`${pageUrl}#`, makeConfig([css], 111)]] } } } });
+  await withFakeIDB(seedIDB("#ad-banner"), async () => {
+    const cold = loadBg({
+      storage: { [CACHE_KEY]: { schemaVersion: 2, engineTimestamp: 111, entries: [[`${pageUrl}#`, makeConfig(["#poisoned"], 111)]] } },
+      nativeHandler: (m) => m?.action === "getBlockingState" ? { disabled: false, paused: false }
+        : m?.payload?.url === WARMUP_URL ? { payload: makeConfig([], 111) } : new Promise(() => {}),
+    });
+    await settle();
+    check("warm-up lookup is sent to native host at startup", cold.nativeMessages.some((m) => m?.payload?.url === WARMUP_URL));
+    let resolved = false;
+    await Promise.race([initTop(cold, pageUrl).then(() => { resolved = true; }), sleep(200)]);
+    check("hydrated IndexedDB cache answers while native hangs, ignores poisoned storage.local, and retires legacy key",
+      resolved && hasCss(cold, "#ad-banner") && !hasCss(cold, "#poisoned") && !Object.hasOwn(cold.storage, CACHE_KEY));
   });
-  await settle();
-  check("warm-up lookup is sent to native host at startup", cold.nativeMessages.some((m) => m?.payload?.url === WARMUP_URL));
-  let resolved = false;
-  await Promise.race([
-    cold.onMessage({ type: "InitContentScript" }, topFrameSender(pageUrl)).then(() => { resolved = true; }),
-    sleep(200),
-  ]);
-  check("hydrated cache answers while native host hangs and applies CSS",
-    resolved && cold.cssInserted.some((i) => String(i.css).includes("#ad-banner")));
 
-  const invalidated = loadBg({
-    fakeTimers: true,
-    storage: { [CACHE_KEY]: { schemaVersion: 2, engineTimestamp: 111, entries: [[`${pageUrl}#`, makeConfig(["#stale"], 111)]] } },
-    nativeHandler: (m) => {
-      if (m?.action === "getBlockingState") return { disabled: false, paused: false };
-      return { payload: makeConfig(m?.payload?.url === pageUrl ? ["#fresh"] : [], 222) };
-    },
+  await withFakeIDB(seedIDB("#stale"), async (invIDB) => {
+    const invalidated = loadBg({
+      fakeTimers: true,
+      nativeHandler: (m) => m?.action === "getBlockingState" ? { disabled: false, paused: false }
+        : { payload: makeConfig(m?.payload?.url === pageUrl ? ["#fresh"] : [], 222) },
+    });
+    await settle();
+    await initTop(invalidated, pageUrl);
+    check("engine update invalidates persisted entries and applies fresh CSS only",
+      invalidated.nativeMessages.some((m) => m?.payload?.url === pageUrl) && hasCss(invalidated, "#fresh") && !hasCss(invalidated, "#stale"));
+    await invalidated.timers.advance(1200);
+    const persisted = invIDB.getConfigCache();
+    check("cache re-persists to IndexedDB with new engineTimestamp, without warm-up key, within entry cap",
+      persisted?.engineTimestamp === 222 && persisted.entries.some(([k]) => k === `${pageUrl}#`)
+        && !persisted.entries.some(([k]) => k.startsWith(WARMUP_URL)) && persisted.entries.length <= 40 && !Object.hasOwn(invalidated.storage, CACHE_KEY));
+    const cleared = await invalidated.onMessage({ action: "wblock:clearCache" }, topFrameSender(pageUrl));
+    check("clearCache acknowledges and removes persisted IndexedDB cache", cleared?.ok === true && invIDB.getConfigCache() === undefined);
   });
-  await settle();
-  await invalidated.onMessage({ type: "InitContentScript" }, topFrameSender(pageUrl));
-  check("engine update invalidates persisted entries and applies fresh CSS only",
-    invalidated.nativeMessages.some((m) => m?.payload?.url === pageUrl)
-      && invalidated.cssInserted.some((i) => String(i.css).includes("#fresh"))
-      && !invalidated.cssInserted.some((i) => String(i.css).includes("#stale")));
-  await invalidated.timers.advance(1200);
-  const persisted = invalidated.storage[CACHE_KEY];
-  check("cache re-persists with new engineTimestamp, without warm-up key, within entry cap",
-    persisted?.engineTimestamp === 222
-      && persisted.entries.some(([k]) => k === `${pageUrl}#`)
-      && !persisted.entries.some(([k]) => k.startsWith(WARMUP_URL))
-      && persisted.entries.length <= 40);
-  const cleared = await invalidated.onMessage({ action: "wblock:clearCache" }, topFrameSender(pageUrl));
-  check("clearCache acknowledges and removes persisted cache", cleared?.ok === true && !Object.hasOwn(invalidated.storage, CACHE_KEY));
 
   const firstRunUrl = "https://example.org/";
-  const firstRun = loadBg({
-    nativeHandler: (m) => ({ payload: makeConfig(m?.payload?.url === firstRunUrl ? ["#first-run"] : [], 5) }),
-  });
+  const firstRun = loadBg({ nativeHandler: (m) => ({ payload: makeConfig(m?.payload?.url === firstRunUrl ? ["#first-run"] : [], 5) }) });
   await settle();
-  await firstRun.onMessage({ type: "InitContentScript" }, topFrameSender(firstRunUrl));
+  await initTop(firstRun, firstRunUrl);
   check("first run miss applies native config in a single native request",
-    firstRun.cssInserted.some((i) => String(i.css).includes("#first-run"))
-      && firstRun.nativeMessages.filter((m) => m?.payload?.url === firstRunUrl).length === 1
+    hasCss(firstRun, "#first-run") && firstRun.nativeMessages.filter((m) => m?.payload?.url === firstRunUrl).length === 1
       && !firstRun.nativeMessages.some((m) => m?.action === "getBlockingState"));
 
-  const skipWarmupOnInit = loadBg({
-    nativeHandler: (m) => ({ payload: makeConfig([], m?.payload?.url === WARMUP_URL ? 1 : 9) }),
-  });
-  await skipWarmupOnInit.onMessage({ type: "InitContentScript" }, topFrameSender("https://early-init.example/"));
+  const skipWarmupOnInit = loadBg({ nativeHandler: (m) => ({ payload: makeConfig([], m?.payload?.url === WARMUP_URL ? 1 : 9) }) });
+  await initTop(skipWarmupOnInit, "https://early-init.example/");
   await settle();
-  check("warm-up lookup is skipped when InitContentScript starts first",
-    !skipWarmupOnInit.nativeMessages.some((m) => m?.payload?.url === WARMUP_URL));
+  check("warm-up lookup is skipped when InitContentScript starts first", !skipWarmupOnInit.nativeMessages.some((m) => m?.payload?.url === WARMUP_URL));
 
-  const skipWarmupOnNav = loadBg({
-    nativeHandler: (m) => ({ payload: makeConfig([], m?.payload?.url === WARMUP_URL ? 1 : 9) }),
-  });
+  const skipWarmupOnNav = loadBg({ nativeHandler: (m) => ({ payload: makeConfig([], m?.payload?.url === WARMUP_URL ? 1 : 9) }) });
   skipWarmupOnNav.events.onTabUpdated.emit(7, { url: "https://early-nav.example/" }, { id: 7, url: "https://early-nav.example/" });
   await settle();
-  check("warm-up lookup is skipped when tabs.onUpdated navigation starts first",
-    !skipWarmupOnNav.nativeMessages.some((m) => m?.payload?.url === WARMUP_URL));
+  check("warm-up lookup is skipped when tabs.onUpdated navigation starts first", !skipWarmupOnNav.nativeMessages.some((m) => m?.payload?.url === WARMUP_URL));
 }
 
 // 4. Coalescing, detached refresh error safety, and normalized site-disabled coalescing.
@@ -201,17 +234,13 @@ const loadBg = (opts = {}) => makeBackgroundHarness({ source: bundleSource, tabs
     },
   });
   await settle();
-  const both = Promise.all([
-    state.onMessage({ type: "InitContentScript" }, topFrameSender(pageUrl)),
-    state.onMessage({ type: "InitContentScript" }, topFrameSender(pageUrl)),
-  ]);
+  const both = Promise.all([initTop(state, pageUrl), initTop(state, pageUrl)]);
   await settle();
   hold.resolve();
   await both;
   check("concurrent configuration misses share one native request", cfgRequests === 1);
 
-  const unhandled = [];
-  const onUnhandled = (reason) => unhandled.push(reason);
+  const unhandled = [], onUnhandled = (reason) => unhandled.push(reason);
   process.on("unhandledRejection", onUnhandled);
   const refresh = loadBg({
     storage: { [CACHE_KEY]: { schemaVersion: 2, engineTimestamp: 8, entries: [[`${pageUrl}#`, makeConfig(["#cached"], 8)]] } },
@@ -222,7 +251,7 @@ const loadBg = (opts = {}) => makeBackgroundHarness({ source: bundleSource, tabs
     },
   });
   await settle();
-  await refresh.onMessage({ type: "InitContentScript" }, topFrameSender(pageUrl));
+  await initTop(refresh, pageUrl);
   await settle();
   process.removeListener("unhandledRejection", onUnhandled);
   check("failed background configuration refresh is safely consumed", unhandled.length === 0);
@@ -236,59 +265,50 @@ const loadBg = (opts = {}) => makeBackgroundHarness({ source: bundleSource, tabs
     },
   });
   const reqs = Promise.all([
-    disabledState.onMessage({ action: "wblock:getSiteDisabledState", host: " Example.COM " }, topFrameSender(pageUrl)),
-    disabledState.onMessage({ action: "wblock:getSiteDisabledState", host: "example.com" }, topFrameSender(pageUrl)),
+    disabledState.onMessage({ action: "wblock:getSiteDisabledState", host: " Example.COM " }, { origin: "null" }),
+    disabledState.onMessage({ action: "wblock:getSiteDisabledState", host: "example.com" }, { origin: "null" }),
   ]);
   await settle();
   holdDisabled.resolve();
   const responses = await reqs;
   const sent = disabledState.nativeMessages.find((m) => m?.action === "getSiteDisabledState");
-  check("concurrent site-disabled requests normalize host and coalesce",
-    disabledRequests === 1 && sent?.host === "example.com" && responses.every((r) => r?.disabled === true));
+  // Content frames are bound to sender.url host and cannot query arbitrary hosts (ANT-2026-XS8L7XIZ).
+  await disabledState.onMessage({ action: "wblock:getSiteDisabledState", host: "victim.example" }, topFrameSender(pageUrl));
+  const frameSent = disabledState.nativeMessages.filter((m) => m?.action === "getSiteDisabledState").at(-1);
+  check("concurrent site-disabled requests normalize host, coalesce, and bind content senders to sender.url",
+    disabledRequests === 2 && sent?.host === "example.com" && frameSent?.host === "coalesce.example" && responses.every((r) => r?.disabled === true));
 }
 
 // 5. clearCache races drop pending config and site-disabled lookups.
 {
   const pageUrl = "https://clear-race.example/";
-  let cfgReqs = 0;
-  const stale = deferred();
-  const fresh = deferred();
-  const state = loadBg({
-    nativeHandler: (m) => {
-      if (m?.payload?.url === pageUrl) return ++cfgReqs === 1 ? stale.promise : fresh.promise;
-      return { payload: makeConfig([], 1) };
-    },
-  });
+  let cfgReqs = 0, siteReqs = 0;
+  const stale = deferred(), fresh = deferred(), staleSite = deferred();
+  const state = loadBg({ nativeHandler: (m) => m?.payload?.url === pageUrl ? (++cfgReqs === 1 ? stale.promise : fresh.promise) : { payload: makeConfig([], 1) } });
   await settle();
-  const staleLookup = state.onMessage({ type: "InitContentScript" }, topFrameSender(pageUrl));
+  const staleLookup = initTop(state, pageUrl);
   await settle();
   const clearLookup = state.onMessage({ action: "wblock:clearCache" }, topFrameSender(pageUrl));
   await settle();
   stale.resolve({ payload: makeConfig(["#stale"], 11) });
   await Promise.all([staleLookup, clearLookup]);
   let postResolved = false;
-  const postLookup = state.onMessage({ type: "InitContentScript" }, topFrameSender(pageUrl)).then(() => { postResolved = true; });
+  const postLookup = initTop(state, pageUrl).then(() => { postResolved = true; });
   await settle();
   check("post-clear lookup starts a fresh native request instead of reusing stale completion", !postResolved && cfgReqs === 2);
   fresh.resolve({ payload: makeConfig(["#fresh"], 22) });
   await postLookup;
-  check("post-clear lookup applies fresh configuration", state.cssInserted.some((i) => String(i.css).includes("#fresh")));
+  check("post-clear lookup applies fresh configuration", hasCss(state, "#fresh"));
 
-  let siteReqs = 0;
-  const staleSite = deferred();
-  const siteState = loadBg({
-    nativeHandler: (m) => {
-      if (m?.action === "getSiteDisabledState") return ++siteReqs === 1 ? staleSite.promise : { disabled: false };
-      return { payload: makeConfig([], 1) };
-    },
-  });
+  const siteSender = topFrameSender("https://site-race.example/");
+  const siteState = loadBg({ nativeHandler: (m) => m?.action === "getSiteDisabledState" ? (++siteReqs === 1 ? staleSite.promise : { disabled: false }) : { payload: makeConfig([], 1) } });
   await settle();
-  const staleSiteReq = siteState.onMessage({ action: "wblock:getSiteDisabledState", host: "example.com" }, topFrameSender("https://site-race.example/"));
+  const staleSiteReq = siteState.onMessage({ action: "wblock:getSiteDisabledState", host: "example.com" }, siteSender);
   await settle();
-  const clearSiteReq = siteState.onMessage({ action: "wblock:clearCache" }, topFrameSender("https://site-race.example/"));
+  const clearSiteReq = siteState.onMessage({ action: "wblock:clearCache" }, siteSender);
   await settle();
   let postSiteResolved = false;
-  const postSiteReq = siteState.onMessage({ action: "wblock:getSiteDisabledState", host: "example.com" }, topFrameSender("https://site-race.example/"));
+  const postSiteReq = siteState.onMessage({ action: "wblock:getSiteDisabledState", host: "example.com" }, siteSender);
   postSiteReq.then(() => { postSiteResolved = true; });
   await settle();
   check("post-toggle site lookup does not wait for pre-toggle work", postSiteResolved);
@@ -336,7 +356,7 @@ const loadBg = (opts = {}) => makeBackgroundHarness({ source: bundleSource, tabs
   }
 
   const scriptlets = [["set-constant", "probe", "1"], ["prevent-fetch", "adsbygoogle"]];
-  const page = vm.createContext({});
+  const page = vm.createContext({ location: { origin: "https://injection.example" } });
   const installed = [];
   let firstDone = false;
   let ordered;
@@ -344,7 +364,8 @@ const loadBg = (opts = {}) => makeBackgroundHarness({ source: bundleSource, tabs
   const retryState = loadBg({
     nativeHandler: () => ({ payload: makeConfig([], 19, [], scriptlets) }),
     executeScript: async (inj) => {
-      if (inj.func) vm.runInContext(`(${inj.func})(...${JSON.stringify(inj.args)})`, page);
+      let res;
+      if (inj.func) res = vm.runInContext(`(${inj.func})(...${JSON.stringify(inj.args)})`, page);
       if (inj.files?.includes("scriptlets/set-constant.js")) { await sleep(5); firstDone = true; }
       if (inj.files?.includes("scriptlets/prevent-fetch.js")) ordered ??= firstDone;
       if (unavailable && inj.files?.includes("scriptlets/prevent-fetch.js")) return [{ error: "Script execution target not found" }];
@@ -353,7 +374,7 @@ const loadBg = (opts = {}) => makeBackgroundHarness({ source: bundleSource, tabs
         for (const args of page.__wbeScriptletCalls?.[name] || []) installed.push([name, ...args]);
         delete page.__wbeScriptletCalls?.[name];
       }
-      return [{}];
+      return [{ result: res }];
     },
   });
   const sender = topFrameSender("https://injection.example/");
@@ -396,15 +417,20 @@ const loadBg = (opts = {}) => makeBackgroundHarness({ source: bundleSource, tabs
   const blankState = loadBg({
     nativeHandler: (m) => m?.payload?.url === pageUrl
       ? { payload: makeConfig(["#blank-probe"], 17, ['{"selector":[{"type":"css","arg":"div"}]}'], blankScriptlets) }
-      : undefined,
+      : { payload: makeConfig(["#other-origin"], 17, [], []) },
   });
-  for (const frameUrl of ["about:blank", "about:srcdoc", "data:text/html,<p>data</p>", "blob:https://example.com/00000000-0000-0000-0000-000000000000"]) {
-    const r = await blankState.onMessage({ type: "InitContentScript" }, frameSender(frameUrl, pageUrl));
-    check(`${frameUrl} routes through content fallback intact`,
+  for (const frameUrl of ["about:blank", "about:srcdoc", "blob:https://example.com/00000000-0000-0000-0000-000000000000"]) {
+    const r = await blankState.onMessage({ type: "InitContentScript", origin: "https://example.com" }, frameSender(frameUrl, pageUrl));
+    check(`${frameUrl} (same-origin) routes through content fallback intact`,
       !!r?.payload && blankState.executed.length === 0 && blankState.cssInserted.length === 0
         && JSON.stringify(r.payload.scriptlets) === JSON.stringify(blankScriptlets)
         && r.payload.css[0] === "#blank-probe" && r.payload.procedural.length === 1);
   }
+  const dataFrame = await blankState.onMessage({ type: "InitContentScript", origin: "null" }, frameSender("data:text/html,<p>data</p>", pageUrl));
+  const crossBlank = await blankState.onMessage({ type: "InitContentScript", origin: "https://ads.example" }, frameSender("about:blank", pageUrl));
+  check("opaque data: and cross-origin about:blank subframes never inherit top-page rules (ANT-2026-ZGDBUIJ4)",
+    dataFrame?.disabled === true && !dataFrame?.payload
+      && crossBlank?.payload?.css?.[0] === "#other-origin");
 
   const httpState = loadBg({
     nativeHandler: () => ({ payload: makeConfig(["#http-probe"], 18, ['{"selector":[{"type":"css","arg":"div"}]}'], blankScriptlets) }),
@@ -456,40 +482,39 @@ const loadBg = (opts = {}) => makeBackgroundHarness({ source: bundleSource, tabs
     ["disabled", { disabled: true, paused: false }, "#re-enabled"],
     ["paused", { disabled: false, paused: true }, "#resumed"],
   ]) {
-    const pageUrl = `https://${label}-miss.example/`;
-    let cur = inertState;
-    const state = loadBg({
-      fakeTimers: true,
-      nativeHandler: (m) => m?.payload?.url === pageUrl
-        ? { payload: makeConfig(cur.disabled || cur.paused ? ["#must-not-run"] : [activeCSS], 23, [], "", cur) }
-        : { payload: makeConfig([], 23) },
+    await withFakeIDB({}, async (idb7) => {
+      const pageUrl = `https://${label}-miss.example/`;
+      let cur = inertState;
+      const state = loadBg({
+        fakeTimers: true,
+        nativeHandler: (m) => ({ payload: m?.payload?.url === pageUrl ? makeConfig(cur.disabled || cur.paused ? ["#must-not-run"] : [activeCSS], 23, [], "", cur) : makeConfig([], 23) }),
+      });
+      const inertResp = await initTop(state, pageUrl);
+      await state.timers.advance(1100);
+      check(`${label} miss returns inert state without applying or persisting`,
+        inertResp?.disabled === inertState.disabled && inertResp?.paused === inertState.paused
+          && state.cssInserted.length === 0 && !idb7.getConfigCache()?.entries?.some(([k]) => k === `${pageUrl}#`));
+      cur = { disabled: false, paused: false };
+      await initTop(state, pageUrl);
+      await state.timers.advance(1100);
+      check(`${label} recovery fetches and persists active config`,
+        hasCss(state, activeCSS) && idb7.getConfigCache()?.entries?.some(([, c]) => c.css.some((s) => String(s).includes(activeCSS))));
     });
-    const inertResp = await state.onMessage({ type: "InitContentScript" }, topFrameSender(pageUrl));
-    await state.timers.advance(1100);
-    check(`${label} miss returns inert state without applying or persisting`,
-      inertResp?.disabled === inertState.disabled && inertResp?.paused === inertState.paused
-        && state.cssInserted.length === 0
-        && !state.storage[CACHE_KEY]?.entries?.some(([k]) => k === `${pageUrl}#`));
-    cur = { disabled: false, paused: false };
-    await state.onMessage({ type: "InitContentScript" }, topFrameSender(pageUrl));
-    await state.timers.advance(1100);
-    check(`${label} recovery fetches and persists active config`,
-      state.cssInserted.some((i) => String(i.css).includes(activeCSS))
-        && state.storage[CACHE_KEY]?.entries?.some(([, c]) => c.css.some((s) => String(s).includes(activeCSS))));
   }
 
-  const errUrl = "https://native-error.example/";
-  const errState = loadBg({
-    fakeTimers: true,
-    nativeHandler: (m) => m?.payload?.url === errUrl
-      ? { payload: m.payload, state: "error", error: "native configuration failed" }
-      : { payload: makeConfig([], 25) },
+  await withFakeIDB({}, async (errIDB) => {
+    const errUrl = "https://native-error.example/";
+    const errState = loadBg({
+      fakeTimers: true,
+      nativeHandler: (m) => m?.payload?.url === errUrl
+        ? { payload: m.payload, state: "error", error: "native configuration failed" } : { payload: makeConfig([], 25) },
+    });
+    const errResp = await initTop(errState, errUrl);
+    await errState.timers.advance(1100);
+    check("native config failure returns error state and never persists",
+      errResp?.state === "error" && String(errResp.error).includes("native configuration failed")
+        && !errIDB.getConfigCache()?.entries?.some(([k]) => k === `${errUrl}#`));
   });
-  const errResp = await errState.onMessage({ type: "InitContentScript" }, topFrameSender(errUrl));
-  await errState.timers.advance(1100);
-  check("native config failure returns error state and never persists",
-    errResp?.state === "error" && String(errResp.error).includes("native configuration failed")
-      && !errState.storage[CACHE_KEY]?.entries?.some(([k]) => k === `${errUrl}#`));
 }
 
 // 8. Negative matching cache hints, noframes shortcut, cache state transitions, slow state lookup, monotonic timestamp.
@@ -742,8 +767,9 @@ const loadBg = (opts = {}) => makeBackgroundHarness({ source: bundleSource, tabs
     !!(await state.onMessage({ action: "gmXmlhttpRequest", url: sender.url }, sender)).error
       && !!(await state.onMessage({ action: "gmXmlhttpRequest", scriptId: "script-1", url: sender.url, pageURL: sender.url }, { frameId: 0 })).error
       && !!(await request("https://outside.invalid/")).error && calls.length === 0);
-  check("self request succeeds with verified policy identity",
+  check("self request succeeds with verified policy identity and omits cookies",
     (await request(sender.url)).responseText === "ok"
+      && calls.at(-1)?.options?.credentials === "omit"
       && state.nativeMessages.some((m) => m.action === "getUserScriptRequestPolicy" && m.pageURL === sender.url && m.isTopFrame === true));
 
   for (const [rules, url, allowed] of [
@@ -933,126 +959,97 @@ for (const [label, filePath] of BACKGROUND_FILES) {
 
 // 12. Bounded configuration retention (both extension-src & minified bundle).
 for (const [label, filePath] of BACKGROUND_FILES) {
-  const maps = [];
-  class ObservedMap extends Map { constructor(...a) { super(...a); maps.push(this); } }
-  let nativeActive = 0;
-  let listenerCount = 0;
-  let revision = 1;
-  const state = makeBackgroundHarness({
-    source: readFileSync(filePath, "utf8"),
-    cloneStorage: true,
-    fakeTimers: true,
-    MapImpl: ObservedMap,
-    onListenerAdd: () => { listenerCount += 1; },
-    nativeHandler: async (req) => {
-      nativeActive += 1;
-      await Promise.resolve();
-      nativeActive -= 1;
-      if (req.action === "getRemoveParamDNRRules") return { ok: true, version: "test", count: 0, rules: [] };
-      if (req.action === "getBlockingState") return { disabled: false, paused: false };
-      return { payload: makeConfig([`/*${req.payload?.url}: ${"x".repeat(4096)}*/ .ad`], revision, [], [], { disabled: false, paused: false }) };
-    },
-  });
-  const nav = (index, frameId = 0) => state.onMessage(
-    { type: "InitContentScript" },
-    { url: `https://retention.example/navigation/${index}`, frameId, tab: { id: 7, url: `https://retention.example/top/${index}` } },
-  );
-  const retained = () => maps.flatMap((m) => [...m.values()].filter((v) => Array.isArray(v?.css)));
-  await settle();
-  const initialListeners = listenerCount;
-  let allBounded = true;
-  for (let batch = 0; batch < 4; batch += 1) {
-    for (let i = batch * 256; i < (batch + 1) * 256; i += 8) {
-      await Promise.all(Array.from({ length: 8 }, (_, f) => nav(i + f, f)));
+  await withFakeIDB({}, async (idb12) => {
+    const maps = [];
+    class ObservedMap extends Map { constructor(...a) { super(...a); maps.push(this); } }
+    let nativeActive = 0, listenerCount = 0, revision = 1;
+    const state = loadBg({
+      source: readFileSync(filePath, "utf8"), cloneStorage: true, fakeTimers: true, MapImpl: ObservedMap,
+      onListenerAdd: () => { listenerCount += 1; },
+      nativeHandler: async (req) => {
+        nativeActive += 1; await Promise.resolve(); nativeActive -= 1;
+        if (req.action === "getRemoveParamDNRRules") return { ok: true, version: "test", count: 0, rules: [] };
+        if (req.action === "getBlockingState") return { disabled: false, paused: false };
+        return { payload: makeConfig([`/*${req.payload?.url}: ${"x".repeat(4096)}*/ .ad`], revision, [], [], { disabled: false, paused: false }) };
+      },
+    });
+    const nav = (index, frameId = 0) => state.onMessage(
+      { type: "InitContentScript" },
+      { url: `https://retention.example/navigation/${index}`, frameId, tab: { id: 7, url: `https://retention.example/top/${index}` } },
+    );
+    const retained = () => maps.flatMap((m) => [...m.values()].filter((v) => Array.isArray(v?.css)));
+    await settle();
+    const initialListeners = listenerCount;
+    let allBounded = true;
+    for (let batch = 0; batch < 4; batch += 1) {
+      for (let i = batch * 256; i < (batch + 1) * 256; i += 8) {
+        if (i > 0 && i % 40 === 0) await state.timers.advance(5100);
+        await Promise.all(Array.from({ length: 8 }, (_, f) => nav(i + f, f)));
+      }
+      if (retained().length !== 128) allBounded = false;
     }
-    if (retained().length !== 128) allBounded = false;
-  }
-  check(`[${label}] cache retention stays bounded at 128 with zero listener/promise leaks`,
-    allBounded && listenerCount === initialListeners && nativeActive === 0
-      && maps.every((m) => [...m.values()].every((v) => !(v instanceof Promise)))
-      && retained().some((v) => v.css[0].includes("/navigation/1023:"))
-      && !retained().some((v) => v.css[0].includes("/navigation/0:"))
-      && state.timers.count() <= 1);
-  await state.timers.advance(1100);
-  const persisted = state.storage[CACHE_KEY];
-  check(`[${label}] debounced persist stores <=40 top-frame entries and clears timer`,
-    persisted.entries.length <= 40 && persisted.entries.every(([k]) => k.endsWith("#")) && state.timers.count() === 0);
-  revision += 1;
-  await nav("new-engine");
-  check(`[${label}] engine change discards old configs`, retained().length === 1);
-  await state.onMessage({ action: "wblock:clearCache" }, { url: "https://retention.example/", frameId: 0, tab: { id: 7 } });
-  check(`[${label}] clearCache drops all retained payloads`, retained().length === 0);
+    check(`[${label}] cache retention stays bounded at 128 with zero listener/promise leaks`,
+      allBounded && listenerCount === initialListeners && nativeActive === 0
+        && maps.every((m) => [...m.values()].every((v) => !(v instanceof Promise)))
+        && retained().some((v) => v.css[0].includes("/navigation/1023:"))
+        && !retained().some((v) => v.css[0].includes("/navigation/0:")) && state.timers.count() <= 1);
+    await state.timers.advance(1100);
+    const persisted = idb12.getConfigCache();
+    check(`[${label}] debounced persist stores <=40 top-frame entries in IndexedDB and clears timer`,
+      persisted.entries.length <= 40 && persisted.entries.every(([k]) => k.endsWith("#")) && state.timers.count() === 0);
+    revision += 1; await state.timers.advance(5100); await nav("new-engine");
+    check(`[${label}] engine change discards old configs`, retained().length === 1);
+    await state.onMessage({ action: "wblock:clearCache" }, { url: "https://retention.example/", frameId: 0, tab: { id: 7 } });
+    check(`[${label}] clearCache drops all retained payloads`, retained().length === 0);
+  });
 }
 
 // 13. Frame style chunking & --wblock-frame-styles marker placement (both extension-src & minified bundle).
 {
-  const CSS_RULES_PER_INSERT = 1000;
-  const PAGE = "https://example.test/page";
-  const MARKER = "--wblock-frame-styles";
+  const CSS_RULES_PER_INSERT = 1000, PAGE = "https://example.test/page", MARKER = "--wblock-frame-styles";
   const selectors = [...Array.from({ length: CSS_RULES_PER_INSERT - 1 }, (_, i) => `.filler-${i}`), ".ad-slot-0", ".ad-slot-1"];
-  const sender = topFrameSender(PAGE);
-  const hasMarker = (i) => i.css.includes(MARKER);
+  const sender = topFrameSender(PAGE), hasMarker = (i) => i.css.includes(MARKER);
 
   for (const [label, filePath] of BACKGROUND_FILES) {
     const source = readFileSync(filePath, "utf8");
     const runFrame = ({ config = makeConfig(selectors, 1, [], [], { styles: [], disabled: false, paused: false }), failWhen = () => null, tabUrl = PAGE } = {}) => {
-      const attempts = [];
-      const applied = [];
-      const h = makeBackgroundHarness({
-        source,
-        tabs: [{ id: 7, url: tabUrl }],
-        tabsGet: (id) => ({ id, url: tabUrl }),
-        nativeHandler: (m) => {
-          if (m?.type === "InitContentScript") {
-            if (config instanceof Error) throw config;
-            return { payload: config };
-          }
-          return undefined;
-        },
-        insertCSS: async (inj) => {
-          attempts.push(inj);
-          const err = failWhen(inj);
-          if (err) throw new Error(err);
-          applied.push(inj);
-        },
+      const attempts = [], applied = [];
+      const h = loadBg({
+        source, tabs: [{ id: 7, url: tabUrl }], tabsGet: (id) => ({ id, url: tabUrl }),
+        nativeHandler: (m) => { if (m?.type === "InitContentScript") { if (config instanceof Error) throw config; return { payload: config }; } },
+        insertCSS: async (inj) => { attempts.push(inj); const err = failWhen(inj); if (err) throw new Error(err); applied.push(inj); },
       });
       return { h, attempts, applied, restore: () => h.onMessage({ action: "wblock:restoreFrameStyles" }, sender) };
     };
 
     for (const needle of [".filler-0 {", ".ad-slot-1 {"]) {
       const s = runFrame({ failWhen: (i) => (i.css.includes(needle) ? "chunk rejected" : null) });
-      const r = await s.restore();
-      check(`[${label}] rejected chunk (${needle}) reports error and omits marker`, r.state === "error" && s.applied.filter(hasMarker).length === 0);
+      check(`[${label}] rejected chunk (${needle}) reports error and omits marker`, (await s.restore()).state === "error" && s.applied.filter(hasMarker).length === 0);
     }
 
     let failing = true;
     const retry = runFrame({ failWhen: (i) => (failing && i.css.includes(".ad-slot-1 {") ? "chunk rejected" : null) });
-    await retry.restore();
-    failing = false;
+    await retry.restore(); failing = false;
     const retried = await retry.restore();
     check(`[${label}] retry after failed chunk applies second chunk and ends with marker`,
-      retried.restored === true && retried.state === "applied" && hasMarker(retry.applied.at(-1))
-        && retry.applied.some((i) => i.css.includes(".ad-slot-1 {")));
+      retried.restored === true && retried.state === "applied" && hasMarker(retry.applied.at(-1)) && retry.applied.some((i) => i.css.includes(".ad-slot-1 {")));
 
     const ok = runFrame();
-    const okR = await ok.restore();
     check(`[${label}] 1001 rules split into 2 chunks with marker riding last`,
-      okR.state === "applied" && ok.applied.length === 2 && ok.applied.filter(hasMarker).length === 1
+      (await ok.restore()).state === "applied" && ok.applied.length === 2 && ok.applied.filter(hasMarker).length === 1
         && hasMarker(ok.applied[1]) && ok.applied.every((i) => i.css.split("\n").length <= CSS_RULES_PER_INSERT));
 
     const exact = runFrame({ config: makeConfig(selectors.slice(0, CSS_RULES_PER_INSERT), 1, [], [], { styles: [], disabled: false, paused: false }) });
-    const exactR = await exact.restore();
     check(`[${label}] exact 1000 rules places marker in its own second call`,
-      exactR.state === "applied" && exact.applied.length === 2 && !exact.applied[1].css.includes("display: none")
+      (await exact.restore()).state === "applied" && exact.applied.length === 2 && !exact.applied[1].css.includes("display: none")
         && exact.applied.every((i) => i.css.split("\n").length <= CSS_RULES_PER_INSERT));
 
     failing = true;
     const loadThenRestore = runFrame({ failWhen: (i) => (failing && i.css.includes(".ad-slot-1 {") ? "chunk rejected" : null) });
     const lr = await loadThenRestore.h.onMessage({ type: "InitContentScript", includeUserScripts: false }, sender);
     failing = false;
-    const rr = await loadThenRestore.restore();
     check(`[${label}] failed page load omits marker and subsequent restore completes`,
-      lr?.state !== "error" && rr.state === "applied" && loadThenRestore.applied.filter(hasMarker).length === 1);
+      lr?.state !== "error" && (await loadThenRestore.restore()).state === "applied" && loadThenRestore.applied.filter(hasMarker).length === 1);
 
     for (const [name, opts, pred] of [
       ["skipped target", { failWhen: () => "Tab not found" }, (r, s) => r.restored !== true && r.state === "skipped" && s.applied.filter(hasMarker).length === 0],
@@ -1062,10 +1059,98 @@ for (const [label, filePath] of BACKGROUND_FILES) {
       ["stale top URL", { tabUrl: "https://example.test/other" }, (r, s) => s.attempts.length === 0 && r.state === "stale"],
     ]) {
       const s = runFrame(opts);
-      const r = await s.restore();
-      check(`[${label}] frame restore ${name}`, pred(r, s));
+      check(`[${label}] frame restore ${name}`, pred(await s.restore(), s));
     }
   }
+}
+
+// 14. Scanner hardening: navigation origin guard, forged scriptlet filter, warm-scriptlet privacy/path-scope,
+//     per-tab native rate meter, cache key length/collision bounds, pull GM stream, zapper IDB + USER sheet + sender binding.
+{
+  // ANT-2026-983PWUM1: navigated frame origin probe fails closed before insertCSS
+  const navBg = loadBg({ nativeHandler: () => ({ payload: makeConfig(["#nav-ad"], 1) }) });
+  navBg.setFrameOrigin(7, 0, "https://second.example");
+  const navRes = await new Promise((resolve) => navBg.messageListener({ action: "wblock:restoreFrameStyles" }, topFrameSender("https://first.example/"), resolve));
+  check("origin mismatch fails closed in insertFrameStyles (983PWUM1)",
+    navRes?.state === "stale" && navBg.cssInserted.length === 0 && typeof navBg.onMessage === "function");
+
+  // ANT-2026-I2GCIG5V: queued.result cannot inject arbitrary extension files outside requested ubo scriptlets
+  const injFiles = [];
+  const scBg = loadBg({
+    nativeHandler: () => ({ payload: makeConfig([], 2, [], [["set-constant", "a", "1"]]) }),
+    executeScript: async (inj) => inj.func ? [{ result: ["set-constant", "../background"] }] : (inj.files && injFiles.push(...inj.files), [{}]),
+  });
+  await initTop(scBg, "https://scriptlet.example/");
+  check("runScriptlets filters queued.result to requested uBO scriptlet names (I2GCIG5V)", injFiles.length === 1 && injFiles[0] === "scriptlets/set-constant.js");
+
+  // ANT-2026-F9F6XXE7 & ANT-2026-QFA72UZO: warm scriptlets use allFrames:false, unregister stale allFrames:true, skip incognito, enforce hostWide/url
+  const warmBg = loadBg({
+    initialRegisteredScripts: [{ id: "wblock-early-https-old.example", js: ["early/warm-scriptlets.js"], matches: ["https://old.example/*"], allFrames: true }],
+    nativeHandler: () => ({ payload: makeConfig([], 3, [], [["set-constant", "x", "1"]], { scriptlets_host_wide: false }) }),
+  });
+  await warmBg.onMessage({ type: "InitContentScript" }, { url: "https://private.example/", frameId: 0, tab: { id: 8, url: "https://private.example/", incognito: true } });
+  await initTop(warmBg, "https://public.example/page");
+  await settle(20);
+  const regPublic = warmBg.getRegistered().find((s) => s.id === "wblock-early-https-public.example");
+  const warmSrc = readRepo("wBlock Scripts (iOS)", "Resources", "early", "warm-scriptlets.js");
+  const runWarm = (hostWide, href) => {
+    const entry = { exp: Date.now() + 60000, url: "https://public.example/a", hostWide, calls: [["set-constant", "x", "1"]] };
+    const ctx = vm.createContext({ location: { hostname: "public.example", pathname: new URL(href).pathname, href }, localStorage: { getItem: () => JSON.stringify(entry) }, Date, Set, Symbol, Object, Array, JSON });
+    ctx.globalThis = ctx;
+    vm.runInContext(warmSrc, ctx);
+    return Object.keys(ctx.__wbeScriptletCalls || {}).length;
+  };
+  check("warm scriptlets stay top-frame, skip incognito, drop stale allFrames:true, and honor hostWide (F9F6XXE7/QFA72UZO)",
+    regPublic?.allFrames === false && !warmBg.getRegistered().some((s) => s.id === "wblock-early-https-old.example")
+      && !warmBg.getRegistered().some((s) => s.id === "wblock-early-https-private.example")
+      && runWarm(false, "https://public.example/b") === 0 && runWarm(false, "https://public.example/a") === 1 && runWarm(true, "https://public.example/b") === 1);
+
+  // ANT-2026-NDJYJUBO & ANT-2026-B5LWG8A0: per-tab native turn limit & >8192 char URL uncached
+  let floodHits = 0, limitedCount = 0;
+  const floodBg = loadBg({ fakeTimers: true, nativeHandler: (m) => { if (m.payload?.url) floodHits += 1; return { payload: makeConfig([], 4) }; } });
+  await settle();
+  floodHits = 0;
+  for (let i = 0; i < 60; i += 1) {
+    if ((await floodBg.onMessage({ type: "InitContentScript" }, { url: `https://flood.example/${i}`, frameId: 0, tab: { id: 9, url: `https://flood.example/${i}` } }))?.state === "error") limitedCount += 1;
+  }
+  const otherTabOk = await floodBg.onMessage({ type: "InitContentScript" }, { url: "https://victim.example/", frameId: 0, tab: { id: 10, url: "https://victim.example/" } });
+  const longUrl = "https://long.example/" + "a".repeat(9000), hitsBeforeLong = floodHits;
+  await floodBg.onMessage({ type: "InitContentScript" }, { url: longUrl, frameId: 0, tab: { id: 11, url: longUrl } });
+  await floodBg.onMessage({ type: "InitContentScript" }, { url: longUrl, frameId: 0, tab: { id: 11, url: longUrl } });
+  check("per-tab native meter caps floods without starving other tabs and skips caching >8KB keys (NDJYJUBO/B5LWG8A0)",
+    limitedCount >= 10 && otherTabOk?.state !== "error" && floodHits === hitsBeforeLong + 2);
+
+  // ANT-2026-ZS92NNII & ANT-2026-O94YE4IC: pull-based GM stream bound to sender tab/frame
+  const enc = new TextEncoder();
+  const streamBg = loadBg({
+    nativeHandler: (m) => (m.action === "getUserScriptRequestPolicy" ? { ok: true, connect: ["*"] } : undefined),
+    fetchImpl: async () => ({
+      status: 200, statusText: "OK", url: "https://api.example/s", headers: new Headers(),
+      body: new ReadableStream({ start(c) { c.enqueue(enc.encode("data: first\n")); c.enqueue(enc.encode("data: second\r\n")); c.close(); } }),
+    }),
+  });
+  const sA = { tab: { id: 7 }, frameId: 0, url: "https://app.example/" }, sB = { tab: { id: 8 }, frameId: 0, url: "https://other.example/" };
+  const opened = await streamBg.onMessage({ action: "gmXmlhttpRequest", scriptId: "s1", url: "https://api.example/s", portName: "p1" }, sA);
+  const wrongReader = await streamBg.onMessage({ action: "gmXmlhttpRequestStreamRead", streamId: opened.streamId }, sB);
+  const chunks = [];
+  for (let i = 0; i < 5; i += 1) {
+    const batch = await streamBg.onMessage({ action: "gmXmlhttpRequestStreamRead", streamId: opened.streamId }, sA);
+    chunks.push(...(batch.messages || []));
+    if (batch.done) break;
+  }
+  check("GM stream uses sender-bound pull reads without tabs.sendMessage push leaks (ZS92NNII/O94YE4IC)",
+    typeof opened.streamId === "string" && wrongReader.done === true && wrongReader.messages.length === 0
+      && JSON.stringify(chunks) === '["first","second","[DONE]"]' && streamBg.tabMessages.length === 0);
+
+  // ANT-2026-XS8L7XIZ, C0URB1PZ, H74E7CD9, TDXHDR1A: sender binding on zapper/menu, USER CSS setStyles, no rules:[] on error
+  const secBg = loadBg({ nativeHandler: (m) => m.action === "syncZapperRules" ? { ok: false, error: "busy" } : undefined });
+  const crossMenu = await secBg.onMessage({ action: "wblock:menu:getCommands", tabId: 7 }, sA);
+  const crossZapper = await secBg.onMessage({ action: "wblock:zapper:syncRules", hostname: "bank.example", rules: [".x"] }, sA);
+  const lastSync = secBg.nativeMessages.filter((m) => m.action === "syncZapperRules").at(-1);
+  const styled = await secBg.onMessage({ action: "wblock:zapper:setStyles", selectors: [".ad", "x{color:red}"] }, sA);
+  check("menu requires popup sender, zapper binds content host, errors omit rules:[], and setStyles inserts sanitized USER CSS",
+    crossMenu.ok === false && lastSync?.hostname === "app.example" && crossZapper.ok === false && !("rules" in crossZapper)
+      && styled.ok === true && secBg.cssInserted.some((i) => i.origin === "USER" && i.css === ".ad { display: none !important; }"));
 }
 
 suite.finish();

@@ -10,21 +10,10 @@ import wBlockCoreService
 
 final class FilterListUpdater: @unchecked Sendable {
     private enum FilterFetchResult {
-        case unchanged
-        case updated
-        case unavailable
-        case failed
-
-        var succeeded: Bool {
-            switch self {
-            case .unchanged, .updated: true
-            case .unavailable, .failed: false
-            }
-        }
+        case unchanged, updated, unavailable, failed
+        var succeeded: Bool { self == .unchanged || self == .updated }
     }
 
-    /// Body from a successful update check, reused by Update so the
-    /// second pass does not fetch the same list again.
     private struct CachedFilterDownload: Sendable {
         let data: Data
         let sourceURL: URL
@@ -36,35 +25,19 @@ final class FilterListUpdater: @unchecked Sendable {
             data = result.data
             sourceURL = result.sourceURL
             servedFallback = result.servedFallback
-            if result.servedFallback {
-                etag = nil
-                lastModified = nil
-            } else {
-                etag = result.response.value(forHTTPHeaderField: "ETag")
-                lastModified = result.response.value(forHTTPHeaderField: "Last-Modified")
-            }
+            etag = result.servedFallback ? nil : result.response.value(forHTTPHeaderField: "ETag")
+            lastModified = result.servedFallback ? nil : result.response.value(forHTTPHeaderField: "Last-Modified")
         }
     }
 
     private actor PendingFilterDownloads {
-        private struct Entry {
-            let download: CachedFilterDownload
-            let storedAt: Date
-        }
+        private var entries: [UUID: (download: CachedFilterDownload, storedAt: Date)] = [:]
 
-        private var entries: [UUID: Entry] = [:]
-
-        func removeAll() {
-            entries.removeAll()
-        }
-
-        func store(_ id: UUID, download: CachedFilterDownload) {
-            entries[id] = Entry(download: download, storedAt: Date())
-        }
-
+        func removeAll() { entries.removeAll() }
+        func store(_ id: UUID, download: CachedFilterDownload) { entries[id] = (download, Date()) }
         func take(_ id: UUID, maxAge: TimeInterval = 15 * 60) -> CachedFilterDownload? {
-            guard let entry = entries.removeValue(forKey: id) else { return nil }
-            guard FilterRefreshPlanner.isFresh(entry.storedAt, interval: maxAge) else { return nil }
+            guard let entry = entries.removeValue(forKey: id),
+                  FilterRefreshPlanner.isFresh(entry.storedAt, interval: maxAge) else { return nil }
             return entry.download
         }
     }
@@ -98,11 +71,6 @@ final class FilterListUpdater: @unchecked Sendable {
         }
     }
 
-    /// Counts effective rules in a given filter list content string.
-    private func countRulesInContent(content: String) -> Int {
-        FilterList.countRules(in: content)
-    }
-
     /// Updates missing versions for filter lists and returns a dictionary of indices and versions
     func updateMissingVersionsAndCounts(filterLists: [FilterList]) async -> [FilterList] {
         var updatedLists = filterLists  // Create a mutable copy to return
@@ -128,7 +96,7 @@ final class FilterListUpdater: @unchecked Sendable {
             }
 
             if modifiedFilter.sourceRuleCount == nil, let localContent {
-                let ruleCount = countRulesInContent(content: localContent)
+                let ruleCount = FilterList.countRules(in: localContent)
                 modifiedFilter.sourceRuleCount = ruleCount
                 filterWasModifiedThisIteration = true
                 await ConcurrentLogManager.shared.info(
@@ -140,18 +108,12 @@ final class FilterListUpdater: @unchecked Sendable {
                     metadata: ["filter": modifiedFilter.name])
             }
 
-            if filterWasModifiedThisIteration {
-                updatedLists[index] = modifiedFilter  // Update the list that will be returned
-                // The actual update to filterListManager.filterLists will happen in AppFilterManager
-            }
+            if filterWasModifiedThisIteration { updatedLists[index] = modifiedFilter }
         }
         return updatedLists
     }
 
-    /// Parses metadata from filter list content
-    func parseMetadata(from content: String) -> (
-        title: String?, description: String?, version: String?
-    ) {
+    func parseMetadata(from content: String) -> (title: String?, description: String?, version: String?) {
         FilterListContentProcessing.parseMetadata(from: content, sanitize: true)
     }
 
@@ -254,25 +216,14 @@ final class FilterListUpdater: @unchecked Sendable {
         return filtersWithUpdates
     }
 
-    /// Actor-isolated storage for validator updates collected during concurrent checks.
     private actor PendingValidatorUpdates {
         var updates: [String: (etag: String?, lastModified: String?)] = [:]
-
-        func add(uuid: String, etag: String?, lastModified: String?) {
-            updates[uuid] = (etag, lastModified)
-        }
-
-        func drain() -> [String: (etag: String?, lastModified: String?)] {
-            let result = updates
-            updates.removeAll()
-            return result
-        }
+        func add(uuid: String, etag: String?, lastModified: String?) { updates[uuid] = (etag, lastModified) }
+        func drain() -> [String: (etag: String?, lastModified: String?)] { defer { updates.removeAll() }; return updates }
     }
 
     private enum FilterUpdateCheckOutcome: Sendable {
-        case updateAvailable
-        case upToDate
-        case failed(String)
+        case updateAvailable, upToDate, failed(String)
     }
 
     /// Checks a filter without touching MainActor inside the task group.
@@ -419,38 +370,33 @@ final class FilterListUpdater: @unchecked Sendable {
         }
     }
 
-    private func applyPublishedPendingRevision(
-        _ revision: PendingFilterUpdateRevisions.Revision,
-        to filter: FilterList
-    ) async -> Bool {
-        guard let content = loader.readLocalFilterContent(filter) else { return false }
-        let metadata = parseMetadata(from: content)
-        var recovered = FilterListRemoteMetadataPolicy.applying(
-            title: metadata.title,
-            description: metadata.description,
-            version: revision.version ?? metadata.version,
-            to: filter
-        )
-        recovered.sourceRuleCount = countRulesInContent(content: content)
-        recovered.lastUpdated = Date(timeIntervalSince1970: revision.downloadedAt)
-        recovered.etag = revision.etag
-        recovered.serverLastModified = revision.lastModified
-
-        await MainActor.run { [recovered] in
-            guard let index = filterListManager?.filterLists.firstIndex(where: { $0.id == recovered.id }) else {
-                return
-            }
-            let current = filterListManager!.filterLists[index]
-            var merged = FilterSelectionRebaser.rebaseSelection(
-                snapshot: [recovered],
-                latestPersisted: [current]
-            ).first ?? recovered
+    private func mergeDownloadedFilter(_ updated: FilterList, refreshDownloadedIDs: Bool) async {
+        await MainActor.run {
+            if refreshDownloadedIDs { filterListManager?.refreshDownloadedFilterIDs() }
+            guard let manager = filterListManager,
+                  let index = manager.filterLists.firstIndex(where: { $0.id == updated.id }) else { return }
+            let current = manager.filterLists[index]
+            var merged = FilterSelectionRebaser.rebaseSelection(snapshot: [updated], latestPersisted: [current]).first ?? updated
             merged.url = current.url
             merged.category = current.category
             merged.isCustom = current.isCustom
-            filterListManager?.filterLists[index] = merged
-            filterListManager?.objectWillChange.send()
+            manager.filterLists[index] = merged
+            manager.objectWillChange.send()
         }
+    }
+
+    private func applyPublishedPendingRevision(_ revision: PendingFilterUpdateRevisions.Revision, to filter: FilterList) async -> Bool {
+        guard let content = loader.readLocalFilterContent(filter) else { return false }
+        let metadata = parseMetadata(from: content)
+        var recovered = FilterListRemoteMetadataPolicy.applying(
+            title: metadata.title, description: metadata.description,
+            version: revision.version ?? metadata.version, to: filter
+        )
+        recovered.sourceRuleCount = FilterList.countRules(in: content)
+        recovered.lastUpdated = Date(timeIntervalSince1970: revision.downloadedAt)
+        recovered.etag = revision.etag
+        recovered.serverLastModified = revision.lastModified
+        await mergeDownloadedFilter(recovered, refreshDownloadedIDs: false)
         return true
     }
 
@@ -495,6 +441,7 @@ final class FilterListUpdater: @unchecked Sendable {
         }
 
         let processed: (filter: FilterList, strippedDirectives: [String])
+        let includeLogCap = IncludeErrorLogCap()
         do {
             processed = try await FilterDownloadProcessor.processAndPublish(
                 data: download.data,
@@ -505,14 +452,14 @@ final class FilterListUpdater: @unchecked Sendable {
                 lastModified: responseLastModified,
                 urlSession: urlSession,
                 onIncludeFetchError: { subURL, statusCode in
-                    let statusStr = statusCode.map { "\($0)" } ?? "network error"
+                    guard await includeLogCap.claim() else { return }
                     await ConcurrentLogManager.shared.warning(
                         .filterUpdate,
                         LocalizedStrings.text("!#include fetch failed"),
                         metadata: [
-                            "filter": filter.name,
-                            "subURL": subURL.absoluteString,
-                            "status": statusStr,
+                            "filter": Self.clippedLogField(filter.name),
+                            "subURL": Self.clippedLogField(subURL.absoluteString),
+                            "status": statusCode.map(String.init) ?? "network error",
                         ]
                     )
                 }
@@ -545,33 +492,8 @@ final class FilterListUpdater: @unchecked Sendable {
             )
         }
 
-        await ProtobufDataManager.shared.setFilterValidators(
-            uuid,
-            etag: responseEtag,
-            lastModified: responseLastModified
-        )
-
-        let finalFilter = processed.filter
-        await MainActor.run {
-            filterListManager?.refreshDownloadedFilterIDs()
-            if let index = filterListManager?.filterLists.firstIndex(where: {
-                $0.id == finalFilter.id
-            }) {
-                // Apply converts the captured snapshot. Preserve live user
-                // configuration changed while the download was in flight.
-                let current = filterListManager!.filterLists[index]
-                var merged = FilterSelectionRebaser.rebaseSelection(
-                    snapshot: [finalFilter],
-                    latestPersisted: [current]
-                ).first ?? finalFilter
-                merged.url = current.url
-                merged.category = current.category
-                merged.isCustom = current.isCustom
-                filterListManager?.filterLists[index] = merged
-                filterListManager?.objectWillChange.send()
-            }
-        }
-
+        await ProtobufDataManager.shared.setFilterValidators(uuid, etag: responseEtag, lastModified: responseLastModified)
+        await mergeDownloadedFilter(processed.filter, refreshDownloadedIDs: true)
         return .updated
     }
 
@@ -739,6 +661,20 @@ final class FilterListUpdater: @unchecked Sendable {
         return scriptsWithUpdates
     }
 
+    private actor IncludeErrorLogCap {
+        private var remaining = 5
+        func claim() -> Bool {
+            guard remaining > 0 else { return false }
+            remaining -= 1
+            return true
+        }
+    }
+
+    private static func clippedLogField(_ text: String, maxScalars: Int = 1_000) -> String {
+        let kept = text.unicodeScalars.prefix(maxScalars)
+        return kept.endIndex == text.unicodeScalars.endIndex ? text : String(kept) + "…"
+    }
+
     /// Checks if a specific userscript has an update available
     private func hasScriptUpdate(for script: UserScript) async -> Bool {
         guard !script.isLocal, script.isDownloaded, script.isEligibleForUpdateCheck else {
@@ -748,68 +684,36 @@ final class FilterListUpdater: @unchecked Sendable {
         let metaURL = script.resolvedMetaURL
         let downloadURL = script.resolvedDownloadURL
 
-        // Phase 1: Try checking metadata URL if available
-        if let metaURL = metaURL {
+        func check(_ url: URL, compareContent: Bool) async -> Bool? {
             do {
                 let (data, httpResponse) = try await FilterListFetchChain.loadBounded(
-                    URLRequest(url: metaURL),
+                    URLRequest(url: url),
                     session: urlSession,
-                    maxBytes: FilterListTooLargeError.maxBytes
+                    maxBytes: UserScriptImportLimits.maximumSourceFileBytes
                 )
-                if httpResponse.statusCode == 200,
-                   let onlineContent = String(data: data, encoding: .utf8) {
-                    var tempScript = UserScript(name: script.name, content: onlineContent)
-                    tempScript.parseMetadata()
-
-                    // If remote version is available, compare versions or treat missing local version as needing update
-                    if !tempScript.version.isEmpty {
-                        if script.version.isEmpty { return true }
-                        return UserScript.isVersionNewer(tempScript.version, than: script.version)
-                    }
-
-                    // If the meta URL was the same as the full download URL, compare content directly
-                    if metaURL == downloadURL {
-                        return onlineContent != script.content
-                    }
+                guard httpResponse.statusCode == 200,
+                      let onlineContent = String(data: data, encoding: .utf8) else {
+                    return nil
                 }
+                var tempScript = UserScript(name: script.name, content: onlineContent)
+                tempScript.parseMetadata()
+                if !tempScript.version.isEmpty {
+                    return script.version.isEmpty || UserScript.isVersionNewer(tempScript.version, than: script.version)
+                }
+                return compareContent ? (onlineContent != script.content) : nil
             } catch {
                 await ConcurrentLogManager.shared.error(
                     .userScript, LocalizedStrings.text("Error checking update for script"),
                     metadata: ["script": script.name, "error": LogErrorDescriber.describe(error)])
+                return nil
             }
         }
 
-        // Phase 2: Inconclusive meta check or separate download URL: fall back to full download + content comparison
-        guard let downloadURL = downloadURL, downloadURL != metaURL else {
-            return false
+        if let metaURL, let result = await check(metaURL, compareContent: metaURL == downloadURL) {
+            return result
         }
-
-        do {
-            let (data, httpResponse) = try await FilterListFetchChain.loadBounded(
-                URLRequest(url: downloadURL),
-                session: urlSession,
-                maxBytes: FilterListTooLargeError.maxBytes
-            )
-            guard httpResponse.statusCode == 200,
-                  let onlineContent = String(data: data, encoding: .utf8) else {
-                return false
-            }
-
-            var tempScript = UserScript(name: script.name, content: onlineContent)
-            tempScript.parseMetadata()
-
-            if !tempScript.version.isEmpty {
-                if script.version.isEmpty { return true }
-                return UserScript.isVersionNewer(tempScript.version, than: script.version)
-            }
-
-            return onlineContent != script.content
-        } catch {
-            await ConcurrentLogManager.shared.error(
-                .userScript, LocalizedStrings.text("Error checking update for script"),
-                metadata: ["script": script.name, "error": LogErrorDescriber.describe(error)])
-            return false
-        }
+        guard let downloadURL, downloadURL != metaURL else { return false }
+        return await check(downloadURL, compareContent: true) ?? false
     }
 
     /// Updates selected scripts and returns the list of successfully updated scripts.

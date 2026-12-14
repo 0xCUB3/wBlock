@@ -11,30 +11,15 @@ final class AutoUpdateLaunchAgentManager {
     static let loginItemBundleIdentifier = "skula.wBlock.FilterUpdateLoginItem"
 
     struct RegistrationStatus: Equatable {
-        enum State: Equatable {
-            case enabled
-            case requiresApproval
-            case notRegistered
-            case notFound
-            case unavailable
-        }
+        enum State: Equatable { case enabled, requiresApproval, notRegistered, notFound, unavailable }
 
         let state: State
         let detail: String
 
-        var isRegistered: Bool {
-            state == .enabled || state == .requiresApproval
-        }
-
-        var needsApproval: Bool {
-            state == .requiresApproval
-        }
-
+        var isRegistered: Bool { state == .enabled || state == .requiresApproval }
+        var needsApproval: Bool { state == .requiresApproval }
         func satisfies(desiredEnabled: Bool) -> Bool {
-            if desiredEnabled {
-                return state == .enabled || state == .requiresApproval
-            }
-            return state == .notRegistered || state == .notFound
+            desiredEnabled ? isRegistered : (state == .notRegistered || state == .notFound)
         }
     }
 
@@ -132,104 +117,50 @@ final class AutoUpdateLaunchAgentManager {
     }
 
     private func reconcileLegacyLoginItem(_ enabled: Bool) -> RegistrationStatus {
-        guard legacyLoginItemExists else {
-            return notFoundStatus()
-        }
-
+        guard legacyLoginItemExists else { return status(.notFound) }
         if enabled && needsAgentBinaryRefresh {
             _ = SMLoginItemSetEnabled(Self.loginItemBundleIdentifier as CFString, false)
         }
-        let succeeded = SMLoginItemSetEnabled(Self.loginItemBundleIdentifier as CFString, enabled)
-        guard succeeded else {
+        guard SMLoginItemSetEnabled(Self.loginItemBundleIdentifier as CFString, enabled) else {
             logger.error("Legacy login item reconcile failed")
-            return unavailableStatus()
+            return status(.unavailable)
         }
-        if enabled {
-            recordRegisteredAgentVersion()
-        }
-
-        return enabled ? enabledStatus() : notRegisteredStatus()
+        if enabled { recordRegisteredAgentVersion() }
+        return status(enabled ? .enabled : .notRegistered)
     }
 
     private func legacyStatus() -> RegistrationStatus {
-        guard legacyLoginItemExists else {
-            return notFoundStatus()
-        }
-
+        guard legacyLoginItemExists else { return status(.notFound) }
         let desired = ProtobufDataManager.shared.isAutoUpdateScheduleActive
             && !ProtobufDataManager.shared.backgroundAgentDisabled
-        return desired ? enabledStatus() : notRegisteredStatus()
+        return status(desired ? .enabled : .notRegistered)
     }
 
     private var legacyLoginItemExists: Bool {
-        let loginItemURL = Bundle.main.bundleURL
-            .appendingPathComponent("Contents")
-            .appendingPathComponent("Library")
-            .appendingPathComponent("LoginItems")
-            .appendingPathComponent("FilterUpdateLoginItem.app")
+        let loginItemURL = Bundle.main.bundleURL.appendingPathComponent("Contents/Library/LoginItems/FilterUpdateLoginItem.app")
         return FileManager.default.fileExists(atPath: loginItemURL.path)
     }
 
     @available(macOS 13.0, *)
     private func status(from serviceStatus: SMAppService.Status) -> RegistrationStatus {
         switch serviceStatus {
-        case .enabled:
-            return enabledStatus()
-        case .requiresApproval:
-            return RegistrationStatus(
-                state: .requiresApproval,
-                detail: LocalizedStrings.text(
-                    "Background agent needs approval in Login Items",
-                    comment: "Background auto-update agent status detail"
-                )
-            )
-        case .notRegistered:
-            return notRegisteredStatus()
-        case .notFound:
-            return notFoundStatus()
-        @unknown default:
-            return unavailableStatus()
+        case .enabled: status(.enabled)
+        case .requiresApproval: status(.requiresApproval)
+        case .notRegistered: status(.notRegistered)
+        case .notFound: status(.notFound)
+        @unknown default: status(.unavailable)
         }
     }
 
-    private func enabledStatus() -> RegistrationStatus {
-        RegistrationStatus(
-            state: .enabled,
-            detail: LocalizedStrings.text(
-                "Background agent registered",
-                comment: "Background auto-update agent status detail"
-            )
-        )
-    }
-
-    private func notRegisteredStatus() -> RegistrationStatus {
-        RegistrationStatus(
-            state: .notRegistered,
-            detail: LocalizedStrings.text(
-                "Background agent not registered",
-                comment: "Background auto-update agent status detail"
-            )
-        )
-    }
-
-    private func notFoundStatus() -> RegistrationStatus {
-        RegistrationStatus(
-            state: .notFound,
-            detail: LocalizedStrings.text(
-                "Bundled background agent missing from app build",
-                comment: "Background auto-update agent status detail"
-            )
-        )
-    }
-
-    private func unavailableStatus() -> RegistrationStatus {
-        RegistrationStatus(
-            state: .unavailable,
-            detail: LocalizedStrings.text(
-                "Background agent status unavailable",
-                comment: "Background auto-update agent status detail"
-            )
-        )
+    private func status(_ state: RegistrationStatus.State) -> RegistrationStatus {
+        let detail: String = switch state {
+        case .enabled: LocalizedStrings.text("Background agent registered", comment: "Background auto-update agent status detail")
+        case .requiresApproval: LocalizedStrings.text("Background agent needs approval in Login Items", comment: "Background auto-update agent status detail")
+        case .notRegistered: LocalizedStrings.text("Background agent not registered", comment: "Background auto-update agent status detail")
+        case .notFound: LocalizedStrings.text("Bundled background agent missing from app build", comment: "Background auto-update agent status detail")
+        case .unavailable: LocalizedStrings.text("Background agent status unavailable", comment: "Background auto-update agent status detail")
+        }
+        return RegistrationStatus(state: state, detail: detail)
     }
 }
 #endif

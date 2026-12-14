@@ -25,10 +25,54 @@ enum CloudSyncRemoteUserScriptReconciler {
             || URL(string: urlString).map(RetiredUserScriptSources.isYouTubeClassic) == true
     }
 
+    /// Entries of a synced record are untrusted: a remote script must be an http(s) web URL with a host.
     static func canonicalURL(_ url: String) -> URL? {
         let normalized = normalizedURL(url)
-        guard !normalized.isEmpty else { return nil }
-        return URL(string: normalized)
+        guard !normalized.isEmpty,
+              let parsed = URL(string: normalized),
+              let scheme = parsed.scheme?.lowercased(), ["http", "https"].contains(scheme),
+              let host = parsed.host, !host.isEmpty
+        else { return nil }
+        return parsed
+    }
+
+    static func makePendingAdditionToken(at timestamp: TimeInterval = Date().timeIntervalSince1970) -> String {
+        "\(Int64(floor(timestamp)))|\(UUID().uuidString)"
+    }
+
+    static func pendingAdditionTimestamp(from token: String) -> TimeInterval? {
+        guard let sep = token.firstIndex(of: "|") else { return nil }
+        return TimeInterval(token[..<sep])
+    }
+
+    /// Pending local additions that are genuinely newer than a remote deletion tombstone.
+    /// Additions made while sync was off (or offline) before another device deleted the script
+    /// must not override the newer deletion.
+    static func activeLocallyAddedURLs(
+        pendingAdditions: [String: String],
+        remoteDeletedTimes: [String: TimeInterval]?,
+        remoteUpdatedAt: TimeInterval?,
+        hasSyncBase: Bool
+    ) -> Set<String> {
+        let normalizedDeletedTimes: [String: TimeInterval] = Dictionary(
+            (remoteDeletedTimes ?? [:]).compactMap { rawURL, ts in
+                let norm = normalizedURL(rawURL)
+                return (!norm.isEmpty && ts > 0) ? (norm, ts) : nil
+            },
+            uniquingKeysWith: max
+        )
+        return Set(pendingAdditions.compactMap { rawURL, token in
+            let url = normalizedURL(rawURL)
+            guard !url.isEmpty else { return nil }
+            let addedAt = pendingAdditionTimestamp(from: token)
+            if let deletedAt = normalizedDeletedTimes[url] {
+                return (addedAt.map { $0 > deletedAt } ?? false) ? url : nil
+            }
+            if !hasSyncBase, let remoteUpdatedAt, remoteUpdatedAt > 0, let addedAt, addedAt <= remoteUpdatedAt {
+                return nil
+            }
+            return url
+        })
     }
 
     static func deletedURLsToClearDuringUploadReconciliation(

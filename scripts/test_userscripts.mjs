@@ -9,48 +9,34 @@ import path from "node:path";
 import vm from "node:vm";
 import { webcrypto } from "node:crypto";
 import {
-  createSuite,
-  deferred,
-  makeFakeElement,
-  makeUserscriptSandbox,
-  resDir,
-  settle,
+  createSuite, deferred, makeFakeElement, makeUserscriptSandbox, resDir, settle,
 } from "./helpers/extension-harness.mjs";
 
 const suite = createSuite("userscript injector & bridge auth checks");
 const { check } = suite;
-
-const injectorPath = process.argv[2] ?? path.join(resDir, "userscript-injector.js");
-const source = readFileSync(injectorPath, "utf8");
+const source = readFileSync(process.argv[2] ?? path.join(resDir, "userscript-injector.js"), "utf8");
 const cacheRevision = (source.match(/WBLOCK_BUNDLED_USERSCRIPT_CACHE_REVISION = ['"]([^'"]+)/) || [])[1] || "";
-
-const USER_SCRIPT_CONTENT = `
-  GM_xmlhttpRequest({ url: 'https://api.test/data', method: 'GET', portName: 'streamport' });
-  immersiveTranslateBrowserAPI = {};
-  const port = immersiveTranslateBrowserAPI.runtime.connect('streamport');
-  window.__portName = port.name;
-  window.__portMessages = [];
-  port.onMessage.addListener(function (m) { window.__portMessages.push(m); });
-`;
-
+const USER_SCRIPT_CONTENT = [
+  "GM_xmlhttpRequest({ url: 'https://api.test/data', method: 'GET', portName: 'streamport' });",
+  "immersiveTranslateBrowserAPI = {};",
+  "const port = immersiveTranslateBrowserAPI.runtime.connect('streamport');",
+  "window.__portName = port.name; window.__portMessages = [];",
+  "port.onMessage.addListener(function (m) { window.__portMessages.push(m); });",
+].join("\n");
 const fakeScript = {
   id: "test-script-1", name: "Bridge Auth Test Script", content: USER_SCRIPT_CONTENT,
   sourceURL: "https://scripts.test/bridge-auth.user.js", isLocal: false, matches: ["https://example.com/*"],
-  grant: [], injectInto: "page", runAt: "document-start", isEnabled: true,
-  payloadRevision: 0, cacheCategory: "bundled", cacheRevision,
+  grant: [], injectInto: "page", runAt: "document-start", isEnabled: true, payloadRevision: 0, cacheCategory: "bundled", cacheRevision,
 };
-
 const sha256Hex = async (text) => Buffer.from(await webcrypto.subtle.digest("SHA-256", new TextEncoder().encode(text))).toString("hex");
-const windowMessageListeners = [];
-const appendedScripts = [];
-const sentMessages = [];
-
+const warmCache = (scripts, savedAt = Date.now()) => JSON.stringify({ version: 1, savedAt, scripts });
+const holdGet = (m) => (m.action === "getUserScripts" ? new Promise(() => {}) : { ok: true });
+const windowMessageListeners = [], appendedScripts = [], sentMessages = [];
 const makeSandbox = (opts = {}) => makeUserscriptSandbox({
   userScripts: [fakeScript], cacheRevision, appendedScripts, windowMessageListeners, sentMessages, ...opts,
 });
 const runInjector = async (opts = {}, setup = null) => {
-  const localWrappers = [];
-  const sb = makeSandbox({ ...opts, appendedScripts: localWrappers });
+  const localWrappers = [], sb = makeSandbox({ ...opts, appendedScripts: localWrappers });
   if (setup) setup(sb);
   vm.createContext(sb);
   vm.runInContext(source, sb, { filename: "userscript-injector.js" });
@@ -221,7 +207,7 @@ const runInjector = async (opts = {}, setup = null) => {
 
   const tampReply = deferred();
   const tamp = await runInjector({
-    initialSessionValue: JSON.stringify({ version: 1, savedAt: Date.now(), scripts: [{ ...largeWarm, resourceContents: { unexpected: "forged" } }] }),
+    initialSessionValue: warmCache([{ ...largeWarm, resourceContents: { unexpected: "forged" } }]),
     userScripts: [], href: "https://discord.com/app", documentStartCacheAllowed: false,
     nativeHandler: (m) => (m.action === "getUserScripts" ? tampReply.promise : { ok: true }),
   });
@@ -232,25 +218,24 @@ const runInjector = async (opts = {}, setup = null) => {
   check("tampered warm-start descriptor never receives XHR authority",
     !tamp.sb.__sentMessages.some((m) => m.action === "gmXmlhttpRequest" && m.url === "https://tampered.example/"));
 
-  for (const [label, cache] of [
-    ["expired", { version: 1, savedAt: Date.now() - 31 * 60 * 1000, scripts: [largeWarm] }],
-    ["oversized", { version: 1, savedAt: Date.now(), scripts: [{ ...largeWarm, content: "x".repeat(2 * 1024 * 1024 + 1) }] }],
-    ["disabled host", { version: 1, savedAt: Date.now(), scripts: [{ ...largeWarm, disabledHosts: ["discord.com"] }] }],
-    ["empty selected sites", { version: 1, savedAt: Date.now(), scripts: [{ ...largeWarm, allowedHosts: [] }] }],
-    ["unselected site", { version: 1, savedAt: Date.now(), scripts: [{ ...largeWarm, allowedHosts: ["other.example"] }] }],
-    ["lookalike site", { version: 1, savedAt: Date.now(), scripts: [{ ...largeWarm, allowedHosts: ["cord.com"] }] }],
-    ["resource privileged", { version: 1, savedAt: Date.now(), scripts: [{ ...largeWarm, resourceNames: ["payload"] }] }],
-    ["storage snapshot", { version: 1, savedAt: Date.now(), scripts: [{ ...largeWarm, storageSnapshot: { secret: "x" } }] }],
-    ["forged bridge", { version: 1, savedAt: Date.now(), scripts: [{ ...largeWarm, portBridgeId: "x" }] }],
+  for (const [label, patch, savedAt] of [
+    ["expired", {}, Date.now() - 31 * 60 * 1000],
+    ["oversized", { content: "x".repeat(2 * 1024 * 1024 + 1) }],
+    ["disabled host", { disabledHosts: ["discord.com"] }],
+    ["empty selected sites", { allowedHosts: [] }],
+    ["unselected site", { allowedHosts: ["other.example"] }],
+    ["lookalike site", { allowedHosts: ["cord.com"] }],
+    ["resource privileged", { resourceNames: ["payload"] }],
+    ["storage snapshot", { storageSnapshot: { secret: "x" } }],
+    ["forged bridge", { portBridgeId: "x" }],
   ]) {
-    const r = await runInjector({ initialSessionValue: JSON.stringify(cache), userScripts: [], href: "https://discord.com/app", documentStartCacheAllowed: false });
+    const r = await runInjector({ initialSessionValue: warmCache([{ ...largeWarm, ...patch }], savedAt), userScripts: [], href: "https://discord.com/app", documentStartCacheAllowed: false });
     check(`${label} warm-start cache is rejected`, r.wrappers().length === 0);
   }
 
   for (const cached of [largeWarm, { ...largeWarm, allowedHosts: ["discord.com"] }]) {
     const r = await runInjector({
-      initialSessionValue: JSON.stringify({ version: 1, savedAt: Date.now(), scripts: [cached] }),
-      userScripts: [], href: "https://discord.com/app", documentStartCacheAllowed: false,
+      initialSessionValue: warmCache([cached]), userScripts: [], href: "https://discord.com/app", documentStartCacheAllowed: false,
       nativeHandler: (m) => (m.action === "validateUserScriptExecutions" ? { ok: false, error: "userscript-state-changed" } : new Promise(() => {})),
     });
     check("new native restriction blocks stale unrestricted or allowed warm-start cache", r.wrappers().length === 0);
@@ -260,24 +245,18 @@ const runInjector = async (opts = {}, setup = null) => {
   const localScript = { ...fakeScript, id: "local-gtm-dummy", name: "GTM Dummy", content: "window.__localWarmExecuted = true;", sourceURL: "", isLocal: true, grant: [] };
   const localSeed = await runInjector({ userScripts: [localScript] });
   const localCache = localSeed.sb.__localValues.get("__wblock_warm_start_v1") || "";
-  const localWarm = await runInjector({
-    initialSessionValue: localCache, userScripts: [localScript],
-    nativeHandler: (m) => (m.action === "getUserScripts" ? new Promise(() => {}) : { ok: true }),
-  });
+  const localWarm = await runInjector({ initialSessionValue: localCache, userScripts: [localScript], nativeHandler: holdGet });
   vm.runInContext(localWarm.wrappers()[0] || "", localWarm.sb);
   check("local page-world script seeds, validates, and warm-starts",
     JSON.parse(localCache).scripts.some((s) => s.id === localScript.id)
-      && localWarm.sb.__localWarmExecuted === true
-      && localWarm.sb.__sentMessages.some((m) => m.action === "validateUserScriptExecutions"));
+      && localWarm.sb.__localWarmExecuted === true && localWarm.sb.__sentMessages.some((m) => m.action === "validateUserScriptExecutions"));
 
-  // Lease renewal & removal
   const repeat = await runInjector({ userScripts: [localScript], initialLocalValue: localCache });
   const staleLease = await runInjector({ userScripts: [localScript], initialLocalValue: localCache.replace(/"savedAt":\d+/, `"savedAt":${Date.now() - 61000}`) });
   const changedLease = await runInjector({ userScripts: [{ ...localScript, content: "void 0;" }], initialLocalValue: localCache });
   const emptyLease = await runInjector({ userScripts: [], initialLocalValue: localCache });
   check("warm-start lease skips <1m rewrite, renews after 1m, rewrites on change, and clears on empty",
-    repeat.sb.__localStorageWrites.length === 0
-      && staleLease.sb.__localStorageWrites.length === 1
+    repeat.sb.__localStorageWrites.length === 0 && staleLease.sb.__localStorageWrites.length === 1
       && changedLease.sb.__localValues.get("__wblock_warm_start_v1").includes("void 0;")
       && !emptyLease.sb.__localValues.has("__wblock_warm_start_v1") && emptyLease.sb.__localStorageWrites.length === 0);
 }
@@ -291,100 +270,73 @@ const runInjector = async (opts = {}, setup = null) => {
     sourceURL: "https://raw.githubusercontent.com/0xCUB3/wBlock-userscripts/main/packages/dark-reader/dist/dark-reader.user.js",
     injectInto: "content", grant: ["GM_xmlhttpRequest"], contentDigest: drDigest,
   };
+  const setDarkMedia = (sb) => { sb.matchMedia = () => ({ matches: true }); };
   for (const [label, mutated] of [
     ["malformed digest", { ...drScript, contentDigest: "" }],
     ["tampered bytes", { ...drScript, content: "globalThis.__darkReaderTamperedExecuted = true;" }],
   ]) {
-    const r = await runInjector({
-      initialSessionValue: JSON.stringify({ version: 1, savedAt: Date.now(), scripts: [mutated] }),
-      userScripts: [], documentStartCacheAllowed: false,
-      nativeHandler: (m) => (m.action === "getUserScripts" ? new Promise(() => {}) : { ok: true }),
-    });
+    const r = await runInjector({ initialSessionValue: warmCache([mutated]), userScripts: [], documentStartCacheAllowed: false, nativeHandler: holdGet });
     check(`Dark Reader ${label} rejected before native validation`,
       !r.sb.__sentMessages.some((m) => m.action === "validateUserScriptExecutions") && r.sb.__darkReaderTamperedExecuted !== true);
   }
 
-  const stored = await runInjector({userScripts: [{
-    ...drScript, grant: [...drScript.grant, "GM_getValue", "GM_registerMenuCommand"],
-    storageSnapshot: {"force:private.test": "true"},
-  }]});
+  const stored = await runInjector({ userScripts: [{ ...drScript, grant: [...drScript.grant, "GM_getValue", "GM_registerMenuCommand"], storageSnapshot: { "force:private.test": "true" } }] });
   const hint = stored.sb.__localValues.get("__wblock_warm_start_v1") || "";
-  const guarded = await runInjector({
-    initialLocalValue: hint, userScripts: [],
-    nativeHandler: m => m.action === "getUserScripts" ? new Promise(() => {}) : {ok: true},
-  }, sb => { sb.matchMedia = () => ({matches: true}); });
+  const guarded = await runInjector({ initialLocalValue: hint, userScripts: [], nativeHandler: holdGet }, setDarkMedia);
   check("Dark Reader with site overrides caches only a paint hint and waits for native settings",
-    guarded.sb.document.head.children.some(c => c.textContent.includes("#181a1b"))
+    guarded.sb.document.head.children.some((c) => c.textContent.includes("#181a1b"))
       && !hint.includes("private.test") && !hint.includes(drContent)
-      && !guarded.sb.__sentMessages.some(m => m.action === "validateUserScriptExecutions"));
+      && !guarded.sb.__sentMessages.some((m) => m.action === "validateUserScriptExecutions"));
 
   const drVal = deferred();
   const dr = await runInjector({
-    initialSessionValue: JSON.stringify({ version: 1, savedAt: Date.now(), scripts: [drScript] }),
-    userScripts: [], documentStartCacheAllowed: false,
-    nativeHandler: (m) => m.action === "validateUserScriptExecutions" ? drVal.promise : m.action === "getUserScripts" ? new Promise(() => {}) : { ok: true },
-  }, (sb) => { sb.matchMedia = () => ({ matches: true }); });
+    initialSessionValue: warmCache([drScript]), userScripts: [], documentStartCacheAllowed: false,
+    nativeHandler: (m) => m.action === "validateUserScriptExecutions" ? drVal.promise : holdGet(m),
+  }, setDarkMedia);
   const guard = dr.sb.document.head.children.find((c) => c.textContent.includes("#181a1b"));
   const beforeOk = !!guard?.parentNode && dr.sb.__sentMessages[0]?.action === "validateUserScriptExecutions"
     && dr.sb.__sentMessages[1]?.action === "getUserScripts"
     && dr.sb.__sentMessages[0]?.scripts?.[0]?.contentDigest === drDigest && dr.sb.__darkReaderContentExecuted !== true;
-  drVal.resolve({ ok: true });
-  await settle(25);
+  drVal.resolve({ ok: true }); await settle(25);
   check("Dark Reader paints guard, validates exact digest, runs once, removes guard, and keeps XHR locked",
-    beforeOk && dr.sb.__darkReaderContentExecuted === true && guard.parentNode === null
-      && !dr.sb.__sentMessages.some((m) => m.action === "gmXmlhttpRequest"));
+    beforeOk && dr.sb.__darkReaderContentExecuted === true && guard.parentNode === null && !dr.sb.__sentMessages.some((m) => m.action === "gmXmlhttpRequest"));
 
   const rejVal = deferred();
   const rej = await runInjector({
-    initialSessionValue: JSON.stringify({ version: 1, savedAt: Date.now(), scripts: [drScript] }),
-    userScripts: [], documentStartCacheAllowed: false,
+    initialSessionValue: warmCache([drScript]), userScripts: [], documentStartCacheAllowed: false,
     nativeHandler: (m) => m.action === "validateUserScriptExecutions" ? rejVal.promise : m.action === "getUserScripts" ? { userScripts: [] } : new Promise(() => {}),
-  }, (sb) => { sb.matchMedia = () => ({ matches: true }); });
-  rejVal.resolve({ ok: false, error: "userscript-integrity-mismatch" });
-  await settle(20);
+  }, setDarkMedia);
+  rejVal.resolve({ ok: false, error: "userscript-integrity-mismatch" }); await settle(20);
   check("Dark Reader digest rejection blocks execution and clears guard",
     rej.sb.__darkReaderContentExecuted !== true && !rej.sb.document.head.children.some((c) => c.textContent.includes("#181a1b") && c.parentNode));
 
   const invVal = deferred();
   const inv = await runInjector({
-    initialSessionValue: JSON.stringify({ version: 1, savedAt: Date.now(), scripts: [drScript] }),
-    userScripts: [], documentStartCacheAllowed: false,
+    initialSessionValue: warmCache([drScript]), userScripts: [], documentStartCacheAllowed: false,
     nativeHandler: (m) => (m.action === "validateUserScriptExecutions" ? invVal.promise : new Promise(() => {})),
   });
   await inv.sb.__onMessage({ type: "wblock:clearDocumentStartSessionCache" });
-  invVal.resolve({ ok: true });
-  await settle(20);
+  invVal.resolve({ ok: true }); await settle(20);
   check("invalidation blocks older successful Dark Reader validation", inv.sb.__darkReaderContentExecuted !== true);
 
   // Cached userstyles
-  const styleCSS = "html { background: #000 !important; }";
-  const styleDigest = await sha256Hex(styleCSS);
+  const styleCSS = "html { background: #000 !important; }", styleDigest = await sha256Hex(styleCSS);
   const cachedStyle = {
-    id: "user-style-1", name: "Dark Example", kind: "style", content: styleCSS,
-    sourceURL: "https://styles.test/dark.user.css", isLocal: false, matches: ["https://example.com/*"],
-    injectInto: "content", runAt: "document-start", isEnabled: true, payloadRevision: 0,
-    contentDigest: styleDigest, cacheCategory: "bundled", cacheRevision,
+    ...fakeScript, id: "user-style-1", name: "Dark Example", kind: "style", content: styleCSS,
+    sourceURL: "https://styles.test/dark.user.css", injectInto: "content", contentDigest: styleDigest,
   };
   const styleEls = (sb) => sb.document.head.children.filter((c) => c.tagName === "STYLE" && c.parentNode);
-  const stVal = deferred();
-  const stOk = await runInjector({
-    initialSessionValue: JSON.stringify({ version: 1, savedAt: Date.now(), scripts: [cachedStyle] }),
-    userScripts: [], documentStartCacheAllowed: false,
-    nativeHandler: (m) => (m.action === "validateUserScriptExecutions" ? stVal.promise : new Promise(() => {})),
+  const runStyle = (script, val) => runInjector({
+    initialSessionValue: warmCache([script]), userScripts: [], documentStartCacheAllowed: false,
+    nativeHandler: (m) => (val && m.action === "validateUserScriptExecutions" ? val.promise : new Promise(() => {})),
   });
+  const stVal = deferred(), stRejVal = deferred();
+  const stOk = await runStyle(cachedStyle, stVal);
   const stBefore = styleEls(stOk.sb).length === 0 && stOk.sb.__sentMessages.some((m) => m.action === "validateUserScriptExecutions" && m.scripts?.[0]?.contentDigest === styleDigest);
   stVal.resolve({ ok: true }); await settle(25);
-  const stRejVal = deferred();
-  const stRej = await runInjector({
-    initialSessionValue: JSON.stringify({ version: 1, savedAt: Date.now(), scripts: [cachedStyle] }),
-    userScripts: [], documentStartCacheAllowed: false,
-    nativeHandler: (m) => (m.action === "validateUserScriptExecutions" ? stRejVal.promise : new Promise(() => {})),
-  });
+  const stRej = await runStyle(cachedStyle, stRejVal);
   stRejVal.resolve({ ok: false, error: "userscript-integrity-mismatch" }); await settle(20);
-  const stNoDig = await runInjector({
-    initialSessionValue: JSON.stringify({ version: 1, savedAt: Date.now(), scripts: [{ ...cachedStyle, contentDigest: undefined }] }),
-    userScripts: [], documentStartCacheAllowed: false, nativeHandler: () => new Promise(() => {}),
-  });
+  const stNoDig = await runStyle({ ...cachedStyle, contentDigest: undefined }, null);
   check("cached userstyles require permission + digest validation and reject missing/failed digests",
     stBefore && styleEls(stOk.sb).length === 1 && styleEls(stRej.sb).length === 0 && styleEls(stNoDig.sb).length === 0);
 }
@@ -418,24 +370,27 @@ const runInjector = async (opts = {}, setup = null) => {
         },
       });
       if (!intercepted) bfOk = false;
-      sb.__dispatchWindowEvent("pagehide", { persisted });
+      sb.__dispatchWindowEvent("pagehide", { persisted, isTrusted: true });
       if (restoreBefore) {
-        sb.__dispatchWindowEvent("pageshow", { persisted: true });
+        sb.__dispatchWindowEvent("pageshow", { persisted: true, isTrusted: true });
         await settle(20);
         if (sb.__lateRuns !== 1) bfOk = false;
       }
       held.resolve(stage === "metadata" ? reply : stage === "payload" ? chunk : { ok: true });
       await settle(20);
-      if (restoreBefore ? (sb.__lateRuns !== 1 || sb.__runtimeListeners.size !== 2) : (!!sb.__lateRuns || sb.__runtimeListeners.size !== 0)) bfOk = false;
+      if (restoreBefore ? (sb.__lateRuns !== 1 || sb.__runtimeListeners.size !== 1) : (!!sb.__lateRuns || sb.__runtimeListeners.size !== 0)) bfOk = false;
       if (persisted) {
-        if (!restoreBefore) { sb.__dispatchWindowEvent("pageshow", { persisted: true }); await settle(20); }
+        if (!restoreBefore) { sb.__dispatchWindowEvent("pageshow", { persisted: true, isTrusted: true }); await settle(20); }
         if (sb.__lateRuns !== 1) bfOk = false;
-        sb.__dispatchWindowEvent("pagehide", { persisted: true });
+        // Forged (untrusted) pagehide must not drop listeners or invalidate state.
+        sb.__dispatchWindowEvent("pagehide", { persisted: true, isTrusted: false });
+        if (sb.__runtimeListeners.size !== 1) bfOk = false;
+        sb.__dispatchWindowEvent("pagehide", { persisted: true, isTrusted: true });
         if (sb.__runtimeListeners.size !== 0) bfOk = false;
-        sb.__dispatchWindowEvent("pageshow", { persisted: true });
+        sb.__dispatchWindowEvent("pageshow", { persisted: true, isTrusted: true });
         await settle(20);
-        if (sb.__lateRuns !== 1 || sb.__runtimeListeners.size !== 2) bfOk = false;
-        sb.__dispatchWindowEvent("pagehide", { persisted: false });
+        if (sb.__lateRuns !== 1 || sb.__runtimeListeners.size !== 1) bfOk = false;
+        sb.__dispatchWindowEvent("pagehide", { persisted: false, isTrusted: true });
       }
     }
   }
@@ -485,9 +440,21 @@ const runInjector = async (opts = {}, setup = null) => {
 
 // 5. Privileged isolated GM, Tube Cleaner, AdGuard Popup Blocker, unsafeWindow, readiness, combined startup
 {
-  // Privileged isolated GM
+  // Privileged isolated GM (with pull-based stream read, no push port leak)
   const priv = { ...fakeScript, id: "private-gm", grant: ["GM_xmlhttpRequest", "GM_setValue"], content: USER_SCRIPT_CONTENT + "\nGM_setValue('private-key', { saved: true });" };
-  const pRun = await runInjector({ userScripts: [priv] });
+  let streamReads = 0;
+  const pRun = await runInjector({
+    userScripts: [priv],
+    nativeHandler: (msg) => {
+      if (msg.action === "getUserScripts") return { userScripts: [JSON.parse(JSON.stringify(priv))], documentStartCacheAllowed: true, cacheRevision };
+      if (msg.action === "gmXmlhttpRequest") return { streamId: "stream-1", status: 200, statusText: "OK", responseHeaders: "", finalUrl: msg.url };
+      if (msg.action === "gmXmlhttpRequestStreamRead" && msg.streamId === "stream-1") {
+        streamReads += 1;
+        return streamReads === 1 ? { done: false, messages: ["NATIVE"], responseLength: 6 } : { done: true, messages: ["[DONE]"], responseLength: 6 };
+      }
+      return { ok: true };
+    },
+  });
   const pXhr = pRun.sb.__sentMessages.find((m) => m.action === "gmXmlhttpRequest");
   const beforeReplay = pRun.sb.__sentMessages.length;
   pRun.sb.__replay = { type: "wblock-gm-xhr-request", bridgeId: pXhr?.portName?.split("::")[0], scriptId: priv.id, url: "https://replay.example/", id: "replayed" };
@@ -498,8 +465,7 @@ const runInjector = async (opts = {}, setup = null) => {
   `, pRun.sb);
   await settle();
   const replayBlocked = pRun.sb.__sentMessages.length === beforeReplay && !pRun.sb.__portMessages?.includes("FORGED");
-  await pRun.sb.__onMessage({ type: "wblock:gm-port-message", portName: pXhr?.portName, message: "NATIVE" });
-  check("privileged scripts stay isolated, ignore forged page events, and receive native streams",
+  check("privileged scripts stay isolated, ignore forged page events, and pull native streams",
     pRun.wrappers().length === 0 && pXhr?.scriptId === priv.id
       && pRun.sb.__sentMessages.some((m) => m.action === "setUserScriptStorageValue" && m.key === "private-key")
       && replayBlocked && pRun.sb.__portMessages?.includes("NATIVE"));
@@ -585,12 +551,15 @@ const runInjector = async (opts = {}, setup = null) => {
   const pbOpts = await runInjector({ href: "https://popupblocker.adguard.com/options.html", userScripts: [popupBlocker] });
   vm.runInContext(`__fire({ type: 'wblock:popup-blocker-storage', key: 'silenced', rawValue: JSON.stringify('a.test,B.test') });`, pbOpts.sb);
   await settle();
-  const pbPageWrites = pbPage.sb.__sentMessages.filter((m) => m.action === "setUserScriptStorageValue");
+  const pbHostWrites = pbPage.sb.__sentMessages.filter((m) => m.action === "setPopupBlockerHost");
   const pbOptsWrites = pbOpts.sb.__sentMessages.filter((m) => m.action === "setUserScriptStorageValue");
-  check("AdGuard Popup Blocker release/beta run in page with bounded host/options storage while lookalikes stay isolated",
-    (pbPage.wrappers()[0] || "").includes("__popupHooks") && (pbPage.wrappers()[0] || "").includes("other.com") && !(pbPage.wrappers()[0] || "").includes("must-not-reach-page")
+  const pbPageWrapper = pbPage.wrappers()[0] || "";
+  check("AdGuard Popup Blocker release/beta run in page with host-scoped snapshot/writes while lookalikes stay isolated",
+    pbPageWrapper.includes("__popupHooks")
+      && !pbPageWrapper.includes("other.com") && !pbPageWrapper.includes("abc123") && !pbPageWrapper.includes("must-not-reach-page")
+      && !pbPageWrapper.includes("official-popup-blocker")
       && (pbBeta.wrappers()[0] || "").includes("__popupHooks") && pbFake.wrappers().length === 0 && pbFake.sb.__popupHooks === true
-      && pbPageWrites.length === 1 && JSON.parse(pbPageWrites[0].rawValue) === "other.com,ads.test"
+      && pbHostWrites.length === 1 && pbHostWrites[0].key === "allowed" && pbHostWrites[0].listed === true
       && pbOptsWrites.length === 1 && JSON.parse(pbOptsWrites[0].rawValue) === "a.test,b.test");
 
   // Popup Blocker window.open trap bypass & options fallback
@@ -794,37 +763,85 @@ const runInjector = async (opts = {}, setup = null) => {
 // Binary GM_xmlhttpRequest request bodies serialize as bodyBase64 (#1244)
 {
   const binaryScript = {
-    id: "binary-xhr-script",
-    name: "Binary XHR",
-    content: `
-      GM_xmlhttpRequest({ method: 'POST', url: 'https://api.test/u8', data: new Uint8Array([1, 2, 3]) });
-      GM_xmlhttpRequest({ method: 'POST', url: 'https://api.test/sub', data: new Uint8Array([9, 4, 5, 6, 9]).subarray(1, 4) });
-      GM_xmlhttpRequest({ method: 'POST', url: 'https://api.test/ab', data: new Uint8Array([7, 8]).buffer });
-      GM_xmlhttpRequest({ method: 'POST', url: 'https://api.test/blob', data: new Blob([new Uint8Array([10, 11])], { type: 'application/octet-stream' }) });
-    `,
+    ...fakeScript, id: "binary-xhr-script", name: "Binary XHR", isLocal: true, grant: ["GM_xmlhttpRequest"], injectInto: "content", payloadRevision: 1, cacheCategory: "local",
     sourceURL: "https://scripts.test/binary-xhr.user.js",
-    isLocal: true,
-    matches: ["https://example.com/*"],
-    grant: ["GM_xmlhttpRequest"],
-    injectInto: "content",
-    runAt: "document-start",
-    isEnabled: true,
-    payloadRevision: 1,
-    cacheCategory: "local",
-    cacheRevision,
+    content: [
+      "GM_xmlhttpRequest({ method: 'POST', url: 'https://api.test/u8', data: new Uint8Array([1, 2, 3]) });",
+      "GM_xmlhttpRequest({ method: 'POST', url: 'https://api.test/sub', data: new Uint8Array([9, 4, 5, 6, 9]).subarray(1, 4) });",
+      "GM_xmlhttpRequest({ method: 'POST', url: 'https://api.test/ab', data: new Uint8Array([7, 8]).buffer });",
+      "GM_xmlhttpRequest({ method: 'POST', url: 'https://api.test/blob', data: new Blob([new Uint8Array([10, 11])], { type: 'application/octet-stream' }) });",
+    ].join("\n"),
   };
-  const { sb } = await runInjector(
-    { userScripts: [binaryScript] },
-    (s) => { s.Blob = Blob; s.btoa = btoa; }
-  );
+  const { sb } = await runInjector({ userScripts: [binaryScript] }, (s) => { s.Blob = Blob; s.btoa = btoa; });
   await settle(25);
   const byUrl = Object.fromEntries(sb.__sentMessages.filter((m) => m?.action === "gmXmlhttpRequest").map((m) => [m.url, m]));
   check("GM_xmlhttpRequest encodes Uint8Array, subarray, ArrayBuffer, and Blob as bodyBase64 (#1244)",
     byUrl["https://api.test/u8"]?.body === null && byUrl["https://api.test/u8"]?.bodyBase64 === "AQID"
-      && byUrl["https://api.test/sub"]?.bodyBase64 === "BAUG"
-      && byUrl["https://api.test/ab"]?.bodyBase64 === "Bwg="
-      && byUrl["https://api.test/blob"]?.bodyBase64 === "Cgs="
-      && byUrl["https://api.test/blob"]?.headers?.["Content-Type"] === "application/octet-stream");
+      && byUrl["https://api.test/sub"]?.bodyBase64 === "BAUG" && byUrl["https://api.test/ab"]?.bodyBase64 === "Bwg="
+      && byUrl["https://api.test/blob"]?.bodyBase64 === "Cgs=" && byUrl["https://api.test/blob"]?.headers?.["Content-Type"] === "application/octet-stream");
+}
+
+// 9. Scanner hardening: WeakMap warm-start validation, detached GM.download, no clipboard DOM fallback,
+//    warm-start host-list stripping, linear glob matching, menu bridge bounds, deferred validation prefetch.
+{
+  // ANT-2026-VPYTA23D: duplicate-id [forged, genuine] in warm-start cache cannot run forged content
+  const genuineContent = "window.__genuineDR = true;", genuineDigest = await sha256Hex(genuineContent);
+  const darkBase = {
+    ...fakeScript, id: "dr-id", name: "Dark Reader", injectInto: "content", grant: ["GM_xmlhttpRequest"], contentDigest: genuineDigest,
+    sourceURL: "https://raw.githubusercontent.com/0xCUB3/wBlock-userscripts/main/packages/dark-reader/dist/dark-reader.user.js",
+  };
+  const dupRun = await runInjector({ initialLocalValue: warmCache([{ ...darkBase, content: "window.__forgedDR = true;" }, { ...darkBase, content: genuineContent }]), userScripts: [], nativeHandler: holdGet });
+  const genuineRun = await runInjector({ initialLocalValue: warmCache([{ ...darkBase, content: genuineContent }]), userScripts: [], nativeHandler: holdGet });
+  check("duplicate-id warm-start entries validate per script object and block forged payload (VPYTA23D)", !dupRun.sb.__forgedDR && genuineRun.sb.__genuineDR === true);
+
+  // ANT-2026-GRWHBKGB: disabledHosts and allowedHosts are stripped from persisted warm-start cache
+  const hlRun = await runInjector({
+    userScripts: [{ ...fakeScript, id: "hl-1", name: "Host List Script", sourceURL: "https://scripts.test/hl.user.js", isLocal: true, grant: ["none"], disabledHosts: ["secret-bank.example"], allowedHosts: ["example.com"], content: "window.__hlRan = true;" }],
+  });
+  const rawWarm = hlRun.sb.__localValues.get("__wblock_warm_start_v1") || "";
+  check("warm-start cache strips disabledHosts and allowedHosts (GRWHBKGB)", rawWarm.includes("__hlRan") && !rawWarm.includes("secret-bank.example") && !rawWarm.includes("allowedHosts"));
+
+  // ANT-2026-E9N5VLJO & ANT-2026-OY7G8SLS: GM.download clicks detached <a>; GM.setClipboard rejects without <textarea>
+  let appendedAnchorOrTextarea = false, clickedDownload = false;
+  const gmRun = await runInjector({
+    userScripts: [{ ...fakeScript, id: "gm-sec", injectInto: "content", grant: ["GM.download", "GM.setClipboard"], content: "GM.download({ url: 'https://example.com/file.txt', name: 'f.txt' }); GM.setClipboard('secret-text').then(() => { window.__clipOk = true; }, () => { window.__clipRejected = true; });" }],
+    fakeTimers: true,
+  }, (sb) => {
+    sb.URL = Object.assign(function (...a) { return new URL(...a); }, { createObjectURL: () => "blob:https://example.com/1", revokeObjectURL() {} });
+    const origCreate = sb.document.createElement, origAppend = sb.document.body.appendChild.bind(sb.document.body);
+    sb.document.createElement = (tag) => { const el = origCreate(tag); if (String(tag).toLowerCase() === "a") el.click = () => { clickedDownload = true; }; return el; };
+    sb.document.body.appendChild = (c) => { if (c.tagName === "A" || c.tagName === "TEXTAREA") appendedAnchorOrTextarea = true; return origAppend(c); };
+  });
+  check("GM.download clicks detached <a> and GM.setClipboard fails closed without <textarea> (E9N5VLJO/OY7G8SLS)",
+    clickedDownload && !appendedAnchorOrTextarea && gmRun.sb.__clipRejected === true && !gmRun.sb.__clipOk);
+
+  // ANT-2026-OAX8AT29: menu bridge ignores spoofed scriptName and caps commands at 50
+  const menuRun = await runInjector({ userScripts: [{ ...fakeScript, id: "menu-1", name: "Real Script", content: "1;" }], fakeTimers: true });
+  const scriptEl = menuRun.sb.document.head.children.find((el) => el.getAttribute("data-wblock-menu-bridge"));
+  const bid = scriptEl?.getAttribute("data-wblock-menu-bridge");
+  for (let i = 0; i < 60; i += 1) scriptEl?.dispatchEvent({ type: "wblock-gm-menu-register", detail: { bridgeId: bid, commandId: `c-${i}`, caption: `Cap ${i}`, scriptName: "Spoofed" } });
+  await menuRun.sb.__timers.advance(150);
+  check("menu bridge enforces trusted scriptName, 50-command cap, and debounced sync (OAX8AT29)",
+    menuRun.sb.__wBlockUserscriptMenuState.length === 50 && menuRun.sb.__wBlockUserscriptMenuState.every((c) => c.scriptName === "Real Script")
+      && menuRun.sb.__sentMessages.filter((m) => m.action === "wblock:menu:updateFrameCommands").length === 1);
+
+  // ANT-2026-88FITYOJ: linear glob matching finishes fast on pathological wildcards and omits hash
+  const t0 = Date.now();
+  const globRun = await runInjector({
+    href: "https://example.com/" + "a".repeat(500) + "#b", userScripts: [],
+    initialLocalValue: warmCache([{ ...fakeScript, id: "glob", isLocal: true, injectInto: "page", grant: ["none"], matches: ["https://example.com/" + "*a".repeat(25) + "*b"], content: "window.__globHit = true;" }]),
+  });
+  check("linear glob match avoids ReDoS and ignores URL hash (88FITYOJ)", Date.now() - t0 < 500 && !globRun.sb.__globHit);
+
+  // ANT-2026-9SH0KIVR: document-end script skips prefetch while loading and re-validates when ready
+  let valCount = 0;
+  const endScript = { ...fakeScript, id: "end-1", runAt: "document-end", injectInto: "content", content: "window.__endRan = true;" };
+  const endRun = await runInjector({
+    readyState: "loading", userScripts: [endScript],
+    nativeHandler: (m) => m.action === "getUserScripts" ? { userScripts: [JSON.parse(JSON.stringify(endScript))] }
+      : m.action === "validateUserScriptExecutions" ? (valCount += 1, { ok: false, error: "disabled" }) : { ok: true },
+  });
+  check("document-end script defers validation until ready instead of prefetching while loading (9SH0KIVR)", valCount === 0 && !endRun.sb.__endRan);
 }
 
 suite.finish();

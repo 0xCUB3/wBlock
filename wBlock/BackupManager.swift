@@ -23,30 +23,48 @@ struct WBlockBackup: Codable, Sendable {
     var userScripts: [UserScriptEntry]
 
     /// App preferences (#629). Optional so backups from older builds still decode.
-    var autoUpdateEnabled: Bool?
-    var autoUpdateFiltersDisabled: Bool?
-    var autoUpdateUserScriptsDisabled: Bool?
-    var autoUpdateIntervalHours: Double?
-    var lockPortraitOrientation: Bool?
-    var appearance: String?
-    var cosmeticFilteringEnabled: Bool?
-    var cosmeticFilteringSites: CosmeticFilteringPreference.Sites?
-    var tubeCleanerFeatures: TubeCleanerDeArrowPreference.Features?
+    var autoUpdateEnabled: Bool? = nil
+    var autoUpdateFiltersDisabled: Bool? = nil
+    var autoUpdateUserScriptsDisabled: Bool? = nil
+    var autoUpdateIntervalHours: Double? = nil
+    var lockPortraitOrientation: Bool? = nil
+    var appearance: String? = nil
+    var cosmeticFilteringEnabled: Bool? = nil
+    var cosmeticFilteringSites: CosmeticFilteringPreference.Sites? = nil
+    var tubeCleanerFeatures: TubeCleanerDeArrowPreference.Features? = nil
+    var tubeCleanerDeArrow: TubeCleanerDeArrowPreference.Settings? = nil
+    var playerCleanerFeatures: PlayerCleanerPreference.Features? = nil
+    var darkReaderFollowsSystemAppearance: Bool? = nil
+    var globalPrivacyControlEnabled: Bool? = nil
+    var filtersShowEnabledOnly: Bool? = nil
+    var userScriptsShowEnabledOnly: Bool? = nil
+    var regexRedirectRules: [RegexRedirectPreference.Rule]? = nil
     /// Tracks which 4.0-only Tube Cleaner keys were explicitly present in a decoded backup
     /// so restoring a 3.2.3 backup preserves local 4.0 toggle values.
     var tubeCleanerExplicitNewKeys: Set<String>? = nil
-    var tubeCleanerDeArrow: TubeCleanerDeArrowPreference.Settings?
-    var playerCleanerFeatures: PlayerCleanerPreference.Features?
-    var darkReaderFollowsSystemAppearance: Bool?
-    var globalPrivacyControlEnabled: Bool?
-    var filtersShowEnabledOnly: Bool?
-    var userScriptsShowEnabledOnly: Bool?
-    var regexRedirectRules: [RegexRedirectPreference.Rule]?
+    struct SiteScope: Codable, Sendable {
+        var excludedSites: [String]
+        var selectedSites: [String]
+        var onlySelectedSites: Bool
+
+        static func of(_ list: FilterList) -> SiteScope {
+            SiteScope(excludedSites: list.excludedSites, selectedSites: list.selectedSites,
+                      onlySelectedSites: list.onlySelectedSites)
+        }
+
+        func apply(to list: inout FilterList) {
+            list.excludedSites = FilterListSiteExclusion.normalizedDomains(from: excludedSites)
+            list.selectedSites = FilterListSiteExclusion.normalizedDomains(from: selectedSites)
+            list.onlySelectedSites = onlySelectedSites
+        }
+    }
+
     struct FilterSelection: Codable, Sendable {
         var url: String
         var isSelected: Bool
         var updatesAutomatically: Bool?
         var autoUpdateOptIn: Bool? = nil
+        var siteScope: SiteScope? = nil
     }
 
     struct CustomFilterEntry: Codable, Sendable {
@@ -61,6 +79,7 @@ struct WBlockBackup: Codable, Sendable {
         var userProvidedDescription: Bool?
         var admittedSourceRuleCount: Int?
         var content: String?
+        var siteScope: SiteScope? = nil
 
         var isUnavailable: Bool {
             URL(string: url)?.scheme == "wblock-invalid-filter"
@@ -148,45 +167,6 @@ struct WBlockBackup: Codable, Sendable {
             self.siteAccess = siteAccess
         }
 
-        private enum CodingKeys: String, CodingKey {
-            case id, name, url, isEnabled, description, version, matches, excludeMatches
-            case includes, excludes, runAt, injectInto, grant, require, resource, resourceContents
-            case noframes, isLocal, updateURL, downloadURL, content, lastUpdated, updatesAutomatically, autoUpdateOptIn
-            case category, localImportIdentity, disabledHosts, siteAccess
-        }
-
-        init(from decoder: Decoder) throws {
-            let container = try decoder.container(keyedBy: CodingKeys.self)
-            id = try container.decode(UUID.self, forKey: .id)
-            name = try container.decode(String.self, forKey: .name)
-            url = try container.decodeIfPresent(String.self, forKey: .url)
-            isEnabled = try container.decode(Bool.self, forKey: .isEnabled)
-            description = try container.decode(String.self, forKey: .description)
-            version = try container.decode(String.self, forKey: .version)
-            matches = try container.decode([String].self, forKey: .matches)
-            excludeMatches = try container.decode([String].self, forKey: .excludeMatches)
-            includes = try container.decode([String].self, forKey: .includes)
-            excludes = try container.decode([String].self, forKey: .excludes)
-            runAt = try container.decode(String.self, forKey: .runAt)
-            injectInto = try container.decode(String.self, forKey: .injectInto)
-            grant = try container.decode([String].self, forKey: .grant)
-            require = try container.decode([String].self, forKey: .require)
-            resource = try container.decode([UserScriptResource].self, forKey: .resource)
-            resourceContents = try container.decode([String: String].self, forKey: .resourceContents)
-            noframes = try container.decode(Bool.self, forKey: .noframes)
-            isLocal = try container.decode(Bool.self, forKey: .isLocal)
-            updateURL = try container.decodeIfPresent(String.self, forKey: .updateURL)
-            downloadURL = try container.decodeIfPresent(String.self, forKey: .downloadURL)
-            content = try container.decode(String.self, forKey: .content)
-            lastUpdated = try container.decodeIfPresent(Date.self, forKey: .lastUpdated)
-            updatesAutomatically = try container.decode(Bool.self, forKey: .updatesAutomatically)
-            autoUpdateOptIn = try container.decodeIfPresent(Bool.self, forKey: .autoUpdateOptIn)
-            category = try container.decodeIfPresent(String.self, forKey: .category)
-            localImportIdentity = try container.decodeIfPresent(String.self, forKey: .localImportIdentity)
-            disabledHosts = try container.decodeIfPresent([String].self, forKey: .disabledHosts)
-            siteAccess = try container.decodeIfPresent(UserScriptSiteAccess.self, forKey: .siteAccess)
-        }
-
         var userScript: UserScript {
             var script = UserScript(id: id, name: name, url: url.flatMap(URL.init(string:)), content: content)
             script.isEnabled = isEnabled
@@ -218,70 +198,6 @@ struct WBlockBackup: Codable, Sendable {
         }
     }
 
-    init(
-        version: Int,
-        createdAt: Date,
-        appVersion: String,
-        filterSelections: [FilterSelection],
-        customFilterLists: [CustomFilterEntry],
-        whitelistedDomains: [String],
-        filterDisabledDomains: [String] = [],
-        noAutoplayEnabled: Bool = false,
-        noAutoplayAllowedSites: [String] = [],
-        noAutoplayBlockedSites: [String] = [],
-        userScriptsDisabledSites: [String] = [],
-        zapperRules: [String: [String]],
-        disabledZapperDomains: [String],
-        userScripts: [UserScriptEntry],
-        autoUpdateEnabled: Bool? = nil,
-        autoUpdateFiltersDisabled: Bool? = nil,
-        autoUpdateUserScriptsDisabled: Bool? = nil,
-        autoUpdateIntervalHours: Double? = nil,
-        lockPortraitOrientation: Bool? = nil,
-        appearance: String? = nil,
-        cosmeticFilteringEnabled: Bool? = nil,
-        cosmeticFilteringSites: CosmeticFilteringPreference.Sites? = nil,
-        tubeCleanerFeatures: TubeCleanerDeArrowPreference.Features? = nil,
-        tubeCleanerDeArrow: TubeCleanerDeArrowPreference.Settings? = nil,
-        playerCleanerFeatures: PlayerCleanerPreference.Features? = nil,
-        darkReaderFollowsSystemAppearance: Bool? = nil,
-        globalPrivacyControlEnabled: Bool? = nil,
-        filtersShowEnabledOnly: Bool? = nil,
-        userScriptsShowEnabledOnly: Bool? = nil,
-        regexRedirectRules: [RegexRedirectPreference.Rule]? = nil
-    ) {
-        self.version = version
-        self.createdAt = createdAt
-        self.appVersion = appVersion
-        self.filterSelections = filterSelections
-        self.customFilterLists = customFilterLists
-        self.whitelistedDomains = whitelistedDomains
-        self.filterDisabledDomains = filterDisabledDomains
-        self.noAutoplayEnabled = noAutoplayEnabled
-        self.noAutoplayAllowedSites = noAutoplayAllowedSites
-        self.noAutoplayBlockedSites = noAutoplayBlockedSites
-        self.userScriptsDisabledSites = userScriptsDisabledSites
-        self.zapperRules = zapperRules
-        self.disabledZapperDomains = disabledZapperDomains
-        self.userScripts = userScripts
-        self.autoUpdateEnabled = autoUpdateEnabled
-        self.autoUpdateFiltersDisabled = autoUpdateFiltersDisabled
-        self.autoUpdateUserScriptsDisabled = autoUpdateUserScriptsDisabled
-        self.autoUpdateIntervalHours = autoUpdateIntervalHours
-        self.lockPortraitOrientation = lockPortraitOrientation
-        self.appearance = appearance
-        self.cosmeticFilteringEnabled = cosmeticFilteringEnabled
-        self.cosmeticFilteringSites = cosmeticFilteringSites
-        self.tubeCleanerFeatures = tubeCleanerFeatures
-        self.tubeCleanerDeArrow = tubeCleanerDeArrow
-        self.playerCleanerFeatures = playerCleanerFeatures
-        self.darkReaderFollowsSystemAppearance = darkReaderFollowsSystemAppearance
-        self.globalPrivacyControlEnabled = globalPrivacyControlEnabled
-        self.filtersShowEnabledOnly = filtersShowEnabledOnly
-        self.userScriptsShowEnabledOnly = userScriptsShowEnabledOnly
-        self.regexRedirectRules = regexRedirectRules
-    }
-
     private enum CodingKeys: String, CodingKey {
         case version, createdAt, appVersion, filterSelections, customFilterLists
         case whitelistedDomains, filterDisabledDomains, noAutoplayEnabled, noAutoplayAllowedSites, noAutoplayBlockedSites
@@ -291,42 +207,44 @@ struct WBlockBackup: Codable, Sendable {
         case darkReaderFollowsSystemAppearance, globalPrivacyControlEnabled
         case filtersShowEnabledOnly, userScriptsShowEnabledOnly, regexRedirectRules
     }
+}
 
+extension WBlockBackup {
     init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        version = try container.decode(Int.self, forKey: .version)
-        createdAt = try container.decode(Date.self, forKey: .createdAt)
-        appVersion = try container.decode(String.self, forKey: .appVersion)
-        filterSelections = try container.decode([FilterSelection].self, forKey: .filterSelections)
-        customFilterLists = try container.decode([CustomFilterEntry].self, forKey: .customFilterLists)
-        whitelistedDomains = try container.decode([String].self, forKey: .whitelistedDomains)
-        filterDisabledDomains = try container.decodeIfPresent([String].self, forKey: .filterDisabledDomains) ?? []
-        noAutoplayEnabled = try container.decodeIfPresent(Bool.self, forKey: .noAutoplayEnabled) ?? false
-        noAutoplayAllowedSites = try container.decodeIfPresent([String].self, forKey: .noAutoplayAllowedSites) ?? []
-        noAutoplayBlockedSites = try container.decodeIfPresent([String].self, forKey: .noAutoplayBlockedSites) ?? []
-        userScriptsDisabledSites = try container.decodeIfPresent([String].self, forKey: .userScriptsDisabledSites) ?? []
-        zapperRules = try container.decode([String: [String]].self, forKey: .zapperRules)
-        disabledZapperDomains = try container.decodeIfPresent([String].self, forKey: .disabledZapperDomains) ?? []
-        userScripts = try container.decodeIfPresent([UserScriptEntry].self, forKey: .userScripts) ?? []
-        autoUpdateEnabled = try container.decodeIfPresent(Bool.self, forKey: .autoUpdateEnabled)
-        autoUpdateFiltersDisabled = try container.decodeIfPresent(Bool.self, forKey: .autoUpdateFiltersDisabled)
-        autoUpdateUserScriptsDisabled = try container.decodeIfPresent(Bool.self, forKey: .autoUpdateUserScriptsDisabled)
-        autoUpdateIntervalHours = try container.decodeIfPresent(Double.self, forKey: .autoUpdateIntervalHours)
-        lockPortraitOrientation = try container.decodeIfPresent(Bool.self, forKey: .lockPortraitOrientation)
-        appearance = try container.decodeIfPresent(String.self, forKey: .appearance)
-        cosmeticFilteringEnabled = try container.decodeIfPresent(Bool.self, forKey: .cosmeticFilteringEnabled)
-        cosmeticFilteringSites = try container.decodeIfPresent(CosmeticFilteringPreference.Sites.self, forKey: .cosmeticFilteringSites)
-        tubeCleanerFeatures = try container.decodeIfPresent(TubeCleanerDeArrowPreference.Features.self, forKey: .tubeCleanerFeatures)
-        if let rawFeatures = try? container.decodeIfPresent([String: Bool].self, forKey: .tubeCleanerFeatures) {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        version = try c.decode(Int.self, forKey: .version)
+        createdAt = try c.decode(Date.self, forKey: .createdAt)
+        appVersion = try c.decode(String.self, forKey: .appVersion)
+        filterSelections = try c.decode([FilterSelection].self, forKey: .filterSelections)
+        customFilterLists = try c.decode([CustomFilterEntry].self, forKey: .customFilterLists)
+        whitelistedDomains = try c.decode([String].self, forKey: .whitelistedDomains)
+        filterDisabledDomains = try c.decodeIfPresent([String].self, forKey: .filterDisabledDomains) ?? []
+        noAutoplayEnabled = try c.decodeIfPresent(Bool.self, forKey: .noAutoplayEnabled) ?? false
+        noAutoplayAllowedSites = try c.decodeIfPresent([String].self, forKey: .noAutoplayAllowedSites) ?? []
+        noAutoplayBlockedSites = try c.decodeIfPresent([String].self, forKey: .noAutoplayBlockedSites) ?? []
+        userScriptsDisabledSites = try c.decodeIfPresent([String].self, forKey: .userScriptsDisabledSites) ?? []
+        zapperRules = try c.decode([String: [String]].self, forKey: .zapperRules)
+        disabledZapperDomains = try c.decodeIfPresent([String].self, forKey: .disabledZapperDomains) ?? []
+        userScripts = try c.decodeIfPresent([UserScriptEntry].self, forKey: .userScripts) ?? []
+        autoUpdateEnabled = try c.decodeIfPresent(Bool.self, forKey: .autoUpdateEnabled)
+        autoUpdateFiltersDisabled = try c.decodeIfPresent(Bool.self, forKey: .autoUpdateFiltersDisabled)
+        autoUpdateUserScriptsDisabled = try c.decodeIfPresent(Bool.self, forKey: .autoUpdateUserScriptsDisabled)
+        autoUpdateIntervalHours = try c.decodeIfPresent(Double.self, forKey: .autoUpdateIntervalHours)
+        lockPortraitOrientation = try c.decodeIfPresent(Bool.self, forKey: .lockPortraitOrientation)
+        appearance = try c.decodeIfPresent(String.self, forKey: .appearance)
+        cosmeticFilteringEnabled = try c.decodeIfPresent(Bool.self, forKey: .cosmeticFilteringEnabled)
+        cosmeticFilteringSites = try c.decodeIfPresent(CosmeticFilteringPreference.Sites.self, forKey: .cosmeticFilteringSites)
+        tubeCleanerFeatures = try c.decodeIfPresent(TubeCleanerDeArrowPreference.Features.self, forKey: .tubeCleanerFeatures)
+        if let rawFeatures = try? c.decodeIfPresent([String: Bool].self, forKey: .tubeCleanerFeatures) {
             tubeCleanerExplicitNewKeys = Set(rawFeatures.keys)
         }
-        tubeCleanerDeArrow = try container.decodeIfPresent(TubeCleanerDeArrowPreference.Settings.self, forKey: .tubeCleanerDeArrow)
-        playerCleanerFeatures = try container.decodeIfPresent(PlayerCleanerPreference.Features.self, forKey: .playerCleanerFeatures)
-        darkReaderFollowsSystemAppearance = try container.decodeIfPresent(Bool.self, forKey: .darkReaderFollowsSystemAppearance)
-        globalPrivacyControlEnabled = try container.decodeIfPresent(Bool.self, forKey: .globalPrivacyControlEnabled)
-        filtersShowEnabledOnly = try container.decodeIfPresent(Bool.self, forKey: .filtersShowEnabledOnly)
-        userScriptsShowEnabledOnly = try container.decodeIfPresent(Bool.self, forKey: .userScriptsShowEnabledOnly)
-        regexRedirectRules = try container.decodeIfPresent([RegexRedirectPreference.Rule].self, forKey: .regexRedirectRules)
+        tubeCleanerDeArrow = try c.decodeIfPresent(TubeCleanerDeArrowPreference.Settings.self, forKey: .tubeCleanerDeArrow)
+        playerCleanerFeatures = try c.decodeIfPresent(PlayerCleanerPreference.Features.self, forKey: .playerCleanerFeatures)
+        darkReaderFollowsSystemAppearance = try c.decodeIfPresent(Bool.self, forKey: .darkReaderFollowsSystemAppearance)
+        globalPrivacyControlEnabled = try c.decodeIfPresent(Bool.self, forKey: .globalPrivacyControlEnabled)
+        filtersShowEnabledOnly = try c.decodeIfPresent(Bool.self, forKey: .filtersShowEnabledOnly)
+        userScriptsShowEnabledOnly = try c.decodeIfPresent(Bool.self, forKey: .userScriptsShowEnabledOnly)
+        regexRedirectRules = try c.decodeIfPresent([RegexRedirectPreference.Rule].self, forKey: .regexRedirectRules)
     }
 }
 
@@ -361,6 +279,16 @@ enum BackupCustomFilterRestorer {
         }
     }
 
+    fileprivate static func defaultReadData(_ url: URL) throws -> Data? {
+        FileManager.default.fileExists(atPath: url.path) ? try Data(contentsOf: url) : nil
+    }
+    fileprivate static func defaultWriteData(_ data: Data, to url: URL) throws {
+        try data.write(to: url, options: .atomic)
+    }
+    fileprivate static func defaultRemoveFile(_ url: URL) throws {
+        if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) }
+    }
+
     struct RestoreResult {
         let lists: [FilterList]
         let foldedSelectedBuiltInIDs: Set<UUID>
@@ -368,30 +296,17 @@ enum BackupCustomFilterRestorer {
         fileprivate let published: [(url: URL, bytes: Data)]
 
         func rollback(
-            readData: (URL) throws -> Data? = { url in
-                guard FileManager.default.fileExists(atPath: url.path) else { return nil }
-                return try Data(contentsOf: url)
-            },
-            writeData: (Data, URL) throws -> Void = { data, url in
-                try data.write(to: url, options: .atomic)
-            },
-            removeFile: (URL) throws -> Void = { url in
-                guard FileManager.default.fileExists(atPath: url.path) else { return }
-                try FileManager.default.removeItem(at: url)
-            }
+            readData: (URL) throws -> Data? = BackupCustomFilterRestorer.defaultReadData,
+            writeData: (Data, URL) throws -> Void = BackupCustomFilterRestorer.defaultWriteData,
+            removeFile: (URL) throws -> Void = BackupCustomFilterRestorer.defaultRemoveFile
         ) -> [Error] {
             var failures: [Error] = []
             for item in published.reversed() {
                 do {
                     guard try readData(item.url) == item.bytes else { continue }
-                    if let old = previous[item.url] ?? nil {
-                        try writeData(old, item.url)
-                    } else {
-                        try removeFile(item.url)
-                    }
-                } catch {
-                    failures.append(error)
-                }
+                    if let old = previous[item.url] ?? nil { try writeData(old, item.url) }
+                    else { try removeFile(item.url) }
+                } catch { failures.append(error) }
             }
             return failures
         }
@@ -403,17 +318,9 @@ enum BackupCustomFilterRestorer {
         localFileURL: (FilterList) -> URL?,
         currentAddress: (URL) -> URL,
         preservedCustomIDs: Set<UUID> = [],
-        readData: (URL) throws -> Data? = { url in
-            guard FileManager.default.fileExists(atPath: url.path) else { return nil }
-            return try Data(contentsOf: url)
-        },
-        writeData: (Data, URL) throws -> Void = { data, url in
-            try data.write(to: url, options: .atomic)
-        },
-        removeFile: (URL) throws -> Void = { url in
-            guard FileManager.default.fileExists(atPath: url.path) else { return }
-            try FileManager.default.removeItem(at: url)
-        }
+        readData: (URL) throws -> Data? = BackupCustomFilterRestorer.defaultReadData,
+        writeData: (Data, URL) throws -> Void = BackupCustomFilterRestorer.defaultWriteData,
+        removeFile: (URL) throws -> Void = BackupCustomFilterRestorer.defaultRemoveFile
     ) throws -> RestoreResult {
 
         var lists = existing
@@ -458,7 +365,10 @@ enum BackupCustomFilterRestorer {
                 let address = currentAddress(remoteURL)
                 if let index = lists.firstIndex(where: { !$0.isCustom && FilterListURLSupport.isSameList($0.url, address) }) {
                     lists[index].isSelected = lists[index].isSelected || entry.isSelected
-                    if entry.isSelected { foldedSelectedBuiltInIDs.insert(lists[index].id) }
+                    if entry.isSelected {
+                        foldedSelectedBuiltInIDs.insert(lists[index].id)
+                        entry.siteScope?.apply(to: &lists[index])
+                    }
                     continue
                 }
             }
@@ -474,9 +384,12 @@ enum BackupCustomFilterRestorer {
             guard !lists.contains(where: { $0.id == id && !matches($0) }) else {
                 throw CocoaError(.fileReadCorruptFile)
             }
+            let category = FilterListCategory(rawValue: entry.category).flatMap {
+                $0 != .all && $0 != .scripts && !$0.isUserScriptOnly ? $0 : nil
+            } ?? .custom
             var restored = FilterList(
                 id: id, name: entry.name, url: url,
-                category: FilterListCategory(rawValue: entry.category) ?? .custom,
+                category: category,
                 isCustom: true, isSelected: entry.isSelected,
                 updatesAutomatically: entry.updatesAutomatically ?? old?.updatesAutomatically ?? true,
                 autoUpdateOptIn: entry.autoUpdateOptIn ?? old?.autoUpdateOptIn ?? false,
@@ -489,6 +402,7 @@ enum BackupCustomFilterRestorer {
                 excludedSites: old?.excludedSites ?? [], selectedSites: old?.selectedSites ?? [],
                 onlySelectedSites: old?.onlySelectedSites ?? false
             )
+            entry.siteScope?.apply(to: &restored)
             // Admission belongs to a confirmed compilation, not to imported metadata.
             restored.uniqueRuleCount = nil
             if let content = entry.content, inline {
@@ -574,7 +488,8 @@ enum BackupManager {
             .filter { !$0.isCustom }
             .map { WBlockBackup.FilterSelection(url: $0.url.absoluteString, isSelected: $0.isSelected,
                                                updatesAutomatically: $0.updatesAutomatically,
-                                               autoUpdateOptIn: ($0.updatesAutomatically && $0.autoUpdateOptIn) ? true : nil) }
+                                               autoUpdateOptIn: ($0.updatesAutomatically && $0.autoUpdateOptIn) ? true : nil,
+                                               siteScope: WBlockBackup.SiteScope.of($0)) }
 
         // Custom filter lists
         let customEntries = try filterManager.filterLists
@@ -603,7 +518,8 @@ enum BackupManager {
                     userProvidedName: filter.hasUserProvidedName,
                     userProvidedDescription: filter.hasUserProvidedDescription,
                     admittedSourceRuleCount: filter.uniqueRuleCount,
-                    content: content
+                    content: content,
+                    siteScope: WBlockBackup.SiteScope.of(filter)
                 )
             }
 
@@ -706,16 +622,17 @@ enum BackupManager {
         // 1. Restore built-in filter selections by URL. A 3.2.3 backup names lists
         // by the address 3.2.3 used, so each address is canonicalized first.
         var handoverIDs: Set<UUID> = []
-        var withdrawnReplacements: [(name: String, updatesAutomatically: Bool?, autoUpdateOptIn: Bool?)] = []
+        var withdrawnReplacements: [(name: String, updatesAutomatically: Bool?, autoUpdateOptIn: Bool?, siteScope: WBlockBackup.SiteScope?)] = []
+        func applySelection(_ selection: WBlockBackup.FilterSelection, to list: inout FilterList, foldedOn: Bool = false) {
+            list.isSelected = selection.isSelected || foldedOn
+            if let enabled = selection.updatesAutomatically { list.updatesAutomatically = enabled }
+            list.autoUpdateOptIn = list.updatesAutomatically && (selection.autoUpdateOptIn ?? false)
+            if selection.isSelected || !foldedOn { selection.siteScope?.apply(to: &list) }
+        }
         for selection in backup.filterSelections {
             let url = FilterListLoader.canonicalFilterURLString(selection.url)
             if let index = lists.firstIndex(where: { !$0.isCustom && $0.url.absoluteString == url }) {
-                let foldedOn = restored.foldedSelectedBuiltInIDs.contains(lists[index].id)
-                lists[index].isSelected = selection.isSelected || foldedOn
-                if let enabled = selection.updatesAutomatically {
-                    lists[index].updatesAutomatically = enabled
-                }
-                lists[index].autoUpdateOptIn = lists[index].updatesAutomatically && (selection.autoUpdateOptIn ?? false)
+                applySelection(selection, to: &lists[index], foldedOn: restored.foldedSelectedBuiltInIDs.contains(lists[index].id))
                 lists[index].uniqueRuleCount = nil
                 if (isPre4Backup || selection.url != url), lists[index].isSelected, FilterListLoader.isReplacedList(lists[index]) {
                     handoverIDs.insert(lists[index].id)
@@ -723,26 +640,25 @@ enum BackupManager {
             } else if selection.isSelected,
                       let replacements = FilterListLoader.withdrawnReplacementNames(forURL: selection.url) {
                 for name in replacements {
-                    withdrawnReplacements.append((name, selection.updatesAutomatically, selection.autoUpdateOptIn))
+                    withdrawnReplacements.append((name, selection.updatesAutomatically, selection.autoUpdateOptIn, selection.siteScope))
                 }
             } else if let customIdx = lists.firstIndex(where: {
                 $0.isCustom && preservedRetiredCustomIDs.contains($0.id)
                     && FilterListLoader.canonicalFilterURLString($0.url.absoluteString) == url
             }) {
-                lists[customIdx].isSelected = selection.isSelected
-                if let enabled = selection.updatesAutomatically {
-                    lists[customIdx].updatesAutomatically = enabled
-                }
-                lists[customIdx].autoUpdateOptIn = lists[customIdx].updatesAutomatically && (selection.autoUpdateOptIn ?? false)
+                applySelection(selection, to: &lists[customIdx])
             }
         }
         // Apply withdrawn AdGuard replacements (Tracking Protection, Russian, Ukrainian, macOS Mobile)
         // after restoring direct selections so an explicit off on EasyPrivacy in 3.2.3 does not undo it.
         for item in withdrawnReplacements {
             if let index = lists.firstIndex(where: { !$0.isCustom && $0.name == item.name }) {
-                if !lists[index].isSelected, let auto = item.updatesAutomatically {
-                    lists[index].updatesAutomatically = auto
-                    lists[index].autoUpdateOptIn = auto && (item.autoUpdateOptIn ?? false)
+                if !lists[index].isSelected {
+                    if let auto = item.updatesAutomatically {
+                        lists[index].updatesAutomatically = auto
+                        lists[index].autoUpdateOptIn = auto && (item.autoUpdateOptIn ?? false)
+                    }
+                    item.siteScope?.apply(to: &lists[index])
                 }
                 lists[index].isSelected = true
                 lists[index].uniqueRuleCount = nil
@@ -779,74 +695,44 @@ enum BackupManager {
             }
         }
 
-        // 3. Restore whitelist
-        await filterManager.dataManager.setWhitelistedDomains(backup.whitelistedDomains)
-        await filterManager.dataManager.setFilterDisabledDomains(backup.filterDisabledDomains)
-        await filterManager.dataManager.setNoAutoplayEnabled(backup.noAutoplayEnabled)
-        await filterManager.dataManager.setNoAutoplayAllowedSites(backup.noAutoplayAllowedSites)
-        await filterManager.dataManager.setNoAutoplayBlockedSites(backup.noAutoplayBlockedSites)
-        if let gpc = backup.globalPrivacyControlEnabled {
-            await filterManager.dataManager.setGlobalPrivacyControlEnabled(gpc)
-        }
-        await filterManager.dataManager.setUserScriptsDisabledSites(backup.userScriptsDisabledSites)
+        let data = filterManager.dataManager
+        let sharedData = ProtobufDataManager.shared
+        await data.setWhitelistedDomains(backup.whitelistedDomains)
+        await data.setFilterDisabledDomains(backup.filterDisabledDomains)
+        await data.setNoAutoplayEnabled(backup.noAutoplayEnabled)
+        await data.setNoAutoplayAllowedSites(backup.noAutoplayAllowedSites)
+        await data.setNoAutoplayBlockedSites(backup.noAutoplayBlockedSites)
+        if let gpc = backup.globalPrivacyControlEnabled { await data.setGlobalPrivacyControlEnabled(gpc) }
+        await data.setUserScriptsDisabledSites(backup.userScriptsDisabledSites)
 
-        // 4. Restore zapper rules (to protobuf)
         let disabledZapperHosts = Set(backup.disabledZapperDomains)
-        await ProtobufDataManager.shared.applyZapperRulesBatch(
+        await sharedData.applyZapperRulesBatch(
             rulesByHost: backup.zapperRules,
             disabledByHost: Dictionary(uniqueKeysWithValues:
-                Set(backup.zapperRules.keys).union(disabledZapperHosts)
-                    .map { ($0, disabledZapperHosts.contains($0)) }
+                Set(backup.zapperRules.keys).union(disabledZapperHosts).map { ($0, disabledZapperHosts.contains($0)) }
             )
         )
 
-        // 5. Restore userscripts, including custom script content and enabled/update state
-        let userScripts = backup.userScripts.map(\.userScript)
-        await UserScriptManager.shared.restoreUserScriptsFromBackup(userScripts)
-        let restoredUserScripts = UserScriptManager.shared.userScripts
-        var disabledHostsByScriptID = ProtobufDataManager.shared.getUserScriptDisabledHosts()
+        let scriptManager = UserScriptManager.shared
+        await scriptManager.restoreUserScriptsFromBackup(backup.userScripts.map(\.userScript))
+        let restoredUserScripts = scriptManager.userScripts
+        var disabledHostsByScriptID = sharedData.getUserScriptDisabledHosts()
         for entry in backup.userScripts {
-            let disabledHosts = entry.disabledHosts
-            let restoredScript = entry.userScript
-            guard let matchingIndex = UserScriptRestoreMatcher.matchingIndex(
-                for: restoredScript,
-                in: restoredUserScripts
-            ) else {
-                continue
-            }
-            let matchedScript = restoredUserScripts[matchingIndex]
-            if let disabledHosts { disabledHostsByScriptID[matchedScript.id.uuidString] = disabledHosts }
-            if let siteAccess = entry.siteAccess {
-                await ProtobufDataManager.shared.setUserScriptSiteAccess(siteAccess, forScriptID: matchedScript.id.uuidString)
-            }
+            guard let matchingIndex = UserScriptRestoreMatcher.matchingIndex(for: entry.userScript, in: restoredUserScripts) else { continue }
+            let scriptID = restoredUserScripts[matchingIndex].id.uuidString
+            if let disabledHosts = entry.disabledHosts { disabledHostsByScriptID[scriptID] = disabledHosts }
+            if let siteAccess = entry.siteAccess { await sharedData.setUserScriptSiteAccess(siteAccess, forScriptID: scriptID) }
         }
-        await ProtobufDataManager.shared.setAllUserScriptDisabledHosts(disabledHostsByScriptID)
+        await sharedData.setAllUserScriptDisabledHosts(disabledHostsByScriptID)
 
-        // 6. Restore app preferences when the backup carries them
-        if let filtersDisabled = backup.autoUpdateFiltersDisabled {
-            await filterManager.dataManager.setAutoUpdateFiltersDisabled(filtersDisabled)
-        }
-        if let scriptsDisabled = backup.autoUpdateUserScriptsDisabled {
-            await filterManager.dataManager.setAutoUpdateUserScriptsDisabled(scriptsDisabled)
-        }
-        if let autoUpdateEnabled = backup.autoUpdateEnabled {
-            await filterManager.dataManager.setAutoUpdateEnabled(autoUpdateEnabled)
-        }
-        if let hours = backup.autoUpdateIntervalHours {
-            await filterManager.dataManager.setAutoUpdateIntervalHours(hours)
-        }
-        if let lockPortrait = backup.lockPortraitOrientation {
-            UserDefaults.standard.set(lockPortrait, forKey: PortraitOrientationLock.storageKey)
-        }
-        if let appearance = backup.appearance, AppAppearance(rawValue: appearance) != nil {
-            UserDefaults.standard.set(appearance, forKey: AppAppearance.storageKey)
-        }
-        if let cosmetic = backup.cosmeticFilteringEnabled {
-            CosmeticFilteringPreference.setEnabled(cosmetic)
-        }
-        if let sites = backup.cosmeticFilteringSites {
-            CosmeticFilteringPreference.setSites(sites)
-        }
+        if let filtersDisabled = backup.autoUpdateFiltersDisabled { await data.setAutoUpdateFiltersDisabled(filtersDisabled) }
+        if let scriptsDisabled = backup.autoUpdateUserScriptsDisabled { await data.setAutoUpdateUserScriptsDisabled(scriptsDisabled) }
+        if let autoUpdateEnabled = backup.autoUpdateEnabled { await data.setAutoUpdateEnabled(autoUpdateEnabled) }
+        if let hours = backup.autoUpdateIntervalHours { await data.setAutoUpdateIntervalHours(BackgroundUpdateSchedule.intervalHours(hours)) }
+        if let lockPortrait = backup.lockPortraitOrientation { UserDefaults.standard.set(lockPortrait, forKey: PortraitOrientationLock.storageKey) }
+        if let appearance = backup.appearance, AppAppearance(rawValue: appearance) != nil { UserDefaults.standard.set(appearance, forKey: AppAppearance.storageKey) }
+        if let cosmetic = backup.cosmeticFilteringEnabled { CosmeticFilteringPreference.setEnabled(cosmetic) }
+        if let sites = backup.cosmeticFilteringSites { CosmeticFilteringPreference.setSites(sites) }
 
         if var features = backup.tubeCleanerFeatures {
             if let explicitKeys = backup.tubeCleanerExplicitNewKeys {
@@ -855,27 +741,16 @@ enum BackupManager {
                 if !explicitKeys.contains("disableStableVolume") { features.disableStableVolume = current.disableStableVolume }
                 if !explicitKeys.contains("disableAmbientMode") { features.disableAmbientMode = current.disableAmbientMode }
             }
-            UserScriptManager.shared.setTubeCleanerFeatures(features)
+            scriptManager.setTubeCleanerFeatures(features)
         }
-        if let settings = backup.tubeCleanerDeArrow { UserScriptManager.shared.setTubeCleanerDeArrow(settings) }
-        if let features = backup.playerCleanerFeatures { UserScriptManager.shared.setPlayerCleanerFeatures(features) }
-        if let follows = backup.darkReaderFollowsSystemAppearance {
-            UserScriptManager.shared.setDarkReaderFollowsSystemAppearance(follows)
-        }
-        if let enabledOnly = backup.filtersShowEnabledOnly {
-            UserDefaults.standard.set(enabledOnly, forKey: ListDisplayOrder.filtersEnabledOnlyKey)
-        }
-        if let enabledOnly = backup.userScriptsShowEnabledOnly {
-            ProtobufDataManager.shared.setUserScriptShowEnabledOnly(enabledOnly)
-        }
-        if let redirects = backup.regexRedirectRules {
-            RegexRedirectPreference.setRules(redirects)
-        }
+        if let settings = backup.tubeCleanerDeArrow { scriptManager.setTubeCleanerDeArrow(settings) }
+        if let features = backup.playerCleanerFeatures { scriptManager.setPlayerCleanerFeatures(features) }
+        if let follows = backup.darkReaderFollowsSystemAppearance { scriptManager.setDarkReaderFollowsSystemAppearance(follows) }
+        if let enabledOnly = backup.filtersShowEnabledOnly { UserDefaults.standard.set(enabledOnly, forKey: ListDisplayOrder.filtersEnabledOnlyKey) }
+        if let enabledOnly = backup.userScriptsShowEnabledOnly { sharedData.setUserScriptShowEnabledOnly(enabledOnly) }
+        if let redirects = backup.regexRedirectRules { RegexRedirectPreference.setRules(redirects) }
 
-        // 7. Mark unapplied changes so user can apply
         filterManager.markNonSelectionChangesPending()
-
-        // 8. Refresh ZapperRuleManager
         ZapperRuleManager.shared.refresh()
     }
 }

@@ -282,35 +282,37 @@ enum CloudSyncLocalUserScriptReconciler {
         remoteScripts: [CloudSyncLocalUserScript],
         localScripts: [CloudSyncLocalUserScript],
         deletedNames: Set<String>,
-        deletedIdentities: Set<String> = []
+        deletedIdentities: Set<String> = [],
+        deletedIdentityNames: Set<String> = []
     ) -> [CloudSyncLocalUserScript] {
-        let deletedNormalizedNames = normalizedNames(deletedNames)
-        let deletedNormalizedIdentities = normalizedIdentities(deletedIdentities)
-        return remoteScripts.filter { remote in
-            let normalizedRemoteName = normalizedName(remote.name)
-            guard !normalizedRemoteName.isEmpty,
-                  !localScripts.contains(where: { matches(existing: $0, remote: remote) })
-            else { return false }
-
-            if let identity = normalizedIdentity(remote.localImportIdentity) {
-                return !deletedNormalizedIdentities.contains(identity)
-            }
-            return !deletedNormalizedNames.contains(normalizedRemoteName)
+        remoteScriptsAllowedAfterTombstones(
+            remoteScripts,
+            deletedNames: deletedNames,
+            deletedIdentities: deletedIdentities,
+            deletedIdentityNames: deletedIdentityNames
+        ).filter { remote in
+            !normalizedName(remote.name).isEmpty
+                && !localScripts.contains(where: { matches(existing: $0, remote: remote) })
         }
     }
 
     static func remoteScriptsAllowedAfterTombstones(
         _ remoteScripts: [CloudSyncLocalUserScript],
         deletedNames: Set<String>,
-        deletedIdentities: Set<String>
+        deletedIdentities: Set<String>,
+        deletedIdentityNames: Set<String> = []
     ) -> [CloudSyncLocalUserScript] {
         let deletedNormalizedNames = normalizedNames(deletedNames)
         let deletedNormalizedIdentities = normalizedIdentities(deletedIdentities)
+        let deletedNormalizedIdentityNames = normalizedNames(deletedIdentityNames)
         return remoteScripts.filter { remote in
             if let identity = normalizedIdentity(remote.localImportIdentity) {
                 return !deletedNormalizedIdentities.contains(identity)
             }
-            return !deletedNormalizedNames.contains(normalizedName(remote.name))
+            let name = normalizedName(remote.name)
+            return !deletedNormalizedNames.contains(name)
+                && !deletedNormalizedIdentityNames.contains(name)
+                && !deletedNormalizedIdentities.contains(UserScriptImportIdentity.forContent(remote.content))
         }
     }
 
@@ -369,9 +371,14 @@ enum CloudSyncUserScriptEnabledStatePolicy {
     static func projectedState(
         localValue: Bool,
         key: String,
+        fallbackKey: String? = nil,
         sharedValues: inout [String: Bool]
     ) -> Bool {
         if let shared = sharedValues[key] {
+            return shared
+        }
+        if let fallbackKey, let shared = sharedValues[fallbackKey] {
+            sharedValues[key] = shared
             return shared
         }
         sharedValues[key] = localValue

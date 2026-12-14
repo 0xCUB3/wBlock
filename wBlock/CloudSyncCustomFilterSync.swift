@@ -187,16 +187,42 @@ enum CloudSyncCustomFilterReconciler {
         return (selected.sorted(), lists.sorted())
     }
 
+    /// Whether `address` matches `builtIn` or any of its mirrors (`FilterListURLMirror.fallbackURLs`),
+    /// matching the address set `FilterListSetup.hydrate` folds into the catalog entry at launch.
+    static func isBuiltInCopy(_ address: URL, of builtIn: URL) -> Bool {
+        let key = FilterListURLSupport.identityKey(for: address)
+        return ([builtIn] + FilterListURLMirror.fallbackURLs(for: builtIn))
+            .contains { FilterListURLSupport.identityKey(for: $0) == key }
+    }
+
+    /// Built-in catalog URLs whose custom copy in `baselineSelectedCustomURLs` has since been
+    /// folded into a built-in entry by an app update, so the folded entry isn't misread as a new
+    /// local addition that overrides another device's deletion or deselection.
+    static func foldedBuiltInBaselineURLs(
+        baselineSelectedCustomURLs: [String],
+        currentCustomURLs: Set<String>,
+        currentDeletedURLs: Set<String>,
+        remoteSelectedCustomURLs: Set<String>,
+        builtInURLs: [URL],
+        canonicalize: (String) -> String
+    ) -> [String] {
+        baselineSelectedCustomURLs.compactMap { urlString in
+            guard !currentCustomURLs.contains(urlString),
+                  !currentDeletedURLs.contains(urlString),
+                  !remoteSelectedCustomURLs.contains(urlString),
+                  let address = URL(string: canonicalize(urlString)) else { return nil }
+            return builtInURLs.first { isBuiltInCopy(address, of: $0) }?.absoluteString
+        }
+    }
+
     /// A remote custom list this device may import. A custom list at a built-in
-    /// list's address is that list: 4.0 folds such copies into the catalog entry
-    /// (FilterListSetup.hydrate), and a 3.x device still sends them as custom.
-    /// A purged list is never imported either, or a device that still has its
-    /// copy would bring back one this device removed (FilterListLoader.setup).
+    /// list's address or any of its mirrors is that list: 4.0 folds such copies
+    /// into the catalog entry (FilterListSetup.hydrate), and a 3.x device still
+    /// sends them as custom. A purged list is never imported either.
     static func isImportable(_ url: String, builtInURLs: Set<String>, canonicalize: (String) -> String) -> Bool {
         guard let address = URL(string: canonicalize(url)) else { return false }
-        let key = FilterListURLSupport.identityKey(for: address)
-        let isBuiltInCopy = builtInURLs.contains { URL(string: $0).map(FilterListURLSupport.identityKey) == key }
-        return !isBuiltInCopy && !PurgedFilterLists.contains(address, isCustom: true)
+        let isBuiltIn = builtInURLs.compactMap(URL.init(string:)).contains { isBuiltInCopy(address, of: $0) }
+        return !isBuiltIn && !PurgedFilterLists.contains(address, isCustom: true)
     }
 
     private static func deletedURLsToMerge(

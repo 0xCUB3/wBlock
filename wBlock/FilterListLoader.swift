@@ -84,6 +84,14 @@ class FilterListLoader {
         swappingLists(lists, map: adGuardTopicAnnoyanceSwaps, excludingIDs: excludingIDs)
     }
 
+    private static func inheritSettings(from predecessors: [FilterList], into list: inout FilterList) {
+        list.updatesAutomatically = predecessors.allSatisfy(\.updatesAutomatically)
+        list.autoUpdateOptIn = list.updatesAutomatically && predecessors.contains(where: \.autoUpdateOptIn)
+        list.excludedSites = Array(Set(predecessors.flatMap(\.excludedSites))).sorted()
+        list.onlySelectedSites = predecessors.allSatisfy(\.onlySelectedSites)
+        list.selectedSites = list.onlySelectedSites ? Array(Set(predecessors.flatMap(\.selectedSites))).sorted() : []
+    }
+
     private static func swappingLists(
         _ lists: [FilterList],
         map: [String: [String]],
@@ -93,30 +101,19 @@ class FilterListLoader {
         var swappedIDs: Set<UUID> = []
         for list in lists where !list.isCustom && list.isSelected && !excludingIDs.contains(list.id) {
             guard let targets = map[list.name] else { continue }
-            let existingTargets = targets.filter { target in
-                lists.contains { !$0.isCustom && $0.name == target }
-            }
+            let existingTargets = targets.filter { target in lists.contains { !$0.isCustom && $0.name == target } }
             guard !existingTargets.isEmpty else { continue }
             swappedIDs.insert(list.id)
-            for target in existingTargets {
-                predecessors[target, default: []].append(list)
-            }
+            for target in existingTargets { predecessors[target, default: []].append(list) }
         }
         guard !swappedIDs.isEmpty else { return lists }
         return lists.map { list in
             var list = list
-            if swappedIDs.contains(list.id) {
-                list.isSelected = false
-                return list
-            }
+            if swappedIDs.contains(list.id) { list.isSelected = false; return list }
             guard !list.isCustom, let from = predecessors[list.name] else { return list }
             if !list.isSelected {
                 list.isSelected = true
-                list.updatesAutomatically = from.allSatisfy(\.updatesAutomatically)
-                list.autoUpdateOptIn = list.updatesAutomatically && from.contains(where: \.autoUpdateOptIn)
-                list.excludedSites = Array(Set(from.flatMap(\.excludedSites))).sorted()
-                list.onlySelectedSites = from.allSatisfy(\.onlySelectedSites)
-                list.selectedSites = list.onlySelectedSites ? Array(Set(from.flatMap(\.selectedSites))).sorted() : []
+                inheritSettings(from: from, into: &list)
             }
             return list
         }
@@ -222,13 +219,7 @@ class FilterListLoader {
                 return list
             }
             guard !list.isCustom, let from = predecessors[list.name] else { return list }
-            if !list.isSelected {
-                list.updatesAutomatically = from.allSatisfy(\.updatesAutomatically)
-                list.autoUpdateOptIn = list.updatesAutomatically && from.contains(where: \.autoUpdateOptIn)
-                list.excludedSites = Array(Set(from.flatMap(\.excludedSites))).sorted()
-                list.onlySelectedSites = from.allSatisfy(\.onlySelectedSites)
-                list.selectedSites = list.onlySelectedSites ? Array(Set(from.flatMap(\.selectedSites))).sorted() : []
-            }
+            if !list.isSelected { inheritSettings(from: from, into: &list) }
             list.isSelected = true
             return list
         }
@@ -300,28 +291,17 @@ class FilterListLoader {
         "https://filters.adtidy.org/extension/ublock/filters/17.txt": urlTrackingURL,
         "https://filters.adtidy.org/extension/ublock/filters/3.txt": URL(string: registryURL(3))!,
         "https://raw.githubusercontent.com/Stevoisiak/Stevos-AI-Blocklist/refs/heads/main/GenAI-Blocklist.txt": stevoAIBlocklistURL,
-        // EasyPrivacy and Peter Lowe's Blocklist now come from uBlock Origin's sources.
-        registryURL(118):
-            URL(string: "https://cdn.jsdelivr.net/gh/uBlockOrigin/uAssetsCDN@main/thirdparties/easyprivacy.txt")!,
-        registryURL(204):
-            URL(string: "https://pgl.yoyo.org/adservers/serverlist.php?hostformat=hosts&showintro=1&mimetype=plaintext")!,
-        // Fanboy's Social Blocking List and Block Outsider Intrusion into LAN now come from uBlock Origin's sources.
+        registryURL(118): URL(string: "https://cdn.jsdelivr.net/gh/uBlockOrigin/uAssetsCDN@main/thirdparties/easyprivacy.txt")!,
+        registryURL(204): URL(string: "https://pgl.yoyo.org/adservers/serverlist.php?hostformat=hosts&showintro=1&mimetype=plaintext")!,
         registryURL(123): easyListSocialURL,
         "https://easylist.to/easylist/fanboy-social.txt": easyListSocialURL,
         registryURL(258): lanBlockURL,
-        "https://raw.githubusercontent.com/AdguardTeam/FiltersRegistry/master/filters/filter_17_TrackParam/filter.txt":
-            adGuardUBlockURL(17),
-        // Actually Legitimate URL Shortener Tool, Dandelion Sprout's Anti-Malware List, AdBlockID, KAD, and
-        // Persian Blocker now come from their upstream sources. Persian Blocker's entry merges into PersianBlockerNG.
-        registryURL(251):
-            URL(string: "https://raw.githubusercontent.com/DandelionSprout/adfilt/master/LegitimateURLShortener.txt")!,
-        registryURL(259):
-            URL(string: "https://raw.githubusercontent.com/DandelionSprout/adfilt/master/Dandelion%20Sprout's%20Anti-Malware%20List.txt")!,
+        "https://raw.githubusercontent.com/AdguardTeam/FiltersRegistry/master/filters/filter_17_TrackParam/filter.txt": adGuardUBlockURL(17),
+        registryURL(251): URL(string: "https://raw.githubusercontent.com/DandelionSprout/adfilt/master/LegitimateURLShortener.txt")!,
+        registryURL(259): URL(string: "https://raw.githubusercontent.com/DandelionSprout/adfilt/master/Dandelion%20Sprout's%20Anti-Malware%20List.txt")!,
         registryURL(120): URL(string: "https://raw.githubusercontent.com/realodix/AdBlockID/main/dist/adblockid.adfl.txt")!,
         registryURL(232): URL(string: "https://raw.githubusercontent.com/FiltersHeroes/KAD/master/KAD.txt")!,
-        registryURL(235):
-            URL(string: "https://cdn.jsdelivr.net/gh/PersianBlocker/PersianBlocker@main/PersianBlocker.txt")!,
-        // Registry copies of lists the catalog carries under another URL, each moving to the catalog's address.
+        registryURL(235): URL(string: "https://cdn.jsdelivr.net/gh/PersianBlocker/PersianBlocker@main/PersianBlocker.txt")!,
         registryURL(101): URL(string: "https://cdn.jsdelivr.net/gh/uBlockOrigin/uAssetsCDN@main/thirdparties/easylist.txt")!,
         registryURL(107): URL(string: "https://easylist.to/easylistgermany/easylistgermany.txt")!,
         registryURL(109): URL(string: "https://easylist-downloads.adblockplus.org/easylistitaly.txt")!,
@@ -329,67 +309,45 @@ class FilterListLoader {
         "https://easylist-downloads.adblockplus.org/advblock.txt": ruAdListURL,
         "https://easylist-downloads.adblockplus.org/cntblock.txt": ruAdListCountersURL,
         "https://cdn.jsdelivr.net/gh/easylist/ruadlist@master/cntblock.txt": ruAdListCountersURL,
-        registryURL(216):
-            URL(string: "https://raw.githubusercontent.com/MajkiIT/polish-ads-filter/master/polish-adblock-filters/adblock.txt")!,
+        registryURL(216): URL(string: "https://raw.githubusercontent.com/MajkiIT/polish-ads-filter/master/polish-adblock-filters/adblock.txt")!,
         registryURL(225): URL(string: "https://secure.fanboy.co.nz/fanboy-antifacebook.txt")!,
         registryURL(231): URL(string: "https://easylist-downloads.adblockplus.org/easylistspanish.txt")!,
         registryURL(255): URL(string: "https://curbengh.github.io/phishing-filter/phishing-filter.txt")!,
         registryURL(257): URL(string: "https://ublockorigin.github.io/uAssetsCDN/filters/badware.min.txt")!,
-        registryURL(102):
-            URL(string: "https://raw.githubusercontent.com/ABPindo/indonesianadblockrules/master/subscriptions/abpindo.txt")!,
+        registryURL(102): URL(string: "https://raw.githubusercontent.com/ABPindo/indonesianadblockrules/master/subscriptions/abpindo.txt")!,
         registryURL(103): URL(string: "https://stanev.org/abp/adblock_bg.txt")!,
-        registryURL(105):
-            URL(string: "https://raw.githubusercontent.com/tomasko126/easylistczechandslovak/master/filters.txt")!,
-        registryURL(108):
-            URL(string: "https://raw.githubusercontent.com/easylist/EasyListHebrew/master/EasyListHebrew.txt")!,
-        registryURL(110):
-            URL(string: "https://cdn.jsdelivr.net/gh/EasyList-Lithuania/easylist_lithuania@master/easylistlithuania.txt")!,
-        registryURL(111):
-            URL(string: "https://raw.githubusercontent.com/Latvian-List/adblock-latvian/master/lists/latvian-list.txt")!,
+        registryURL(105): URL(string: "https://raw.githubusercontent.com/tomasko126/easylistczechandslovak/master/filters.txt")!,
+        registryURL(108): URL(string: "https://raw.githubusercontent.com/easylist/EasyListHebrew/master/EasyListHebrew.txt")!,
+        registryURL(110): URL(string: "https://cdn.jsdelivr.net/gh/EasyList-Lithuania/easylist_lithuania@master/easylistlithuania.txt")!,
+        registryURL(111): URL(string: "https://raw.githubusercontent.com/Latvian-List/adblock-latvian/master/lists/latvian-list.txt")!,
         registryURL(112): URL(string: "https://easylist-downloads.adblockplus.org/Liste_AR.txt")!,
         registryURL(119): URL(string: "https://raw.githubusercontent.com/brave/adblock-lists/master/custom/is.txt")!,
         registryURL(121): URL(string: "https://www.void.gr/kargig/void-gr-filters.txt")!,
-        registryURL(202):
-            URL(string: "https://raw.githubusercontent.com/easylist-thailand/easylist-thailand/master/subscription/easylist-thailand.txt")!,
+        registryURL(202): URL(string: "https://raw.githubusercontent.com/easylist-thailand/easylist-thailand/master/subscription/easylist-thailand.txt")!,
         registryURL(203): URL(string: "https://cdn.jsdelivr.net/gh/hufilter/hufilter@gh-pages/hufilter-ublock.txt")!,
         registryURL(214): URL(string: "https://raw.githubusercontent.com/abpvn/abpvn/master/filter/abpvn_ublock.txt")!,
         registryURL(218): URL(string: "https://ubo-et.lepik.io/list.txt")!,
-        registryURL(227):
-            URL(string: "https://cdn.jsdelivr.net/npm/@filteringdev/filterslists-ko@latest/dist/filterslist-uBlockOrigin-classic.txt")!,
-        registryURL(233):
-            URL(string: "https://raw.githubusercontent.com/finnish-easylist-addition/finnish-easylist-addition/gh-pages/Finland_adb.txt")!,
-        registryURL(236):
-            URL(string: "https://raw.githubusercontent.com/tcptomato/ROad-Block/master/road-block-filters-light.txt")!,
-        registryURL(243):
-            URL(string: "https://raw.githubusercontent.com/lassekongo83/Frellwits-filter-lists/swefilter/swefilter.min.txt")!,
+        registryURL(227): URL(string: "https://cdn.jsdelivr.net/npm/@filteringdev/filterslists-ko@latest/dist/filterslist-uBlockOrigin-classic.txt")!,
+        registryURL(233): URL(string: "https://raw.githubusercontent.com/finnish-easylist-addition/finnish-easylist-addition/gh-pages/Finland_adb.txt")!,
+        registryURL(236): URL(string: "https://raw.githubusercontent.com/tcptomato/ROad-Block/master/road-block-filters-light.txt")!,
+        registryURL(243): URL(string: "https://raw.githubusercontent.com/lassekongo83/Frellwits-filter-lists/swefilter/swefilter.min.txt")!,
         registryURL(249): URL(string: "https://raw.githubusercontent.com/DandelionSprout/adfilt/master/NorwegianList.txt")!,
-        registryURL(252):
-            URL(string: "https://raw.githubusercontent.com/DandelionSprout/adfilt/master/SerboCroatianList.txt")!,
+        registryURL(252): URL(string: "https://raw.githubusercontent.com/DandelionSprout/adfilt/master/SerboCroatianList.txt")!,
         registryURL(253): URL(string: "https://easylist-downloads.adblockplus.org/indianlist.txt")!,
-        registryURL(254):
-            URL(string: "https://raw.githubusercontent.com/DeepSpaceHarbor/Macedonian-adBlock-Filters/master/Filters")!,
-        "https://raw.githubusercontent.com/EasyList-Lithuania/easylist_lithuania/master/easylistlithuania.txt":
-            URL(string: "https://cdn.jsdelivr.net/gh/EasyList-Lithuania/easylist_lithuania@master/easylistlithuania.txt")!,
+        registryURL(254): URL(string: "https://raw.githubusercontent.com/DeepSpaceHarbor/Macedonian-adBlock-Filters/master/Filters")!,
+        "https://raw.githubusercontent.com/EasyList-Lithuania/easylist_lithuania/master/easylistlithuania.txt": URL(string: "https://cdn.jsdelivr.net/gh/EasyList-Lithuania/easylist_lithuania@master/easylistlithuania.txt")!,
         "https://adblock.ee/list.txt": URL(string: "https://ubo-et.lepik.io/list.txt")!,
         "https://adblock.gardar.net/is.abp.txt": URL(string: "https://raw.githubusercontent.com/brave/adblock-lists/master/custom/is.txt")!,
-        "https://cdn.jsdelivr.net/gh/hufilter/hufilter@gh-pages/hufilter-adguard.txt":
-            URL(string: "https://cdn.jsdelivr.net/gh/hufilter/hufilter@gh-pages/hufilter-ublock.txt")!,
-        "https://raw.githubusercontent.com/lassekongo83/Frellwits-filter-lists/master/Frellwits-Swedish-Filter.txt":
-            URL(string: "https://raw.githubusercontent.com/lassekongo83/Frellwits-filter-lists/swefilter/swefilter.min.txt")!,
-        "https://raw.githubusercontent.com/DandelionSprout/adfilt/master/NorwegianExperimentalList%20alternate%20versions/NordicFiltersAdGuard.txt":
-            URL(string: "https://raw.githubusercontent.com/DandelionSprout/adfilt/master/NorwegianList.txt")!,
-        "https://raw.githubusercontent.com/RandomAdversary/Macedonian-adBlock-Filters/master/Filters":
-            URL(string: "https://raw.githubusercontent.com/DeepSpaceHarbor/Macedonian-adBlock-Filters/master/Filters")!,
-        "https://raw.githubusercontent.com/abpvn/abpvn/master/filter/abpvn_adguard.txt":
-            URL(string: "https://raw.githubusercontent.com/abpvn/abpvn/master/filter/abpvn_ublock.txt")!,
-        "https://raw.githubusercontent.com/List-KR/List-KR/refs/heads/master/filter-AdGuard-forward.txt":
-            URL(string: "https://cdn.jsdelivr.net/npm/@filteringdev/filterslists-ko@latest/dist/filterslist-uBlockOrigin-classic.txt")!,
-        "https://raw.githubusercontent.com/List-KR/List-KR/master/filter-AdGuard-forward.txt": URL(
-            string: "https://cdn.jsdelivr.net/npm/@filteringdev/filterslists-ko@latest/dist/filterslist-uBlockOrigin-classic.txt")!,
+        "https://cdn.jsdelivr.net/gh/hufilter/hufilter@gh-pages/hufilter-adguard.txt": URL(string: "https://cdn.jsdelivr.net/gh/hufilter/hufilter@gh-pages/hufilter-ublock.txt")!,
+        "https://raw.githubusercontent.com/lassekongo83/Frellwits-filter-lists/master/Frellwits-Swedish-Filter.txt": URL(string: "https://raw.githubusercontent.com/lassekongo83/Frellwits-filter-lists/swefilter/swefilter.min.txt")!,
+        "https://raw.githubusercontent.com/DandelionSprout/adfilt/master/NorwegianExperimentalList%20alternate%20versions/NordicFiltersAdGuard.txt": URL(string: "https://raw.githubusercontent.com/DandelionSprout/adfilt/master/NorwegianList.txt")!,
+        "https://raw.githubusercontent.com/RandomAdversary/Macedonian-adBlock-Filters/master/Filters": URL(string: "https://raw.githubusercontent.com/DeepSpaceHarbor/Macedonian-adBlock-Filters/master/Filters")!,
+        "https://raw.githubusercontent.com/abpvn/abpvn/master/filter/abpvn_adguard.txt": URL(string: "https://raw.githubusercontent.com/abpvn/abpvn/master/filter/abpvn_ublock.txt")!,
+        "https://raw.githubusercontent.com/List-KR/List-KR/refs/heads/master/filter-AdGuard-forward.txt": URL(string: "https://cdn.jsdelivr.net/npm/@filteringdev/filterslists-ko@latest/dist/filterslist-uBlockOrigin-classic.txt")!,
+        "https://raw.githubusercontent.com/List-KR/List-KR/master/filter-AdGuard-forward.txt": URL(string: "https://cdn.jsdelivr.net/npm/@filteringdev/filterslists-ko@latest/dist/filterslist-uBlockOrigin-classic.txt")!,
         "https://raw.githubusercontent.com/easylist/easylist/refs/heads/master/fanboy-addon/fanboy_ai_suggestions.txt": stevoAIBlocklistURL,
         registryURL(260): stevoAIBlocklistURL,
-        // 2026-09: the worker now mirrors BPC into R2; reads go to the bucket so
-        // update checks stop counting against the worker's daily quota.
+        // 2026-09: the worker now mirrors BPC into R2; reads go to the bucket so update checks stop counting against the worker's daily quota.
         "https://bpc-filter-proxy.wmailrelayb8d890.workers.dev": URL(string: "https://pub-d303b9085c0b41b5aa749fc74609d4d9.r2.dev/bpc-paywall-filter.txt")!,
         "https://bpc-filter-proxy.wmailrelayb8d890.workers.dev/": URL(string: "https://pub-d303b9085c0b41b5aa749fc74609d4d9.r2.dev/bpc-paywall-filter.txt")!,
     ]
@@ -538,44 +496,24 @@ class FilterListLoader {
         filterURLMigrations.compactMap { old, new in URL(string: old).map { (FilterListURLSupport.identityKey(for: $0), new) } },
         uniquingKeysWith: { first, _ in first })
 
-    /// The old address 3.x stores a list under, by current address, for the
-    /// lists 3.x (3.2.3's filterURLMigrations) maps back from the current one.
-    /// A 3.x device follows this device's choice for them, and its own entry for
-    /// them syncs back. Sync payloads name them by the old address
-    /// (syncAddress): 3.x merges raw addresses, so the current one would read as
-    /// a different list. 3.x cannot match the other moved lists
-    /// (CloudSyncCustomFilterReconciler.remoteBuiltInSelection).
+    /// The old address 3.x stores a list under, by current address, for the lists
+    /// 3.x (3.2.3's filterURLMigrations) maps back from the current one.
     static let threeXAddresses: [String: String] = [
-        "https://easylist-downloads.adblockplus.org/Liste_AR.txt":
-            "https://raw.githubusercontent.com/AdguardTeam/FiltersRegistry/master/platforms/extension/safari/filters/112_optimized.txt",
-        "https://easylist-downloads.adblockplus.org/indianlist.txt":
-            "https://raw.githubusercontent.com/AdguardTeam/FiltersRegistry/master/platforms/extension/safari/filters/253_optimized.txt",
-        "https://raw.githubusercontent.com/ABPindo/indonesianadblockrules/master/subscriptions/abpindo.txt":
-            "https://raw.githubusercontent.com/AdguardTeam/FiltersRegistry/master/platforms/extension/safari/filters/102_optimized.txt",
-        "https://raw.githubusercontent.com/DandelionSprout/adfilt/master/LegitimateURLShortener.txt":
-            "https://raw.githubusercontent.com/AdguardTeam/FiltersRegistry/master/platforms/mac_v3/filters/251_optimized.txt",
-        "https://raw.githubusercontent.com/DandelionSprout/adfilt/master/SerboCroatianList.txt":
-            "https://raw.githubusercontent.com/AdguardTeam/FiltersRegistry/master/platforms/extension/safari/filters/252_optimized.txt",
-        "https://raw.githubusercontent.com/FiltersHeroes/KAD/master/KAD.txt":
-            "https://raw.githubusercontent.com/AdguardTeam/FiltersRegistry/master/platforms/extension/safari/filters/232_optimized.txt",
-        "https://raw.githubusercontent.com/Latvian-List/adblock-latvian/master/lists/latvian-list.txt":
-            "https://raw.githubusercontent.com/AdguardTeam/FiltersRegistry/master/platforms/extension/safari/filters/111_optimized.txt",
-        "https://raw.githubusercontent.com/easylist-thailand/easylist-thailand/master/subscription/easylist-thailand.txt":
-            "https://raw.githubusercontent.com/AdguardTeam/FiltersRegistry/master/platforms/extension/safari/filters/202_optimized.txt",
-        "https://raw.githubusercontent.com/easylist/EasyListHebrew/master/EasyListHebrew.txt":
-            "https://raw.githubusercontent.com/AdguardTeam/FiltersRegistry/master/platforms/extension/safari/filters/108_optimized.txt",
-        "https://raw.githubusercontent.com/finnish-easylist-addition/finnish-easylist-addition/gh-pages/Finland_adb.txt":
-            "https://raw.githubusercontent.com/AdguardTeam/FiltersRegistry/master/platforms/extension/safari/filters/233_optimized.txt",
-        "https://raw.githubusercontent.com/realodix/AdBlockID/main/dist/adblockid.adfl.txt":
-            "https://raw.githubusercontent.com/AdguardTeam/FiltersRegistry/master/platforms/extension/safari/filters/120_optimized.txt",
-        "https://raw.githubusercontent.com/tcptomato/ROad-Block/master/road-block-filters-light.txt":
-            "https://raw.githubusercontent.com/AdguardTeam/FiltersRegistry/master/platforms/extension/safari/filters/236_optimized.txt",
-        "https://raw.githubusercontent.com/tomasko126/easylistczechandslovak/master/filters.txt":
-            "https://raw.githubusercontent.com/AdguardTeam/FiltersRegistry/master/platforms/extension/safari/filters/105_optimized.txt",
-        "https://stanev.org/abp/adblock_bg.txt":
-            "https://raw.githubusercontent.com/AdguardTeam/FiltersRegistry/master/platforms/extension/safari/filters/103_optimized.txt",
-        "https://www.void.gr/kargig/void-gr-filters.txt":
-            "https://raw.githubusercontent.com/AdguardTeam/FiltersRegistry/master/platforms/extension/safari/filters/121_optimized.txt",
+        "https://easylist-downloads.adblockplus.org/Liste_AR.txt": registryURL(112),
+        "https://easylist-downloads.adblockplus.org/indianlist.txt": registryURL(253),
+        "https://raw.githubusercontent.com/ABPindo/indonesianadblockrules/master/subscriptions/abpindo.txt": registryURL(102),
+        "https://raw.githubusercontent.com/DandelionSprout/adfilt/master/LegitimateURLShortener.txt": "https://raw.githubusercontent.com/AdguardTeam/FiltersRegistry/master/platforms/mac_v3/filters/251_optimized.txt",
+        "https://raw.githubusercontent.com/DandelionSprout/adfilt/master/SerboCroatianList.txt": registryURL(252),
+        "https://raw.githubusercontent.com/FiltersHeroes/KAD/master/KAD.txt": registryURL(232),
+        "https://raw.githubusercontent.com/Latvian-List/adblock-latvian/master/lists/latvian-list.txt": registryURL(111),
+        "https://raw.githubusercontent.com/easylist-thailand/easylist-thailand/master/subscription/easylist-thailand.txt": registryURL(202),
+        "https://raw.githubusercontent.com/easylist/EasyListHebrew/master/EasyListHebrew.txt": registryURL(108),
+        "https://raw.githubusercontent.com/finnish-easylist-addition/finnish-easylist-addition/gh-pages/Finland_adb.txt": registryURL(233),
+        "https://raw.githubusercontent.com/realodix/AdBlockID/main/dist/adblockid.adfl.txt": registryURL(120),
+        "https://raw.githubusercontent.com/tcptomato/ROad-Block/master/road-block-filters-light.txt": registryURL(236),
+        "https://raw.githubusercontent.com/tomasko126/easylistczechandslovak/master/filters.txt": registryURL(105),
+        "https://stanev.org/abp/adblock_bg.txt": registryURL(103),
+        "https://www.void.gr/kargig/void-gr-filters.txt": registryURL(121),
     ]
 
     /// The address a sync payload names a built-in list by: its current one, or
@@ -604,464 +542,188 @@ class FilterListLoader {
         }
     }
 
-    /// Returns the default filter lists without any user customizations
-    func getDefaultFilterLists() -> [FilterList] {
-        return createDefaultFilterLists()
+    private static func builtIn(
+        _ name: String, _ url: URL, _ category: FilterListCategory, _ description: String,
+        languages: [String] = [], trustLevel: String? = nil
+    ) -> FilterList {
+        FilterList(
+            id: UUID(), name: name, url: url, category: category,
+            isSelected: recommendedFilterNames.contains(name),
+            description: description, languages: languages, trustLevel: trustLevel
+        )
     }
 
-    /// Creates the default set of filter lists
-    private func createDefaultFilterLists() -> [FilterList] {
+    private static func builtIn(
+        _ name: String, _ urlString: String, _ category: FilterListCategory, _ description: String,
+        languages: [String] = [], trustLevel: String? = nil
+    ) -> FilterList {
+        builtIn(name, URL(string: urlString)!, category, description, languages: languages, trustLevel: trustLevel)
+    }
+
+    /// Returns the default filter lists without any user customizations
+    func getDefaultFilterLists() -> [FilterList] {
         var filterLists = [
-            FilterList(
-                id: UUID(), name: "uBlock filters – Ads",
-                url: URL(string: "https://ublockorigin.github.io/uAssetsCDN/filters/filters.min.txt")!,
-                category: FilterListCategory.ads,
-                description: "Blocks ads, from the uBlock Origin project. Works alongside EasyList.",
-                trustLevel: "high"),
-            FilterList(
-                id: UUID(), name: "uBlock filters – Privacy",
-                url: URL(string: "https://ublockorigin.github.io/uAssetsCDN/filters/privacy.min.txt")!,
-                category: FilterListCategory.privacy,
-                description: "Blocks trackers and removes tracking parameters from URLs, from the uBlock Origin project.",
-                trustLevel: "high"),
+            Self.builtIn("uBlock filters – Ads", "https://ublockorigin.github.io/uAssetsCDN/filters/filters.min.txt", .ads,
+                         "Blocks ads, from the uBlock Origin project. Works alongside EasyList.", trustLevel: "high"),
+            Self.builtIn("uBlock filters – Privacy", "https://ublockorigin.github.io/uAssetsCDN/filters/privacy.min.txt", .privacy,
+                         "Blocks trackers and removes tracking parameters from URLs, from the uBlock Origin project.", trustLevel: "high"),
             // Privacy reads uBlock Privacy, EasyPrivacy, URL Tracking Protection, then the rest (#1088).
-            FilterList(
-                id: UUID(), name: "EasyPrivacy",
-                url: URL(
-                    string:
-                        "https://cdn.jsdelivr.net/gh/uBlockOrigin/uAssetsCDN@main/thirdparties/easyprivacy.txt"
-                )!, category: FilterListCategory.privacy,
-                description:
-                    "Blocks trackers, from the EasyList project. Works alongside EasyList."),
-            FilterList(
-                id: UUID(), name: "AdGuard URL Tracking Protection Filter",
-                url: Self.adGuardUBlockURL(17), category: FilterListCategory.privacy,
-                description: "Removes tracking parameters from URLs, from the AdGuard and uBlock Origin projects.",
-                trustLevel: "high"),
-            FilterList(
-                id: UUID(), name: "uBlock filters – Badware risks",
-                url: URL(string: "https://ublockorigin.github.io/uAssetsCDN/filters/badware.min.txt")!,
-                category: FilterListCategory.security,
-                description: "Blocks sites known to spread adware or malware or to steal logins, from the uBlock Origin project.",
-                trustLevel: "high"),
-            FilterList(
-                id: UUID(), name: "uBlock filters – Quick fixes",
-                url: URL(string: "https://ublockorigin.github.io/uAssetsCDN/filters/quick-fixes.min.txt")!,
-                category: FilterListCategory.ads,
-                description: "Short-term rules that fix sites broken by other lists, from the uBlock Origin project.",
-                trustLevel: "high"),
-            FilterList(
-                id: UUID(), name: "uBlock filters – Unbreak",
-                url: URL(string: "https://ublockorigin.github.io/uAssetsCDN/filters/unbreak.min.txt")!,
-                category: FilterListCategory.ads,
-                description: "Keeps sites working when other lists break them, from the uBlock Origin project.",
-                trustLevel: "high"),
-            FilterList(
-                id: UUID(), name: "EasyList",
-                url: URL(string: "https://cdn.jsdelivr.net/gh/uBlockOrigin/uAssetsCDN@main/thirdparties/easylist.txt")!,
-                category: FilterListCategory.ads,
-                description: "Blocks ads, from the EasyList project."),
-            FilterList(
-                id: UUID(), name: "Phishing URL Blocklist",
-                url: URL(string: "https://curbengh.github.io/phishing-filter/phishing-filter.txt")!,
-                category: FilterListCategory.security,
-                description: "Blocks phishing pages, using data from OpenPhish, IPThreat, and PhishTank."),
-            FilterList(
-                id: UUID(), name: "uBlock filters – Annoyances",
-                url: URL(string: "https://ublockorigin.github.io/uAssetsCDN/filters/annoyances.min.txt")!,
-                category: FilterListCategory.annoyances,
-                description: "Hides overlays, promotional banners, and other annoyances, from the uBlock Origin project. Works alongside AdGuard or EasyList annoyance filters.",
-                trustLevel: "high"),
-            FilterList(
-                id: UUID(), name: "uBlock filters – Cookie Notices",
-                url: URL(string: "https://ublockorigin.github.io/uAssetsCDN/filters/annoyances-cookies.txt")!,
-                category: FilterListCategory.annoyances,
-                description: "Hides cookie notices, from the uBlock Origin project. Works alongside AdGuard Cookie Notices or EasyList – Cookie Notices.",
-                trustLevel: "high"),
-            FilterList(
-                id: UUID(), name: "AdGuard Cookie Notices",
-                url: Self.adGuardUBlockURL(18), category: FilterListCategory.annoyances,
-                description: "Hides cookie notices, from the AdGuard project."),
-            FilterList(
-                id: UUID(), name: "EasyList – Cookie Notices",
-                url: URL(string: "https://ublockorigin.github.io/uAssetsCDN/thirdparties/easylist-cookies.txt")!,
-                category: FilterListCategory.annoyances,
-                description: "Hides cookie notices, from the EasyList project."),
-            FilterList(
-                id: UUID(), name: "AdGuard Other Annoyances",
-                url: Self.adGuardUBlockURL(21), category: FilterListCategory.annoyances,
-                description:
-                    "Hides Google AI Overviews, promotions, copy restrictions, and other annoyances, from the AdGuard project."),
-            FilterList(
-                id: UUID(), name: "EasyList – Other Annoyances",
-                url: URL(string: "https://ublockorigin.github.io/uAssetsCDN/thirdparties/easylist-annoyances.txt")!,
-                category: FilterListCategory.annoyances,
-                description: "Hides newsletter prompts, in-page pop-ups, app banners, and other annoyances, from the EasyList project."),
+            Self.builtIn("EasyPrivacy", "https://cdn.jsdelivr.net/gh/uBlockOrigin/uAssetsCDN@main/thirdparties/easyprivacy.txt", .privacy,
+                         "Blocks trackers, from the EasyList project. Works alongside EasyList."),
+            Self.builtIn("AdGuard URL Tracking Protection Filter", Self.adGuardUBlockURL(17), .privacy,
+                         "Removes tracking parameters from URLs, from the AdGuard and uBlock Origin projects.", trustLevel: "high"),
+            Self.builtIn("uBlock filters – Badware risks", "https://ublockorigin.github.io/uAssetsCDN/filters/badware.min.txt", .security,
+                         "Blocks sites known to spread adware or malware or to steal logins, from the uBlock Origin project.", trustLevel: "high"),
+            Self.builtIn("uBlock filters – Quick fixes", "https://ublockorigin.github.io/uAssetsCDN/filters/quick-fixes.min.txt", .ads,
+                         "Short-term rules that fix sites broken by other lists, from the uBlock Origin project.", trustLevel: "high"),
+            Self.builtIn("uBlock filters – Unbreak", "https://ublockorigin.github.io/uAssetsCDN/filters/unbreak.min.txt", .ads,
+                         "Keeps sites working when other lists break them, from the uBlock Origin project.", trustLevel: "high"),
+            Self.builtIn("EasyList", "https://cdn.jsdelivr.net/gh/uBlockOrigin/uAssetsCDN@main/thirdparties/easylist.txt", .ads,
+                         "Blocks ads, from the EasyList project."),
+            Self.builtIn("Phishing URL Blocklist", "https://curbengh.github.io/phishing-filter/phishing-filter.txt", .security,
+                         "Blocks phishing pages, using data from OpenPhish, IPThreat, and PhishTank."),
+            Self.builtIn("uBlock filters – Annoyances", "https://ublockorigin.github.io/uAssetsCDN/filters/annoyances.min.txt", .annoyances,
+                         "Hides overlays, promotional banners, and other annoyances, from the uBlock Origin project. Works alongside AdGuard or EasyList annoyance filters.", trustLevel: "high"),
+            Self.builtIn("uBlock filters – Cookie Notices", "https://ublockorigin.github.io/uAssetsCDN/filters/annoyances-cookies.txt", .annoyances,
+                         "Hides cookie notices, from the uBlock Origin project. Works alongside AdGuard Cookie Notices or EasyList – Cookie Notices.", trustLevel: "high"),
+            Self.builtIn("AdGuard Cookie Notices", Self.adGuardUBlockURL(18), .annoyances,
+                         "Hides cookie notices, from the AdGuard project."),
+            Self.builtIn("EasyList – Cookie Notices", "https://ublockorigin.github.io/uAssetsCDN/thirdparties/easylist-cookies.txt", .annoyances,
+                         "Hides cookie notices, from the EasyList project."),
+            Self.builtIn("AdGuard Other Annoyances", Self.adGuardUBlockURL(21), .annoyances,
+                         "Hides Google AI Overviews, promotions, copy restrictions, and other annoyances, from the AdGuard project."),
+            Self.builtIn("EasyList – Other Annoyances", "https://ublockorigin.github.io/uAssetsCDN/thirdparties/easylist-annoyances.txt", .annoyances,
+                         "Hides newsletter prompts, in-page pop-ups, app banners, and other annoyances, from the EasyList project."),
             // Social & Chat reads AdGuard Social, AdGuard Widgets, EasyList Social, EasyList Chat (#1112).
-            FilterList(
-                id: UUID(), name: "AdGuard Social Media Filter",
-                url: Self.adGuardUBlockURL(4), category: FilterListCategory.annoyances,
-                description: "Hides social media buttons and widgets, such as Like and Share, from the AdGuard project."),
-            FilterList(
-                id: UUID(), name: "AdGuard Widgets",
-                url: Self.adGuardUBlockURL(22), category: FilterListCategory.annoyances,
-                description: "Hides third-party widgets such as assistants and support chats, from the AdGuard project."),
-            FilterList(
-                id: UUID(), name: "EasyList – Social Widgets",
-                url: Self.easyListSocialURL, category: FilterListCategory.annoyances,
-                description:
-                    "Hides social media buttons and widgets, from the EasyList project."),
-            FilterList(
-                id: UUID(), name: "EasyList – Chat Widgets",
-                url: URL(string: "https://ublockorigin.github.io/uAssetsCDN/thirdparties/easylist-chat.txt")!,
-                category: FilterListCategory.annoyances,
-                description: "Hides live chat and support widgets, from the EasyList project."),
+            Self.builtIn("AdGuard Social Media Filter", Self.adGuardUBlockURL(4), .annoyances,
+                         "Hides social media buttons and widgets, such as Like and Share, from the AdGuard project."),
+            Self.builtIn("AdGuard Widgets", Self.adGuardUBlockURL(22), .annoyances,
+                         "Hides third-party widgets such as assistants and support chats, from the AdGuard project."),
+            Self.builtIn("EasyList – Social Widgets", Self.easyListSocialURL, .annoyances,
+                         "Hides social media buttons and widgets, from the EasyList project."),
+            Self.builtIn("EasyList – Chat Widgets", "https://ublockorigin.github.io/uAssetsCDN/thirdparties/easylist-chat.txt", .annoyances,
+                         "Hides live chat and support widgets, from the EasyList project."),
             // Pop-ups & Banners reads AdGuard Popups, AdGuard Mobile App Banners, EasyList Newsletters, EasyList Notifications (#1112).
-            FilterList(
-                id: UUID(), name: "AdGuard Popups",
-                url: Self.adGuardUBlockURL(19), category: FilterListCategory.annoyances,
-                description:
-                    "Hides pop-ups that sites don't need to work, from the AdGuard project."),
-            FilterList(
-                id: UUID(), name: "AdGuard Mobile App Banners",
-                url: Self.adGuardUBlockURL(20), category: FilterListCategory.annoyances,
-                description: "Hides banners that push a site's mobile app, from the AdGuard project."),
-            FilterList(
-                id: UUID(), name: "EasyList – Newsletter Notices",
-                url: URL(string: "https://ublockorigin.github.io/uAssetsCDN/thirdparties/easylist-newsletters.txt")!,
-                category: FilterListCategory.annoyances,
-                description: "Hides newsletter sign-up prompts, from the EasyList project."),
-            FilterList(
-                id: UUID(), name: "EasyList – Notifications",
-                url: URL(string: "https://ublockorigin.github.io/uAssetsCDN/thirdparties/easylist-notifications.txt")!,
-                category: FilterListCategory.annoyances,
-                description: "Hides prompts that ask to show notifications, from the EasyList project."),
-            FilterList(
-                id: UUID(), name: "Actually Legitimate URL Shortener Tool",
-                url: URL(string: "https://raw.githubusercontent.com/DandelionSprout/adfilt/master/LegitimateURLShortener.txt")!,
-                category: FilterListCategory.privacy,
-                description: "Removes unneeded parameters from URLs, so links are cleaner to copy and share.",
-                trustLevel: "high"),
-            FilterList(
-                id: UUID(), name: "wBlock Ad and Tracking Hosts",
-                url: Self.adTrackingHostsURL, category: FilterListCategory.privacy,
-                description: "Blocks ad and tracking hosts that other lists miss, from the wBlock project.",
-                trustLevel: "high"),
-            FilterList(
-                id: UUID(), name: "Stevo's AI Blocklist",
-                url: Self.stevoAIBlocklistURL, category: FilterListCategory.annoyances,
-                description:
-                    "Hides AI features and AI-generated content."
-            ),
-            FilterList(
-                id: UUID(), name: "Block Outsider Intrusion into LAN",
-                url: Self.lanBlockURL, category: FilterListCategory.privacy,
-                description:
-                    "Stops public websites from reaching devices on your local network, from the uBlock Origin project.",
-                trustLevel: "high"),
-            FilterList(
-                id: UUID(), name: "Dandelion Sprout's Anti-Malware List",
-                url: URL(
-                    string:
-                        "https://raw.githubusercontent.com/DandelionSprout/adfilt/master/Dandelion%20Sprout's%20Anti-Malware%20List.txt"
-                )!, category: FilterListCategory.security,
-                description: "Blocks malware domains, malware redirects, unwanted-software nags, and some scams."),
-            FilterList(
-                id: UUID(), name: "Peter Lowe's Blocklist",
-                url: URL(
-                    string:
-                        "https://pgl.yoyo.org/adservers/serverlist.php?hostformat=hosts&showintro=1&mimetype=plaintext"
-                )!, category: FilterListCategory.multipurpose,
-                description: "Blocks ads, trackers, and other unwanted hosts."),
-            FilterList(
-                id: UUID(), name: "Dan Pollock's hosts file",
-                url: URL(string: "https://someonewhocares.org/hosts/hosts")!, category: FilterListCategory.multipurpose,
-                description: "Blocks ads, trackers, and other unwanted hosts."),
-            FilterList(
-                id: UUID(), name: "Bypass Paywalls Clean Filter",
-                url: URL(
-                    string:
-                        "https://pub-d303b9085c0b41b5aa749fc74609d4d9.r2.dev/bpc-paywall-filter.txt"
-                )!, category: FilterListCategory.annoyances,
-                description:
-                    "Safari cannot apply this list's inline-script rules. Enable Bypass Paywalls Clean in Userscripts for supported English-language sites."
-            ),
-            FilterList(
-                id: UUID(), name: "AdGuard Base Filter",
-                url: Self.adGuardUBlockURL(2), category: FilterListCategory.ads,
-                description: "Blocks ads on English-language websites, from the AdGuard project. Works alongside EasyList."),
+            Self.builtIn("AdGuard Popups", Self.adGuardUBlockURL(19), .annoyances,
+                         "Hides pop-ups that sites don't need to work, from the AdGuard project."),
+            Self.builtIn("AdGuard Mobile App Banners", Self.adGuardUBlockURL(20), .annoyances,
+                         "Hides banners that push a site's mobile app, from the AdGuard project."),
+            Self.builtIn("EasyList – Newsletter Notices", "https://ublockorigin.github.io/uAssetsCDN/thirdparties/easylist-newsletters.txt", .annoyances,
+                         "Hides newsletter sign-up prompts, from the EasyList project."),
+            Self.builtIn("EasyList – Notifications", "https://ublockorigin.github.io/uAssetsCDN/thirdparties/easylist-notifications.txt", .annoyances,
+                         "Hides prompts that ask to show notifications, from the EasyList project."),
+            Self.builtIn("Actually Legitimate URL Shortener Tool", "https://raw.githubusercontent.com/DandelionSprout/adfilt/master/LegitimateURLShortener.txt", .privacy,
+                         "Removes unneeded parameters from URLs, so links are cleaner to copy and share.", trustLevel: "high"),
+            Self.builtIn("wBlock Ad and Tracking Hosts", Self.adTrackingHostsURL, .privacy,
+                         "Blocks ad and tracking hosts that other lists miss, from the wBlock project.", trustLevel: "high"),
+            Self.builtIn("Stevo's AI Blocklist", Self.stevoAIBlocklistURL, .annoyances,
+                         "Hides AI features and AI-generated content."),
+            Self.builtIn("Block Outsider Intrusion into LAN", Self.lanBlockURL, .privacy,
+                         "Stops public websites from reaching devices on your local network, from the uBlock Origin project.", trustLevel: "high"),
+            Self.builtIn("Dandelion Sprout's Anti-Malware List", "https://raw.githubusercontent.com/DandelionSprout/adfilt/master/Dandelion%20Sprout's%20Anti-Malware%20List.txt", .security,
+                         "Blocks malware domains, malware redirects, unwanted-software nags, and some scams."),
+            Self.builtIn("Peter Lowe's Blocklist", "https://pgl.yoyo.org/adservers/serverlist.php?hostformat=hosts&showintro=1&mimetype=plaintext", .multipurpose,
+                         "Blocks ads, trackers, and other unwanted hosts."),
+            Self.builtIn("Dan Pollock's hosts file", "https://someonewhocares.org/hosts/hosts", .multipurpose,
+                         "Blocks ads, trackers, and other unwanted hosts."),
+            Self.builtIn("Bypass Paywalls Clean Filter", "https://pub-d303b9085c0b41b5aa749fc74609d4d9.r2.dev/bpc-paywall-filter.txt", .annoyances,
+                         "Safari cannot apply this list's inline-script rules. Enable Bypass Paywalls Clean in Userscripts for supported English-language sites."),
+            Self.builtIn("AdGuard Base Filter", Self.adGuardUBlockURL(2), .ads,
+                         "Blocks ads on English-language websites, from the AdGuard project. Works alongside EasyList."),
         ]
         #if os(iOS)
-        filterLists.append(
-            FilterList(
-                id: UUID(), name: "AdGuard Mobile Filter",
-                url: Self.adGuardUBlockURL(11), category: FilterListCategory.ads,
-                description: "Blocks ads from mobile ad networks, from the AdGuard project. Recommended for iPhone.")
-        )
+        filterLists.append(Self.builtIn("AdGuard Mobile Filter", Self.adGuardUBlockURL(11), .ads,
+                                        "Blocks ads from mobile ad networks, from the AdGuard project. Recommended for iPhone."))
         #endif
         filterLists.append(contentsOf: [
-            FilterList(
-                id: UUID(), name: "AdGuard Experimental Filter",
-                url: Self.adGuardUBlockURL(5), category: FilterListCategory.experimental,
-                description: "Tests new rules before they reach the main lists, from the AdGuard project. It may break sites."),
-            FilterList(
-                id: UUID(), name: "uBlock filters – Experimental",
-                url: URL(string: "https://ublockorigin.github.io/uAssetsCDN/filters/experimental.min.txt")!,
-                category: FilterListCategory.experimental,
-                description: "Tests new rules before they reach the main lists, from the uBlock Origin project. It may break sites.",
-                trustLevel: "high"),
+            Self.builtIn("AdGuard Experimental Filter", Self.adGuardUBlockURL(5), .experimental,
+                         "Tests new rules before they reach the main lists, from the AdGuard project. It may break sites."),
+            Self.builtIn("uBlock filters – Experimental", "https://ublockorigin.github.io/uAssetsCDN/filters/experimental.min.txt", .experimental,
+                         "Tests new rules before they reach the main lists, from the uBlock Origin project. It may break sites.", trustLevel: "high"),
+            Self.builtIn("Adblock List for Albania", "https://raw.githubusercontent.com/AnXh3L0/blocklist/master/albanian-easylist-addition/Albania.txt", .foreign,
+                         "Blocks ads on Albanian and Kosovar websites.", languages: ["sq"], trustLevel: "low"),
+            Self.builtIn("Liste AR", "https://easylist-downloads.adblockplus.org/Liste_AR.txt", .foreign,
+                         "Blocks ads on Arabic websites, from the EasyList project.", languages: ["ar"], trustLevel: "high"),
+            Self.builtIn("Bulgarian list", "https://stanev.org/abp/adblock_bg.txt", .foreign,
+                         "Blocks ads on Bulgarian websites, from the EasyList project.", languages: ["bg"], trustLevel: "high"),
+            Self.builtIn("AdGuard Chinese filter", Self.adGuardUBlockURL(224), .foreign,
+                         "Blocks ads on Chinese websites, from the AdGuard project. Includes EasyList China.", languages: ["zh"], trustLevel: "full"),
+            Self.builtIn("EasyList Czech and Slovak", "https://raw.githubusercontent.com/tomasko126/easylistczechandslovak/master/filters.txt", .foreign,
+                         "Blocks ads on Czech and Slovak websites, from the EasyList project.", languages: ["cs", "sk"], trustLevel: "high"),
+            Self.builtIn("Raajje AdList", "https://raw.githubusercontent.com/lonum1rus/Raajje-AdList/master/filter.txt", .foreign,
+                         "Blocks ads on Dhivehi (Maldivian) websites.", languages: ["dv"], trustLevel: "low"),
+            Self.builtIn("AdGuard Dutch filter", Self.adGuardUBlockURL(8), .foreign,
+                         "Blocks ads on Dutch websites, from the AdGuard project. Includes EasyList Dutch.", languages: ["nl"], trustLevel: "full"),
+            Self.builtIn("Estonian List", "https://ubo-et.lepik.io/list.txt", .foreign,
+                         "Blocks ads on Estonian websites.", languages: ["et"], trustLevel: "high"),
+            Self.builtIn("Adblock List for Finland", "https://raw.githubusercontent.com/finnish-easylist-addition/finnish-easylist-addition/gh-pages/Finland_adb.txt", .foreign,
+                         "Blocks ads on Finnish websites.", languages: ["fi"], trustLevel: "high"),
+            Self.builtIn("AdGuard French filter", Self.adGuardUBlockURL(16), .foreign,
+                         "Blocks ads on French websites, from the AdGuard project. Includes Liste FR.", languages: ["fr", "ar"], trustLevel: "full"),
+            Self.builtIn("AdGuard German filter", Self.adGuardUBlockURL(6), .foreign,
+                         "Blocks ads on German websites, from the AdGuard project. Includes EasyList Germany.", languages: ["de"], trustLevel: "full"),
+            Self.builtIn("Greek AdBlock Filter", "https://www.void.gr/kargig/void-gr-filters.txt", .foreign,
+                         "Blocks ads on Greek websites.", languages: ["el"], trustLevel: "high"),
+            Self.builtIn("EasyList Hebrew", "https://raw.githubusercontent.com/easylist/EasyListHebrew/master/EasyListHebrew.txt", .foreign,
+                         "Blocks ads on Hebrew websites, from the EasyList project.", languages: ["he"], trustLevel: "high"),
+            Self.builtIn("Hungarian filter", "https://cdn.jsdelivr.net/gh/hufilter/hufilter@gh-pages/hufilter-ublock.txt", .foreign,
+                         "Blocks ads, trackers, and security threats on Hungarian websites.", languages: ["hu"], trustLevel: "high"),
+            Self.builtIn("Icelandic ABP List", "https://raw.githubusercontent.com/brave/adblock-lists/master/custom/is.txt", .foreign,
+                         "Blocks ads on Icelandic websites.", languages: ["is"], trustLevel: "high"),
+            Self.builtIn("IndianList", "https://easylist-downloads.adblockplus.org/indianlist.txt", .foreign,
+                         "Blocks ads on websites in Hindi, Tamil, and other Indic and Dravidian languages, from the EasyList project.",
+                         languages: ["hi", "bn", "gu", "pa", "as", "mai", "mr", "ta", "ml", "te", "kn", "or", "ne", "si"], trustLevel: "high"),
+            Self.builtIn("ABPindo", "https://raw.githubusercontent.com/ABPindo/indonesianadblockrules/master/subscriptions/abpindo.txt", .foreign,
+                         "Blocks ads on Indonesian and Malay websites, from the EasyList project.", languages: ["id", "ms"], trustLevel: "high"),
+            Self.builtIn("AdBlockID", "https://raw.githubusercontent.com/realodix/AdBlockID/main/dist/adblockid.adfl.txt", .foreign,
+                         "Blocks ads on Indonesian and Malay websites.", languages: ["id", "ms"], trustLevel: "high"),
+            Self.builtIn("AdGuard Italian filter", Self.adGuardUBlockURL(26), .foreign,
+                         "Blocks ads on Italian websites, from the AdGuard project. Includes EasyList Italy.", languages: ["it"], trustLevel: "high"),
+            Self.builtIn("AdGuard Japanese filter", Self.adGuardUBlockURL(7), .foreign,
+                         "Blocks ads on Japanese websites, from the AdGuard project.", languages: ["ja"], trustLevel: "full"),
+            Self.builtIn("filterslists-KO", "https://cdn.jsdelivr.net/npm/@filteringdev/filterslists-ko@latest/dist/filterslist-uBlockOrigin-classic.txt", .foreign,
+                         "Blocks ads on Korean websites.", languages: ["ko"], trustLevel: "high"),
+            Self.builtIn("Latvian List", "https://raw.githubusercontent.com/Latvian-List/adblock-latvian/master/lists/latvian-list.txt", .foreign,
+                         "Blocks ads on Latvian websites, from the EasyList project.", languages: ["lv"], trustLevel: "high"),
+            Self.builtIn("EasyList Lithuania", "https://cdn.jsdelivr.net/gh/EasyList-Lithuania/easylist_lithuania@master/easylistlithuania.txt", .foreign,
+                         "Blocks ads on Lithuanian websites, from the EasyList project.", languages: ["lt"], trustLevel: "high"),
+            Self.builtIn("Macedonian adBlock Filters", "https://raw.githubusercontent.com/DeepSpaceHarbor/Macedonian-adBlock-Filters/master/Filters", .foreign,
+                         "Blocks ads and trackers on Macedonian websites.", languages: ["mk"], trustLevel: "high"),
+            Self.builtIn("Dandelion Sprout's Nordic Filters", "https://raw.githubusercontent.com/DandelionSprout/adfilt/master/NorwegianList.txt", .foreign,
+                         "Blocks ads on websites from Norway, Denmark, Iceland, the Danish territories, and Sámi communities, from the EasyList project.",
+                         languages: ["nb", "nn", "da", "is", "fo", "kl", "se", "sjd", "sje", "sju", "sma", "smj", "smn", "sms"], trustLevel: "high"),
+            Self.builtIn("PersianBlockerNG", "https://cdn.jsdelivr.net/gh/PersianBlocker/PersianBlocker@main/PersianBlocker.txt", .foreign,
+                         "Blocks ads on Persian websites.", languages: ["fa", "ps", "tg"], trustLevel: "high"),
+            Self.builtIn("AdGuard Polish filter", Self.adGuardUBlockURL(27), .foreign,
+                         "Blocks ads on Polish websites, from the AdGuard project. Includes the official Polish filters.", languages: ["pl"], trustLevel: "high"),
+            Self.builtIn("KAD - Anti-Scam", "https://raw.githubusercontent.com/FiltersHeroes/KAD/master/KAD.txt", .foreign,
+                         "Filter that protects against various types of scams in the Polish network, such as mass text messaging, fake online stores, etc.", languages: ["pl"], trustLevel: "high"),
+            Self.builtIn("road-block light", "https://raw.githubusercontent.com/tcptomato/ROad-Block/master/road-block-filters-light.txt", .foreign,
+                         "Blocks ads on Romanian websites.", languages: ["ro"], trustLevel: "high"),
+            Self.builtIn("RU AdList", Self.ruAdListURL, .foreign,
+                         "Blocks ads on Russian websites, from the EasyList project.", languages: ["ru", "uk", "kk", "uz"], trustLevel: "full"),
+            Self.builtIn("RU AdList: Counters", Self.ruAdListCountersURL, .foreign,
+                         "Blocks visitor counters on Russian-language websites.", languages: ["ru", "uk", "kk", "uz"], trustLevel: "low"),
+            Self.builtIn("Dandelion Sprout's Serbo-Croatian List", "https://raw.githubusercontent.com/DandelionSprout/adfilt/master/SerboCroatianList.txt", .foreign,
+                         "Blocks ads on Serbian, Montenegrin, Croatian, and Bosnian websites.", languages: ["sr", "cnr", "hr", "bs"], trustLevel: "high"),
+            Self.builtIn("Slovenian List", "https://raw.githubusercontent.com/betterwebleon/slovenian-list/master/filters.txt", .foreign,
+                         "Blocks ads on Slovenian websites.", languages: ["sl"], trustLevel: "high"),
+            Self.builtIn("AdGuard Spanish/Portuguese filter", Self.adGuardUBlockURL(9), .foreign,
+                         "Blocks ads on Spanish and Portuguese websites, including Brazilian Portuguese, from the AdGuard project.", languages: ["es", "pt"], trustLevel: "full"),
+            Self.builtIn("Frellwit's Swedish Filter", "https://raw.githubusercontent.com/lassekongo83/Frellwits-filter-lists/swefilter/swefilter.min.txt", .foreign,
+                         "Blocks Swedish ads, trackers, social media widgets, annoyances, and sponsored articles.", languages: ["sv"], trustLevel: "high"),
+            Self.builtIn("EasyList Thailand", "https://raw.githubusercontent.com/easylist-thailand/easylist-thailand/master/subscription/easylist-thailand.txt", .foreign,
+                         "Blocks ads on Thai websites.", languages: ["th"], trustLevel: "high"),
+            Self.builtIn("AdGuard Turkish filter", Self.adGuardUBlockURL(13), .foreign,
+                         "Blocks ads on Turkish websites, from the AdGuard project.", languages: ["tr"], trustLevel: "full"),
+            Self.builtIn("ABPVN List", "https://raw.githubusercontent.com/abpvn/abpvn/master/filter/abpvn_ublock.txt", .foreign,
+                         "Blocks ads on Vietnamese websites, from the EasyList project.", languages: ["vi"], trustLevel: "high"),
         ])
-
-        filterLists.append(contentsOf: [
-            FilterList(
-                id: UUID(), name: "Adblock List for Albania",
-                url: URL(
-                    string:
-                        "https://raw.githubusercontent.com/AnXh3L0/blocklist/master/albanian-easylist-addition/Albania.txt"
-                )!, category: .foreign,
-                description: "Blocks ads on Albanian and Kosovar websites.",
-                languages: ["sq"], trustLevel: "low"),
-            FilterList(
-                id: UUID(), name: "Liste AR",
-                url: URL(string: "https://easylist-downloads.adblockplus.org/Liste_AR.txt")!,
-                category: .foreign, description: "Blocks ads on Arabic websites, from the EasyList project.",
-                languages: ["ar"], trustLevel: "high"),
-            FilterList(
-                id: UUID(), name: "Bulgarian list",
-                url: URL(string: "https://stanev.org/abp/adblock_bg.txt")!, category: .foreign,
-                description: "Blocks ads on Bulgarian websites, from the EasyList project.", languages: ["bg"],
-                trustLevel: "high"),
-            FilterList(
-                id: UUID(), name: "AdGuard Chinese filter",
-                url: Self.adGuardUBlockURL(224),
-                category: .foreign,
-                description:
-                    "Blocks ads on Chinese websites, from the AdGuard project. Includes EasyList China.",
-                languages: ["zh"], trustLevel: "full"),
-            FilterList(
-                id: UUID(), name: "EasyList Czech and Slovak",
-                url: URL(string: "https://raw.githubusercontent.com/tomasko126/easylistczechandslovak/master/filters.txt")!,
-                category: .foreign,
-                description: "Blocks ads on Czech and Slovak websites, from the EasyList project.",
-                languages: ["cs", "sk"], trustLevel: "high"),
-            FilterList(
-                id: UUID(), name: "Raajje AdList",
-                url: URL(string: "https://raw.githubusercontent.com/lonum1rus/Raajje-AdList/master/filter.txt")!,
-                category: .foreign,
-                description: "Blocks ads on Dhivehi (Maldivian) websites.",
-                languages: ["dv"], trustLevel: "low"),
-            FilterList(
-                id: UUID(), name: "AdGuard Dutch filter",
-                url: Self.adGuardUBlockURL(8),
-                category: .foreign,
-                description:
-                    "Blocks ads on Dutch websites, from the AdGuard project. Includes EasyList Dutch.",
-                languages: ["nl"], trustLevel: "full"),
-            FilterList(
-                id: UUID(), name: "Estonian List", url: URL(string: "https://ubo-et.lepik.io/list.txt")!,
-                category: .foreign, description: "Blocks ads on Estonian websites.",
-                languages: ["et"], trustLevel: "high"),
-            FilterList(
-                id: UUID(), name: "Adblock List for Finland",
-                url: URL(
-                    string:
-                        "https://raw.githubusercontent.com/finnish-easylist-addition/finnish-easylist-addition/gh-pages/Finland_adb.txt"
-                )!, category: .foreign, description: "Blocks ads on Finnish websites.",
-                languages: ["fi"], trustLevel: "high"),
-            FilterList(
-                id: UUID(), name: "AdGuard French filter",
-                url: Self.adGuardUBlockURL(16),
-                category: .foreign,
-                description:
-                    "Blocks ads on French websites, from the AdGuard project. Includes Liste FR.",
-                languages: ["fr", "ar"], trustLevel: "full"),
-            FilterList(
-                id: UUID(), name: "AdGuard German filter",
-                url: Self.adGuardUBlockURL(6), category: .foreign,
-                description:
-                    "Blocks ads on German websites, from the AdGuard project. Includes EasyList Germany.",
-                languages: ["de"], trustLevel: "full"),
-            FilterList(
-                id: UUID(), name: "Greek AdBlock Filter",
-                url: URL(string: "https://www.void.gr/kargig/void-gr-filters.txt")!,
-                category: .foreign, description: "Blocks ads on Greek websites.",
-                languages: ["el"], trustLevel: "high"),
-            FilterList(
-                id: UUID(), name: "EasyList Hebrew",
-                url: URL(string: "https://raw.githubusercontent.com/easylist/EasyListHebrew/master/EasyListHebrew.txt")!,
-                category: .foreign, description: "Blocks ads on Hebrew websites, from the EasyList project.",
-                languages: ["he"], trustLevel: "high"),
-            FilterList(
-                id: UUID(), name: "Hungarian filter",
-                url: URL(string: "https://cdn.jsdelivr.net/gh/hufilter/hufilter@gh-pages/hufilter-ublock.txt")!,
-                category: .foreign,
-                description:
-                    "Blocks ads, trackers, and security threats on Hungarian websites.",
-                languages: ["hu"], trustLevel: "high"),
-            FilterList(
-                id: UUID(), name: "Icelandic ABP List",
-                url: URL(string: "https://raw.githubusercontent.com/brave/adblock-lists/master/custom/is.txt")!,
-                category: .foreign, description: "Blocks ads on Icelandic websites.",
-                languages: ["is"], trustLevel: "high"),
-            FilterList(
-                id: UUID(), name: "IndianList",
-                url: URL(string: "https://easylist-downloads.adblockplus.org/indianlist.txt")!,
-                category: .foreign,
-                description:
-                    "Blocks ads on websites in Hindi, Tamil, and other Indic and Dravidian languages, from the EasyList project.",
-                languages: ["hi", "bn", "gu", "pa", "as", "mai", "mr", "ta", "ml", "te", "kn", "or", "ne", "si"], trustLevel: "high"),
-            FilterList(
-                id: UUID(), name: "ABPindo",
-                url: URL(
-                    string:
-                        "https://raw.githubusercontent.com/ABPindo/indonesianadblockrules/master/subscriptions/abpindo.txt"
-                )!, category: .foreign,
-                description: "Blocks ads on Indonesian and Malay websites, from the EasyList project.",
-                languages: ["id", "ms"], trustLevel: "high"),
-            FilterList(
-                id: UUID(), name: "AdBlockID",
-                url: URL(string: "https://raw.githubusercontent.com/realodix/AdBlockID/main/dist/adblockid.adfl.txt")!,
-                category: .foreign,
-                description: "Blocks ads on Indonesian and Malay websites.",
-                languages: ["id", "ms"], trustLevel: "high"),
-            FilterList(
-                id: UUID(), name: "AdGuard Italian filter",
-                url: Self.adGuardUBlockURL(26),
-                category: .foreign, description: "Blocks ads on Italian websites, from the AdGuard project. Includes EasyList Italy.",
-                languages: ["it"], trustLevel: "high"),
-            FilterList(
-                id: UUID(), name: "AdGuard Japanese filter",
-                url: Self.adGuardUBlockURL(7),
-                category: .foreign,
-                description: "Blocks ads on Japanese websites, from the AdGuard project.",
-                languages: ["ja"], trustLevel: "full"),
-            FilterList(
-                id: UUID(), name: "filterslists-KO",
-                url: URL(
-                    string:
-                        "https://cdn.jsdelivr.net/npm/@filteringdev/filterslists-ko@latest/dist/filterslist-uBlockOrigin-classic.txt"
-                )!, category: .foreign,
-                description: "Blocks ads on Korean websites.",
-                languages: ["ko"], trustLevel: "high"),
-            FilterList(
-                id: UUID(), name: "Latvian List",
-                url: URL(string: "https://raw.githubusercontent.com/Latvian-List/adblock-latvian/master/lists/latvian-list.txt")!,
-                category: .foreign, description: "Blocks ads on Latvian websites, from the EasyList project.",
-                languages: ["lv"], trustLevel: "high"),
-            FilterList(
-                id: UUID(), name: "EasyList Lithuania",
-                url: URL(
-                    string:
-                        "https://cdn.jsdelivr.net/gh/EasyList-Lithuania/easylist_lithuania@master/easylistlithuania.txt"
-                )!, category: .foreign,
-                description: "Blocks ads on Lithuanian websites, from the EasyList project.",
-                languages: ["lt"], trustLevel: "high"),
-            FilterList(
-                id: UUID(), name: "Macedonian adBlock Filters",
-                url: URL(string: "https://raw.githubusercontent.com/DeepSpaceHarbor/Macedonian-adBlock-Filters/master/Filters")!,
-                category: .foreign, description: "Blocks ads and trackers on Macedonian websites.",
-                languages: ["mk"], trustLevel: "high"),
-            FilterList(
-                id: UUID(), name: "Dandelion Sprout's Nordic Filters",
-                url: URL(string: "https://raw.githubusercontent.com/DandelionSprout/adfilt/master/NorwegianList.txt")!,
-                category: .foreign,
-                description:
-                    "Blocks ads on websites from Norway, Denmark, Iceland, the Danish territories, and Sámi communities, from the EasyList project.",
-                languages: ["nb", "nn", "da", "is", "fo", "kl", "se", "sjd", "sje", "sju", "sma", "smj", "smn", "sms"], trustLevel: "high"),
-            FilterList(
-                id: UUID(), name: "PersianBlockerNG",
-                url: URL(string: "https://cdn.jsdelivr.net/gh/PersianBlocker/PersianBlocker@main/PersianBlocker.txt")!,
-                category: .foreign, description: "Blocks ads on Persian websites.",
-                languages: ["fa", "ps", "tg"], trustLevel: "high"),
-            FilterList(
-                id: UUID(), name: "AdGuard Polish filter",
-                url: Self.adGuardUBlockURL(27), category: .foreign,
-                description: "Blocks ads on Polish websites, from the AdGuard project. Includes the official Polish filters.", languages: ["pl"],
-                trustLevel: "high"),
-            FilterList(
-                id: UUID(), name: "KAD - Anti-Scam",
-                url: URL(string: "https://raw.githubusercontent.com/FiltersHeroes/KAD/master/KAD.txt")!,
-                category: .foreign,
-                description:
-                    "Filter that protects against various types of scams in the Polish network, such as mass text messaging, fake online stores, etc.",
-                languages: ["pl"], trustLevel: "high"),
-            FilterList(
-                id: UUID(), name: "road-block light",
-                url: URL(
-                    string:
-                        "https://raw.githubusercontent.com/tcptomato/ROad-Block/master/road-block-filters-light.txt"
-                )!, category: .foreign, description: "Blocks ads on Romanian websites.",
-                languages: ["ro"], trustLevel: "high"),
-            FilterList(
-                id: UUID(), name: "RU AdList",
-                url: Self.ruAdListURL,
-                category: .foreign, description: "Blocks ads on Russian websites, from the EasyList project.",
-                languages: ["ru", "uk", "kk", "uz"], trustLevel: "full"),
-            FilterList(
-                id: UUID(), name: "RU AdList: Counters",
-                url: Self.ruAdListCountersURL,
-                category: .foreign, description: "Blocks visitor counters on Russian-language websites.",
-                languages: ["ru", "uk", "kk", "uz"], trustLevel: "low"),
-            FilterList(
-                id: UUID(), name: "Dandelion Sprout's Serbo-Croatian List",
-                url: URL(string: "https://raw.githubusercontent.com/DandelionSprout/adfilt/master/SerboCroatianList.txt")!,
-                category: .foreign,
-                description: "Blocks ads on Serbian, Montenegrin, Croatian, and Bosnian websites.",
-                languages: ["sr", "cnr", "hr", "bs"], trustLevel: "high"),
-            FilterList(
-                id: UUID(), name: "Slovenian List",
-                url: URL(string: "https://raw.githubusercontent.com/betterwebleon/slovenian-list/master/filters.txt")!,
-                category: .foreign, description: "Blocks ads on Slovenian websites.",
-                languages: ["sl"], trustLevel: "high"),
-            FilterList(
-                id: UUID(), name: "AdGuard Spanish/Portuguese filter",
-                url: Self.adGuardUBlockURL(9),
-                category: .foreign,
-                description:
-                    "Blocks ads on Spanish and Portuguese websites, including Brazilian Portuguese, from the AdGuard project.",
-                languages: ["es", "pt"], trustLevel: "full"),
-            FilterList(
-                id: UUID(), name: "Frellwit's Swedish Filter",
-                url: URL(string: "https://raw.githubusercontent.com/lassekongo83/Frellwits-filter-lists/swefilter/swefilter.min.txt")!,
-                category: .foreign,
-                description:
-                    "Blocks Swedish ads, trackers, social media widgets, annoyances, and sponsored articles.",
-                languages: ["sv"], trustLevel: "high"),
-            FilterList(
-                id: UUID(), name: "EasyList Thailand",
-                url: URL(
-                    string:
-                        "https://raw.githubusercontent.com/easylist-thailand/easylist-thailand/master/subscription/easylist-thailand.txt"
-                )!, category: .foreign, description: "Blocks ads on Thai websites.",
-                languages: ["th"], trustLevel: "high"),
-            FilterList(
-                id: UUID(), name: "AdGuard Turkish filter",
-                url: Self.adGuardUBlockURL(13),
-                category: .foreign,
-                description:
-                    "Blocks ads on Turkish websites, from the AdGuard project.",
-                languages: ["tr"], trustLevel: "full"),
-            FilterList(
-                id: UUID(), name: "ABPVN List",
-                url: URL(string: "https://raw.githubusercontent.com/abpvn/abpvn/master/filter/abpvn_ublock.txt")!,
-                category: .foreign, description: "Blocks ads on Vietnamese websites, from the EasyList project.",
-                languages: ["vi"], trustLevel: "high"),
-            // Low trust keeps it out of onboarding's preselection; it stays opt-in.
-        ])
-        for index in filterLists.indices {
-            filterLists[index].isSelected = Self.recommendedFilterNames.contains(filterLists[index].name)
-        }
-
         return filterLists
     }
 
-    /// Checks if a filter file exists locally
     func filterFileExists(_ filter: FilterList) -> Bool {
-        guard let containerURL = getSharedContainerURL() else { return false }
-        return ContentBlockerIncrementalCache.existingLocalFileURL(
-            for: filter,
-            containerURL: containerURL
-        ) != nil
+        getSharedContainerURL().flatMap { ContentBlockerIncrementalCache.existingLocalFileURL(for: filter, containerURL: $0) } != nil
     }
 
     /// Size and leading header of the local copy, without reading the whole list.
@@ -1074,20 +736,15 @@ class FilterListLoader {
         return (size, String(decoding: (try? handle.read(upToCount: length)) ?? Data(), as: UTF8.self))
     }
 
-    /// Gets the URL for the shared container
     func getSharedContainerURL() -> URL? {
-        FileManager.default.containerURL(
-            forSecurityApplicationGroupIdentifier: GroupIdentifier.shared.value)
+        FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: GroupIdentifier.shared.value)
     }
 
-    /// Reads the content of a filter list from the local file system
     func readLocalFilterContent(_ filter: FilterList) -> String? {
-        guard let containerURL = getSharedContainerURL() else { return nil }
-        guard let fileURL = ContentBlockerIncrementalCache.existingLocalFileURL(
-            for: filter,
-            containerURL: containerURL
-        ) else { return nil }
-
+        guard let containerURL = getSharedContainerURL(),
+              let fileURL = ContentBlockerIncrementalCache.existingLocalFileURL(for: filter, containerURL: containerURL) else {
+            return nil
+        }
         do {
             return try String(contentsOf: fileURL, encoding: .utf8)
         } catch {

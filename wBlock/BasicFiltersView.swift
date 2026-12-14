@@ -261,22 +261,18 @@ struct BasicFiltersView: View {
         .onChangeCompat(of: filterManager.filterLists) { _, _ in
             syncRememberedAlsoOnFilterIDs()
         }
-        .onDisappear {
-            if hasPendingLanguageApply {
-                hasPendingLanguageApply = false
-                filterManager.flushPendingSave()
-                filterManager.scheduleBasicAutoApply()
-            }
-        }
+        .onDisappear { flushPendingLanguageApplyIfNeeded() }
         .onChangeCompat(of: showingLanguagesSheet) { _, isShowing in
-            if isShowing {
-                storedLanguageCodes = Self.readStoredLanguageCodes()
-            } else if hasPendingLanguageApply {
-                hasPendingLanguageApply = false
-                filterManager.flushPendingSave()
-                filterManager.scheduleBasicAutoApply()
-            }
+            if isShowing { storedLanguageCodes = Self.readStoredLanguageCodes() }
+            else { flushPendingLanguageApplyIfNeeded() }
         }
+    }
+
+    private func flushPendingLanguageApplyIfNeeded() {
+        guard hasPendingLanguageApply else { return }
+        hasPendingLanguageApply = false
+        filterManager.flushPendingSave()
+        filterManager.scheduleBasicAutoApply()
     }
 
     // MARK: - Native Container
@@ -568,36 +564,17 @@ struct BasicFiltersView: View {
 
     // MARK: - Annoyances
 
-    private var primaryAnnoyances: [AnnoyanceChoice] {
-        AnnoyanceChoice.basicPrimaryChoices()
-    }
-
-    private var stricterAnnoyances: [AnnoyanceChoice] {
-        AnnoyanceChoice.basicStricterChoices
-    }
-
+    private var primaryAnnoyances: [AnnoyanceChoice] { AnnoyanceChoice.basicPrimaryChoices() }
+    private var stricterAnnoyances: [AnnoyanceChoice] { AnnoyanceChoice.basicStricterChoices }
     private var activeStricterAnnoyanceCount: Int {
-        stricterAnnoyances.filter {
-            BasicBundle.annoyance($0).state(in: filterManager.filterLists) != .off
-        }.count
+        stricterAnnoyances.filter { BasicBundle.annoyance($0).state(in: filterManager.filterLists) != .off }.count
     }
 
     private var annoyancesSection: some View {
-        let primary = primaryAnnoyances
-        let stricter = stricterAnnoyances
-
-        return Section {
-            ForEach(primary) { choice in
-                annoyanceRow(choice)
-            }
-
+        Section {
+            ForEach(primaryAnnoyances) { annoyanceRow($0) }
             stricterBlockingRow
-
-            if showStricterBlocking {
-                ForEach(stricter) { choice in
-                    annoyanceRow(choice)
-                }
-            }
+            if showStricterBlocking { ForEach(stricterAnnoyances) { annoyanceRow($0) } }
         } header: {
             SectionHeaderText("Annoyances")
         } footer: {
@@ -728,50 +705,38 @@ struct BasicFiltersView: View {
     private var moreSection: some View {
         Section {
             languagesRow
-
-            if !unownedFilters.isEmpty {
-                alsoOnRow
-            }
+            if !unownedFilters.isEmpty { alsoOnRow }
         } header: {
             SectionHeaderText("More")
         }
     }
 
-    private var languagesRow: some View {
-        let foreignFilters = filterManager.filterLists.filter { !$0.isCustom && $0.category == .foreign }
-        let foreignFilterIDs = Set(foreignFilters.map(\.id))
-        let isDirty = BasicBundle.isLanguagesDirty(
-            in: filterManager.filterLists,
-            appliedSelectedIDs: filterManager.appliedSelectedFilterIDs
-        )
-        let hasActiveForeign = foreignFilters.contains(where: \.isSelected)
-
-        return Button {
-            showingLanguagesSheet = true
-        } label: {
+    private func moreDisclosureRow<Title: View>(
+        systemName: String,
+        isOn: Bool,
+        ringPhase: BadgeRingPhase,
+        showsFailedDot: Bool,
+        subtitle: Text,
+        action: @escaping () -> Void,
+        @ViewBuilder title: () -> Title
+    ) -> some View {
+        Button(action: action) {
             HStack(spacing: 12) {
                 IconBadge(
-                    systemName: "globe",
-                    tint: .accentColor,
-                    isOn: hasActiveForeign,
-                    ringPhase: rowRingPhase(for: foreignFilterIDs, isDirty: isDirty),
-                    showsFailedDot: filterManager.lastBasicApplyFailed && isDirty
+                    systemName: systemName, tint: .accentColor,
+                    isOn: isOn, ringPhase: ringPhase, showsFailedDot: showsFailedDot
                 )
-
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Languages")
+                    title()
                         .font(.body.weight(.medium))
                         .foregroundStyle(.primary)
-                        .infoPopoverAnchor(LanguagesPopoverItem().id, capturesClicks: false)
-                    Text(verbatim: languageSummary)
+                    subtitle
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                         .truncationMode(.tail)
                 }
-
                 Spacer(minLength: 8)
-
                 RowDisclosureChevron()
             }
             .padding(.vertical, 2)
@@ -782,86 +747,63 @@ struct BasicFiltersView: View {
         .insetListRowSeparatorCompat(leading: IconBadge.defaultSize + 12)
     }
 
+    private var languagesRow: some View {
+        let foreignFilters = filterManager.filterLists.filter { !$0.isCustom && $0.category == .foreign }
+        let isDirty = BasicBundle.isLanguagesDirty(in: filterManager.filterLists, appliedSelectedIDs: filterManager.appliedSelectedFilterIDs)
+        return moreDisclosureRow(
+            systemName: "globe",
+            isOn: foreignFilters.contains(where: \.isSelected),
+            ringPhase: rowRingPhase(for: Set(foreignFilters.map(\.id)), isDirty: isDirty),
+            showsFailedDot: filterManager.lastBasicApplyFailed && isDirty,
+            subtitle: Text(verbatim: languageSummary),
+            action: { showingLanguagesSheet = true }
+        ) {
+            Text("Languages").infoPopoverAnchor(LanguagesPopoverItem().id, capturesClicks: false)
+        }
+    }
+
     private var alsoOnSummary: String {
         let active = unownedFilters.filter(\.isSelected)
-        guard !active.isEmpty else {
-            return NSLocalizedString("Off", comment: "Also on inactive value")
-        }
+        guard !active.isEmpty else { return NSLocalizedString("Off", comment: "Also on inactive value") }
         let customCount = active.filter(\.isCustom).count
         let otherCount = active.count - customCount
         if customCount > 0 && otherCount > 0 {
             return String.localizedStringWithFormat(
                 NSLocalizedString("%d custom, %d other", comment: "Also on custom and built-in list count"),
-                customCount,
-                otherCount
+                customCount, otherCount
             )
         }
         if customCount > 0 {
             return customCount == 1
                 ? NSLocalizedString("1 custom list", comment: "Also on single custom list")
-                : String.localizedStringWithFormat(
-                    NSLocalizedString("%d custom lists", comment: "Also on multiple custom lists"),
-                    customCount
-                )
+                : String.localizedStringWithFormat(NSLocalizedString("%d custom lists", comment: "Also on multiple custom lists"), customCount)
         }
         return active.count == 1
             ? NSLocalizedString("1 list", comment: "Also on single list")
-            : String.localizedStringWithFormat(
-                NSLocalizedString("%d lists", comment: "Also on active unowned lists count"),
-                active.count
-            )
+            : String.localizedStringWithFormat(NSLocalizedString("%d lists", comment: "Also on active unowned lists count"), active.count)
     }
 
     private var alsoOnRow: some View {
-        let unownedFilterIDs = Set(unownedFilters.map(\.id))
-        let hasActiveUnowned = unownedFilters.contains(where: \.isSelected)
         let isDirty = BasicBundle.isUnownedDirty(
             in: filterManager.filterLists,
             appliedSelectedIDs: filterManager.appliedSelectedFilterIDs,
             isBypassPaywallsCleanEnabled: isBypassPaywallsCleanEnabled
         )
-        return Button {
-            unownedSheetItem = AlsoOnSheetItem()
-        } label: {
-            HStack(spacing: 12) {
-                IconBadge(
-                    systemName: "square.stack.3d.up.fill",
-                    tint: .accentColor,
-                    isOn: hasActiveUnowned,
-                    ringPhase: rowRingPhase(for: unownedFilterIDs, isDirty: isDirty),
-                    showsFailedDot: filterManager.lastBasicApplyFailed && isDirty
-                )
-
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Other")
-                        .font(.body.weight(.medium))
-                        .foregroundStyle(.primary)
-                        .infoPopoverAnchor("alsoOn", capturesClicks: false)
-                    Text(alsoOnSummary)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-
-                Spacer(minLength: 8)
-
-                RowDisclosureChevron()
-            }
-            .padding(.vertical, 2)
-            .contentShape(Rectangle())
+        return moreDisclosureRow(
+            systemName: "square.stack.3d.up.fill",
+            isOn: unownedFilters.contains(where: \.isSelected),
+            ringPhase: rowRingPhase(for: Set(unownedFilters.map(\.id)), isDirty: isDirty),
+            showsFailedDot: filterManager.lastBasicApplyFailed && isDirty,
+            subtitle: Text(alsoOnSummary),
+            action: { unownedSheetItem = AlsoOnSheetItem() }
+        ) {
+            Text("Other").infoPopoverAnchor("alsoOn", capturesClicks: false)
         }
-        .buttonStyle(.plain)
-        .noFocusRingCompat()
-        .insetListRowSeparatorCompat(leading: IconBadge.defaultSize + 12)
     }
 
     // MARK: - Actions & Derivation
 
-    private func toggleBundle(_ bundle: BasicBundle, turnOn: Bool) {
-        let changes = toggleMemory.selectionChanges(
-            for: bundle,
-            turnOn: turnOn,
-            in: filterManager.filterLists
-        )
+    private func applyBundleChanges(_ changes: [(id: UUID, selected: Bool)]) {
         guard !changes.isEmpty else { return }
         for change in changes {
             filterManager.setFilterListSelection(id: change.id, selected: change.selected)
@@ -870,17 +812,12 @@ struct BasicFiltersView: View {
         filterManager.scheduleBasicAutoApply()
     }
 
+    private func toggleBundle(_ bundle: BasicBundle, turnOn: Bool) {
+        applyBundleChanges(toggleMemory.selectionChanges(for: bundle, turnOn: turnOn, in: filterManager.filterLists))
+    }
+
     private func resetBundleToRecommended(_ bundle: BasicBundle) {
-        let changes = toggleMemory.resetToRecommendedChanges(
-            for: bundle,
-            in: filterManager.filterLists
-        )
-        guard !changes.isEmpty else { return }
-        for change in changes {
-            filterManager.setFilterListSelection(id: change.id, selected: change.selected)
-        }
-        filterManager.flushPendingSave()
-        filterManager.scheduleBasicAutoApply()
+        applyBundleChanges(toggleMemory.resetToRecommendedChanges(for: bundle, in: filterManager.filterLists))
     }
 
     private func applyLanguageSelection(_ languages: Set<String>) {
@@ -1264,7 +1201,12 @@ struct ScopedBundleListsSheet: View {
     }
 
     private func scopedRow(_ filter: FilterList) -> some View {
-        HStack(alignment: .center, spacing: 10) {
+        let removeLabel = filter.isCustom
+            ? NSLocalizedString("Delete Added List", comment: "Delete custom filter list action")
+            : NSLocalizedString("Remove", comment: "Remove filter from Also on action")
+        let removeIcon = filter.isCustom ? "trash" : "minus.circle"
+
+        return HStack(alignment: .center, spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
                     Text(filter.localizedDisplayName)
@@ -1290,13 +1232,8 @@ struct ScopedBundleListsSheet: View {
             }
             Spacer(minLength: 8)
             if let onRemove, !filter.isSelected {
-                let removeLabel = filter.isCustom
-                    ? NSLocalizedString("Delete Added List", comment: "Delete custom filter list action")
-                    : NSLocalizedString("Remove", comment: "Remove filter from Also on action")
-                Button {
-                    requestRemoveFilter(filter, action: onRemove)
-                } label: {
-                    Image(systemName: filter.isCustom ? "trash" : "minus.circle")
+                Button { requestRemoveFilter(filter, action: onRemove) } label: {
+                    Image(systemName: removeIcon)
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .frame(width: 28, height: 28)
@@ -1326,16 +1263,8 @@ struct ScopedBundleListsSheet: View {
         .padding(.vertical, 7)
         .contextMenu {
             if let onRemove {
-                let removeLabel = filter.isCustom
-                    ? NSLocalizedString("Delete Added List", comment: "Delete custom filter list action")
-                    : NSLocalizedString("Remove", comment: "Remove filter from Also on action")
-                Button(role: .destructive) {
-                    requestRemoveFilter(filter, action: onRemove)
-                } label: {
-                    Label(
-                        removeLabel,
-                        systemImage: filter.isCustom ? "trash" : "minus.circle"
-                    )
+                Button(role: .destructive) { requestRemoveFilter(filter, action: onRemove) } label: {
+                    Label(removeLabel, systemImage: removeIcon)
                 }
             }
         }
@@ -1447,41 +1376,29 @@ private struct ListRowHeightSync<Key: Equatable>: UIViewRepresentable {
 
         override func didMoveToWindow() {
             super.didMoveToWindow()
-            if window != nil {
-                relayoutCellIfNeeded()
-            }
+            if window != nil { relayoutCellIfNeeded() }
         }
 
         override func layoutSubviews() {
             super.layoutSubviews()
-            if window != nil {
-                relayoutCellIfNeeded()
-            }
+            if window != nil { relayoutCellIfNeeded() }
         }
 
         private func relayoutCellIfNeeded() {
             guard window != nil,
                   let cell = ancestor(of: UICollectionViewCell.self),
-                  let collectionView = ancestor(of: UICollectionView.self) else {
-                return
-            }
-            let contentHeight = bounds.height
-            let cellHeight = cell.bounds.height
-            let hasSizeMismatch = contentHeight > 0 && cellHeight > 0
-                && abs(contentHeight - cellHeight) > 0.5
-            guard needsRelayoutWhenVisible || hasSizeMismatch else { return }
-            guard isVisible || collectionView.visibleCells.contains(cell) else { return }
-
+                  let collectionView = ancestor(of: UICollectionView.self) else { return }
+            let contentHeight = bounds.height, cellHeight = cell.bounds.height
+            let hasSizeMismatch = contentHeight > 0 && cellHeight > 0 && abs(contentHeight - cellHeight) > 0.5
+            guard needsRelayoutWhenVisible || hasSizeMismatch,
+                  isVisible || collectionView.visibleCells.contains(cell) else { return }
             if !needsRelayoutWhenVisible,
                abs(contentHeight - lastAttemptedContentHeight) < 0.5,
-               abs(cellHeight - lastAttemptedCellHeight) < 0.5 {
-                return
-            }
+               abs(cellHeight - lastAttemptedCellHeight) < 0.5 { return }
 
             needsRelayoutWhenVisible = false
             lastAttemptedContentHeight = contentHeight
             lastAttemptedCellHeight = cellHeight
-
             guard !isRelayoutScheduled else { return }
             isRelayoutScheduled = true
 
@@ -1491,9 +1408,7 @@ private struct ListRowHeightSync<Key: Equatable>: UIViewRepresentable {
                 guard self.window != nil,
                       let cell = self.ancestor(of: UICollectionViewCell.self),
                       let collectionView = self.ancestor(of: UICollectionView.self),
-                      self.isVisible || collectionView.visibleCells.contains(cell) else {
-                    return
-                }
+                      self.isVisible || collectionView.visibleCells.contains(cell) else { return }
                 UIView.performWithoutAnimation {
                     cell.contentView.invalidateIntrinsicContentSize()
                     cell.invalidateIntrinsicContentSize()

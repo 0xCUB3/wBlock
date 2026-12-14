@@ -20,7 +20,7 @@ struct ApplyRunSnapshot {
     let configurations: [ApplyFilterConfiguration]
     let selectedFilterIDs: Set<UUID>
     let customFilterKeys: Set<String>
-    let disabledSites: [String]
+    var disabledSites: [String]
     let activeZapperRules: [String: [String]]
     let disabledZapperDomains: Set<String>
     let cosmeticSites: CosmeticFilteringPreference.Sites
@@ -154,12 +154,8 @@ class AppFilterManager: ObservableObject {
 
     deinit {
         setupTask?.cancel()
-        if let resumeRequestObserver {
-            NotificationCenter.default.removeObserver(resumeRequestObserver)
-        }
-        if let filterUpdateRequestObserver {
-            NotificationCenter.default.removeObserver(filterUpdateRequestObserver)
-        }
+        [resumeRequestObserver, filterUpdateRequestObserver].compactMap { $0 }
+            .forEach { NotificationCenter.default.removeObserver($0) }
     }
 
     // Per-site disable tracking
@@ -173,7 +169,7 @@ class AppFilterManager: ObservableObject {
     /// Monotonic local selection revision used to protect local choices during remote/async work.
     private(set) var selectionMutationRevision: UInt64 = 0
     private var appliedCustomFilterKeys: Set<String> = []
-    private var appliedFilterConfigurations: [ApplyFilterConfiguration] = []
+    var appliedFilterConfigurations: [ApplyFilterConfiguration] = []
     var activeApplySnapshot: ApplyRunSnapshot?
     private var hasPendingSelectionChanges = false
     private var hasPendingNonSelectionChanges = false
@@ -224,11 +220,7 @@ class AppFilterManager: ObservableObject {
         refreshPendingChanges()
     }
 
-    func markNonSelectionChangesPending() {
-        markNonSelectionChangesPending(persist: true)
-    }
-
-    private func markNonSelectionChangesPending(persist: Bool) {
+    func markNonSelectionChangesPending(persist: Bool = true) {
         hasPendingExternalChanges = true
         hasPendingNonSelectionChanges = true
         refreshHasUnappliedChanges(persistPendingChange: persist)
@@ -264,9 +256,7 @@ class AppFilterManager: ObservableObject {
     func clearBasicUpToDateStatus() {
         basicUpToDateTask?.cancel()
         basicUpToDateTask = nil
-        if showingBasicUpToDateStatus {
-            showingBasicUpToDateStatus = false
-        }
+        if showingBasicUpToDateStatus { showingBasicUpToDateStatus = false }
     }
 
     func markCurrentStateApplied(clearPersistedPending: Bool = true) {
@@ -277,33 +267,20 @@ class AppFilterManager: ObservableObject {
         hasPendingNonSelectionChanges = false
         hasPendingExternalChanges = false
         hasUnappliedChanges = false
-        hasQueuedBasicAutoApply = false
-        autoApplyTask?.cancel()
-        autoApplyTask = nil
+        clearAutoApplyTimer()
         if clearPersistedPending, UpgradeStateStore.hasUnappliedFilterChanges() {
             UpgradeStateStore.clearUnappliedFilterChanges()
         }
     }
 
-    private func storedUpgradeSignature() -> String? {
-        UpgradeStateStore.lastAppliedUpgradeSignature()
-    }
-
     /// Replaced AdGuard lists that were on when this device first ran the
     /// handover and have not handed over yet (completeAdGuardHandover).
-    /// Device-local and recorded once, so a list turned on later, here or on a
-    /// synced device, stays on.
-    /// `.4` runs the 3.2.3 to 4.0 handover once more on 4.0.0 installs, so AdGuard
-    /// lists turned on after the first run hand over as an upgrade from 3.2.3 does.
+    /// `.4` runs the 3.2.3 to 4.0 handover once more on 4.0.0 installs.
     private static let adGuardHandoverPendingKey = "wBlock.adGuardHandoverPending.4"
 
     var adGuardHandoverPending: Set<UUID> {
-        get {
-            UpgradeStateStore.adGuardHandoverPending(legacyKey: Self.adGuardHandoverPendingKey) ?? []
-        }
-        set {
-            UpgradeStateStore.setAdGuardHandoverPending(newValue)
-        }
+        get { UpgradeStateStore.adGuardHandoverPending(legacyKey: Self.adGuardHandoverPendingKey) ?? [] }
+        set { UpgradeStateStore.setAdGuardHandoverPending(newValue) }
     }
 
     private func recordAdGuardHandoverIfNeeded(_ lists: [FilterList]) {
@@ -311,41 +288,25 @@ class AppFilterManager: ObservableObject {
         adGuardHandoverPending = Set(lists.filter { $0.isSelected && FilterListLoader.isReplacedList($0) }.map(\.id))
     }
 
-    /// `.2` applies the changed defaults once more on 4.0.0 installs, with the handover above.
     private static let changedDefaultsKey = "wBlock.changedDefaults.4.0.2"
-    /// Its own key, so the defaults above don't come back on for people who turned them off.
     private static let adGuardAnnoyancesKey = "wBlock.adGuardAnnoyances.4"
-    /// Swaps the remaining EasyList annoyance topics (Pop-ups & Banners, Social, Chat) to AdGuard (#1112).
     private static let adGuardTopicAnnoyancesKey = "wBlock.adGuardTopicAnnoyances.4"
     private static let generalAnnoyancesOffKey = "wBlock.generalAnnoyancesOff.4"
-    /// Purges custom copies of retired/allowlist lists left over from 3.x/beta once,
-    /// so any custom list a 4.0 user deliberately adds later is not deleted on relaunch.
     private static let purgedKeptCopiesKey = "wBlock.purgedKeptCopies.4.0"
     private static let oneTimeMigrationKeys = [
         changedDefaultsKey, adGuardAnnoyancesKey, adGuardTopicAnnoyancesKey,
         generalAnnoyancesOffKey, purgedKeptCopiesKey,
     ]
 
-    /// Marks one-time upgrade migrations and the 4.0 welcome notice as already
-    /// satisfied for a freshly onboarded 4.0 install so restarting onboarding
-    /// and reopening the app never re-runs upgrade migrations over the user's
-    /// new onboarding choices.
     func markFreshInstallMigrationsComplete(preservingPendingHandover: Bool = false) {
         UpgradeNotice.markSeen()
-        for key in Self.oneTimeMigrationKeys {
-            UpgradeStateStore.markMigrationCompleted(key)
-        }
+        Self.oneTimeMigrationKeys.forEach { UpgradeStateStore.markMigrationCompleted($0) }
         if !preservingPendingHandover
             || UpgradeStateStore.adGuardHandoverPending(legacyKey: Self.adGuardHandoverPendingKey) == nil {
             adGuardHandoverPending = []
         }
     }
 
-    /// Gives an existing install the defaults 4.0 changed after its first
-    /// builds, once per device and `key`. New installs start from the current
-    /// defaults. Returns whether the selection changed. A changed selection's
-    /// flag is set only after setup saves it (onceKeysAwaitingSave), so a crash
-    /// before the save applies the change again.
     private func applyOnce(_ key: String, _ change: ([FilterList]) -> [FilterList], to lists: inout [FilterList]) -> Bool {
         guard !UpgradeStateStore.hasCompletedMigration(key) else { return false }
         guard dataManager.hasCompletedOnboarding else {
@@ -366,28 +327,14 @@ class AppFilterManager: ObservableObject {
 
     private var catalogURLs: Set<URL> { Set(loader.getDefaultFilterLists().map(\.url)) }
 
-    func persistUpgradeRebuildSignature() {
-        UpgradeStateStore.setLastAppliedUpgradeSignature(ContentBlockerService.upgradeSignature)
-    }
-
-    func persistFailedUpgradeRebuildSignature() {
-        UpgradeStateStore.setLastFailedUpgradeSignature(ContentBlockerService.upgradeSignature)
-    }
-
-    func clearFailedUpgradeRebuildSignature() {
-        UpgradeStateStore.setLastFailedUpgradeSignature(nil)
-    }
-
-    private func storedFailedUpgradeSignature() -> String? {
-        UpgradeStateStore.lastFailedUpgradeSignature()
-    }
+    func persistUpgradeRebuildSignature() { UpgradeStateStore.setLastAppliedUpgradeSignature(ContentBlockerService.upgradeSignature) }
+    func persistFailedUpgradeRebuildSignature() { UpgradeStateStore.setLastFailedUpgradeSignature(ContentBlockerService.upgradeSignature) }
+    func clearFailedUpgradeRebuildSignature() { UpgradeStateStore.setLastFailedUpgradeSignature(nil) }
 
     func captureApplySnapshot() {
         activeApplySnapshot = ApplyRunSnapshot(
-            filters: filterLists,
-            configurations: filterConfigurations,
-            selectedFilterIDs: selectedFilterIDs,
-            customFilterKeys: customFilterKeys,
+            filters: filterLists, configurations: filterConfigurations,
+            selectedFilterIDs: selectedFilterIDs, customFilterKeys: customFilterKeys,
             disabledSites: effectiveFilterDisabledSites(),
             activeZapperRules: dataManager.getActiveZapperRulesByHost(),
             disabledZapperDomains: Set(dataManager.getDisabledZapperDomains()),
@@ -402,8 +349,7 @@ class AppFilterManager: ObservableObject {
         appliedFilterConfigurations = snapshot.configurations
         hasPendingSelectionChanges = selectedFilterIDs != snapshot.selectedFilterIDs
         let currentPersistedToken = UpgradeStateStore.unappliedFilterChangesToken()
-        let externalTokenChanged = currentPersistedToken != nil
-            && currentPersistedToken != snapshot.unappliedChangesToken
+        let externalTokenChanged = currentPersistedToken != nil && currentPersistedToken != snapshot.unappliedChangesToken
         hasPendingExternalChanges = externalTokenChanged
             || effectiveFilterDisabledSites() != snapshot.disabledSites
             || dataManager.getActiveZapperRulesByHost() != snapshot.activeZapperRules
@@ -414,12 +360,8 @@ class AppFilterManager: ObservableObject {
             || customFilterKeys != snapshot.customFilterKeys
         hasUnappliedChanges = hasPendingSelectionChanges || hasPendingNonSelectionChanges
         if !hasUnappliedChanges {
-            if let token = snapshot.unappliedChangesToken {
-                UpgradeStateStore.clearUnappliedFilterChanges(ifMatching: token)
-            }
-            hasQueuedBasicAutoApply = false
-            autoApplyTask?.cancel()
-            autoApplyTask = nil
+            if let token = snapshot.unappliedChangesToken { UpgradeStateStore.clearUnappliedFilterChanges(ifMatching: token) }
+            clearAutoApplyTimer()
         } else if currentPersistedToken == nil, dataManager.hasCompletedOnboarding {
             UpgradeStateStore.markUnappliedFilterChanges()
         }
@@ -429,20 +371,20 @@ class AppFilterManager: ObservableObject {
         hasUnappliedChanges = hasPendingSelectionChanges || hasPendingNonSelectionChanges
         if dataManager.hasCompletedOnboarding {
             if hasUnappliedChanges {
-                if persistPendingChange,
-                   activeApplySnapshot != nil || !UpgradeStateStore.hasUnappliedFilterChanges() {
+                if persistPendingChange, activeApplySnapshot != nil || !UpgradeStateStore.hasUnappliedFilterChanges() {
                     UpgradeStateStore.markUnappliedFilterChanges()
                 }
             } else if UpgradeStateStore.hasUnappliedFilterChanges() {
                 UpgradeStateStore.clearUnappliedFilterChanges()
             }
         }
-        // Edits wait for Apply (#1003). Only upgrades, disabled-site changes, and Basic mode apply on their own.
-        if !hasUnappliedChanges {
-            hasQueuedBasicAutoApply = false
-            autoApplyTask?.cancel()
-            autoApplyTask = nil
-        }
+        if !hasUnappliedChanges { clearAutoApplyTimer() }
+    }
+
+    private func clearAutoApplyTimer() {
+        autoApplyTask?.cancel()
+        autoApplyTask = nil
+        hasQueuedBasicAutoApply = false
     }
 
     /// `delay` is in seconds; a list handover applies at once so its new lists
@@ -491,144 +433,90 @@ class AppFilterManager: ObservableObject {
     }
 
     func cancelQueuedBasicAutoApply() {
-        autoApplyTask?.cancel()
-        autoApplyTask = nil
-        hasQueuedBasicAutoApply = false
+        clearAutoApplyTimer()
         needsFollowUpBasicApply = false
     }
 
-    /// Marks pending Basic edits so app-backgrounding or mode switching flushes
-    /// them without starting the auto-apply timer while a picker is still open.
     func markPendingBasicAutoApply() {
         guard !pausedComponents.contains(.filters) else { return }
-        if !hasUnappliedChanges {
-            autoApplyTask?.cancel()
-            autoApplyTask = nil
-            hasQueuedBasicAutoApply = false
-            needsFollowUpBasicApply = false
-            return
-        }
+        guard hasUnappliedChanges else { cancelQueuedBasicAutoApply(); return }
         hasQueuedBasicAutoApply = true
     }
 
-    /// Basic mode debounced auto-apply (2s delay, silent progress, re-runs once
-    /// if another toggle lands while an apply is already in flight).
     func scheduleBasicAutoApply() {
         guard !pausedComponents.contains(.filters) else { return }
         if isApplyInFlight || isLoading {
             needsFollowUpBasicApply = true
             hasQueuedBasicAutoApply = true
-            // Only the final apply in a chain should buzz.
             applyProgressViewModel.announcesOutcome = false
             return
         }
-        if !hasUnappliedChanges {
-            autoApplyTask?.cancel()
-            autoApplyTask = nil
-            hasQueuedBasicAutoApply = false
-            needsFollowUpBasicApply = false
-            return
-        }
+        guard hasUnappliedChanges else { cancelQueuedBasicAutoApply(); return }
         hasQueuedBasicAutoApply = true
         scheduleAutoApplyDebounce(delay: 2, showProgress: false, announcesOutcome: true)
     }
 
-    /// Drains any Basic mode edits queued while loading or applying was active.
+    private func runSilentBasicApply() {
+        Task { @MainActor [weak self] in
+            await self?.performFilterUpdate(showProgress: false, checkForUpdates: false, downloadMissing: true, announcesOutcome: true)
+        }
+    }
+
     func drainFollowUpBasicApplyIfNeeded() {
         guard needsFollowUpBasicApply, !isLoading, !isApplyInFlight else { return }
         needsFollowUpBasicApply = false
         hasQueuedBasicAutoApply = false
         guard hasUnappliedChanges, !pausedComponents.contains(.filters) else { return }
-        Task { @MainActor [weak self] in
-            await self?.performFilterUpdate(
-                showProgress: false,
-                checkForUpdates: false,
-                downloadMissing: true,
-                announcesOutcome: true
-            )
-        }
+        runSilentBasicApply()
     }
 
-    /// Immediately flushes any pending Basic auto-apply when the user switches
-    /// to Safari (`scenePhase != .active`) or switches layouts. Passing
-    /// `includeUnqueued: true` (when entering the simple layout) also applies
-    /// edits made while Show All Lists was on so they are not left stranded
-    /// without a manual Apply button.
     func flushBasicAutoApplyIfNeeded(includeUnqueued: Bool = false) {
         let shouldFlush = hasQueuedBasicAutoApply
             || (autoApplyTask != nil && hasUnappliedChanges)
             || (includeUnqueued && hasUnappliedChanges)
         guard shouldFlush else { return }
         guard !pausedComponents.contains(.filters) else {
-            if !isApplyInFlight && !isLoading {
-                autoApplyTask?.cancel()
-                autoApplyTask = nil
-            }
-            hasQueuedBasicAutoApply = false
+            if !isApplyInFlight && !isLoading { clearAutoApplyTimer() }
+            else { hasQueuedBasicAutoApply = false }
             return
         }
         if isApplyInFlight || isLoading {
-            // Never cancel an active apply (for example the 4.0 upgrade rebuild)
-            // when the user switches layouts or backgrounds the app; queue a
-            // follow-up apply instead so the current pipeline finishes cleanly.
             needsFollowUpBasicApply = true
             hasQueuedBasicAutoApply = false
             applyProgressViewModel.announcesOutcome = false
             return
         }
-        autoApplyTask?.cancel()
-        autoApplyTask = nil
-        hasQueuedBasicAutoApply = false
+        clearAutoApplyTimer()
         guard hasUnappliedChanges else { return }
-        Task { @MainActor [weak self] in
-            guard let self else { return }
-            await self.performFilterUpdate(
-                showProgress: false,
-                checkForUpdates: false,
-                downloadMissing: true,
-                announcesOutcome: true
-            )
-        }
+        runSilentBasicApply()
     }
 
-    // Save filter lists
     @discardableResult
-    func saveFilterLists() async -> Bool {
-        // Use existing updateFilterLists method from ProtobufDataManager+Extensions
-        await dataManager.updateFilterLists(filterLists)
-    }
+    func saveFilterLists() async -> Bool { await dataManager.updateFilterLists(filterLists) }
 
     var pendingSaveTask: Task<Void, Never>?
 
     func saveFilterListsCoalesced() {
         pendingSaveTask?.cancel()
-        let delay: UInt64 = 50_000_000
         var task: Task<Void, Never>?
         task = Task { @MainActor [weak self] in
-            defer {
-                if let self, let task, self.pendingSaveTask == task {
-                    self.pendingSaveTask = nil
-                }
-            }
-            try? await Task.sleep(nanoseconds: delay)
+            defer { if let self, let task, self.pendingSaveTask == task { self.pendingSaveTask = nil } }
+            try? await Task.sleep(nanoseconds: 50_000_000)
             guard !Task.isCancelled else { return }
-            guard let self else { return }
-            await self.saveFilterLists()
+            await self?.saveFilterLists()
         }
         pendingSaveTask = task
     }
 
     func flushPendingSave() {
         guard pendingSaveTask != nil else { return }
-        pendingSaveTask?.cancel()
-        pendingSaveTask = nil
+        pendingSaveTask?.cancel(); pendingSaveTask = nil
         Task { await saveFilterLists() }
     }
 
     func flushPendingSaveNow() async {
         guard pendingSaveTask != nil else { return }
-        pendingSaveTask?.cancel()
-        pendingSaveTask = nil
+        pendingSaveTask?.cancel(); pendingSaveTask = nil
         await saveFilterLists()
     }
 
@@ -655,121 +543,61 @@ class AppFilterManager: ObservableObject {
         }
     }
 
-    private static let resumeRequestRelay: Void = {
-        let notificationName = BlockingPauseStore.resumeRequestNotificationName as CFString
-        // Darwin notifications do not retain their observer pointer. Keep this relay
-        // process-global and forward locally; individual managers own removable
-        // NotificationCenter tokens instead of registering an unowned self pointer.
-        CFNotificationCenterAddObserver(
-            CFNotificationCenterGetDarwinNotifyCenter(),
-            nil,
-            AppFilterManager.resumeRequestCallback,
-            notificationName,
-            nil,
-            .deliverImmediately
-        )
+    private static let darwinRelays: Void = {
+        let center = CFNotificationCenterGetDarwinNotifyCenter()
+        CFNotificationCenterAddObserver(center, nil, { _, _, _, _, _ in
+            NotificationCenter.default.post(name: .wBlockResumeRequest, object: nil)
+        }, BlockingPauseStore.resumeRequestNotificationName as CFString, nil, .deliverImmediately)
+        CFNotificationCenterAddObserver(center, nil, { _, _, _, _, _ in
+            NotificationCenter.default.post(name: .wBlockFilterUpdateRequest, object: nil)
+        }, FilterUpdatePopupStatus.requestNotificationName as CFString, nil, .deliverImmediately)
     }()
 
     private func registerResumeRequestObserver() {
-        _ = Self.resumeRequestRelay
-        resumeRequestObserver = NotificationCenter.default.addObserver(
-            forName: .wBlockResumeRequest,
-            object: nil,
-            queue: nil
-        ) { [weak self] _ in
+        _ = Self.darwinRelays
+        let handle = { [weak self] in
             Task { @MainActor [weak self] in
-                guard let self else { return }
-                guard BlockingPauseStore.consumeResumeRequest() else { return }
+                guard let self, BlockingPauseStore.consumeResumeRequest() else { return }
                 await self.handleResumeRequest()
             }
         }
-
-        if BlockingPauseStore.consumeResumeRequest() {
-            Task { @MainActor [weak self] in
-                guard let self else { return }
-                await self.handleResumeRequest()
-            }
-        }
+        resumeRequestObserver = NotificationCenter.default.addObserver(forName: .wBlockResumeRequest, object: nil, queue: nil) { _ in handle() }
+        handle()
     }
 
     private func handleResumeRequest() async {
         guard !resumeApplyInFlight else { return }
         resumeApplyInFlight = true
         defer { resumeApplyInFlight = false }
-
-        // The manager is created before launch migration and filter-list loading finish.
-        // Waiting here prevents a Safari request from applying an empty startup snapshot.
         await waitUntilReady()
-        guard BlockingPauseStore.isPaused() else {
-            BlockingPauseStore.setResumeSucceeded()
-            return
-        }
-
+        guard BlockingPauseStore.isPaused() else { BlockingPauseStore.setResumeSucceeded(); return }
         BlockingPauseStore.setResumeApplying()
-        let succeeded = await setBlockingPaused(false)
-        if succeeded {
-            BlockingPauseStore.setResumeSucceeded()
-        } else {
-            BlockingPauseStore.setResumeFailed(
-                statusDescription.isEmpty ? "Failed to resume blocking." : statusDescription
-            )
-        }
+        if await setBlockingPaused(false) { BlockingPauseStore.setResumeSucceeded() }
+        else { BlockingPauseStore.setResumeFailed(statusDescription.isEmpty ? "Failed to resume blocking." : statusDescription) }
     }
-
-    private static let resumeRequestCallback: CFNotificationCallback = { _, _, _, _, _ in
-        NotificationCenter.default.post(name: .wBlockResumeRequest, object: nil)
-    }
-
-    private static let filterUpdateRequestRelay: Void = {
-        CFNotificationCenterAddObserver(
-            CFNotificationCenterGetDarwinNotifyCenter(),
-            nil,
-            AppFilterManager.filterUpdateRequestCallback,
-            FilterUpdatePopupStatus.requestNotificationName as CFString,
-            nil,
-            .deliverImmediately
-        )
-    }()
 
     private func registerFilterUpdateRequestObserver() {
         #if os(macOS)
-        // In a headless launch the AppDelegate consumes the request itself.
         if HeadlessLaunch.isHeadlessProcess { return }
         #endif
-        _ = Self.filterUpdateRequestRelay
-        filterUpdateRequestObserver = NotificationCenter.default.addObserver(
-            forName: .wBlockFilterUpdateRequest,
-            object: nil,
-            queue: nil
-        ) { [weak self] _ in
+        _ = Self.darwinRelays
+        let handle = { [weak self] in
             Task { @MainActor [weak self] in
                 guard let self, let claim = FilterUpdatePopupStatus.consumeUpdateRequest() else { return }
                 await self.handleFilterUpdateRequest(claim: claim)
             }
         }
-
-        if let claim = FilterUpdatePopupStatus.consumeUpdateRequest() {
-            Task { @MainActor [weak self] in
-                await self?.handleFilterUpdateRequest(claim: claim)
-            }
-        }
+        filterUpdateRequestObserver = NotificationCenter.default.addObserver(forName: .wBlockFilterUpdateRequest, object: nil, queue: nil) { _ in handle() }
+        handle()
     }
 
     private func handleFilterUpdateRequest(claim: FilterUpdatePopupStatus.ClaimToken) async {
         guard !filterUpdateInFlight else { return }
         filterUpdateInFlight = true
         defer { filterUpdateInFlight = false }
-
         await waitUntilReady()
-        let outcome = await SharedAutoUpdateManager.shared.maybeRunAutoUpdate(
-            trigger: "Popup",
-            force: true
-        )
+        let outcome = await SharedAutoUpdateManager.shared.maybeRunAutoUpdate(trigger: "Popup", force: true)
         FilterUpdatePopupStatus.finish(outcome, claim: claim)
-    }
-
-    private static let filterUpdateRequestCallback: CFNotificationCallback = { _, _, _, _, _ in
-        NotificationCenter.default.post(name: .wBlockFilterUpdateRequest, object: nil)
     }
 
     /// Performs the complete reset used by every Restart Onboarding entry point.
@@ -1090,6 +918,9 @@ class AppFilterManager: ObservableObject {
             }
         }
         let customBeforeHydrate = migratedFilterLists.filter(\.isCustom)
+        let recategorizedCustomLists = customBeforeHydrate.contains {
+            $0.category != FilterListSetup.normalizedUserListCategory($0.category)
+        }
         migratedFilterLists = FilterListSetup.hydrate(migratedFilterLists, defaults: defaultLists)
         let survivingCustomIDs = Set(migratedFilterLists.filter(\.isCustom).map(\.id))
         let foldedCustomFilters = customBeforeHydrate.filter { !survivingCustomIDs.contains($0.id) }
@@ -1111,7 +942,7 @@ class AppFilterManager: ObservableObject {
         let handedOverSelections = !FilterListLoader.adGuardHandoverCandidates(
             migratedFilterLists, pending: adGuardHandoverPending, catalogURLs: defaultURLs).isEmpty
 
-        let isThreeXUpgrade = !migratedFrom3xIDs.isEmpty || (storedUpgradeSignature()?.hasPrefix("3.") == true)
+        let isThreeXUpgrade = !migratedFrom3xIDs.isEmpty || (UpgradeStateStore.lastAppliedUpgradeSignature()?.hasPrefix("3.") == true)
         let changedDefaults: Bool
         if isThreeXUpgrade {
             if !UpgradeStateStore.hasCompletedMigration(Self.changedDefaultsKey) { onceKeysAwaitingSave.append(Self.changedDefaultsKey) }
@@ -1149,7 +980,7 @@ class AppFilterManager: ObservableObject {
         let hasURLMigrations = !clearIDs.isEmpty
         var migrationSaveTask: Task<Void, Never>?
         if hasURLMigrations || addedDefaultFilters || deprecatedListsChanged || selectedDeprecatedListWasRemoved
-            || foldedCustomCopies || !offAdGuard.removed.isEmpty || changedDefaults || migratedAnnoyances
+            || foldedCustomCopies || recategorizedCustomLists || !offAdGuard.removed.isEmpty || changedDefaults || migratedAnnoyances
             || !onceKeysAwaitingSave.isEmpty {
             let onceKeys = onceKeysAwaitingSave
             onceKeysAwaitingSave = []
@@ -1185,8 +1016,7 @@ class AppFilterManager: ObservableObject {
         setupDisabledSitesObserver()
 
         let currentSignature = ContentBlockerService.upgradeSignature
-        let storedSignature = storedUpgradeSignature()
-        let signatureMismatch = storedSignature != currentSignature
+        let signatureMismatch = UpgradeStateStore.lastAppliedUpgradeSignature() != currentSignature
         let needsRebuild = hasURLMigrations || selectedDeprecatedListWasRemoved || foldedCustomCopies
             || handedOverSelections || changedDefaults || migratedAnnoyances || signatureMismatch
         #if os(macOS)
@@ -1195,27 +1025,22 @@ class AppFilterManager: ObservableObject {
         let isHeadless = false
         #endif
         let isAdvancedMode = UserDefaults.standard.string(forKey: AppMode.storageKey) == AppMode.advanced.rawValue
-        let startupAction = UpgradeStateStore.startupPendingAction(
+        switch UpgradeStateStore.startupPendingAction(
             hasCompletedOnboarding: dataManager.hasCompletedOnboarding,
             needsRebuild: needsRebuild,
             hasPersistedPendingChanges: UpgradeStateStore.hasUnappliedFilterChanges(),
             isAdvancedMode: isAdvancedMode,
             isHeadless: isHeadless
-        )
-        switch startupAction {
+        ) {
         case .rebuild:
             markNonSelectionChangesPending()
             if !isHeadless, let delay = ContentBlockerService.automaticRebuildDelay(
                 signatureMismatch: signatureMismatch,
-                failedCurrentUpgrade: storedFailedUpgradeSignature() == currentSignature,
+                failedCurrentUpgrade: UpgradeStateStore.lastFailedUpgradeSignature() == currentSignature,
                 handoverPending: handedOverSelections,
                 hasPublishedEngine: ContentBlockerService.hasPublishedFilterEngine(groupIdentifier: GroupIdentifier.shared.value)
             ) {
-                scheduleAutoApplyDebounce(
-                    delay: delay,
-                    checkForUpdates: hasURLMigrations,
-                    beforeApply: migrationSaveTask
-                )
+                scheduleAutoApplyDebounce(delay: delay, checkForUpdates: hasURLMigrations, beforeApply: migrationSaveTask)
             }
         case .keepPending:
             markNonSelectionChangesPending(persist: false)
@@ -1396,28 +1221,27 @@ class AppFilterManager: ObservableObject {
         hasUnappliedChanges || missingFilterCount > 0 || missingScriptCount > 0
     }
 
+    private func ensureManagersReady() async {
+        await waitUntilReady()
+        await UserScriptManager.shared.waitUntilReady()
+        if filterUpdater.userScriptManager == nil { setUserScriptManager(UserScriptManager.shared) }
+    }
+
     func applyOrCheckForUpdates() {
         guard !isLoading, !isApplyInFlight, !isAutoUpdateRunning else { return }
         isLoading = true
         statusDescription = LocalizedStrings.text("Checking for updates...", comment: "Update check status")
         Task {
-            await self.waitUntilReady()
-            await UserScriptManager.shared.waitUntilReady()
-            if self.filterUpdater.userScriptManager == nil {
-                self.setUserScriptManager(UserScriptManager.shared)
-            }
-            self.refreshMissingItems()
+            await ensureManagersReady()
+            refreshMissingItems()
             if Self.requiresFullApply(
-                hasUnappliedChanges: self.hasUnappliedChanges,
-                missingFilterCount: self.missingFilters.count,
-                missingScriptCount: self.missingUserScripts.count
+                hasUnappliedChanges: hasUnappliedChanges,
+                missingFilterCount: missingFilters.count,
+                missingScriptCount: missingUserScripts.count
             ) {
-                let started = await self.performFilterUpdate()
-                if !started {
-                    self.isLoading = false
-                }
+                if !(await performFilterUpdate()) { isLoading = false }
             } else {
-                await self.checkForUpdates()
+                await checkForUpdates()
             }
         }
     }
@@ -1461,6 +1285,12 @@ class AppFilterManager: ObservableObject {
             guard isAutoUpdateRunning else { return }
             isAutoUpdateRunning = false
             refreshRuleCountsFromStore()
+            // An auto-update run may have compiled edits that were still waiting for
+            // Apply; keep pending changes dirty so reverting them still offers Apply.
+            if setupTask == nil, hasUnappliedChanges,
+               completion == nil || completion?.result == .appliedUpdates || completion?.result == .noSelectedFilters {
+                markNonSelectionChangesPending(persist: false)
+            }
             let shouldFollowUpApply = autoApplyWaitingForAutoUpdate
             autoApplyWaitingForAutoUpdate = false
             let ownedSheet = autoUpdateOwnsProgressSheet
@@ -1537,20 +1367,11 @@ class AppFilterManager: ObservableObject {
         applyProgressViewModel.beginProgressRun()
         showingApplyProgressSheet = true
         Task {
-            await self.waitUntilReady()
-            await UserScriptManager.shared.waitUntilReady()
-            if self.filterUpdater.userScriptManager == nil {
-                self.setUserScriptManager(UserScriptManager.shared)
-            }
-            let started = await self.performFilterUpdate(
-                checkForUpdates: checkForUpdates,
-                announcesOutcome: true
-            )
-            if !started {
-                if !self.isApplyInFlight {
-                    self.showingApplyProgressSheet = false
-                    self.isLoading = false
-                }
+            await ensureManagersReady()
+            let started = await performFilterUpdate(checkForUpdates: checkForUpdates, announcesOutcome: true)
+            if !started, !isApplyInFlight {
+                showingApplyProgressSheet = false
+                isLoading = false
             }
         }
     }
