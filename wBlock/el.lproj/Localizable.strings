@@ -1333,3 +1333,9 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Applies To" = "Ισχύει για";
 "Same Match Pattern" = "Ίδιο μοτίβο αντιστοίχισης";
 "These redirects use the same match pattern. Only one can redirect a matching URL." = "Αυτές οι ανακατευθύνσεις χρησιμοποιούν το ίδιο μοτίβο. Μόνο μία μπορεί να ανακατευθύνει μια διεύθυνση URL που ταιριάζει.";
+"Delete List?" = "Διαγραφή λίστας;";
+"Delete Script?" = "Διαγραφή κώδικα;";
+"Delete Style?" = "Διαγραφή στυλ;";
+"Delete \"%@\"? This removes the list and cannot be undone." = "Να διαγραφεί το «%@»; Αυτό αφαιρεί τη λίστα και δεν μπορεί να αναιρεθεί.";
+"Delete \"%@\"? This removes the script and cannot be undone." = "Να διαγραφεί το «%@»; Αυτό αφαιρεί τον κώδικα και δεν μπορεί να αναιρεθεί.";
+"Delete \"%@\"? This removes the style and cannot be undone." = "Να διαγραφεί το «%@»; Αυτό αφαιρεί το στυλ και δεν μπορεί να αναιρεθεί.";

@@ -182,6 +182,7 @@ struct UserScriptManagerView: View {
     @State private var isDropProcessing = false
     @State private var dropErrorMessage: String?
     @State private var pendingBetaEnableScript: UserScriptListItem?
+    @State private var pendingDeletion: PendingItemDeletion?
     @State private var handledAddRequest = 0
     @State private var handledSearchRequest = 0
 
@@ -316,6 +317,7 @@ struct UserScriptManagerView: View {
         } message: { _ in
             Text("Beta userscripts may break pages. Turn them off anytime.")
         }
+        .deleteItemConfirmationAlert($pendingDeletion)
     }
 
     @ViewBuilder
@@ -571,7 +573,14 @@ struct UserScriptManagerView: View {
             userScriptManager: userScriptManager,
             initialTab: initialTab,
             onAction: macOSWindowAction { action in
-                selectedScript = SelectedUserScript(id: selection.id, action: action)
+                if action == .deleteScript,
+                   let managedScript = userScriptManager.userScript(withId: selection.id) {
+                    pendingDeletion = .userScript(named: managedScript.name, isUserStyle: managedScript.isUserStyle) {
+                        removeScript(managedScript, name: managedScript.name)
+                    }
+                } else {
+                    selectedScript = SelectedUserScript(id: selection.id, action: action)
+                }
             }
         )
     }
@@ -889,7 +898,9 @@ struct UserScriptManagerView: View {
         if actions.contains(.deleteScript),
            let managedScript = userScriptManager.userScript(withId: script.id) {
             Button(role: .destructive) {
-                removeScript(managedScript, name: script.name)
+                pendingDeletion = .userScript(named: script.name, isUserStyle: script.isUserStyle) {
+                    removeScript(managedScript, name: script.name)
+                }
             } label: {
                 Label(script.isUserStyle ? "Delete Style" : "Delete Script", systemImage: "trash")
             }
@@ -1008,6 +1019,7 @@ struct UserScriptInfoView: View {
     @State private var isLoading = true
     @State private var showingMetadataEditor = false
     @State private var showingSource = false
+    @State private var pendingDeletion: PendingItemDeletion?
     #if os(iOS)
     @State private var isExpanded = false
     #endif
@@ -1158,6 +1170,7 @@ struct UserScriptInfoView: View {
             script = snapshot
             isLoading = false
         }
+        .deleteItemConfirmationAlert($pendingDeletion)
     }
 
     private func perform(_ action: UserScriptContextMenuAction, locally: () -> Void) {
@@ -1326,11 +1339,15 @@ struct UserScriptInfoView: View {
                         script.isUserStyle ? "Delete Style" : "Delete Script",
                         systemImage: "trash", role: .destructive
                     ) {
-                        Task {
-                            await ConcurrentLogManager.shared.info(.userScript, LocalizedStrings.text("Removing userscript"), metadata: ["script": script.name])
-                            await userScriptManager.removeUserScript(script)
+                        perform(.deleteScript) {
+                            pendingDeletion = .userScript(named: script.name, isUserStyle: script.isUserStyle) {
+                                Task {
+                                    await ConcurrentLogManager.shared.info(.userScript, LocalizedStrings.text("Removing userscript"), metadata: ["script": script.name])
+                                    await userScriptManager.removeUserScript(script)
+                                }
+                                dismiss()
+                            }
                         }
-                        dismiss()
                     }
                 }
             }

@@ -88,6 +88,7 @@ struct ContentView: View {
     }
     @State private var pendingEssentialFilter: FilterList?
     @State private var pendingRiskyEnable: RiskyFilterEnable?
+    @State private var pendingDeletion: PendingItemDeletion?
     /// Monotonic tokens handed to the Userscripts tab so a ⌘⇧N or ⌘L that
     /// arrives before that tab has been built is still honored on appear.
     @State private var addUserScriptRequest = 0
@@ -564,6 +565,7 @@ struct ContentView: View {
         // The info sheet shows its own copy; presenting this one too would
         // dismiss the sheet and then the alert with it.
         .riskyFilterAlert(selectedFilterInfo == nil ? $pendingRiskyEnable : .constant(nil))
+        .deleteItemConfirmationAlert($pendingDeletion)
     }
 
     private func applyPendingChanges() {
@@ -1176,7 +1178,11 @@ struct ContentView: View {
             onViewRules: { selectedFilterRules = filter },
             onEdit: { selectedFilterRules = filter },
             onEditInfo: { editingCustomFilter = filter },
-            onDelete: { filterManager.removeFilterList(filter) },
+            onDelete: {
+                pendingDeletion = .filterList(named: filter.name) {
+                    filterManager.removeFilterList(filter)
+                }
+            },
             onToggle: { newValue in
                 if !newValue && FilterListLoader.essentialFilterNames.contains(filter.name) {
                     pendingEssentialFilter = filter
@@ -1201,6 +1207,10 @@ struct ContentView: View {
             onAction: macOSWindowAction { action in
                 switch action {
                 case .editInfo: editingCustomFilter = filter
+                case .deleteList:
+                    pendingDeletion = .filterList(named: filter.name) {
+                        filterManager.removeFilterList(filter)
+                    }
                 default: selectedFilterRules = filter
                 }
             }

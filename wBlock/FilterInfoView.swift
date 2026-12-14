@@ -22,6 +22,7 @@ struct FilterInfoView: View {
     @State private var selectedTab: Tab
     @State private var showingMetadataEditor = false
     @State private var showingRules = false
+    @State private var pendingDeletion: PendingItemDeletion?
     @State private var cachedMetadata = ContentInfoMetadata()
     @State private var cachedByteCount: Int?
     #if os(iOS)
@@ -151,6 +152,7 @@ struct FilterInfoView: View {
         }
         .onAppear(perform: loadLocalHeader)
         .onChangeCompat(of: liveFilter.lastUpdated) { _ in loadLocalHeader() }
+        .deleteItemConfirmationAlert($pendingDeletion)
     }
 
     /// Read before the first frame: rows that arrive after the popover opens
@@ -280,8 +282,12 @@ struct FilterInfoView: View {
                 }
                 if actions.contains(.deleteList) {
                     InfoActionRow("Delete Added List", systemImage: "trash", role: .destructive) {
-                        filterManager.removeFilterList(liveFilter)
-                        dismiss()
+                        perform(.deleteList) {
+                            pendingDeletion = .filterList(named: liveFilter.name) {
+                                filterManager.removeFilterList(liveFilter)
+                                dismiss()
+                            }
+                        }
                     }
                 }
             }

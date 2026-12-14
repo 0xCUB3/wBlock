@@ -1342,3 +1342,9 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Applies To" = "اعمال روی";
 "Same Match Pattern" = "الگوی تطبیق یکسان";
 "These redirects use the same match pattern. Only one can redirect a matching URL." = "این تغییرمسیرها از یک الگوی تطبیق استفاده می‌کنند. فقط یکی از آن‌ها می‌تواند نشانی منطبق را تغییر مسیر دهد.";
+"Delete List?" = "حذف فهرست؟";
+"Delete Script?" = "حذف اسکریپت؟";
+"Delete Style?" = "حذف استایل؟";
+"Delete \"%@\"? This removes the list and cannot be undone." = "«%@» حذف شود؟ این کار فهرست را پاک می‌کند و قابل بازگشت نیست.";
+"Delete \"%@\"? This removes the script and cannot be undone." = "«%@» حذف شود؟ این کار اسکریپت را پاک می‌کند و قابل بازگشت نیست.";
+"Delete \"%@\"? This removes the style and cannot be undone." = "«%@» حذف شود؟ این کار استایل را پاک می‌کند و قابل بازگشت نیست.";

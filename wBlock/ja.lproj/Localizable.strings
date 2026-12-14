@@ -1342,3 +1342,9 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Applies To" = "適用先";
 "Same Match Pattern" = "一致パターンが重複しています";
 "These redirects use the same match pattern. Only one can redirect a matching URL." = "これらのリダイレクトは同じパターンを使用しています。一致するURLに適用できるのは1つだけです。";
+"Delete List?" = "リストを削除しますか？";
+"Delete Script?" = "スクリプトを削除しますか？";
+"Delete Style?" = "スタイルを削除しますか？";
+"Delete \"%@\"? This removes the list and cannot be undone." = "「%@」を削除しますか？リストが削除され、元に戻せません。";
+"Delete \"%@\"? This removes the script and cannot be undone." = "「%@」を削除しますか？スクリプトが削除され、元に戻せません。";
+"Delete \"%@\"? This removes the style and cannot be undone." = "「%@」を削除しますか？スタイルが削除され、元に戻せません。";

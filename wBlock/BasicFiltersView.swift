@@ -1174,6 +1174,7 @@ struct ScopedBundleListsSheet: View {
     var onRemove: ((FilterList) -> Void)? = nil
 
     @State private var capturedFilterIDs: [UUID]
+    @State private var pendingDeletion: PendingItemDeletion?
     @Environment(\.dismiss) private var dismiss
 
     init(
@@ -1200,6 +1201,7 @@ struct ScopedBundleListsSheet: View {
         sheetBody
             .padding(16)
             .frame(width: 360)
+            .deleteItemConfirmationAlert($pendingDeletion)
         #else
         ScrollView {
             sheetBody
@@ -1208,6 +1210,7 @@ struct ScopedBundleListsSheet: View {
         .scrollBounceBasedOnSizeCompat()
         .opaqueSheetBackgroundCompat()
         .modifier(AlsoOnSheetDetentsCompat())
+        .deleteItemConfirmationAlert($pendingDeletion)
         #endif
     }
 
@@ -1291,7 +1294,7 @@ struct ScopedBundleListsSheet: View {
                     ? NSLocalizedString("Delete Added List", comment: "Delete custom filter list action")
                     : NSLocalizedString("Remove", comment: "Remove filter from Also on action")
                 Button {
-                    removeFilter(filter, action: onRemove)
+                    requestRemoveFilter(filter, action: onRemove)
                 } label: {
                     Image(systemName: filter.isCustom ? "trash" : "minus.circle")
                         .font(.subheadline)
@@ -1327,7 +1330,7 @@ struct ScopedBundleListsSheet: View {
                     ? NSLocalizedString("Delete Added List", comment: "Delete custom filter list action")
                     : NSLocalizedString("Remove", comment: "Remove filter from Also on action")
                 Button(role: .destructive) {
-                    removeFilter(filter, action: onRemove)
+                    requestRemoveFilter(filter, action: onRemove)
                 } label: {
                     Label(
                         removeLabel,
@@ -1335,6 +1338,16 @@ struct ScopedBundleListsSheet: View {
                     )
                 }
             }
+        }
+    }
+
+    private func requestRemoveFilter(_ filter: FilterList, action: @escaping (FilterList) -> Void) {
+        if filter.isCustom {
+            pendingDeletion = .filterList(named: filter.name) {
+                removeFilter(filter, action: action)
+            }
+        } else {
+            removeFilter(filter, action: action)
         }
     }
 

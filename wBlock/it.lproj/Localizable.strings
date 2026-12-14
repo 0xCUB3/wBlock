@@ -1333,3 +1333,9 @@ Per riattivarli, disattiva altri filtri grandi e applica di nuovo le modifiche."
 "Applies To" = "Si applica a";
 "Same Match Pattern" = "Stesso criterio di corrispondenza";
 "These redirects use the same match pattern. Only one can redirect a matching URL." = "Questi reindirizzamenti usano lo stesso criterio. Solo uno può reindirizzare un URL corrispondente.";
+"Delete List?" = "Eliminare la lista?";
+"Delete Script?" = "Eliminare lo script?";
+"Delete Style?" = "Eliminare lo stile?";
+"Delete \"%@\"? This removes the list and cannot be undone." = "Eliminare «%@»? Questa azione rimuove la lista e non può essere annullata.";
+"Delete \"%@\"? This removes the script and cannot be undone." = "Eliminare «%@»? Questa azione rimuove lo script e non può essere annullata.";
+"Delete \"%@\"? This removes the style and cannot be undone." = "Eliminare «%@»? Questa azione rimuove lo stile e non può essere annullata.";

@@ -1342,3 +1342,9 @@ Bu filtreleri yeniden etkinleştirmek için diğer büyük filtreleri devre dı�
 "Applies To" = "Uygulandığı Yer";
 "Same Match Pattern" = "Aynı eşleşme deseni";
 "These redirects use the same match pattern. Only one can redirect a matching URL." = "Bu yönlendirmeler aynı deseni kullanıyor. Eşleşen bir URL’yi yalnızca biri yönlendirebilir.";
+"Delete List?" = "Liste silinsin mi?";
+"Delete Script?" = "Betik silinsin mi?";
+"Delete Style?" = "Stil silinsin mi?";
+"Delete \"%@\"? This removes the list and cannot be undone." = "“%@” silinsin mi? Bu işlem listeyi kaldırır ve geri alınamaz.";
+"Delete \"%@\"? This removes the script and cannot be undone." = "“%@” silinsin mi? Bu işlem betiği kaldırır ve geri alınamaz.";
+"Delete \"%@\"? This removes the style and cannot be undone." = "“%@” silinsin mi? Bu işlem stili kaldırır ve geri alınamaz.";

@@ -1333,3 +1333,9 @@ Pour les réactiver, désactivez d’autres gros filtres puis appliquez à nouve
 "Applies To" = "S’applique à";
 "Same Match Pattern" = "Même motif de correspondance";
 "These redirects use the same match pattern. Only one can redirect a matching URL." = "Ces redirections utilisent le même motif. Une seule peut rediriger une URL correspondante.";
+"Delete List?" = "Supprimer la liste ?";
+"Delete Script?" = "Supprimer le script ?";
+"Delete Style?" = "Supprimer le style ?";
+"Delete \"%@\"? This removes the list and cannot be undone." = "Supprimer « %@ » ? Cette action supprime la liste et est irréversible.";
+"Delete \"%@\"? This removes the script and cannot be undone." = "Supprimer « %@ » ? Cette action supprime le script et est irréversible.";
+"Delete \"%@\"? This removes the style and cannot be undone." = "Supprimer « %@ » ? Cette action supprime le style et est irréversible.";

@@ -1333,3 +1333,9 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Applies To" = "Применяется к";
 "Same Match Pattern" = "Одинаковый шаблон";
 "These redirects use the same match pattern. Only one can redirect a matching URL." = "Эти перенаправления используют один и тот же шаблон. Для подходящего URL может сработать только одно из них.";
+"Delete List?" = "Удалить список?";
+"Delete Script?" = "Удалить скрипт?";
+"Delete Style?" = "Удалить стиль?";
+"Delete \"%@\"? This removes the list and cannot be undone." = "Удалить «%@»? Список будет удалён без возможности восстановления.";
+"Delete \"%@\"? This removes the script and cannot be undone." = "Удалить «%@»? Скрипт будет удалён без возможности восстановления.";
+"Delete \"%@\"? This removes the style and cannot be undone." = "Удалить «%@»? Стиль будет удалён без возможности восстановления.";

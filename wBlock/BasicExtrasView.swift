@@ -19,7 +19,7 @@ struct BasicExtrasView: View {
     @State private var downloadingScriptIDs = Set<UUID>()
     @State private var pendingBetaScript: UserScript?
     @State private var selectedScriptInfo: UserScript?
-    @State private var scriptPendingDeletion: UserScript?
+    @State private var pendingDeletion: PendingItemDeletion?
     @State private var selectedScriptAction: ScriptActionSelection?
     @State private var rememberedAlsoOnScriptIDs: Set<UUID> = BasicExtrasView.readRememberedAlsoOnScriptIDs()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -121,41 +121,26 @@ struct BasicExtrasView: View {
         }
     }
 
+    private func requestDeleteScript(_ script: UserScript) {
+        pendingDeletion = .userScript(named: script.name, isUserStyle: script.isUserStyle) {
+            removeAlsoOnScript(script)
+        }
+    }
+
     var body: some View {
         extrasContainer
-            .alert(
-                scriptPendingDeletion?.isUserStyle == true ? "Remove Style?" : "Remove Userscript?",
-                isPresented: Binding(
-                    get: { scriptPendingDeletion != nil },
-                    set: { if !$0 { scriptPendingDeletion = nil } }
-                ),
-                presenting: scriptPendingDeletion
-            ) { script in
-                Button("Remove", role: .destructive) {
-                    scriptPendingDeletion = nil
-                    removeAlsoOnScript(script)
-                }
-                Button("Cancel", role: .cancel) {
-                    scriptPendingDeletion = nil
-                }
-            } message: { script in
-                Text(
-                    String.localizedStringWithFormat(
-                        NSLocalizedString(
-                            "Remove \"%@\"? This deletes the script and removes it from your synced devices.",
-                            comment: "Confirm deleting custom script from Standard Extras"
-                        ),
-                        script.name
-                    )
-                )
-            }
+            .deleteItemConfirmationAlert($pendingDeletion)
             .infoPresentation(item: $selectedScriptInfo) { script in
                 UserScriptInfoView(
                     scriptId: script.id,
                     userScriptManager: userScriptManager,
                     isCompactMode: true,
                     onAction: macOSWindowAction { action in
-                        selectedScriptAction = ScriptActionSelection(id: script.id, action: action)
+                        if action == .deleteScript {
+                            requestDeleteScript(script)
+                        } else {
+                            selectedScriptAction = ScriptActionSelection(id: script.id, action: action)
+                        }
                     }
                 )
             }
@@ -279,7 +264,7 @@ struct BasicExtrasView: View {
                 if allowsRemove && !isEnabled && !isInFlight {
                     Button {
                         if isCustom {
-                            scriptPendingDeletion = script
+                            requestDeleteScript(script)
                         } else {
                             removeAlsoOnScript(script)
                         }
@@ -328,7 +313,7 @@ struct BasicExtrasView: View {
             if allowsRemove && !isEnabled && !isInFlight {
                 Button(role: .destructive) {
                     if isCustom {
-                        scriptPendingDeletion = script
+                        requestDeleteScript(script)
                     } else {
                         removeAlsoOnScript(script)
                     }

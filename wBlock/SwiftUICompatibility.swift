@@ -299,6 +299,65 @@ extension View {
             self
         }
     }
+}
+
+struct PendingItemDeletion {
+    let title: LocalizedStringKey
+    let message: String
+    let confirm: () -> Void
+
+    static func filterList(named name: String, confirm: @escaping () -> Void) -> Self {
+        Self(
+            title: "Delete List?",
+            message: String.localizedStringWithFormat(
+                NSLocalizedString(
+                    "Delete \"%@\"? This removes the list and cannot be undone.",
+                    comment: "Confirm deleting custom filter list"
+                ),
+                name
+            ),
+            confirm: confirm
+        )
+    }
+
+    static func userScript(named name: String, isUserStyle: Bool, confirm: @escaping () -> Void) -> Self {
+        Self(
+            title: isUserStyle ? "Delete Style?" : "Delete Script?",
+            message: String.localizedStringWithFormat(
+                NSLocalizedString(
+                    isUserStyle
+                        ? "Delete \"%@\"? This removes the style and cannot be undone."
+                        : "Delete \"%@\"? This removes the script and cannot be undone.",
+                    comment: "Confirm deleting custom userscript or userstyle"
+                ),
+                name
+            ),
+            confirm: confirm
+        )
+    }
+}
+
+extension View {
+    func deleteItemConfirmationAlert(_ pending: Binding<PendingItemDeletion?>) -> some View {
+        alert(
+            pending.wrappedValue?.title ?? "",
+            isPresented: Binding(
+                get: { pending.wrappedValue != nil },
+                set: { if !$0 { pending.wrappedValue = nil } }
+            ),
+            presenting: pending.wrappedValue
+        ) { item in
+            Button("Delete", role: .destructive) {
+                pending.wrappedValue = nil
+                item.confirm()
+            }
+            Button("Cancel", role: .cancel) {
+                pending.wrappedValue = nil
+            }
+        } message: { item in
+            Text(item.message)
+        }
+    }
 
     /// Sub-sheets (Settings, Fallbacks, Match Patterns, Category Info) open
     /// expanded so forms and lists have full height.

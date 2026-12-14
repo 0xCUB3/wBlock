@@ -1342,3 +1342,9 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Applies To" = "Applies To";
 "Same Match Pattern" = "Same Match Pattern";
 "These redirects use the same match pattern. Only one can redirect a matching URL." = "These redirects use the same match pattern. Only one can redirect a matching URL.";
+"Delete List?" = "Delete List?";
+"Delete Script?" = "Delete Script?";
+"Delete Style?" = "Delete Style?";
+"Delete \"%@\"? This removes the list and cannot be undone." = "Delete \"%@\"? This removes the list and cannot be undone.";
+"Delete \"%@\"? This removes the script and cannot be undone." = "Delete \"%@\"? This removes the script and cannot be undone.";
+"Delete \"%@\"? This removes the style and cannot be undone." = "Delete \"%@\"? This removes the style and cannot be undone.";

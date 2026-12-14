@@ -495,6 +495,21 @@ function check(name, cond, detail = '') {
       `Replace container-level .confirmationDialog in ${rel} with .alert so iPadOS does not collapse the popover into the top bar`,
     );
   }
+
+  for (const rel of [
+    'wBlock/ContentView.swift',
+    'wBlock/FilterInfoView.swift',
+    'wBlock/BasicFiltersView.swift',
+    'wBlock/UserScriptManagerView.swift',
+    'wBlock/BasicExtrasView.swift',
+  ]) {
+    const src = read(rel);
+    check(
+      `${rel} confirms custom list/script deletion via .deleteItemConfirmationAlert`,
+      src.includes('.deleteItemConfirmationAlert('),
+      `Route custom list/script delete actions in ${rel} through .deleteItemConfirmationAlert`,
+    );
+  }
 }
 
 if (failures.length > 0) {

@@ -1333,3 +1333,9 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Applies To" = "적용 대상";
 "Same Match Pattern" = "동일한 일치 패턴";
 "These redirects use the same match pattern. Only one can redirect a matching URL." = "이 리디렉션은 같은 패턴을 사용합니다. 일치하는 URL에는 하나만 적용할 수 있습니다.";
+"Delete List?" = "목록을 삭제할까요?";
+"Delete Script?" = "스크립트를 삭제할까요?";
+"Delete Style?" = "스타일을 삭제할까요?";
+"Delete \"%@\"? This removes the list and cannot be undone." = "‘%@’을(를) 삭제할까요? 목록이 제거되며 되돌릴 수 없습니다.";
+"Delete \"%@\"? This removes the script and cannot be undone." = "‘%@’을(를) 삭제할까요? 스크립트가 제거되며 되돌릴 수 없습니다.";
+"Delete \"%@\"? This removes the style and cannot be undone." = "‘%@’을(를) 삭제할까요? 스타일이 제거되며 되돌릴 수 없습니다.";

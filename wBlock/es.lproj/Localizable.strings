@@ -1333,3 +1333,9 @@ Para volver a activarlos, desactiva otros filtros grandes y aplica los cambios d
 "Applies To" = "Se aplica a";
 "Same Match Pattern" = "Mismo patrón de coincidencia";
 "These redirects use the same match pattern. Only one can redirect a matching URL." = "Estas redirecciones usan el mismo patrón. Solo una puede redirigir una URL que coincida.";
+"Delete List?" = "¿Eliminar lista?";
+"Delete Script?" = "¿Eliminar script?";
+"Delete Style?" = "¿Eliminar estilo?";
+"Delete \"%@\"? This removes the list and cannot be undone." = "¿Eliminar «%@»? Esto elimina la lista y no se puede deshacer.";
+"Delete \"%@\"? This removes the script and cannot be undone." = "¿Eliminar «%@»? Esto elimina el script y no se puede deshacer.";
+"Delete \"%@\"? This removes the style and cannot be undone." = "¿Eliminar «%@»? Esto elimina el estilo y no se puede deshacer.";
