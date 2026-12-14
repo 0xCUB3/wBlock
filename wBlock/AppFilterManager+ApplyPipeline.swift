@@ -1192,16 +1192,28 @@ extension AppFilterManager {
                 isBlockingPaused = false
                 statusDescription = LocalizedStrings.text("Blocking resumed", comment: "Apply pipeline resume status")
             } else {
+                let failureDescription = statusDescription
                 BlockingPauseStore.setPausedComponents(priorPaused)
                 UserScriptManager.invalidateDocumentStartExecutionCache()
                 ZapperRuleManager.notifySafariRulesChanged()
-                if wasContentBlockingPaused { _ = await clearAllExtensionsAndEngine(ignoringCancellation: true) }
+                if wasContentBlockingPaused {
+                    _ = await clearAllExtensionsAndEngine(ignoringCancellation: true)
+                } else if priorPaused.contains(.filters) || priorPaused.contains(.elementZapper) {
+                    if !Task.isCancelled && !ApplyCancellation.isCancelled {
+                        await applyChangesUnlocked(allowUserInteraction: false, prepareState: false, skipPreApplyUpdates: true, allowPausedResume: false)
+                    }
+                    if !lastApplySucceeded {
+                        _ = await clearAllExtensionsAndEngine(ignoringCancellation: true)
+                        markNonSelectionChangesPending(persist: false)
+                    }
+                }
                 lastApplySucceeded = false
+                hasError = true
                 pausedComponents = priorPaused
                 isBlockingPaused = !priorPaused.isEmpty
-                if statusDescription.isEmpty {
-                    statusDescription = LocalizedStrings.text("Failed to resume blocking.", comment: "Apply pipeline resume failure status")
-                }
+                statusDescription = failureDescription.isEmpty
+                    ? LocalizedStrings.text("Failed to resume blocking.", comment: "Apply pipeline resume failure status")
+                    : failureDescription
             }
         }
         let resumed = started && lastApplySucceeded && !BlockingPauseStore.isPaused()
