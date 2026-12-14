@@ -32,6 +32,7 @@
     MAX_RULES_PER_SITE,
     state: coreState,
     t,
+    isHideSelector,
     shouldSuppressZapperRules,
     saveRulesForHost,
     applyRulesToPage,
@@ -58,17 +59,9 @@
     lastPointerY: -1,
     isScrolling: false,
     ui: {
-      root: null,
-      host: null,
-      shadow: null,
-      highlight: null,
-      toast: null,
-      undoButton: null,
-      redoButton: null,
-      addRuleButton: null,
-      parentButton: null,
-      childButton: null,
-      hideOnceButton: null,
+      root: null, host: null, shadow: null, highlight: null, toast: null,
+      undoButton: null, redoButton: null, addRuleButton: null,
+      parentButton: null, childButton: null, hideOnceButton: null,
     },
   };
 
@@ -76,148 +69,117 @@
   const pendingSaveOperations = new Set();
 
   function trackPendingSave(operationPromise) {
-    let trackedPromise;
-    trackedPromise = Promise.resolve(operationPromise)
-      .catch(() => {})
-      .finally(() => {
-        pendingSaveOperations.delete(trackedPromise);
-      });
-    pendingSaveOperations.add(trackedPromise);
-    return trackedPromise;
+    const tracked = Promise.resolve(operationPromise).catch(() => {}).finally(() => pendingSaveOperations.delete(tracked));
+    pendingSaveOperations.add(tracked);
+    return tracked;
   }
 
   async function waitForPendingSaves(timeoutMs = 1500) {
-    if (pendingSaveOperations.size === 0) return;
-    const pending = Array.from(pendingSaveOperations);
+    if (!pendingSaveOperations.size) return;
     await Promise.race([
-      Promise.allSettled(pending),
-      new Promise((resolve) => setTimeout(resolve, timeoutMs))
+      Promise.allSettled(Array.from(pendingSaveOperations)),
+      new Promise((resolve) => setTimeout(resolve, timeoutMs)),
     ]);
   }
 
   async function finalizeSession() {
     if (isFinalizingSession) return;
     isFinalizingSession = true;
-
     try {
       await waitForPendingSaves();
-      // Delay teardown until after the current input/click sequence completes
-      // so we don't accidentally retarget the synthetic click to the page.
+      // Delay teardown until after the current click sequence completes.
       await new Promise((resolve) => setTimeout(resolve, 0));
-      // The hide stylesheet stays in place, so no page reload is needed;
-      // the native content blocker rules take over on the next navigation.
-      deactivateZapper({ removeUi: true });
-    } catch {
-      deactivateZapper({ removeUi: true });
-    } finally {
-      isFinalizingSession = false;
-    }
+    } catch {}
+    deactivateZapper({ removeUi: true });
+    isFinalizingSession = false;
   }
 
   function cssEscape(value) {
     try {
-      if (window.CSS && typeof window.CSS.escape === 'function') {
-        return window.CSS.escape(value);
-      }
+      if (window.CSS && typeof window.CSS.escape === 'function') return window.CSS.escape(value);
     } catch {}
     return String(value).replace(/[^a-zA-Z0-9_-]/g, (ch) => `\\${ch}`);
   }
 
   function isUniqueSelector(selector) {
-    try {
-      return document.querySelectorAll(selector).length === 1;
-    } catch {
-      return false;
-    }
+    try { return document.querySelectorAll(selector).length === 1; } catch { return false; }
   }
 
   function selectorForElement(element) {
-    if (!(element instanceof Element)) return null;
-    if (element === document.documentElement || element === document.body) return null;
+    if (!(element instanceof Element) || element === document.documentElement || element === document.body) return null;
     if (element.id) {
       const idSel = `#${cssEscape(element.id)}`;
       if (isUniqueSelector(idSel)) return idSel;
     }
 
-    const tag = element.tagName.toLowerCase();
+    const tag = cssEscape(element.tagName.toLowerCase());
     const classes = Array.from(element.classList || []).filter(Boolean).slice(0, 3);
-    if (classes.length > 0) {
+    if (classes.length) {
       const classSel = `${tag}${classes.map((c) => `.${cssEscape(c)}`).join('')}`;
       if (isUniqueSelector(classSel)) return classSel;
     }
 
     const segments = [];
-    let current = element;
-    let depth = 0;
-    while (current && current instanceof Element && current !== document.documentElement && depth < 12) {
-      const currentTag = current.tagName.toLowerCase();
-      let segment = currentTag;
-
+    for (let current = element, depth = 0; current instanceof Element && current !== document.documentElement && depth < 12; current = current.parentElement, depth += 1) {
+      const currentTag = cssEscape(current.tagName.toLowerCase());
       const currentId = current.id ? `#${cssEscape(current.id)}` : '';
-      // A unique id anchors the path collected below it, not the ancestor itself.
       if (currentId && isUniqueSelector(`${currentTag}${currentId}`)) {
         return [`${currentTag}${currentId}`, ...segments].join(' > ');
       }
-
-      const currentClasses = Array.from(current.classList || []).filter(Boolean).slice(0, 1);
-      if (currentClasses.length) {
-        segment += `.${cssEscape(currentClasses[0])}`;
-      }
-
+      let segment = currentTag;
+      const firstClass = Array.from(current.classList || []).find(Boolean);
+      if (firstClass) segment += `.${cssEscape(firstClass)}`;
       const parent = current.parentElement;
       if (parent) {
-        const siblingsOfType = Array.from(parent.children).filter(
-          (child) => child.tagName === current.tagName
-        );
-        if (siblingsOfType.length > 1) {
-          const index = siblingsOfType.indexOf(current) + 1;
-          segment += `:nth-of-type(${index})`;
-        }
+        const siblings = Array.from(parent.children).filter((child) => child.tagName === current.tagName);
+        if (siblings.length > 1) segment += `:nth-of-type(${siblings.indexOf(current) + 1})`;
       }
-
       segments.unshift(segment);
-      const candidatePath = segments.join(' > ');
-      if (isUniqueSelector(candidatePath)) return candidatePath;
-
-      current = current.parentElement;
-      depth += 1;
+      const path = segments.join(' > ');
+      if (isUniqueSelector(path)) return path;
     }
 
-    const fallback = segments.join(' > ');
-    return fallback || null;
+    return segments.join(' > ') || null;
   }
 
   function shouldIgnoreTarget(target) {
-    if (!(target instanceof Element)) return false;
-    if (target.id === STYLE_ID || target.id === CURSOR_STYLE_ID) return true;
-    return Boolean(target.closest && target.closest(`#${UI_ROOT_ID}`));
+    return target instanceof Element && (
+      target.id === STYLE_ID ||
+      target.id === CURSOR_STYLE_ID ||
+      Boolean(target.closest && target.closest(`#${UI_ROOT_ID}`))
+    );
+  }
+
+  function createEl(tag, props) {
+    return Object.assign(document.createElement(tag), props);
+  }
+
+  function listen(target, type, handler, options) {
+    target.addEventListener(type, handler, options);
+    picker.cleanupFns.push(() => target.removeEventListener(type, handler, options));
   }
 
   function uiButton(label, className, onActivate) {
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.textContent = label;
+    const button = createEl('button', { type: 'button', textContent: label });
     if (className) button.className = className;
     button.addEventListener('click', (event) => {
-      event.preventDefault();
-      event.stopPropagation();
-      event.stopImmediatePropagation();
+      interceptEvent(event);
       onActivate();
     });
     return button;
   }
 
-  // Footer icons share one size and baseline; text glyphs like ··· sat low.
   function iconButton(pathData, label, onActivate) {
     const button = uiButton('', 'wblock-step', onActivate);
     button.title = label;
     button.setAttribute('aria-label', label);
-    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    const ns = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(ns, 'svg');
     svg.setAttribute('viewBox', '0 0 16 16');
     svg.setAttribute('aria-hidden', 'true');
-    const line = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-    line.setAttribute('d', pathData);
-    svg.append(line);
+    const path = document.createElementNS(ns, 'path');
+    path.setAttribute('d', pathData);
+    svg.append(path);
     button.append(svg);
     return button;
   }
@@ -283,47 +245,44 @@
       @supports (text-box: trim-both cap alphabetic) { #${UI_ROOT_ID} button { text-box: trim-both cap alphabetic; } }
     `.trim();
 
-    const root = document.createElement('div');
-    root.id = UI_ROOT_ID;
-    root.tabIndex = -1;
+    const root = createEl('div', { id: UI_ROOT_ID, tabIndex: -1 });
     root.setAttribute('role', 'dialog');
     root.setAttribute('aria-label', t('zapper_aria_label', undefined, 'wBlock Element Zapper'));
 
-    const grip = document.createElement('div');
-    grip.className = 'wblock-grip';
-
+    const grip = createEl('div', { className: 'wblock-grip' });
     const addRuleButton = uiButton(t('zapper_button_add_rule', undefined, 'Add Rule'), 'wblock-hide', () => confirmHide());
-    addRuleButton.disabled = true;
-
     const hideOnceButton = uiButton(t('zapper_button_hide_once', undefined, 'Hide Once'), 'wblock-hide', () => confirmHide({ temporary: true }));
-    hideOnceButton.disabled = true;
+    addRuleButton.disabled = hideOnceButton.disabled = true;
 
     const doneButton = uiButton(t('zapper_button_done', undefined, 'Done'), '', () => {
       doneButton.disabled = true;
       finalizeSession().catch(() => {});
     });
-
     const cancelButton = uiButton(t('zapper_button_cancel', undefined, 'Cancel'), '', () => cancelSession());
 
-    // --- Custom CSS selector popover opens beside the picker ---
-    const overflowMenu = document.createElement('div');
-    overflowMenu.className = 'wblock-overflow';
+    const overflowMenu = createEl('div', { className: 'wblock-overflow' });
     overflowMenu.inert = true;
 
-    // The custom rule field lives in the popover. window.prompt could be
-    // suppressed by Safari, which left the item with no response (#1066).
-    const ruleForm = document.createElement('form');
-    ruleForm.className = 'wblock-rule-form';
-    const ruleInput = document.createElement('input');
-    ruleInput.type = 'text';
-    ruleInput.autocapitalize = 'off';
-    ruleInput.autocomplete = 'off';
-    ruleInput.spellcheck = false;
-    ruleInput.placeholder = t('zapper_prompt_enter_selector', undefined, 'Enter CSS selector for this site');
-    const ruleSubmit = document.createElement('button');
-    ruleSubmit.type = 'submit';
-    ruleSubmit.textContent = t('zapper_button_add_rule', undefined, 'Add Rule');
+    // Inline form avoids Safari suppressing window.prompt (#1066).
+    const ruleForm = createEl('form', { className: 'wblock-rule-form' });
+    const ruleInput = createEl('input', {
+      type: 'text',
+      autocapitalize: 'off',
+      autocomplete: 'off',
+      spellcheck: false,
+      placeholder: t('zapper_prompt_enter_selector', undefined, 'Enter CSS selector for this site'),
+    });
+    const ruleSubmit = createEl('button', { type: 'submit', textContent: t('zapper_button_add_rule', undefined, 'Add Rule') });
     ruleForm.append(ruleInput, ruleSubmit);
+
+    const setOverflowOpen = (open) => {
+      overflowMenu.classList.toggle('wblock-open', open);
+      overflowMenu.inert = !open;
+      if (open) ruleInput.focus();
+      else ruleInput.blur();
+    };
+    const closeOverflow = () => setOverflowOpen(false);
+
     ruleForm.addEventListener('submit', (event) => {
       event.preventDefault();
       event.stopPropagation();
@@ -341,40 +300,25 @@
     });
     overflowMenu.append(ruleForm);
 
-    function setOverflowOpen(open) {
-      overflowMenu.classList.toggle('wblock-open', open);
-      overflowMenu.inert = !open;
-      if (open) ruleInput.focus();
-      else ruleInput.blur();
-    }
-
-    function closeOverflow() {
-      setOverflowOpen(false);
-    }
-
-    const footer = document.createElement('div');
-    footer.className = 'wblock-footer';
+    const footer = createEl('div', { className: 'wblock-footer' });
     const customRuleButton = iconButton('M5.5 4.5 L2.5 8 L5.5 11.5 M10.5 4.5 L13.5 8 L10.5 11.5', t('zapper_button_add_custom_rule', undefined, 'Add Custom CSS Rule…'), () => {
       setOverflowOpen(!overflowMenu.classList.contains('wblock-open'));
     });
     const parentButton = iconButton('M3 10 L8 5 L13 10', t('zapper_button_select_parent', undefined, 'Select parent element'), () => navigateParent());
     const childButton = iconButton('M3 6 L8 11 L13 6', t('zapper_button_select_child', undefined, 'Select child element'), () => navigateChild());
-    parentButton.disabled = true;
-    childButton.disabled = true;
+    parentButton.disabled = childButton.disabled = true;
     footer.append(parentButton, customRuleButton, childButton, overflowMenu);
 
-    const historyRow = document.createElement('div');
-    historyRow.className = 'wblock-history';
+    const historyRow = createEl('div', { className: 'wblock-history' });
     const undoButton = iconButton('M5.5 4.5 L2.5 7.5 L5.5 10.5 M3 7.5 H10 A3 3 0 0 1 10 13.5 H8', t('zapper_button_undo', undefined, 'Undo'), () => {
       closeOverflow();
       undoLastZap().catch(() => {});
     });
-    undoButton.disabled = true;
     const redoButton = iconButton('M10.5 4.5 L13.5 7.5 L10.5 10.5 M13 7.5 H6 A3 3 0 0 0 6 13.5 H8', t('zapper_button_redo', undefined, 'Redo'), () => {
       closeOverflow();
       redoLastZap().catch(() => {});
     });
-    redoButton.disabled = true;
+    undoButton.disabled = redoButton.disabled = true;
     historyRow.append(undoButton, redoButton);
 
     const onOverflowOutside = (event) => {
@@ -382,67 +326,38 @@
       if (event.target === host || footer.contains(event.target)) return;
       closeOverflow();
     };
-    // Page taps reach document with the host as target; panel taps are
-    // checked inside the shadow root, where the real target is visible.
-    document.addEventListener('pointerdown', onOverflowOutside, true);
-    shadow.addEventListener('pointerdown', onOverflowOutside, true);
-    picker.cleanupFns.push(
-      () => document.removeEventListener('pointerdown', onOverflowOutside, true),
-      () => shadow.removeEventListener('pointerdown', onOverflowOutside, true),
-    );
+    listen(document, 'pointerdown', onOverflowOutside, true);
+    listen(shadow, 'pointerdown', onOverflowOutside, true);
 
-    const highlight = document.createElement('div');
-    highlight.id = HIGHLIGHT_ID;
+    const highlight = createEl('div', { id: HIGHLIGHT_ID });
     highlight.style.display = 'none';
 
-    const toast = document.createElement('div');
-    toast.id = TOAST_ID;
-    const toastInner = document.createElement('div');
-    toastInner.className = 'wblock-toast-inner';
-    toast.appendChild(toastInner);
+    const toast = createEl('div', { id: TOAST_ID });
+    toast.appendChild(createEl('div', { className: 'wblock-toast-inner' }));
 
     root.append(grip, addRuleButton, hideOnceButton, doneButton, cancelButton, footer, historyRow, toast);
+    Object.assign(picker.ui, {
+      root, host, shadow, highlight, toast,
+      undoButton, redoButton, addRuleButton, parentButton, childButton, hideOnceButton,
+    });
 
-    picker.ui.root = root;
-    picker.ui.host = host;
-    picker.ui.shadow = shadow;
-    picker.ui.highlight = highlight;
-    picker.ui.toast = toast;
-    picker.ui.undoButton = undoButton;
-    picker.ui.redoButton = redoButton;
-    picker.ui.addRuleButton = addRuleButton;
-    picker.ui.parentButton = parentButton;
-    picker.ui.childButton = childButton;
-    picker.ui.hideOnceButton = hideOnceButton;
-
-    // --- Drag-to-move logic ---
-    // A press on the panel body only arms a drag. The panel moves once the
-    // pointer has travelled DRAG_THRESHOLD_PX, so taps and small jitters on
-    // the panel never move it, and buttons never arm a drag at all. On release
-    // it settles against the nearer side edge.
-    const DRAG_THRESHOLD_PX = 6;
+    // Drag-to-move: arm on panel body press, begin after 6px, snap to nearer side on release.
     let offsetX = 0;
     let offsetY = 0;
     let press = null;
     let dragStart = null;
-
-    const placePanel = (x, y) => {
-      root.style.transform = `translate(${x}px, calc(-50% + ${y}px))`;
-    };
+    const placePanel = (x, y) => { root.style.transform = `translate(${x}px, calc(-50% + ${y}px))`; };
 
     function moveDrag(clientX, clientY) {
       if (!press) return false;
       if (!dragStart) {
-        if (Math.hypot(clientX - press.x, clientY - press.y) < DRAG_THRESHOLD_PX) return false;
+        if (Math.hypot(clientX - press.x, clientY - press.y) < 6) return false;
         const rect = root.getBoundingClientRect();
         dragStart = { ...press, offsetX, offsetY, baseLeft: rect.left - offsetX };
         root.style.transition = '';
         root.classList.add('wblock-dragging');
       }
-      const width = root.offsetWidth;
-      offsetX = Math.max(4 - dragStart.baseLeft, Math.min(window.innerWidth - 4 - width - dragStart.baseLeft,
-        dragStart.offsetX + clientX - dragStart.x));
-      // Keep room above the panel for the toast, which sits there.
+      offsetX = Math.max(4 - dragStart.baseLeft, Math.min(window.innerWidth - 4 - root.offsetWidth - dragStart.baseLeft, dragStart.offsetX + clientX - dragStart.x));
       const room = window.innerHeight / 2 - root.offsetHeight / 2;
       offsetY = Math.max(-(room - 56), Math.min(room - 4, dragStart.offsetY + clientY - dragStart.y));
       placePanel(offsetX, offsetY);
@@ -451,8 +366,7 @@
 
     function endDrag() {
       const dragged = dragStart !== null;
-      press = null;
-      dragStart = null;
+      press = dragStart = null;
       root.classList.remove('wblock-dragging');
       if (!dragged) return;
       const before = root.getBoundingClientRect();
@@ -461,7 +375,6 @@
       placePanel(0, offsetY);
       const shift = before.left - root.getBoundingClientRect().left;
       if (!shift) return;
-      // Start from where the finger let go and glide to the edge.
       root.style.transition = 'none';
       placePanel(shift, offsetY);
       root.getBoundingClientRect();
@@ -469,38 +382,19 @@
       placePanel(0, offsetY);
     }
 
-    const onPanelPointerDown = (e) => {
-      if (e.target.closest('button, .wblock-overflow')) return;
-      press = { x: e.clientX, y: e.clientY };
-    };
-    const onPanelTouchStart = (e) => {
-      if (e.target.closest('button, .wblock-overflow')) return;
-      if (e.touches.length !== 1) return;
-      press = { x: e.touches[0].clientX, y: e.touches[0].clientY };
-    };
-    const onDocPointerMove = (e) => { if (moveDrag(e.clientX, e.clientY)) e.preventDefault(); };
-    const onDocTouchMove = (e) => { if (e.touches[0] && moveDrag(e.touches[0].clientX, e.touches[0].clientY)) e.preventDefault(); };
-    const onDocPointerEnd = () => endDrag();
-
-    root.addEventListener('pointerdown', onPanelPointerDown);
-    root.addEventListener('touchstart', onPanelTouchStart, { passive: true });
-    document.addEventListener('pointermove', onDocPointerMove, { passive: false });
-    document.addEventListener('touchmove', onDocTouchMove, { passive: false });
-    document.addEventListener('pointerup', onDocPointerEnd, true);
-    document.addEventListener('pointercancel', onDocPointerEnd, true);
-    document.addEventListener('touchend', onDocPointerEnd, true);
-    document.addEventListener('touchcancel', onDocPointerEnd, true);
-
-    picker.cleanupFns.push(
-      () => root.removeEventListener('pointerdown', onPanelPointerDown),
-      () => root.removeEventListener('touchstart', onPanelTouchStart),
-      () => document.removeEventListener('pointermove', onDocPointerMove, { passive: false }),
-      () => document.removeEventListener('touchmove', onDocTouchMove, { passive: false }),
-      () => document.removeEventListener('pointerup', onDocPointerEnd, true),
-      () => document.removeEventListener('pointercancel', onDocPointerEnd, true),
-      () => document.removeEventListener('touchend', onDocPointerEnd, true),
-      () => document.removeEventListener('touchcancel', onDocPointerEnd, true),
-    );
+    listen(root, 'pointerdown', (e) => {
+      if (!e.target.closest('button, .wblock-overflow')) press = { x: e.clientX, y: e.clientY };
+    });
+    listen(root, 'touchstart', (e) => {
+      if (!e.target.closest('button, .wblock-overflow') && e.touches.length === 1) {
+        press = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+      }
+    }, { passive: true });
+    listen(document, 'pointermove', (e) => { if (moveDrag(e.clientX, e.clientY)) e.preventDefault(); }, { passive: false });
+    listen(document, 'touchmove', (e) => { if (e.touches[0] && moveDrag(e.touches[0].clientX, e.touches[0].clientY)) e.preventDefault(); }, { passive: false });
+    for (const type of ['pointerup', 'pointercancel', 'touchend', 'touchcancel']) {
+      listen(document, type, endDrag, true);
+    }
 
     shadow.append(uiStyle, highlight, root);
     (document.documentElement || document).appendChild(host);
@@ -515,37 +409,29 @@
     if (inner) inner.textContent = message;
     toast.style.display = 'flex';
     clearTimeout(showToast._timer);
-    showToast._timer = setTimeout(() => {
-      toast.style.display = 'none';
-    }, 1400);
+    showToast._timer = setTimeout(() => { toast.style.display = 'none'; }, 1400);
   }
 
   function setHighlightForElement(element) {
     ensureUi();
     const highlight = picker.ui.highlight;
     if (!highlight) return;
-    if (!(element instanceof Element) || !element.isConnected || shouldIgnoreTarget(element)) {
-      highlight.style.display = 'none';
-      return;
-    }
+    const hide = () => { highlight.style.display = 'none'; };
+    if (!(element instanceof Element) || !element.isConnected || shouldIgnoreTarget(element)) return hide();
     const rect = element.getBoundingClientRect();
-    if (!rect || rect.width <= 0 || rect.height <= 0) {
-      highlight.style.display = 'none';
-      return;
-    }
+    if (!rect || rect.width <= 0 || rect.height <= 0) return hide();
     const top = Math.max(0, rect.top);
     const left = Math.max(0, rect.left);
     const right = Math.min(window.innerWidth, rect.right);
     const bottom = Math.min(window.innerHeight, rect.bottom);
-    if (bottom <= top || right <= left) {
-      highlight.style.display = 'none';
-      return;
-    }
-    highlight.style.display = 'block';
-    highlight.style.top = `${top}px`;
-    highlight.style.left = `${left}px`;
-    highlight.style.width = `${right - left}px`;
-    highlight.style.height = `${bottom - top}px`;
+    if (bottom <= top || right <= left) return hide();
+    Object.assign(highlight.style, {
+      display: 'block',
+      top: `${top}px`,
+      left: `${left}px`,
+      width: `${right - left}px`,
+      height: `${bottom - top}px`,
+    });
   }
 
   function clearHighlight() {
@@ -556,68 +442,42 @@
     if (event && typeof event.clientX === 'number' && typeof event.clientY === 'number') {
       return { x: event.clientX, y: event.clientY };
     }
-    if (event && event.touches && event.touches[0]) {
-      return { x: event.touches[0].clientX, y: event.touches[0].clientY };
-    }
-    return null;
+    const touch = event && event.touches && event.touches[0];
+    return touch ? { x: touch.clientX, y: touch.clientY } : null;
   }
 
   function elementFromEvent(event) {
     const point = getPointFromEvent(event);
     if (!point) return null;
-    try {
-      return document.elementFromPoint(point.x, point.y);
-    } catch {
-      return null;
-    }
-  }
-
-  function isValidCssSelector(selector) {
-    try {
-      document.createDocumentFragment().querySelector(selector);
-      return true;
-    } catch {
-      return false;
-    }
+    try { return document.elementFromPoint(point.x, point.y); } catch { return null; }
   }
 
   function parseManualRuleInput(input) {
+    const fail = (key, fallback) => ({ selector: '', error: t(key, undefined, fallback) });
     const raw = String(input || '').trim();
-    if (!raw) {
-      return { selector: '', error: t('zapper_error_enter_selector', undefined, 'Enter a CSS selector.') };
-    }
+    if (!raw) return fail('zapper_error_enter_selector', 'Enter a CSS selector.');
 
     let selector = raw;
     if (raw.includes('{')) {
       const openIndex = raw.indexOf('{');
       const closeIndex = raw.lastIndexOf('}');
-      if (closeIndex <= openIndex) {
-        return { selector: '', error: t('zapper_error_rule_syntax_invalid', undefined, 'CSS rule syntax is invalid.') };
-      }
-      if (raw.slice(closeIndex + 1).trim().length > 0) {
-        return { selector: '', error: t('zapper_error_rule_syntax_invalid', undefined, 'CSS rule syntax is invalid.') };
+      if (closeIndex <= openIndex || raw.slice(closeIndex + 1).trim().length > 0) {
+        return fail('zapper_error_rule_syntax_invalid', 'CSS rule syntax is invalid.');
       }
       selector = raw.slice(0, openIndex).trim();
     } else if (raw.includes('}')) {
-      return { selector: '', error: t('zapper_error_rule_syntax_invalid', undefined, 'CSS rule syntax is invalid.') };
+      return fail('zapper_error_rule_syntax_invalid', 'CSS rule syntax is invalid.');
     }
 
-    if (!selector) {
-      return { selector: '', error: t('zapper_error_enter_selector', undefined, 'Enter a CSS selector.') };
-    }
-    if (selector.length > 512) {
-      return { selector: '', error: t('zapper_error_selector_too_long', undefined, 'Selector is too long.') };
-    }
-    if (!isValidCssSelector(selector)) {
-      return { selector: '', error: t('zapper_error_selector_syntax_invalid', undefined, 'Selector syntax is invalid.') };
-    }
-
+    if (!selector) return fail('zapper_error_enter_selector', 'Enter a CSS selector.');
+    if (selector.length > 512) return fail('zapper_error_selector_too_long', 'Selector is too long.');
+    if (!isHideSelector(selector)) return fail('zapper_error_selector_syntax_invalid', 'Selector syntax is invalid.');
     return { selector, error: '' };
   }
 
   async function addSelectorRule(selector, options = {}) {
     const normalized = (selector || '').trim();
-    if (!normalized) return false;
+    if (!normalized || !isHideSelector(normalized)) return false;
     if (coreState.rules.includes(normalized) || coreState.tempRules.includes(normalized)) {
       showToast(options.manual
         ? t('zapper_toast_rule_exists', undefined, 'Rule already exists.')
@@ -699,29 +559,19 @@
     return revertZaps(true).catch(() => {});
   }
 
-  function addCleanup(fn) {
-    picker.cleanupFns.push(fn);
-  }
-
   function teardownUi() {
     clearTimeout(showToast._timer);
-    // The host carries the shadow root with the panel, highlight, and toast.
     try {
       if (picker.ui.host) picker.ui.host.remove();
       const hostEl = document.getElementById(UI_ROOT_ID);
       if (hostEl) hostEl.remove();
     } catch {}
-
     for (const key of Object.keys(picker.ui)) picker.ui[key] = null;
   }
 
   function clearCleanup() {
-    const fns = picker.cleanupFns.slice();
-    picker.cleanupFns = [];
-    for (const fn of fns) {
-      try {
-        fn();
-      } catch {}
+    for (const fn of picker.cleanupFns.splice(0)) {
+      try { fn(); } catch {}
     }
   }
 
@@ -729,25 +579,21 @@
     if (!event) return;
     event.preventDefault();
     event.stopPropagation();
-    if (typeof event.stopImmediatePropagation === 'function') {
-      event.stopImmediatePropagation();
-    }
+    if (typeof event.stopImmediatePropagation === 'function') event.stopImmediatePropagation();
   }
 
-  // Events from the closed shadow root reach document with the host as
-  // target; the focused field inside is the real one.
   function realEventTarget(event) {
     const target = event && event.target;
-    if (target && target === picker.ui.host && picker.ui.shadow) {
-      return picker.ui.shadow.activeElement || target;
-    }
-    return target;
+    return target && target === picker.ui.host && picker.ui.shadow
+      ? (picker.ui.shadow.activeElement || target)
+      : target;
   }
 
   function isTextEntryTarget(target) {
-    if (!(target instanceof Element)) return false;
-    if (target.isContentEditable) return true;
-    return target.matches('textarea, select, input:not([type=button]):not([type=checkbox]):not([type=radio]):not([type=submit]):not([type=reset]):not([type=range]):not([type=color]):not([type=file]):not([type=image])');
+    return target instanceof Element && (
+      target.isContentEditable ||
+      target.matches('textarea, select, input:not([type=button]):not([type=checkbox]):not([type=radio]):not([type=submit]):not([type=reset]):not([type=range]):not([type=color]):not([type=file]):not([type=image])')
+    );
   }
 
   function isZapperBoundary(el) {
@@ -765,44 +611,31 @@
     if (picker.ui.childButton) picker.ui.childButton.disabled = picker.traversalPath.length === 0;
   }
 
-  function enterRefineMode(element) {
-    picker.candidateElement = element;
-    picker.traversalPath = [];
-    setHighlightForElement(element);
-    syncPanelState();
-  }
-
-  function clearSelection() {
-    picker.candidateElement = null;
-    picker.traversalPath = [];
-    clearHighlight();
+  function selectCandidate(element, resetPath) {
+    picker.candidateElement = element || null;
+    if (resetPath) picker.traversalPath = [];
+    if (element) setHighlightForElement(element);
+    else clearHighlight();
     syncPanelState();
   }
 
   function navigateParent() {
     const candidate = picker.candidateElement;
-    if (!candidate) return;
-    const parent = candidate.parentElement;
-    if (isZapperBoundary(parent)) return;
+    if (!candidate || isZapperBoundary(candidate.parentElement)) return;
     picker.traversalPath.push(candidate);
-    picker.candidateElement = parent;
-    setHighlightForElement(parent);
-    syncPanelState();
+    selectCandidate(candidate.parentElement, false);
   }
 
   function navigateChild() {
-    if (picker.traversalPath.length === 0) return;
-    picker.candidateElement = picker.traversalPath.pop();
-    setHighlightForElement(picker.candidateElement);
-    syncPanelState();
+    if (!picker.traversalPath.length) return;
+    selectCandidate(picker.traversalPath.pop(), false);
   }
 
-  // Add Rule saves a permanent rule; Hide Once (temporary) lasts until reload.
   function confirmHide(options = {}) {
     const el = picker.candidateElement;
     if (!el) return;
     const selector = selectorForElement(el);
-    clearSelection();
+    selectCandidate(null, true);
     if (!selector) {
       showToast(t('zapper_toast_unable_create_rule', undefined, 'Unable to create a rule for that element.'));
       return;
@@ -810,11 +643,10 @@
     addSelectorRule(selector, { temporary: options.temporary === true }).catch(() => {});
   }
 
-  // Element under the last right click, used by the "Zap Element" context
-  // menu to preselect its target. Cleared as soon as it is consumed.
   let lastContextMenuTarget = null;
   if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
     document.addEventListener('contextmenu', (event) => {
+      if (!event || !event.isTrusted) return;
       lastContextMenuTarget = event.target instanceof Element ? event.target : null;
       globalThis.__wblockLastContextMenuTarget = lastContextMenuTarget;
     }, true);
@@ -822,88 +654,64 @@
 
   function preselectContextMenuTarget() {
     const el = lastContextMenuTarget || globalThis.__wblockLastContextMenuTarget || null;
-    lastContextMenuTarget = null;
-    globalThis.__wblockLastContextMenuTarget = null;
-    if (!el || !el.isConnected || shouldIgnoreTarget(el)) return;
-    enterRefineMode(el);
+    lastContextMenuTarget = globalThis.__wblockLastContextMenuTarget = null;
+    if (el && el.isConnected && !shouldIgnoreTarget(el)) selectCandidate(el, true);
   }
 
   async function activateZapper(options = {}) {
-    if (options.verifiedSiteActive === true) {
-      coreState.verifiedSiteActive = true;
-    }
+    if (options.verifiedSiteActive === true) coreState.verifiedSiteActive = true;
     if (picker.active) {
       if (options.fromContextMenu === true) preselectContextMenuTarget();
       return true;
     }
-    // Refresh from native before activating so site-disable / pause state is current.
     await reloadRulesAndApplyCoalesced({ forceNative: true }).catch(() => {});
-    if (await shouldSuppressZapperRules(coreState.host)) {
-      return false;
-    }
+    if (await shouldSuppressZapperRules(coreState.host)) return false;
+
     ensureUi();
-    const cursorStyle = document.createElement('style');
-    cursorStyle.id = CURSOR_STYLE_ID;
-    cursorStyle.textContent = '*, *::before, *::after { cursor: crosshair !important; }';
+    const cursorStyle = createEl('style', {
+      id: CURSOR_STYLE_ID,
+      textContent: '*, *::before, *::after { cursor: crosshair !important; }',
+    });
     (document.head || document.documentElement || document).appendChild(cursorStyle);
-    addCleanup(() => {
+    picker.cleanupFns.push(() => {
       try {
         cursorStyle.remove();
         const stale = document.getElementById(CURSOR_STYLE_ID);
         if (stale) stale.remove();
       } catch {}
     });
-    picker.active = true;
+
+    Object.assign(picker, {
+      active: true, undoStack: [], redoStack: [], lastPickAt: 0,
+      pressPicked: false, lastPointerX: -1, lastPointerY: -1, isScrolling: false,
+    });
     startRuleSyncLoop();
-    picker.undoStack = [];
-    picker.redoStack = [];
-    picker.lastPickAt = 0;
-    picker.pressPicked = false;
-    clearSelection();
-    picker.lastPointerX = -1;
-    picker.lastPointerY = -1;
-    picker.isScrolling = false;
+    selectCandidate(null, true);
     syncHistoryButtons();
     showToast(t('zapper_toast_enabled', undefined, 'Element Zapper enabled.'));
     if (options.fromContextMenu === true) preselectContextMenuTarget();
 
-    // After the popup closes, keyboard focus stays on Safari's chrome.
-    // Without explicit focus, keydown events (like Escape) never reach our
-    // listeners. Retry briefly so Activate works even if the first focus is stolen.
     const focusZapperRoot = () => {
-      if (!picker.active) return;
-      const rootEl = picker.ui.root;
-      if (rootEl && typeof rootEl.focus === 'function') {
-        try {
-          rootEl.focus({ preventScroll: true });
-        } catch {
-          rootEl.focus();
-        }
-      }
+      const rootEl = picker.active && picker.ui.root;
+      if (!rootEl || typeof rootEl.focus !== 'function') return;
+      try { rootEl.focus({ preventScroll: true }); } catch { rootEl.focus(); }
     };
     focusZapperRoot();
-    setTimeout(focusZapperRoot, 0);
-    setTimeout(focusZapperRoot, 50);
-    setTimeout(focusZapperRoot, 150);
+    for (const delay of [0, 50, 150]) setTimeout(focusZapperRoot, delay);
 
     const onMove = (event) => {
-      if (!picker.active) return;
-      if (picker.candidateElement) return;
-      if (shouldIgnoreTarget(event && event.target)) return;
+      if (!picker.active || !event || !event.isTrusted || picker.candidateElement || shouldIgnoreTarget(event.target)) return;
       const point = getPointFromEvent(event);
       if (point) {
         picker.lastPointerX = point.x;
         picker.lastPointerY = point.y;
       }
       const el = elementFromEvent(event);
-      if (!el || shouldIgnoreTarget(el)) return;
-      setHighlightForElement(el);
+      if (el && !shouldIgnoreTarget(el)) setHighlightForElement(el);
     };
 
     const pickFromEvent = (event) => {
-      if (!picker.active) return;
-      if (picker.isScrolling) return;
-      if (shouldIgnoreTarget(event && event.target)) return;
+      if (!picker.active || !event || !event.isTrusted || picker.isScrolling || shouldIgnoreTarget(event.target)) return;
       interceptEvent(event);
       const now = Date.now();
       if (now - picker.lastPickAt < 120) return;
@@ -911,36 +719,20 @@
       if (!el || shouldIgnoreTarget(el)) return;
       focusZapperRoot();
       picker.lastPickAt = now;
-      // The click that ends this press must not count as a second tap.
       if (event.type !== 'click') picker.pressPicked = true;
-      const current = picker.candidateElement;
-      if (current && current.contains(el)) {
-        navigateParent();
-      } else {
-        enterRefineMode(el);
-      }
+      if (picker.candidateElement && picker.candidateElement.contains(el)) navigateParent();
+      else selectCandidate(el, true);
     };
 
-    // Swallow secondary pointer/mouse/double-click events on page elements so
-    // media players (e.g. YouTube fullscreen on dblclick, YouTube Music play on
-    // mousedown/pointerup) cannot react while picking.
     const swallowPageEvent = (event) => {
-      if (!picker.active) return;
-      if (picker.isScrolling) return;
-      if (shouldIgnoreTarget(event && event.target)) return;
+      if (!picker.active || picker.isScrolling || shouldIgnoreTarget(event && event.target)) return;
       interceptEvent(event);
     };
 
-    // Prevent navigation/actions that fire on click (e.g. <a href=...>) while
-    // the zapper is active. On iOS Safari, preventing pointer/touch events
-    // alone does not always cancel the subsequent click.
     const onClick = (event) => {
-      if (!picker.active) return;
-      if (shouldIgnoreTarget(event && event.target)) return;
+      if (!picker.active || shouldIgnoreTarget(event && event.target)) return;
       interceptEvent(event);
-
-      // A slow tap's click lands well after its press; a timer let it through
-      // as a second tap, which climbed one parent per slow tap.
+      if (!event || !event.isTrusted) return;
       if (picker.pressPicked) {
         picker.pressPicked = false;
         return;
@@ -949,34 +741,21 @@
     };
 
     const onKeyDown = (event) => {
-      if (!picker.active) return;
-      if (!event) return;
-      // Typing in the panel's rule field must not pick, hide, or close.
+      if (!picker.active || !event || !event.isTrusted) return;
       const keyTarget = realEventTarget(event);
       if (shouldIgnoreTarget(event.target) && isTextEntryTarget(keyTarget)) return;
       if (event.key === 'Escape') {
         interceptEvent(event);
-        if (picker.candidateElement) {
-          clearSelection();
-        } else {
-          deactivateZapper({ removeUi: true });
-        }
-        return;
-      }
-      // ArrowUp selects the parent, ArrowDown returns to the child picked last.
-      // Arrows typed into page fields keep their normal caret movement.
-      if ((event.key === 'ArrowUp' || event.key === 'ArrowDown') && !isTextEntryTarget(keyTarget)) {
+        if (picker.candidateElement) selectCandidate(null, true);
+        else deactivateZapper({ removeUi: true });
+      } else if ((event.key === 'ArrowUp' || event.key === 'ArrowDown') && !isTextEntryTarget(keyTarget)) {
         interceptEvent(event);
         if (event.key === 'ArrowUp') navigateParent();
         else navigateChild();
-        return;
-      }
-      if (event.key === 'Enter' && picker.candidateElement) {
+      } else if (event.key === 'Enter' && picker.candidateElement) {
         interceptEvent(event);
         confirmHide({ temporary: event.shiftKey });
-        return;
-      }
-      if ((event.ctrlKey || event.metaKey) && (event.key === 'z' || event.key === 'Z')) {
+      } else if ((event.ctrlKey || event.metaKey) && (event.key === 'z' || event.key === 'Z')) {
         interceptEvent(event);
         (event.shiftKey ? redoLastZap() : undoLastZap()).catch(() => {});
       }
@@ -988,44 +767,31 @@
     const swallowEvents = ['mouseup', 'pointerup', 'dblclick', 'auxclick', 'touchend'];
     if (downEvent !== 'mousedown') swallowEvents.unshift('mousedown');
 
-    document.addEventListener(moveEvent, onMove, true);
-    document.addEventListener(downEvent, pickFromEvent, true);
-    document.addEventListener('click', onClick, true);
-    // Ensure preventDefault works for touch-driven clicks.
-    document.addEventListener('touchstart', pickFromEvent, touchOptions);
+    listen(document, moveEvent, onMove, true);
+    listen(document, downEvent, pickFromEvent, true);
+    listen(document, 'click', onClick, true);
+    listen(document, 'touchstart', pickFromEvent, touchOptions);
     for (const type of swallowEvents) {
-      document.addEventListener(type, swallowPageEvent, type === 'touchend' ? touchOptions : true);
+      listen(document, type, swallowPageEvent, type === 'touchend' ? touchOptions : true);
     }
-    document.addEventListener('keydown', onKeyDown, true);
-    window.addEventListener('keydown', onKeyDown, true);
-
-    addCleanup(() => document.removeEventListener(moveEvent, onMove, true));
-    addCleanup(() => document.removeEventListener(downEvent, pickFromEvent, true));
-    addCleanup(() => document.removeEventListener('click', onClick, true));
-    addCleanup(() => document.removeEventListener('touchstart', pickFromEvent, touchOptions));
-    for (const type of swallowEvents) {
-      addCleanup(() => document.removeEventListener(type, swallowPageEvent, type === 'touchend' ? touchOptions : true));
-    }
-    addCleanup(() => document.removeEventListener('keydown', onKeyDown, true));
-    addCleanup(() => window.removeEventListener('keydown', onKeyDown, true));
+    listen(document, 'keydown', onKeyDown, true);
+    listen(window, 'keydown', onKeyDown, true);
 
     let scrollTimer = 0;
     const syncHighlightOnViewportChange = () => {
       if (!picker.active) return;
       if (picker.candidateElement) {
-        if (!picker.candidateElement.isConnected) clearSelection();
+        if (!picker.candidateElement.isConnected) selectCandidate(null, true);
         else setHighlightForElement(picker.candidateElement);
-      } else if (picker.lastPointerX >= 0 && picker.lastPointerY >= 0) {
+        return;
+      }
+      if (picker.lastPointerX >= 0 && picker.lastPointerY >= 0) {
         try {
           const el = document.elementFromPoint(picker.lastPointerX, picker.lastPointerY);
-          if (el && !shouldIgnoreTarget(el)) setHighlightForElement(el);
-          else clearHighlight();
-        } catch {
-          clearHighlight();
-        }
-      } else {
-        clearHighlight();
+          if (el && !shouldIgnoreTarget(el)) return setHighlightForElement(el);
+        } catch {}
       }
+      clearHighlight();
     };
     const onScroll = () => {
       if (!picker.active) return;
@@ -1038,20 +804,14 @@
       syncHighlightOnViewportChange();
     };
 
-    window.addEventListener('scroll', onScroll, { capture: true, passive: true });
-    window.addEventListener('resize', syncHighlightOnViewportChange, { passive: true });
+    listen(window, 'scroll', onScroll, { capture: true, passive: true });
+    listen(window, 'resize', syncHighlightOnViewportChange, { passive: true });
     const vv = window.visualViewport;
     if (vv && typeof vv.addEventListener === 'function') {
-      vv.addEventListener('scroll', onScroll, { passive: true });
-      vv.addEventListener('resize', syncHighlightOnViewportChange, { passive: true });
+      listen(vv, 'scroll', onScroll, { passive: true });
+      listen(vv, 'resize', syncHighlightOnViewportChange, { passive: true });
     }
-    addCleanup(() => {
-      window.removeEventListener('scroll', onScroll, true);
-      window.removeEventListener('resize', syncHighlightOnViewportChange);
-      if (vv && typeof vv.removeEventListener === 'function') {
-        vv.removeEventListener('scroll', onScroll);
-        vv.removeEventListener('resize', syncHighlightOnViewportChange);
-      }
+    picker.cleanupFns.push(() => {
       clearTimeout(scrollTimer);
       picker.isScrolling = false;
     });
@@ -1062,43 +822,31 @@
     const removeUi = Boolean(options.removeUi);
     if (!picker.active && !removeUi) return;
     picker.active = false;
-    clearSelection();
+    selectCandidate(null, true);
     clearCleanup();
-    if (removeUi) {
-      teardownUi();
-      return;
-    }
-
-    showToast(t('zapper_toast_disabled', undefined, 'Element Zapper disabled.'));
+    if (removeUi) teardownUi();
+    else showToast(t('zapper_toast_disabled', undefined, 'Element Zapper disabled.'));
   }
 
   listenWhileShown(browser.runtime.onMessage, (message, _sender, sendResponse) => {
     if (!message || typeof message !== 'object') return;
+    const reply = (ok) => {
+      const payload = { ok, handledBy: 'zapper-content' };
+      if (typeof sendResponse === 'function') sendResponse(payload);
+      return payload;
+    };
     if (message.type === 'wblock:zapper:activate') {
-      // Activation may reach every frame of the tab. Only the top frame builds
-      // the panel; a context-menu activation targets the frame that was clicked.
       if (message.fromContextMenu !== true && window.top !== window) return;
-      const reply = (payload) => {
-        if (typeof sendResponse === 'function') sendResponse(payload);
-        return payload;
-      };
       const done = activateZapper({
         fromContextMenu: message.fromContextMenu === true,
         verifiedSiteActive: message.verifiedSiteActive === true,
-      }).then(
-        (activated) => reply({ ok: activated !== false, handledBy: 'zapper-content' }),
-        () => reply({ ok: false, handledBy: 'zapper-content' })
-      );
+      }).then((activated) => reply(activated !== false), () => reply(false));
       return typeof sendResponse === 'function' ? true : done;
     }
     if (message.type === 'wblock:zapper:deactivate') {
       deactivateZapper({ removeUi: true });
-      const payload = { ok: true, handledBy: 'zapper-content' };
-      if (typeof sendResponse === 'function') {
-        sendResponse(payload);
-        return true;
-      }
-      return Promise.resolve(payload);
+      const payload = reply(true);
+      return typeof sendResponse === 'function' ? true : Promise.resolve(payload);
     }
   });
 })();

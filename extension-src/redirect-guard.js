@@ -59,7 +59,6 @@
     if (window.__wblockRedirectGuardInstalled) return;
     window.__wblockRedirectGuardInstalled = true;
 
-    var STORAGE_TRUSTED_KEY = 'wblock.redirectGuard.trusted';
     var GESTURE_GRACE_MS = 1500;
     var CONFIG = { gestureGrace: GESTURE_GRACE_MS };
 
@@ -123,17 +122,6 @@
         return Math.round(typeof performance !== 'undefined' && typeof performance.now === 'function' ? performance.now() : Date.now());
     }
 
-    function readTrusted() {
-        try { return localStorage.getItem(STORAGE_TRUSTED_KEY) === '1'; } catch (e) { return false; }
-    }
-
-    function writeTrusted(value) {
-        try {
-            if (value) localStorage.setItem(STORAGE_TRUSTED_KEY, '1');
-            else localStorage.removeItem(STORAGE_TRUSTED_KEY);
-        } catch (e) { /* ignore storage errors in restricted contexts */ }
-    }
-
     function isIpOrLocal(host) {
         if (!host) return true;
         if (host === 'localhost' || host.indexOf(':') !== -1) return true;
@@ -167,7 +155,7 @@
     }
 
     var state = {
-        trusted: readTrusted(),
+        trusted: false,
         gestureSeen: false,
         gestureAt: 0,
         allowOnce: false,
@@ -225,14 +213,9 @@
         bannerShadow = null;
     }
 
-    function proceedTo(url, trustForever) {
+    function proceedTo(url) {
         if (!url) return;
-        if (trustForever) {
-            writeTrusted(true);
-            step({ op: 'trustSite' });
-        } else {
-            step({ op: 'allowOnce' });
-        }
+        step({ op: 'allowOnce' });
         dismissBanner();
         try {
             location.assign(url);
@@ -268,7 +251,6 @@
                 '.actions{display:flex;align-items:center;gap:6px;flex-shrink:0}' +
                 'button{font:600 12px/1 -apple-system,BlinkMacSystemFont,system-ui,sans-serif;border:0;border-radius:8px;padding:7px 10px;cursor:pointer;touch-action:manipulation}' +
                 '.allow{background:#0a84ff;color:#fff}' +
-                '.trust{background:rgba(120,120,128,0.18);color:inherit}' +
                 '.close{background:transparent;color:inherit;opacity:0.7;padding:6px 8px;font-size:15px}';
             bannerShadow.appendChild(style);
 
@@ -287,13 +269,7 @@
             allowBtn.type = 'button';
             allowBtn.className = 'allow';
             allowBtn.textContent = 'Allow';
-            allowBtn.addEventListener('click', function () { proceedTo(pendingUrl, false); });
-
-            var trustBtn = document.createElement('button');
-            trustBtn.type = 'button';
-            trustBtn.className = 'trust';
-            trustBtn.textContent = 'Trust site';
-            trustBtn.addEventListener('click', function () { proceedTo(pendingUrl, true); });
+            allowBtn.addEventListener('click', function () { proceedTo(pendingUrl); });
 
             var closeBtn = document.createElement('button');
             closeBtn.type = 'button';
@@ -303,7 +279,6 @@
             closeBtn.addEventListener('click', dismissBanner);
 
             actions.appendChild(allowBtn);
-            actions.appendChild(trustBtn);
             actions.appendChild(closeBtn);
             bar.appendChild(actions);
             bannerShadow.appendChild(bar);
@@ -437,9 +412,6 @@
     window.__wblockRedirectGuardDebug = {
         state: function () { return Object.assign({}, state, { pendingUrl: pendingUrl, blockedCount: blockedCount }); },
         registrableDomain: registrableDomain,
-        isSameSiteUrl: isSameSiteUrl,
-        allowPending: function () { proceedTo(pendingUrl, false); },
-        trustSite: function () { proceedTo(pendingUrl, true); },
-        untrustSite: function () { writeTrusted(false); step({ op: 'untrustSite' }); }
+        isSameSiteUrl: isSameSiteUrl
     };
 })();

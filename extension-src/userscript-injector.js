@@ -1,27 +1,20 @@
 /**
  * wBlock Userscript Injector
- * Injects and manages userscripts from the native app
  */
-
 (() => {
-
 try {
     const cfHost = typeof location !== 'undefined' && typeof location.hostname === 'string' ? location.hostname : '';
     const cfPath = typeof location !== 'undefined' && typeof location.pathname === 'string' ? location.pathname : '';
-    if (cfHost === 'challenges.cloudflare.com' || cfHost.endsWith('.challenges.cloudflare.com') || cfPath.startsWith('/cdn-cgi/challenge')) {
-        return;
-    }
+    if (cfHost === 'challenges.cloudflare.com' || cfHost.endsWith('.challenges.cloudflare.com') || cfPath.startsWith('/cdn-cgi/challenge')) return;
 } catch (_) {}
 
-// iOS Safari keeps a frame alive while an extension event still holds its
-// listener, so detach on pagehide or iframe-heavy pages run out of memory (#861).
+// Detach extension event listeners on pagehide so iOS Safari does not leak frames (#861).
 const listenWhileShown = (event, listener) => {
     event.addListener(listener);
-    window.addEventListener('pagehide', () => event.removeListener(listener));
-    window.addEventListener('pageshow', (e) => { if (e.persisted) event.addListener(listener); });
+    window.addEventListener('pagehide', (e) => { if (e && e.isTrusted) event.removeListener(listener); });
+    window.addEventListener('pageshow', (e) => { if (e && e.isTrusted && e.persisted) event.addListener(listener); });
 };
 
-// Debug logging flag - set to false to disable verbose console output
 var WBLOCK_DEBUG_LOGGING = false;
 var WBLOCK_WARM_START_CACHE_KEY = '__wblock_warm_start_v1';
 var WBLOCK_WARM_START_LEASE_MS = 30 * 60 * 1000;
@@ -29,20 +22,9 @@ var WBLOCK_WARM_START_MAX_SCRIPTS = 4;
 var WBLOCK_WARM_START_MAX_BYTES = 2 * 1024 * 1024;
 var WBLOCK_DARK_READER_URL = 'https://raw.githubusercontent.com/0xCUB3/wBlock-userscripts/main/packages/dark-reader/dist/dark-reader.user.js';
 
-// The warm-start cache lives in localStorage so a brand-new tab still gets the
-// before-first-paint injection of eligible document-start scripts; the old
-// sessionStorage cache was per-tab, which left the first navigation of every
-// new tab on the slow native path. The trust model is unchanged: both stores
-// are page-writable, the cache carries no bridge secrets, page-world entries
-// only ever gain page authority, and content-world entries (Dark Reader) still
-// require the digest check plus native validation before executing. The legacy
-// sessionStorage entry is read as a fallback once and cleared on write.
 function readWarmStartCache() {
-    var raw = null;
-    try { raw = localStorage.getItem(WBLOCK_WARM_START_CACHE_KEY); } catch (_) {}
-    if (raw !== null) return raw;
-    try { raw = sessionStorage.getItem(WBLOCK_WARM_START_CACHE_KEY); } catch (_) {}
-    return raw;
+    try { const raw = localStorage.getItem(WBLOCK_WARM_START_CACHE_KEY); if (raw !== null) return raw; } catch (_) {}
+    try { return sessionStorage.getItem(WBLOCK_WARM_START_CACHE_KEY); } catch (_) { return null; }
 }
 function writeWarmStartCache(serialized) {
     try { localStorage.setItem(WBLOCK_WARM_START_CACHE_KEY, serialized); } catch (_) {}
@@ -53,34 +35,24 @@ function removeWarmStartCache() {
     try { sessionStorage.removeItem(WBLOCK_WARM_START_CACHE_KEY); } catch (_) {}
 }
 
-var wBlockLog = (...args) => {
-    if (WBLOCK_DEBUG_LOGGING) {
-        console.log(...args);
-    }
-};
+var wBlockLog = (...args) => { if (WBLOCK_DEBUG_LOGGING) console.log(...args); };
+var wBlockWarn = (...args) => { if (WBLOCK_DEBUG_LOGGING) console.warn(...args); };
+var wBlockError = (...args) => console.error(...args);
 
-var wBlockWarn = (...args) => {
-    if (WBLOCK_DEBUG_LOGGING) {
-        console.warn(...args);
-    }
-};
-
-var wBlockError = (...args) => {
-    // Always log errors
-    console.error(...args);
-};
-
-// Helper to build a per-script GM runtime. Must remain self-contained (no outer
-// closures) because page-world wrappers serialize it with .toString() so esbuild
-// minifies it once and content-world scripts invoke it directly without re-parsing.
+// Self-contained per-script GM runtime (no outer closures: page-world wrappers serialize via .toString()).
 function createGMRuntime(cfg, hooks) {
     const isContent = !!hooks;
     const debug = !!cfg.debug;
     const wBlockLog = (...args) => { if (debug) console.log(...args); };
     const wBlockWarn = (...args) => { if (debug) console.warn(...args); };
     const wBlockError = (...args) => console.error(...args);
-
-    wBlockLog(`[wBlock UserScript] Executing: ${cfg.name} in ${isContent ? 'content' : 'page'} context`);
+    const errMsg = (error) => (error && error.message ? error.message : String(error));
+    const b64ToBytes = (base64) => {
+        const binary = atob(base64 || '');
+        const bytes = new Uint8Array(binary.length);
+        for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+        return bytes;
+    };
 
     const scriptResources = cfg.resources || {};
     const storageListeners = new Map();
@@ -114,32 +86,15 @@ function createGMRuntime(cfg, hooks) {
     const channelNameForPort = (userPortName) => (portBridgeId && userPortName ? portBridgeId + '::' + userPortName : userPortName);
 
     const createRuntimePort = (connectInfo) => {
-        const userPortName = typeof connectInfo === 'string'
-            ? connectInfo
-            : (connectInfo && typeof connectInfo.name === 'string' ? connectInfo.name : '');
-        const onMessage = makeRuntimeEvent();
-        const onDisconnect = makeRuntimeEvent();
-        if (!portBridgeId || !runtimePorts) {
-            return {
-                name: userPortName,
-                onMessage,
-                onDisconnect,
-                postMessage() {},
-                disconnect() {}
-            };
-        }
+        const userPortName = typeof connectInfo === 'string' ? connectInfo : (connectInfo && typeof connectInfo.name === 'string' ? connectInfo.name : '');
+        const onMessage = makeRuntimeEvent(), onDisconnect = makeRuntimeEvent();
+        if (!portBridgeId || !runtimePorts) return { name: userPortName, onMessage, onDisconnect, postMessage() {}, disconnect() {} };
         const channelName = channelNameForPort(userPortName);
         const port = {
-            name: userPortName,
-            onMessage,
-            onDisconnect,
-            postMessage() {},
+            name: userPortName, onMessage, onDisconnect, postMessage() {},
             disconnect() {
                 const ports = runtimePorts.get(channelName);
-                if (ports) {
-                    ports.delete(port);
-                    if (ports.size === 0) runtimePorts.delete(channelName);
-                }
+                if (ports) { ports.delete(port); if (ports.size === 0) runtimePorts.delete(channelName); }
                 onDisconnect.dispatch(port);
             }
         };
@@ -148,25 +103,17 @@ function createGMRuntime(cfg, hooks) {
         return port;
     };
 
-    if (isContent && hooks.listenPort) {
-        hooks.listenPort((data) => {
-            if (!data || data.type !== 'wblock:gm-port-message') return;
-            const ports = runtimePorts.get(data.portName || '');
-            if (ports && ports.size > 0) ports.forEach(port => port.onMessage.dispatch(data.message, port));
-        });
-    }
-
-    const resolveUserscriptRequestURL = (url) => {
-        try { return new URL(String(url || ''), location.href).href; }
-        catch (_) { return url; }
+    const deliverPortMessage = (portName, message) => {
+        const ports = runtimePorts.get(portName || '');
+        if (ports && ports.size > 0) ports.forEach(port => port.onMessage.dispatch(message, port));
     };
+
+    const resolveUserscriptRequestURL = (url) => { try { return new URL(String(url || ''), location.href).href; } catch (_) { return url; } };
 
     const patchRuntimeConnect = (api) => {
         if (!api || typeof api !== 'object') return api;
         if (!api.runtime || typeof api.runtime !== 'object') api.runtime = {};
-        if (typeof api.runtime.connect !== 'function') {
-            api.runtime.connect = (connectInfo) => createRuntimePort(connectInfo);
-        }
+        if (typeof api.runtime.connect !== 'function') api.runtime.connect = (connectInfo) => createRuntimePort(connectInfo);
         return api;
     };
 
@@ -183,11 +130,7 @@ function createGMRuntime(cfg, hooks) {
 
     const parseStoredValue = (rawValue) => {
         if (rawValue === null || typeof rawValue === 'undefined') return undefined;
-        try { return JSON.parse(rawValue); }
-        catch (error) {
-            wBlockWarn('[wBlock] Failed to parse stored GM value, returning raw string:', error);
-            return rawValue;
-        }
+        try { return JSON.parse(rawValue); } catch (_) { return rawValue; }
     };
 
     const serializeStoredValue = (value) => {
@@ -205,14 +148,9 @@ function createGMRuntime(cfg, hooks) {
     };
 
     const postMenuCommandResult = (requestId, success, error) => {
-        if (!pageMenuBridgeElement || typeof requestId !== 'string' || requestId.length === 0) return;
+        if (!pageMenuBridgeElement || typeof requestId !== 'string' || !requestId) return;
         pageMenuBridgeElement.dispatchEvent(new CustomEvent('wblock-gm-menu-invoke-result', {
-            detail: {
-                bridgeId: menuBridgeId,
-                requestId,
-                success: success !== false,
-                error: typeof error === 'string' ? error : ''
-            }
+            detail: { bridgeId: menuBridgeId, requestId, success: success !== false, error: typeof error === 'string' ? error : '' }
         }));
     };
 
@@ -228,7 +166,7 @@ function createGMRuntime(cfg, hooks) {
     };
 
     const publishMenuCommand = (kind, commandId, details, callback) => {
-        if (!menuBridgeId || typeof commandId !== 'string' || commandId.length === 0) return;
+        if (!menuBridgeId || typeof commandId !== 'string' || !commandId) return;
         const normalizedDetails = {
             caption: typeof details.caption === 'string' ? details.caption : String(details.caption ?? ''),
             title: typeof details.title === 'string' ? details.title : '',
@@ -246,66 +184,44 @@ function createGMRuntime(cfg, hooks) {
         if (!pageMenuBridgeElement) return;
         pageMenuBridgeElement.dispatchEvent(new CustomEvent(
             kind === 'register' ? 'wblock-gm-menu-register' : 'wblock-gm-menu-unregister',
-            {
-                detail: kind === 'register'
-                    ? { bridgeId: menuBridgeId, commandId, ...normalizedDetails }
-                    : { bridgeId: menuBridgeId, commandId }
-            }
+            { detail: kind === 'register' ? { bridgeId: menuBridgeId, commandId, ...normalizedDetails } : { bridgeId: menuBridgeId, commandId } }
         ));
     };
 
     if (pageMenuBridgeElement) {
         pageMenuBridgeElement.addEventListener('wblock-gm-menu-invoke', (event) => {
-            const detail = event && event.detail ? event.detail : {};
+            const detail = event?.detail || {};
             if (detail.bridgeId !== menuBridgeId || typeof detail.commandId !== 'string') return;
             const callback = menuCommandCallbacks.get(detail.commandId);
-            if (!callback) {
-                postMenuCommandResult(detail.requestId, false, 'Menu command not found');
-                return;
-            }
+            if (!callback) { postMenuCommandResult(detail.requestId, false, 'Menu command not found'); return; }
             try {
                 Promise.resolve(callback())
                     .then(() => postMenuCommandResult(detail.requestId, true, ''))
-                    .catch((error) => postMenuCommandResult(detail.requestId, false, error && error.message ? error.message : String(error)));
+                    .catch((error) => postMenuCommandResult(detail.requestId, false, errMsg(error)));
             } catch (error) {
-                postMenuCommandResult(detail.requestId, false, error && error.message ? error.message : String(error));
+                postMenuCommandResult(detail.requestId, false, errMsg(error));
             }
         });
     }
 
     const persistStorageChange = (kind, key, rawValue, onFailure) => {
-        if (!key) {
-            if (typeof onFailure === 'function') onFailure('Missing GM storage key');
-            return;
-        }
+        const fail = (msg) => { if (typeof onFailure === 'function') onFailure(msg); };
+        if (!key) { fail('Missing GM storage key'); return; }
         if (isContent) {
-            if (!hooks.sendMessage) {
-                if (typeof onFailure === 'function') onFailure('No messaging API available for GM storage persistence');
-                return;
-            }
-            const message = {
-                action: kind === 'set' ? 'setUserScriptStorageValue' : 'deleteUserScriptStorageValue',
-                scriptId: cfg.id,
-                key
-            };
+            if (!hooks.sendMessage) { fail('No messaging API available for GM storage persistence'); return; }
+            const message = { action: kind === 'set' ? 'setUserScriptStorageValue' : 'deleteUserScriptStorageValue', scriptId: cfg.id, key };
             if (kind === 'set') message.rawValue = rawValue;
             hooks.sendMessage(message)
-                .then((result) => {
-                    if ((!result || result.ok === false) && typeof onFailure === 'function') {
-                        onFailure((result && result.error) || 'Failed to persist GM storage change');
-                    }
-                })
-                .catch((error) => {
-                    if (typeof onFailure === 'function') onFailure(error && error.message ? error.message : String(error));
-                });
+                .then((result) => { if (!result || result.ok === false) fail((result && result.error) || 'Failed to persist GM storage change'); })
+                .catch((error) => fail(errMsg(error)));
             return;
         }
-        if (cfg.storageBridgeKind === 'tube') {
-            if (kind === 'set' && key === 'wblock.tubeCleaner.sponsorBlock') {
+        if (cfg.storageBridgeKind === 'tube' && kind === 'set') {
+            if (key === 'wblock.tubeCleaner.sponsorBlock') {
                 try { window.postMessage({ type: 'wblock:tube-preferences', settings: JSON.parse(rawValue) }, '*'); } catch (_) {}
                 return;
             }
-            if (kind === 'set' && key === 'wblock.tubeCleaner.quality') {
+            if (key === 'wblock.tubeCleaner.quality') {
                 try { window.postMessage({ type: 'wblock:tube-preferences', quality: JSON.parse(rawValue) }, '*'); } catch (_) {}
                 return;
             }
@@ -314,7 +230,7 @@ function createGMRuntime(cfg, hooks) {
             if (kind === 'set') window.postMessage({ type: 'wblock:popup-blocker-storage', key, rawValue }, '*');
             return;
         }
-        if (typeof onFailure === 'function') onFailure('Missing GM storage bridge identifier');
+        fail('Missing GM storage bridge identifier');
     };
 
     const inferResourceMimeType = (resourceName, resourceValue) => {
@@ -326,65 +242,43 @@ function createGMRuntime(cfg, hooks) {
             ogg: 'audio/ogg', wav: 'audio/wav', woff2: 'font/woff2', woff: 'font/woff', ttf: 'font/ttf'
         };
         if (extTypes[ext]) return extTypes[ext];
-        const trimmedValue = typeof resourceValue === 'string' ? resourceValue.trim() : '';
-        if (!trimmedValue) return 'text/plain';
-        if ((trimmedValue.startsWith('{') && trimmedValue.endsWith('}')) || (trimmedValue.startsWith('[') && trimmedValue.endsWith(']'))) return 'application/json';
-        if (trimmedValue.startsWith('<svg')) return 'image/svg+xml';
-        if (/(^|\n)\s*(?:const|let|var|function|class|export|import)\b/.test(trimmedValue) || trimmedValue.includes('=>')) return 'text/javascript';
-        if (/(^|\n)\s*[@.#a-zA-Z0-9_-]+\s*\{/.test(trimmedValue) || /:\s*[^;]+;/.test(trimmedValue)) return 'text/css';
+        const v = typeof resourceValue === 'string' ? resourceValue.trim() : '';
+        if (!v) return 'text/plain';
+        if ((v.startsWith('{') && v.endsWith('}')) || (v.startsWith('[') && v.endsWith(']'))) return 'application/json';
+        if (v.startsWith('<svg')) return 'image/svg+xml';
+        if (/(^|\n)\s*(?:const|let|var|function|class|export|import)\b/.test(v) || v.includes('=>')) return 'text/javascript';
+        if (/(^|\n)\s*[@.#a-zA-Z0-9_-]+\s*\{/.test(v) || /:\s*[^;]+;/.test(v)) return 'text/css';
         return 'text/plain';
     };
 
     const decodeDataUrlText = (dataUrl) => {
         const match = String(dataUrl || '').match(/^data:([^;,]+)?(?:;charset=[^;,]+)?(;base64)?,([\s\S]*)$/i);
         if (!match) return undefined;
-        const mimeType = String(match[1] || 'text/plain').toLowerCase();
-        if (!(mimeType.startsWith('text/') || mimeType.includes('json') || mimeType.includes('javascript')
-            || mimeType.includes('xml') || mimeType === 'image/svg+xml')) return undefined;
+        const mime = String(match[1] || 'text/plain').toLowerCase();
+        if (!(mime.startsWith('text/') || mime.includes('json') || mime.includes('javascript') || mime.includes('xml') || mime === 'image/svg+xml')) return undefined;
         try {
-            if (match[2]) {
-                const binary = atob(match[3] || '');
-                const bytes = new Uint8Array(binary.length);
-                for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
-                return new TextDecoder('utf-8').decode(bytes);
-            }
-            return decodeURIComponent(match[3] || '');
+            return match[2] ? new TextDecoder('utf-8').decode(b64ToBytes(match[3])) : decodeURIComponent(match[3] || '');
         } catch (error) {
             wBlockWarn('[wBlock] Failed to decode data URL resource text:', error);
             return undefined;
         }
     };
 
-    const resolveResourceValue = (resourceName) => (
-        scriptResources && Object.prototype.hasOwnProperty.call(scriptResources, resourceName)
-            ? scriptResources[resourceName]
-            : undefined
-    );
-
-    const makeResourceURL = (resourceName) => {
-        const resourceValue = resolveResourceValue(resourceName);
-        if (typeof resourceValue !== 'string' || resourceValue.length === 0) return undefined;
-        if (/^(data:|blob:|https?:)/i.test(resourceValue)) return resourceValue;
-        return 'data:' + inferResourceMimeType(resourceName, resourceValue) + ';charset=utf-8,' + encodeURIComponent(resourceValue);
+    const resolveResourceValue = (name) => (scriptResources && Object.prototype.hasOwnProperty.call(scriptResources, name) ? scriptResources[name] : undefined);
+    const makeResourceURL = (name) => {
+        const value = resolveResourceValue(name);
+        if (typeof value !== 'string' || !value) return undefined;
+        return /^(data:|blob:|https?:)/i.test(value) ? value : 'data:' + inferResourceMimeType(name, value) + ';charset=utf-8,' + encodeURIComponent(value);
     };
 
     const unsafeWindow = isContent
         ? (cfg.definesUnsafeWindow ? window : undefined)
-        : (() => {
-            try { return typeof window.wrappedJSObject !== 'undefined' ? window.wrappedJSObject : window; }
-            catch (_) { return window; }
-        })();
+        : (() => { try { return typeof window.wrappedJSObject !== 'undefined' ? window.wrappedJSObject : window; } catch (_) { return window; } })();
 
     const legacyGM = {
         getValue(key, defaultValue) {
-            try {
-                return Object.prototype.hasOwnProperty.call(scriptStorageState, key)
-                    ? parseStoredValue(scriptStorageState[key])
-                    : defaultValue;
-            } catch (e) {
-                wBlockWarn('[wBlock] Failed to get value for key:', key, e);
-                return defaultValue;
-            }
+            try { return Object.prototype.hasOwnProperty.call(scriptStorageState, key) ? parseStoredValue(scriptStorageState[key]) : defaultValue; }
+            catch (e) { wBlockWarn('[wBlock] Failed to get value for key:', key, e); return defaultValue; }
         },
         setValue(key, value) {
             try {
@@ -432,32 +326,21 @@ function createGMRuntime(cfg, hooks) {
         },
         getResourceText(resourceName) {
             const resourceValue = resolveResourceValue(resourceName);
-            if (typeof resourceValue === 'string') {
-                return /^data:/i.test(resourceValue) ? decodeDataUrlText(resourceValue) : resourceValue;
-            }
+            if (typeof resourceValue === 'string') return /^data:/i.test(resourceValue) ? decodeDataUrlText(resourceValue) : resourceValue;
             wBlockWarn('[wBlock] Resource not found:', resourceName);
             return undefined;
         },
         xmlhttpRequest(details) {
-            if (!details || !details.url) {
-                wBlockError('[wBlock] GM_xmlhttpRequest: No URL provided');
-                return;
-            }
+            if (!details || !details.url) { wBlockError('[wBlock] GM_xmlhttpRequest: No URL provided'); return; }
             const method = (details.method || 'GET').toUpperCase();
-            let completed = false;
-            let timeoutId = null;
+            let completed = false, timeoutId = null;
             const clearRequestTimeout = () => { if (timeoutId) { clearTimeout(timeoutId); timeoutId = null; } };
-            const normalizeHeaders = (headers) => {
-                if (typeof headers === 'string') return headers;
-                if (!headers || typeof headers !== 'object') return '';
-                return Object.entries(headers).map(([k, v]) => k + ': ' + v).join('\r\n');
-            };
+            const normalizeHeaders = (headers) => (typeof headers === 'string' ? headers
+                : (headers && typeof headers === 'object' ? Object.entries(headers).map(([k, v]) => k + ': ' + v).join('\r\n') : ''));
             const makeTypedResponseBody = (result) => {
                 const responseType = String(details.responseType || 'text').trim().toLowerCase();
                 if (!result || typeof result.responseBase64 !== 'string') return result ? result.response : undefined;
-                const binary = atob(result.responseBase64 || '');
-                const bytes = new Uint8Array(binary.length);
-                for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+                const bytes = b64ToBytes(result.responseBase64);
                 if (responseType === 'arraybuffer') return bytes.buffer;
                 if (responseType === 'blob') {
                     const mimeType = typeof result.responseMimeType === 'string' ? result.responseMimeType : '';
@@ -472,22 +355,16 @@ function createGMRuntime(cfg, hooks) {
                 const loaded = Number(result.responseLength || 0);
                 const total = Number(result.responseTotal || loaded || 0);
                 const response = {
-                    status: result.status,
-                    statusText: result.statusText,
+                    status: result.status, statusText: result.statusText,
                     responseHeaders: normalizeHeaders(result.responseHeaders),
                     responseText: typeof result.responseText === 'string' ? result.responseText : '',
                     response: makeTypedResponseBody(result),
-                    readyState: 4,
-                    loaded,
-                    total,
-                    lengthComputable: total > 0,
-                    finalUrl: result.finalUrl || details.url,
-                    responseURL: result.finalUrl || details.url
+                    readyState: 4, loaded, total, lengthComputable: total > 0,
+                    finalUrl: result.finalUrl || details.url, responseURL: result.finalUrl || details.url
                 };
-                if (typeof details.onprogress === 'function') details.onprogress(response);
-                if (typeof details.onreadystatechange === 'function') details.onreadystatechange(response);
-                if (typeof details.onload === 'function') details.onload(response);
-                if (typeof details.onloadend === 'function') details.onloadend(response);
+                for (const cb of ['onprogress', 'onreadystatechange', 'onload', 'onloadend']) {
+                    if (typeof details[cb] === 'function') details[cb](response);
+                }
             };
             const onFail = (errorMsg, callbackName = 'onerror') => {
                 if (completed) return;
@@ -501,74 +378,74 @@ function createGMRuntime(cfg, hooks) {
             };
             const bytesToBase64 = (bytes) => {
                 let binary = '';
-                for (let i = 0; i < bytes.length; i += 8192) {
-                    binary += String.fromCharCode.apply(null, bytes.subarray(i, i + 8192));
-                }
+                for (let i = 0; i < bytes.length; i += 8192) binary += String.fromCharCode.apply(null, bytes.subarray(i, i + 8192));
                 return btoa(binary);
             };
             const serializeRequestBody = async (data) => {
                 if (data == null) return { body: null, bodyBase64: null };
                 if (typeof data === 'string') return { body: data, bodyBase64: null };
                 const tag = Object.prototype.toString.call(data);
-                if (tag === '[object URLSearchParams]') {
-                    return { body: data.toString(), bodyBase64: null, contentType: 'application/x-www-form-urlencoded;charset=UTF-8' };
-                }
-                if (tag === '[object ArrayBuffer]') {
-                    return { body: null, bodyBase64: bytesToBase64(new Uint8Array(data)) };
-                }
-                if (ArrayBuffer.isView(data)) {
-                    return { body: null, bodyBase64: bytesToBase64(new Uint8Array(data.buffer, data.byteOffset, data.byteLength)) };
-                }
+                if (tag === '[object URLSearchParams]') return { body: data.toString(), bodyBase64: null, contentType: 'application/x-www-form-urlencoded;charset=UTF-8' };
+                if (tag === '[object ArrayBuffer]') return { body: null, bodyBase64: bytesToBase64(new Uint8Array(data)) };
+                if (ArrayBuffer.isView(data)) return { body: null, bodyBase64: bytesToBase64(new Uint8Array(data.buffer, data.byteOffset, data.byteLength)) };
                 if ((tag === '[object Blob]' || tag === '[object File]') && typeof data.arrayBuffer === 'function') {
-                    const buf = await data.arrayBuffer();
-                    return { body: null, bodyBase64: bytesToBase64(new Uint8Array(buf)), contentType: data.type || '' };
+                    return { body: null, bodyBase64: bytesToBase64(new Uint8Array(await data.arrayBuffer())), contentType: data.type || '' };
                 }
                 return { body: String(data), bodyBase64: null };
             };
             const requestPayload = {
-                scriptId: cfg.id,
-                url: resolveUserscriptRequestURL(details.url),
-                method,
-                headers: details.headers || {},
-                body: details.data || null,
-                anonymous: !!details.anonymous,
-                responseType: details.responseType || 'text',
-                redirect: details.redirect || 'follow',
-                timeout: details.timeout || 0,
-                overrideMimeType: details.overrideMimeType || '',
-                portName: channelNameForPort(details.portName || (details.extra && details.extra.portName) || '')
+                scriptId: cfg.id, url: resolveUserscriptRequestURL(details.url), method,
+                headers: details.headers || {}, body: details.data || null, anonymous: !!details.anonymous,
+                responseType: details.responseType || 'text', redirect: details.redirect || 'follow',
+                timeout: details.timeout || 0, overrideMimeType: details.overrideMimeType || '',
+                portName: channelNameForPort(details.portName || details.extra?.portName || '')
             };
             const timeoutMs = Number(details.timeout || 0);
-            if (Number.isFinite(timeoutMs) && timeoutMs > 0) {
-                timeoutId = setTimeout(() => onFail('GM_xmlhttpRequest timed out', 'ontimeout'), timeoutMs);
-            }
+            if (Number.isFinite(timeoutMs) && timeoutMs > 0) timeoutId = setTimeout(() => onFail('GM_xmlhttpRequest timed out', 'ontimeout'), timeoutMs);
             if (typeof details.onloadstart === 'function') details.onloadstart({ readyState: 1, loaded: 0, total: 0, lengthComputable: false });
             if (typeof details.onreadystatechange === 'function') details.onreadystatechange({ readyState: 1, status: 0, statusText: '', finalUrl: details.url, responseURL: details.url });
 
             if (isContent) {
+                let activeStreamId = '';
+                const closeStream = () => {
+                    if (!activeStreamId || !hooks.sendMessage) return;
+                    const id = activeStreamId;
+                    activeStreamId = '';
+                    hooks.sendMessage({ action: 'gmXmlhttpRequestStreamRead', streamId: id, close: true }).catch(() => {});
+                };
                 (async () => {
                     try {
                         if (!hooks.sendMessage) { onFail('No messaging API available'); return; }
                         const serialized = await serializeRequestBody(details.data);
                         if (completed) return;
                         const headers = Object.assign({}, requestPayload.headers);
-                        if (serialized.contentType && !Object.keys(headers).some(k => k.toLowerCase() === 'content-type')) {
-                            headers['Content-Type'] = serialized.contentType;
+                        if (serialized.contentType && !Object.keys(headers).some(k => k.toLowerCase() === 'content-type')) headers['Content-Type'] = serialized.contentType;
+                        const result = await hooks.sendMessage({ action: 'gmXmlhttpRequest', ...requestPayload, headers, body: serialized.body, bodyBase64: serialized.bodyBase64 });
+                        if (completed) {
+                            if (result && typeof result.streamId === 'string') { activeStreamId = result.streamId; closeStream(); }
+                            return;
                         }
-                        const result = await hooks.sendMessage({
-                            action: 'gmXmlhttpRequest',
-                            ...requestPayload,
-                            headers,
-                            body: serialized.body,
-                            bodyBase64: serialized.bodyBase64
-                        });
-                        if (result && result.error) onFail(result.error);
-                        else onResult(result);
+                        if (result && result.error) { onFail(result.error); return; }
+                        if (result && typeof result.streamId === 'string' && result.streamId) {
+                            activeStreamId = result.streamId;
+                            while (!completed) {
+                                const batch = await hooks.sendMessage({ action: 'gmXmlhttpRequestStreamRead', streamId: activeStreamId });
+                                if (completed) { closeStream(); return; }
+                                if (batch && Array.isArray(batch.messages)) {
+                                    for (const msg of batch.messages) deliverPortMessage(requestPayload.portName, msg);
+                                }
+                                if (!batch || batch.error) { activeStreamId = ''; onFail((batch && batch.error) || 'Stream read failed'); return; }
+                                if (batch.done) { activeStreamId = ''; onResult({ ...result, responseLength: batch.responseLength || 0 }); return; }
+                            }
+                            return;
+                        }
+                        onResult(result);
                     } catch (error) {
-                        onFail(error && error.message ? error.message : String(error));
+                        closeStream();
+                        onFail(errMsg(error));
                     }
                 })();
-                return { abort() { onFail('GM_xmlhttpRequest aborted', 'onabort'); } };
+                return { abort() { closeStream(); onFail('GM_xmlhttpRequest aborted', 'onabort'); } };
             }
             const pageAbort = typeof AbortController === 'function' ? new AbortController() : null;
             Promise.resolve().then(() => fetch(requestPayload.url, {
@@ -579,7 +456,7 @@ function createGMRuntime(cfg, hooks) {
                 status: response.status, statusText: response.statusText,
                 responseText: await response.text(), finalUrl: response.url,
                 responseHeaders: Array.from(response.headers.entries()).map(pair => pair.join(': ')).join('\r\n')
-            })).catch(error => onFail(error && error.message ? error.message : String(error)));
+            })).catch(error => onFail(errMsg(error)));
             return { abort() { if (pageAbort) pageAbort.abort(); onFail('GM_xmlhttpRequest aborted', 'onabort'); } };
         }
     };
@@ -605,39 +482,25 @@ function createGMRuntime(cfg, hooks) {
 
     const GM = {
         info: {
-            script: {
-                name: cfg.name,
-                version: cfg.version,
-                description: cfg.description,
-                namespace: cfg.namespace,
-                updateURL: cfg.updateURL,
-                downloadURL: cfg.downloadURL
-            },
-            scriptUpdateURL: cfg.updateURL,
-            scriptDownloadURL: cfg.downloadURL,
-            scriptHandler: 'wBlock Injector',
-            version: '0.2.0'
+            script: { name: cfg.name, version: cfg.version, description: cfg.description, namespace: cfg.namespace, updateURL: cfg.updateURL, downloadURL: cfg.downloadURL },
+            scriptUpdateURL: cfg.updateURL, scriptDownloadURL: cfg.downloadURL, scriptHandler: 'wBlock Injector', version: '0.2.0'
         },
         log(...args) { wBlockLog(`[UserScript:${cfg.name}]`, ...args); },
         getValue(key, defaultValue) { return Promise.resolve(legacyGM.getValue(key, defaultValue)); },
         setValue(key, value) { legacyGM.setValue(key, value); return Promise.resolve(); },
         deleteValue(key) { legacyGM.deleteValue(key); return Promise.resolve(); },
         listValues() { return Promise.resolve(legacyGM.listValues()); },
-        getResourceURL(resourceName) { return Promise.resolve(legacyGM.getResourceURL(resourceName)); },
-        getResourceUrl(resourceName) { return Promise.resolve(legacyGM.getResourceURL(resourceName)); },
-        getResourceText(resourceName) { return Promise.resolve(legacyGM.getResourceText(resourceName)); },
+        getResourceURL(name) { return Promise.resolve(legacyGM.getResourceURL(name)); },
+        getResourceUrl(name) { return Promise.resolve(legacyGM.getResourceURL(name)); },
+        getResourceText(name) { return Promise.resolve(legacyGM.getResourceText(name)); },
         xmlhttpRequest: gmRequestPromise,
         xmlHttpRequest: gmRequestPromise,
         addElement(parentOrTagName, tagNameOrAttributes, maybeAttributes) {
             try {
-                let parent = null;
-                let tagName = parentOrTagName;
-                let attributes = tagNameOrAttributes;
-                if (parentOrTagName && typeof parentOrTagName.appendChild === 'function') {
-                    parent = parentOrTagName;
-                    tagName = tagNameOrAttributes;
-                    attributes = maybeAttributes;
-                }
+                const hasParent = parentOrTagName && typeof parentOrTagName.appendChild === 'function';
+                let parent = hasParent ? parentOrTagName : null;
+                const tagName = hasParent ? tagNameOrAttributes : parentOrTagName;
+                const attributes = hasParent ? maybeAttributes : tagNameOrAttributes;
                 const element = document.createElement(tagName);
                 if (attributes) {
                     for (const [key, value] of Object.entries(attributes)) {
@@ -646,7 +509,7 @@ function createGMRuntime(cfg, hooks) {
                         else if (key !== 'parentNode') element.setAttribute(key, value);
                     }
                 }
-                parent = parent || (attributes && attributes.parentNode ? attributes.parentNode : (document.head || document.documentElement));
+                parent = parent || attributes?.parentNode || document.head || document.documentElement;
                 if (parent) parent.appendChild(element);
                 return element;
             } catch (e) {
@@ -676,8 +539,7 @@ function createGMRuntime(cfg, hooks) {
             menuCommandCallbacks.set(menuCommandId, callback);
             publishMenuCommand('register', menuCommandId, {
                 caption: typeof caption === 'string' ? caption : String(caption ?? ''),
-                title: options.title,
-                accessKey: options.accessKey
+                title: options.title, accessKey: options.accessKey
             }, callback);
             return menuCommandId;
         },
@@ -699,25 +561,15 @@ function createGMRuntime(cfg, hooks) {
         },
         setClipboard(data, _info, callback) {
             const text = typeof data === 'string' ? data : String(data ?? '');
-            const finish = () => { if (typeof callback === 'function') callback(); };
-            const fallbackCopy = () => {
-                const textarea = document.createElement('textarea');
-                textarea.value = text;
-                textarea.setAttribute('readonly', 'readonly');
-                textarea.style.position = 'fixed';
-                textarea.style.opacity = '0';
-                (document.body || document.documentElement).appendChild(textarea);
-                if (typeof textarea.select === 'function') textarea.select();
-                if (typeof textarea.setSelectionRange === 'function') textarea.setSelectionRange(0, text.length);
-                if (typeof document.execCommand === 'function') document.execCommand('copy');
-                textarea.remove();
-                finish();
-            };
-            if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
-                return navigator.clipboard.writeText(text).then(finish).catch(() => fallbackCopy());
+            if (typeof navigator === 'undefined' || !navigator.clipboard || typeof navigator.clipboard.writeText !== 'function') {
+                const error = new Error('GM_setClipboard: the clipboard is unavailable on this page');
+                wBlockWarn('[wBlock]', error.message);
+                return Promise.reject(error);
             }
-            fallbackCopy();
-            return Promise.resolve();
+            return navigator.clipboard.writeText(text).then(
+                () => { if (typeof callback === 'function') callback(); },
+                (error) => { wBlockWarn('[wBlock] GM_setClipboard failed:', error); throw error; }
+            );
         },
         openInTab(url, options) {
             const newWindow = window.open(url, '_blank');
@@ -741,10 +593,7 @@ function createGMRuntime(cfg, hooks) {
                 link.href = href;
                 if (fileName) link.download = fileName;
                 link.rel = 'noopener';
-                link.style.display = 'none';
-                (document.body || document.documentElement).appendChild(link);
                 if (typeof link.click === 'function') link.click();
-                link.remove();
                 if (revokeURL && typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
                     setTimeout(() => URL.revokeObjectURL(href), 60000);
                 }
@@ -755,15 +604,9 @@ function createGMRuntime(cfg, hooks) {
                 return { abort() {} };
             }
             const request = legacyGM.xmlhttpRequest({
-                method: normalized.method || 'GET',
-                url: downloadURL,
-                headers: normalized.headers || {},
-                data: normalized.data,
-                anonymous: normalized.anonymous === true,
-                timeout: normalized.timeout || 0,
-                responseType: 'blob',
-                onloadstart: normalized.onloadstart,
-                onprogress: normalized.onprogress,
+                method: normalized.method || 'GET', url: downloadURL, headers: normalized.headers || {},
+                data: normalized.data, anonymous: normalized.anonymous === true, timeout: normalized.timeout || 0,
+                responseType: 'blob', onloadstart: normalized.onloadstart, onprogress: normalized.onprogress,
                 onload(response) {
                     try {
                         const body = response && response.response;
@@ -788,34 +631,20 @@ function createGMRuntime(cfg, hooks) {
     if (cfg.definesUnsafeWindow) GM.unsafeWindow = unsafeWindow;
 
     const env = {
-        GM,
-        GM_info: GM.info,
-        GM_getValue: legacyGM.getValue,
-        GM_setValue: legacyGM.setValue,
-        GM_deleteValue: legacyGM.deleteValue,
-        GM_listValues: legacyGM.listValues,
-        GM_getResourceURL: legacyGM.getResourceURL,
-        GM_getResourceUrl: legacyGM.getResourceUrl,
-        GM_getResourceText: legacyGM.getResourceText,
-        GM_addElement: GM.addElement,
-        GM_addValueChangeListener: GM.addValueChangeListener,
-        GM_removeValueChangeListener: GM.removeValueChangeListener,
-        GM_addStyle: GM.addStyle,
-        GM_setClipboard: GM.setClipboard,
-        GM_openInTab: GM.openInTab,
-        GM_notification: GM.notification,
-        GM_download: GM.download,
-        GM_xmlhttpRequest: legacyGM.xmlhttpRequest,
-        GM_xmlHttpRequest: legacyGM.xmlhttpRequest,
-        GM_registerMenuCommand: GM.registerMenuCommand,
-        GM_unregisterMenuCommand: GM.unregisterMenuCommand,
+        GM, GM_info: GM.info, GM_getValue: legacyGM.getValue, GM_setValue: legacyGM.setValue,
+        GM_deleteValue: legacyGM.deleteValue, GM_listValues: legacyGM.listValues,
+        GM_getResourceURL: legacyGM.getResourceURL, GM_getResourceUrl: legacyGM.getResourceUrl,
+        GM_getResourceText: legacyGM.getResourceText, GM_addElement: GM.addElement,
+        GM_addValueChangeListener: GM.addValueChangeListener, GM_removeValueChangeListener: GM.removeValueChangeListener,
+        GM_addStyle: GM.addStyle, GM_setClipboard: GM.setClipboard, GM_openInTab: GM.openInTab,
+        GM_notification: GM.notification, GM_download: GM.download,
+        GM_xmlhttpRequest: legacyGM.xmlhttpRequest, GM_xmlHttpRequest: legacyGM.xmlhttpRequest,
+        GM_registerMenuCommand: GM.registerMenuCommand, GM_unregisterMenuCommand: GM.unregisterMenuCommand,
         unsafeWindow
     };
 
     if (cfg.exposeGMGlobals && (!cfg.exposePageGlobals || (location.hostname === 'popupblocker.adguard.com' && location.pathname.endsWith('/options.html')))) {
-        for (const key of Object.keys(env)) {
-            if (key !== 'unsafeWindow') window[key] = env[key];
-        }
+        for (const key of Object.keys(env)) if (key !== 'unsafeWindow') window[key] = env[key];
     }
 
     if (cfg.exposePageGlobals) {
@@ -842,9 +671,7 @@ function createGMRuntime(cfg, hooks) {
                             if (href && origAnchorClick && typeof document !== 'undefined' && document.createElement) {
                                 try {
                                     const link = document.createElement('a');
-                                    link.href = href;
-                                    link.target = targetName || '_blank';
-                                    link.rel = 'noopener';
+                                    link.href = href; link.target = targetName || '_blank'; link.rel = 'noopener';
                                     origAnchorClick.call(link);
                                 } catch (_) {}
                             }
@@ -872,51 +699,31 @@ const CONTENT_GM_PARAMS = [
 const CONTENT_GM_PARAMS_WITH_UNSAFE = [...CONTENT_GM_PARAMS, 'unsafeWindow'];
 const PAGE_GM_RUNTIME_SRC = createGMRuntime.toString();
 
-// Page hooks may share these playback preferences, never a general GM capability.
 const TUBE_SETTINGS_KEY = 'wblock.tubeCleaner.sponsorBlock';
 const TUBE_QUALITY_KEY = 'wblock.tubeCleaner.quality';
 const TUBE_QUALITY_VALUES = new Set(['auto', 'hd2160', 'hd1440', 'hd1080', 'hd720', 'large', 'medium', 'small', 'tiny']);
-function boundedTubeQuality(raw) {
-    return typeof raw === 'string' && TUBE_QUALITY_VALUES.has(raw) ? raw : null;
-}
-function isTubeCleanerPageScript(script) {
-    return script && script.isLocal === false
-        && script.sourceURL === 'https://raw.githubusercontent.com/0xCUB3/wBlock-userscripts/main/packages/tube-cleaner/dist/tube-cleaner.user.js'
-        && /(^|\.)youtube\.com$/i.test(location.hostname) && location.protocol === 'https:'
-        && (script.grant || []).every(grant => ['none', 'unsafewindow', 'gm_info', 'gm.info',
-            'gm_getvalue', 'gm.getvalue', 'gm_setvalue', 'gm.setvalue'].includes(String(grant).toLowerCase()));
-}
-function usesPageOnlyNetwork(script) {
+const boundedTubeQuality = raw => (typeof raw === 'string' && TUBE_QUALITY_VALUES.has(raw) ? raw : null);
+const isTubeCleanerPageScript = script => Boolean(script && script.isLocal === false
+    && script.sourceURL === 'https://raw.githubusercontent.com/0xCUB3/wBlock-userscripts/main/packages/tube-cleaner/dist/tube-cleaner.user.js'
+    && /(^|\.)youtube\.com$/i.test(location.hostname) && location.protocol === 'https:'
+    && (script.grant || []).every(grant => ['none', 'unsafewindow', 'gm_info', 'gm.info', 'gm_getvalue', 'gm.getvalue', 'gm_setvalue', 'gm.setvalue'].includes(String(grant).toLowerCase())));
+const usesPageOnlyNetwork = script => {
     const grants = (script.grant || []).map(grant => String(grant).toLowerCase());
-    // Loaders such as Vencord need page globals, but their public downloads do
-    // not need extension authority. Keep normal page CSP/CORS checks intact.
     return script.injectInto !== 'content' && grants.includes('unsafewindow')
         && grants.every(grant => ['none', 'unsafewindow', 'gm_info', 'gm.info', 'gm_xmlhttprequest', 'gm.xmlhttprequest'].includes(grant));
-}
-// AdGuard Popup Blocker patches page globals (window.open, click) and exports its
-// options API there, so it must run in MAIN. Its page storage persists only bounded
-// allow/silence lists, and ordinary pages may change only their own host.
-const POPUP_BLOCKER_URLS = new Set(['release', 'beta'].map(channel =>
-    `https://userscripts.adtidy.org/${channel}/popup-blocker/2.5/popupblocker.user.js`));
+};
+const POPUP_BLOCKER_URLS = new Set(['release', 'beta'].map(c => `https://userscripts.adtidy.org/${c}/popup-blocker/2.5/popupblocker.user.js`));
 const POPUP_BLOCKER_OPTIONS_URLS = new Set([
     'https://popupblocker.adguard.com/release/v1/options.html',
     'https://popupblocker.adguard.com/beta/v1/options.html',
     'https://popupblocker.adguard.com/options.html'
 ]);
 const POPUP_BLOCKER_ID = /^[A-Za-z0-9+/=]{1,64}$/;
-function isPopupBlockerPageScript(script) {
-    return script && script.isLocal === false && POPUP_BLOCKER_URLS.has(script.sourceURL)
-        && (script.grant || []).every(grant => ['unsafewindow', 'gm_getvalue', 'gm_setvalue', 'gm_deletevalue',
-            'gm_listvalues', 'gm_getresourceurl'].includes(String(grant).toLowerCase()));
-}
-function isPopupBlockerOptionsPage() {
-    return location.protocol === 'https:' && location.hostname === 'popupblocker.adguard.com'
-        && /\/options\.html$/.test(location.pathname || '');
-}
-function popupBlockerHosts(value) {
-    if (typeof value !== 'string' || value.length > 65536) return null;
-    return [...new Set(value.toLowerCase().split(','))].filter(host => /^[a-z0-9.-]{1,253}$/.test(host)).slice(0, 2000);
-}
+const isPopupBlockerPageScript = script => Boolean(script && script.isLocal === false && POPUP_BLOCKER_URLS.has(script.sourceURL)
+    && (script.grant || []).every(g => ['unsafewindow', 'gm_getvalue', 'gm_setvalue', 'gm_deletevalue', 'gm_listvalues', 'gm_getresourceurl'].includes(String(g).toLowerCase())));
+const isPopupBlockerOptionsPage = () => location.protocol === 'https:' && location.hostname === 'popupblocker.adguard.com' && /\/options\.html$/.test(location.pathname || '');
+const popupBlockerHosts = value => (typeof value === 'string' && value.length <= 65536
+    ? [...new Set(value.toLowerCase().split(','))].filter(h => /^[a-z0-9.-]{1,253}$/.test(h)).slice(0, 2000) : null);
 function popupBlockerStorage(snapshot) {
     const state = {};
     for (const key of ['allowed', 'silenced', '#id']) {
@@ -925,36 +732,28 @@ function popupBlockerStorage(snapshot) {
             if (key === '#id' ? typeof value === 'string' && POPUP_BLOCKER_ID.test(value) : popupBlockerHosts(value)) {
                 state[key] = key === '#id' ? value : popupBlockerHosts(value).join(',');
             }
-        } catch (_) { /* Missing or malformed values start empty. */ }
+        } catch (_) {}
     }
     return state;
 }
 function pageStorageSnapshot(script) {
-    // No arbitrary stored value is exposed to the page.
     if (isTubeCleanerPageScript(script)) {
-        const state = {};
-        const snapshot = script.storageSnapshot || {};
-        try {
-            const parsed = boundedTubeSettings(JSON.parse(snapshot[TUBE_SETTINGS_KEY]));
-            if (parsed) state[TUBE_SETTINGS_KEY] = JSON.stringify(parsed);
-        } catch (_) { /* Fall through without SponsorBlock snapshot. */ }
-        try {
-            const quality = boundedTubeQuality(JSON.parse(snapshot[TUBE_QUALITY_KEY]));
-            if (quality) state[TUBE_QUALITY_KEY] = JSON.stringify(quality);
-        } catch (_) { /* Fall through without quality snapshot. */ }
+        const state = {}, snapshot = script.storageSnapshot || {};
+        try { const parsed = boundedTubeSettings(JSON.parse(snapshot[TUBE_SETTINGS_KEY])); if (parsed) state[TUBE_SETTINGS_KEY] = JSON.stringify(parsed); } catch (_) {}
+        try { const quality = boundedTubeQuality(JSON.parse(snapshot[TUBE_QUALITY_KEY])); if (quality) state[TUBE_QUALITY_KEY] = JSON.stringify(quality); } catch (_) {}
         return state;
     }
     if (!isPopupBlockerPageScript(script)) return {};
-    // Version 3 skips migrations, which would delete and rewrite every key.
-    return Object.fromEntries([['ver', '3'], ...Object.entries(popupBlockerStorage(script.storageSnapshot))]
-        .map(([key, value]) => [key, JSON.stringify(value)]));
+    const state = popupBlockerStorage(script.storageSnapshot);
+    if (!isPopupBlockerOptionsPage()) {
+        const host = location.hostname.toLowerCase();
+        for (const key of ['allowed', 'silenced']) state[key] = popupBlockerHosts(state[key] || '').includes(host) ? host : '';
+        delete state['#id'];
+    }
+    return Object.fromEntries([['ver', '3'], ...Object.entries(state)].map(([key, value]) => [key, JSON.stringify(value)]));
 }
-function requiresIsolatedGM(script) {
-    return !isTubeCleanerPageScript(script) && !isPopupBlockerPageScript(script) && !usesPageOnlyNetwork(script) && (script.grant || []).some(grant => {
-        const name = String(grant).toLowerCase();
-        return name.startsWith('gm') && name !== 'gm_info' && name !== 'gm.info';
-    });
-}
+const requiresIsolatedGM = script => !isTubeCleanerPageScript(script) && !isPopupBlockerPageScript(script) && !usesPageOnlyNetwork(script)
+    && (script.grant || []).some(grant => { const name = String(grant).toLowerCase(); return name.startsWith('gm') && name !== 'gm_info' && name !== 'gm.info'; });
 function boundedTubeSettings(value) {
     if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
     const keys = ['enabled', 'showNotice', 'minimumDuration', 'modes', 'excludedChannels'];
@@ -971,8 +770,7 @@ function boundedTubeSettings(value) {
         modes[key] = value.modes[key];
     }
     if (value.excludedChannels.some(id => typeof id !== 'string' || id.length >= 200)) return null;
-    return { enabled: value.enabled, showNotice: value.showNotice, minimumDuration: value.minimumDuration,
-        modes, excludedChannels: value.excludedChannels.slice() };
+    return { enabled: value.enabled, showNotice: value.showNotice, minimumDuration: value.minimumDuration, modes, excludedChannels: value.excludedChannels.slice() };
 }
 
 let wBlockTrustedScriptPolicy = null;
@@ -981,89 +779,69 @@ function assignScriptText(scriptElement, code) {
     if (!wBlockTrustedScriptPolicyChecked) {
         wBlockTrustedScriptPolicyChecked = true;
         try {
-            if (typeof window !== 'undefined' && window.trustedTypes && typeof window.trustedTypes.createPolicy === 'function') {
+            if (typeof window !== 'undefined' && typeof window.trustedTypes?.createPolicy === 'function') {
                 wBlockTrustedScriptPolicy = window.trustedTypes.createPolicy('wblock-userscripts', { createScript: s => s });
             }
-        } catch (_) {
-            wBlockTrustedScriptPolicy = null;
-        }
+        } catch (_) { wBlockTrustedScriptPolicy = null; }
     }
     scriptElement.textContent = wBlockTrustedScriptPolicy ? wBlockTrustedScriptPolicy.createScript(code) : code;
 }
 
-// Best-effort CSP nonce detection for script-tag injection on strict CSP pages
 var wBlockCachedCspNonce = null;
 function getCspNonce() {
     if (wBlockCachedCspNonce) return wBlockCachedCspNonce;
     try {
         const el = document.querySelector('script[nonce]');
         const nonce = el ? (el.nonce || el.getAttribute('nonce') || '') : '';
-        if (nonce) {
-            wBlockCachedCspNonce = nonce;
-        }
+        if (nonce) wBlockCachedCspNonce = nonce;
         return nonce || '';
-    } catch (e) {
-        return '';
-    }
+    } catch (_) { return ''; }
 }
 
-// Prevent multiple executions of this entire script in the same context
-if (window.wBlockUserscriptInjectorHasRun) {
-    wBlockLog('[wBlock] Userscript injector already ran in this frame.');
-} else {
+if (!window.wBlockUserscriptInjectorHasRun) {
     window.wBlockUserscriptInjectorHasRun = true;
-    wBlockLog('[wBlock] Initializing Userscript Injector for this frame.');
 
-    // Userscript execution engine
     class UserScriptEngine {
         constructor() {
             this.injectedScripts = new Set();
             this.injectingScripts = new Map();
-            this.scriptInjections = new Map(); // execution key -> settled promise of its latest injection
-            this.pendingScripts = []; // Scripts waiting for document to be ready
-            this.messageListenerAttached = false; // Ensure listener is attached only once
+            this.scriptInjections = new Map();
+            this.pendingScripts = [];
+            this.messageListenerAttached = false;
             this.extensionContextAvailable = false;
             this.extensionContextUnavailableLogged = false;
             this.hadWarmStartCache = false;
-            this.pageMenuBridgeElements = new Map(); // bridgeId -> script element
-            this.pageFeatureBridges = new Map(); // execution key -> script element
-            this.contentMenuCommandCallbacks = new Map(); // bridgeId -> Map(commandId, callback)
-            this.registeredMenuCommands = new Map(); // bridgeId -> Map(commandId, descriptor)
-            this.pendingMenuInvocations = new Map(); // requestId -> { resolve, timeoutId }
-            this.scriptPayloadPromises = new Map(); // scriptId -> Promise<hydrated script>
-            this.warmStartValidationPromises = new Map(); // script key -> native validation promise
-            this.validationPrefetches = new Map(); // execution key -> { url, promise } for cold-path scripts
+            this.pageMenuBridgeElements = new Map();
+            this.pageFeatureBridges = new Map();
+            this.contentMenuCommandCallbacks = new Map();
+            this.registeredMenuCommands = new Map();
+            this.pendingMenuInvocations = new Map();
+            this.scriptPayloadPromises = new Map();
+            this.warmStartValidationPromises = new WeakMap();
+            this.validationPrefetches = new Map();
             this.documentStartRequestGeneration = 0;
-            this.documentRootPromise = null; // earliest safe page-world injection point
+            this.documentRootPromise = null;
             this.rydPrefetchEnabled = false;
             this.menuCommandSequence = 0;
-            // Short, even steps: a failure that clears after 2 s should not
-            // wait for an 8 s slot. The old 0.5/1.5/4/8 s ladder turned four
-            // quick failures into a 14 s late injection (#991).
+            this.menuCommandSyncTimer = null;
             this.userScriptRequestRetryDelays = [250, 500, 1000, 1000, 1000, 1000, 2000, 2000, 2000, 2000, 2000];
             this.pageHidden = false;
-            window.addEventListener('pagehide', () => {
+            window.addEventListener('pagehide', (event) => {
+                if (!event || !event.isTrusted) return;
                 this.pageHidden = true;
                 this.invalidatePendingScripts();
             });
             window.addEventListener('pageshow', (event) => {
-                if (!event.persisted) return;
+                if (!event || !event.isTrusted || !event.persisted) return;
                 this.pageHidden = false;
                 this.requestUserScripts();
             });
-            wBlockLog('[wBlock] UserScriptEngine constructor called.');
             this.init();
         }
 
         init() {
-            wBlockLog('[wBlock] UserScriptEngine init.');
-            // Listen for response from native app before making any requests.
-            // On Safari App Extensions, responses can arrive very quickly and be missed
-            // if the listener isn't attached yet.
             this.setupMessageListener();
             if (!this.extensionContextAvailable) return;
-
-            // Validate cached permissions before executing, with no native bridge privileges.
             const warmStartValidationDispatch = this.loadWarmStartScripts();
             if (warmStartValidationDispatch) {
                 warmStartValidationDispatch
@@ -1077,7 +855,7 @@ if (window.wBlockUserscriptInjectorHasRun) {
         invalidatePendingScripts() {
             this.pendingScripts = [];
             this.scriptPayloadPromises.clear();
-            this.warmStartValidationPromises.clear();
+            this.warmStartValidationPromises = new WeakMap();
             this.validationPrefetches.clear();
             this.injectingScripts.clear();
             this.scriptInjections.clear();
@@ -1085,9 +863,6 @@ if (window.wBlockUserscriptInjectorHasRun) {
         }
 
         invalidateDocumentStartSessionCache() {
-            // Revoke privileges and every in-flight result from the previous
-            // generation, then fetch one new authoritative result. Completed
-            // execution keys stay intact so scripts are never hot-run twice.
             const generation = this.invalidatePendingScripts();
             this.hadWarmStartCache = true;
             this.tubeCleanerSettingsScript = null;
@@ -1097,18 +872,8 @@ if (window.wBlockUserscriptInjectorHasRun) {
         }
 
         waitForDocumentRoot() {
-            if (document.documentElement) {
-                return Promise.resolve(document.documentElement);
-            }
-            if (this.documentRootPromise) {
-                return this.documentRootPromise;
-            }
-
-            // Safari can run a document_start content script before the parser has
-            // created <html>. The engine and native request should still start now;
-            // only the final <script>/<style> insertion needs to wait. Observing the
-            // Document resolves at the first parser mutation, well before
-            // DOMContentLoaded and before page scripts in <head> execute.
+            if (document.documentElement) return Promise.resolve(document.documentElement);
+            if (this.documentRootPromise) return this.documentRootPromise;
             this.documentRootPromise = new Promise((resolve) => {
                 let observer = null;
                 const finishIfReady = () => {
@@ -1117,12 +882,11 @@ if (window.wBlockUserscriptInjectorHasRun) {
                     resolve(document.documentElement);
                     return true;
                 };
-
                 if (finishIfReady()) return;
                 if (typeof MutationObserver !== 'undefined') {
                     observer = new MutationObserver(finishIfReady);
                     observer.observe(document, { childList: true });
-                    finishIfReady(); // close the check/observe race
+                    finishIfReady();
                 } else {
                     document.addEventListener('DOMContentLoaded', finishIfReady, { once: true });
                 }
@@ -1135,18 +899,13 @@ if (window.wBlockUserscriptInjectorHasRun) {
                 const marker = `data-wblock-inline-${Math.random().toString(36).slice(2)}`;
                 const probe = document.createElement('script');
                 assignScriptText(probe, `document.documentElement.setAttribute('${marker}', '1')`);
-                if (useNonce) {
-                    const nonce = getCspNonce();
-                    if (nonce) probe.nonce = nonce;
-                }
+                if (useNonce) { const nonce = getCspNonce(); if (nonce) probe.nonce = nonce; }
                 (document.head || document.documentElement).appendChild(probe);
                 probe.remove();
-                const executed = document.documentElement && document.documentElement.getAttribute(marker) === '1';
-                if (document.documentElement) document.documentElement.removeAttribute(marker);
+                const executed = document.documentElement?.getAttribute(marker) === '1';
+                document.documentElement?.removeAttribute(marker);
                 return executed;
-            } catch (_) {
-                return false;
-            }
+            } catch (_) { return false; }
         }
 
         waitForCspNonce(timeoutMs = 1500) {
@@ -1163,10 +922,7 @@ if (window.wBlockUserscriptInjectorHasRun) {
                 };
                 const observer = new MutationObserver(finish);
                 observer.observe(document, { childList: true, subtree: true });
-                const timeoutId = setTimeout(() => {
-                    observer.disconnect();
-                    resolve('');
-                }, timeoutMs);
+                const timeoutId = setTimeout(() => { observer.disconnect(); resolve(''); }, timeoutMs);
                 finish();
             });
         }
@@ -1179,15 +935,10 @@ if (window.wBlockUserscriptInjectorHasRun) {
             this.pageWritesFlushing = false;
             window.addEventListener('message', event => {
                 if (event.source !== window || !event.data) return;
-                if (event.data.type === 'wblock:popup-blocker-open-options') {
-                    this.handlePopupBlockerOpenOptions(event.data);
-                    return;
-                }
+                if (event.data.type === 'wblock:popup-blocker-open-options') { this.handlePopupBlockerOpenOptions(event.data); return; }
                 const write = event.data.type === 'wblock:tube-preferences' ? this.tubePreferenceWrite(event.data)
                     : event.data.type === 'wblock:popup-blocker-storage' ? this.popupBlockerWrite(event.data) : null;
                 if (!write) return;
-                // These values are intentionally page-writable, like localStorage.
-                // Coalesce floods; the page cannot choose an action, script or identity.
                 this.pendingPageWrites.set(write.key, { ...write, generation: this.documentStartRequestGeneration });
                 if (!this.pageWritesFlushing) this.flushPageWrites();
             });
@@ -1223,19 +974,13 @@ if (window.wBlockUserscriptInjectorHasRun) {
             try { value = JSON.parse(data.rawValue); } catch (_) { return null; }
             const state = this.popupBlockerState;
             if (data.key === '#id') {
-                // The instance ID is generated once and never replaced.
                 if (state['#id'] || typeof value !== 'string' || !POPUP_BLOCKER_ID.test(value)) return null;
                 state['#id'] = value;
             } else if (data.key === 'allowed' || data.key === 'silenced') {
                 const hosts = popupBlockerHosts(value);
                 if (!hosts) return null;
-                if (isPopupBlockerOptionsPage()) {
-                    state[data.key] = hosts.join(',');
-                } else {
-                    const host = location.hostname.toLowerCase();
-                    const others = popupBlockerHosts(state[data.key] || '').filter(entry => entry !== host);
-                    state[data.key] = (hosts.includes(host) ? [...others, host] : others).join(',');
-                }
+                if (isPopupBlockerOptionsPage()) state[data.key] = hosts.join(',');
+                else return { script, key: data.key, listed: hosts.includes(location.hostname.toLowerCase()) };
             } else {
                 return null;
             }
@@ -1249,10 +994,10 @@ if (window.wBlockUserscriptInjectorHasRun) {
                     this.pendingPageWrites.delete(next.key);
                     if (next.generation !== this.documentStartRequestGeneration) continue;
                     try {
-                        await this.sendNativeRequest('setUserScriptStorageValue', {
-                            scriptId: next.script.id, key: next.key, rawValue: next.rawValue
-                        });
-                    } catch (_) { /* Page-local settings still work offline. */ }
+                        await (typeof next.listed === 'boolean'
+                            ? this.sendNativeRequest('setPopupBlockerHost', { scriptId: next.script.id, key: next.key, listed: next.listed })
+                            : this.sendNativeRequest('setUserScriptStorageValue', { scriptId: next.script.id, key: next.key, rawValue: next.rawValue }));
+                    } catch (_) {}
                     await new Promise(resolve => setTimeout(resolve, 250));
                 }
             } finally {
@@ -1264,12 +1009,8 @@ if (window.wBlockUserscriptInjectorHasRun) {
             window.__wBlockMenuCommandBridge = {
                 registerMenuCommand: (bridgeId, commandId, details, callback) => {
                     if (typeof callback !== 'function') return;
-
                     let callbacks = this.contentMenuCommandCallbacks.get(bridgeId);
-                    if (!callbacks) {
-                        callbacks = new Map();
-                        this.contentMenuCommandCallbacks.set(bridgeId, callbacks);
-                    }
+                    if (!callbacks) { callbacks = new Map(); this.contentMenuCommandCallbacks.set(bridgeId, callbacks); }
                     callbacks.set(commandId, callback);
                     this.registerMenuCommandDescriptor(bridgeId, commandId, details);
                 },
@@ -1277,200 +1018,122 @@ if (window.wBlockUserscriptInjectorHasRun) {
                     const callbacks = this.contentMenuCommandCallbacks.get(bridgeId);
                     if (callbacks) {
                         callbacks.delete(commandId);
-                        if (callbacks.size === 0) {
-                            this.contentMenuCommandCallbacks.delete(bridgeId);
-                        }
+                        if (callbacks.size === 0) this.contentMenuCommandCallbacks.delete(bridgeId);
                     }
                     this.unregisterMenuCommandDescriptor(bridgeId, commandId);
                 }
             };
             window.__wBlockUserscriptMenuState = this.getRegisteredMenuCommands();
-
-            window.addEventListener('pagehide', () => {
+            const clearMenuCommands = (event) => {
+                if (!event || !event.isTrusted) return;
+                window.removeEventListener('pagehide', clearMenuCommands);
                 this.pageMenuBridgeElements.clear();
                 this.contentMenuCommandCallbacks.clear();
                 this.registeredMenuCommands.clear();
                 window.__wBlockUserscriptMenuState = [];
                 this.syncMenuCommandsToBackground();
-            }, { once: true });
+            };
+            window.addEventListener('pagehide', clearMenuCommands);
         }
 
         registerMenuCommandDescriptor(bridgeId, commandId, details = {}) {
-            if (typeof bridgeId !== 'string' || typeof commandId !== 'string') {
-                return;
-            }
-
+            if (typeof bridgeId !== 'string' || typeof commandId !== 'string' || !commandId || commandId.length > 64) return;
+            const bounded = (v, limit = 200) => (typeof v === 'string' ? v.slice(0, limit) : '');
             const bridgeCommands = this.registeredMenuCommands.get(bridgeId) || new Map();
             const existing = bridgeCommands.get(commandId);
+            if (!existing && bridgeCommands.size >= 50) return;
             bridgeCommands.set(commandId, {
-                bridgeId,
-                commandId,
-                caption: typeof details.caption === 'string' ? details.caption : '',
-                title: typeof details.title === 'string' ? details.title : '',
-                accessKey: typeof details.accessKey === 'string' ? details.accessKey : '',
-                scriptName: typeof details.scriptName === 'string' ? details.scriptName : '',
+                bridgeId, commandId, caption: bounded(details.caption), title: bounded(details.title),
+                accessKey: bounded(details.accessKey, 16), scriptName: bounded(details.scriptName),
                 sortOrder: existing ? existing.sortOrder : (++this.menuCommandSequence)
             });
             this.registeredMenuCommands.set(bridgeId, bridgeCommands);
-            this.syncMenuCommandsToBackground();
+            this.scheduleMenuCommandSync();
         }
 
         unregisterMenuCommandDescriptor(bridgeId, commandId) {
-            if (typeof bridgeId !== 'string' || typeof commandId !== 'string') {
-                return;
-            }
-
+            if (typeof bridgeId !== 'string' || typeof commandId !== 'string') return;
             const bridgeCommands = this.registeredMenuCommands.get(bridgeId);
-            if (!bridgeCommands) {
-                return;
-            }
-
+            if (!bridgeCommands) return;
             bridgeCommands.delete(commandId);
-            if (bridgeCommands.size === 0) {
-                this.registeredMenuCommands.delete(bridgeId);
-            }
-            this.syncMenuCommandsToBackground();
+            if (bridgeCommands.size === 0) this.registeredMenuCommands.delete(bridgeId);
+            this.scheduleMenuCommandSync();
+        }
+
+        scheduleMenuCommandSync() {
+            window.__wBlockUserscriptMenuState = this.getRegisteredMenuCommands();
+            if (this.menuCommandSyncTimer) return;
+            this.menuCommandSyncTimer = setTimeout(() => { this.menuCommandSyncTimer = null; this.syncMenuCommandsToBackground(); }, 100);
         }
 
         syncMenuCommandsToBackground() {
+            if (this.menuCommandSyncTimer) { clearTimeout(this.menuCommandSyncTimer); this.menuCommandSyncTimer = null; }
             const commands = this.getRegisteredMenuCommands();
             window.__wBlockUserscriptMenuState = commands;
-
-            if (!(typeof browser !== 'undefined' && browser.runtime && browser.runtime.sendMessage)) {
-                return;
+            if (typeof browser !== 'undefined' && browser.runtime?.sendMessage) {
+                browser.runtime.sendMessage({ action: 'wblock:menu:updateFrameCommands', commands })
+                    .catch(error => wBlockWarn('[wBlock] Failed to sync menu commands to background:', error));
             }
-
-            browser.runtime.sendMessage({
-                action: 'wblock:menu:updateFrameCommands',
-                commands
-            }).catch((error) => {
-                wBlockWarn('[wBlock] Failed to sync menu commands to background:', error);
-            });
         }
 
         attachPageMenuCommandBridge(scriptElement, script) {
-            const bridgeId = script && script.menuBridgeId;
-            if (!bridgeId || !scriptElement) {
-                return;
-            }
-
+            const bridgeId = script?.menuBridgeId;
+            if (!bridgeId || !scriptElement) return;
+            const trustedScriptName = typeof script.name === 'string' && script.name ? script.name : 'Unknown Script';
             scriptElement.setAttribute('data-wblock-menu-bridge', bridgeId);
             this.pageMenuBridgeElements.set(bridgeId, scriptElement);
-            scriptElement.addEventListener('wblock-gm-menu-register', (event) => {
-                const detail = event && event.detail ? event.detail : {};
-                if (detail.bridgeId !== bridgeId || typeof detail.commandId !== 'string' || typeof detail.caption !== 'string') {
-                    return;
-                }
-                this.registerMenuCommandDescriptor(bridgeId, detail.commandId, detail);
+            const onBridge = (type, fn) => scriptElement.addEventListener(type, (event) => {
+                const detail = event?.detail || {};
+                if (detail.bridgeId === bridgeId) fn(detail);
             });
-
-            scriptElement.addEventListener('wblock-gm-menu-unregister', (event) => {
-                const detail = event && event.detail ? event.detail : {};
-                if (detail.bridgeId !== bridgeId || typeof detail.commandId !== 'string') {
-                    return;
-                }
-                this.unregisterMenuCommandDescriptor(bridgeId, detail.commandId);
+            onBridge('wblock-gm-menu-register', (detail) => {
+                if (typeof detail.commandId !== 'string' || typeof detail.caption !== 'string') return;
+                this.registerMenuCommandDescriptor(bridgeId, detail.commandId, {
+                    caption: detail.caption, title: detail.title, accessKey: detail.accessKey, scriptName: trustedScriptName
+                });
             });
-
-            scriptElement.addEventListener('wblock-gm-menu-invoke-result', (event) => {
-                const detail = event && event.detail ? event.detail : {};
-                if (detail.bridgeId !== bridgeId || typeof detail.requestId !== 'string') {
-                    return;
-                }
-
-                const pending = this.pendingMenuInvocations.get(detail.requestId);
-                if (!pending) {
-                    return;
-                }
-
+            onBridge('wblock-gm-menu-unregister', (detail) => {
+                if (typeof detail.commandId === 'string') this.unregisterMenuCommandDescriptor(bridgeId, detail.commandId);
+            });
+            onBridge('wblock-gm-menu-invoke-result', (detail) => {
+                const pending = typeof detail.requestId === 'string' ? this.pendingMenuInvocations.get(detail.requestId) : null;
+                if (!pending) return;
                 this.pendingMenuInvocations.delete(detail.requestId);
                 clearTimeout(pending.timeoutId);
-                pending.resolve({
-                    ok: detail.success !== false,
-                    error: typeof detail.error === 'string' ? detail.error : ''
-                });
+                pending.resolve({ ok: detail.success !== false, error: typeof detail.error === 'string' ? detail.error.slice(0, 200) : '' });
             });
         }
 
         getRegisteredMenuCommands() {
             const commands = [];
-            this.registeredMenuCommands.forEach((bridgeCommands) => {
-                bridgeCommands.forEach((descriptor) => {
-                    commands.push(descriptor);
-                });
-            });
-
-            commands.sort((left, right) => left.sortOrder - right.sortOrder);
-            return commands.map(({ bridgeId, commandId, caption, title, accessKey, scriptName, sortOrder }) => ({
-                bridgeId,
-                commandId,
-                caption,
-                title,
-                accessKey,
-                scriptName,
-                sortOrder
-            }));
+            this.registeredMenuCommands.forEach(bridgeCommands => bridgeCommands.forEach(d => commands.push({ ...d })));
+            return commands.sort((a, b) => a.sortOrder - b.sortOrder);
         }
 
         async invokeMenuCommand(bridgeId, commandId) {
-            if (typeof bridgeId !== 'string' || typeof commandId !== 'string') {
-                return { ok: false, error: 'Invalid menu command request' };
-            }
-
+            if (typeof bridgeId !== 'string' || typeof commandId !== 'string') return { ok: false, error: 'Invalid menu command request' };
             const contentCallbacks = this.contentMenuCommandCallbacks.get(bridgeId);
-            if (contentCallbacks && contentCallbacks.has(commandId)) {
-                try {
-                    await Promise.resolve(contentCallbacks.get(commandId)());
-                    return { ok: true, error: '' };
-                } catch (error) {
-                    return {
-                        ok: false,
-                        error: error && error.message ? error.message : String(error)
-                    };
-                }
+            if (contentCallbacks?.has(commandId)) {
+                try { await Promise.resolve(contentCallbacks.get(commandId)()); return { ok: true, error: '' }; }
+                catch (error) { return { ok: false, error: error?.message ? error.message : String(error) }; }
             }
-
             const bridgeElement = this.pageMenuBridgeElements.get(bridgeId);
-            if (!bridgeElement) {
-                return { ok: false, error: 'Menu command not found' };
-            }
-
+            if (!bridgeElement) return { ok: false, error: 'Menu command not found' };
             const requestId = this.generateRequestId('gmmenuinvoke');
-            return await new Promise((resolve) => {
-                const timeoutId = setTimeout(() => {
-                    this.pendingMenuInvocations.delete(requestId);
-                    resolve({ ok: false, error: 'Menu command timed out' });
-                }, 15000);
-
+            return new Promise((resolve) => {
+                const timeoutId = setTimeout(() => { this.pendingMenuInvocations.delete(requestId); resolve({ ok: false, error: 'Menu command timed out' }); }, 15000);
                 this.pendingMenuInvocations.set(requestId, { resolve, timeoutId });
-                bridgeElement.dispatchEvent(new CustomEvent('wblock-gm-menu-invoke', {
-                    detail: { bridgeId, commandId, requestId }
-                }));
+                bridgeElement.dispatchEvent(new CustomEvent('wblock-gm-menu-invoke', { detail: { bridgeId, commandId, requestId } }));
             });
         }
 
+        generateRequestId(prefix) { return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2)}`; }
 
-
-        generateRequestId(prefix) {
-            return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-        }
-
-        // Unique identifiers for popup commands and isolated runtime streams.
-        // These are not authentication for messages from the page.
         generateSecret(prefix) {
             const bytes = new Uint8Array(16);
-            if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
-                crypto.getRandomValues(bytes);
-            } else {
-                for (let i = 0; i < bytes.length; i += 1) {
-                    bytes[i] = Math.floor(Math.random() * 256);
-                }
-            }
-            let hex = '';
-            for (let i = 0; i < bytes.length; i += 1) {
-                hex += bytes[i].toString(16).padStart(2, '0');
-            }
-            return `${prefix}-${hex}`;
+            if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') crypto.getRandomValues(bytes);
+            else for (let i = 0; i < bytes.length; i += 1) bytes[i] = Math.floor(Math.random() * 256);
+            return `${prefix}-${Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('')}`;
         }
 
         async sendNativeRequest(action, payload = {}) {
@@ -1478,271 +1141,167 @@ if (window.wBlockUserscriptInjectorHasRun) {
                 const initialization = globalThis.__wblockFrameInitialization;
                 delete globalThis.__wblockFrameInitialization;
                 const response = await initialization;
-                // No reply at all is asked again below, directly.
                 if (response) {
                     const hasScripts = Array.isArray(response.userScripts);
-                    return {
-                        userScripts: hasScripts ? response.userScripts : [],
-                        error: hasScripts ? response.userScriptsError : (response.userScriptsError || response.error)
-                    };
+                    return { userScripts: hasScripts ? response.userScripts : [], error: hasScripts ? response.userScriptsError : (response.userScriptsError || response.error) };
                 }
             }
             const requestId = payload.requestId || this.generateRequestId(action);
-            const messagePayload = { ...payload, requestId };
-
-            if (typeof browser !== 'undefined' && browser.runtime && browser.runtime.sendMessage) {
-                const reply = await browser.runtime.sendMessage({ action, ...messagePayload });
-                // Safari resolves with undefined when no background listener
-                // answered, as on the first page of a profile whose background
-                // has not loaded yet. The background answers every request, so
-                // this is a failure to retry, never an empty script list.
+            if (typeof browser !== 'undefined' && browser.runtime?.sendMessage) {
+                const reply = await browser.runtime.sendMessage({ action, ...payload, requestId });
                 if (reply === undefined) throw new Error(`[wBlock] No reply from the background: ${action}`);
                 return reply;
             }
-
             throw new Error('[wBlock] No suitable messaging API found for native requests.');
         }
 
-        getPreferredChunkSize() {
-            // 32 KB chunks were too conservative and forced dozens of native round-trips
-            // for large scripts. 512 KB keeps chunked hydration bounded without making
-            // individual native messages unusually large.
-            return 512 * 1024; // bytes, before base64 expansion
-        }
-
         base64ToBytes(base64) {
-            const binary = atob(base64);
-            const bytes = new Uint8Array(binary.length);
+            const binary = atob(base64), bytes = new Uint8Array(binary.length);
             for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
             return bytes;
         }
 
-        concatBytes(arrays) {
-            const totalLength = arrays.reduce((sum, arr) => sum + arr.length, 0);
-            const out = new Uint8Array(totalLength);
-            let offset = 0;
-            for (const arr of arrays) {
-                out.set(arr, offset);
-                offset += arr.length;
-            }
-            return out;
-        }
-
         async fetchTextFromChunks(action, params) {
-            const decoder = new TextDecoder('utf-8');
-            const chunkSize = this.getPreferredChunkSize();
+            const chunkSize = 512 * 1024;
             const first = await this.sendNativeRequest(action, { ...params, chunkIndex: 0, chunkSize });
-            if (first && first.error) throw new Error(first.error);
-
-            const totalChunks = (first && typeof first.totalChunks === 'number') ? first.totalChunks : 1;
-            if (!Number.isInteger(totalChunks) || totalChunks < 1 || totalChunks > 256) {
-                throw new Error('Invalid userscript chunk response');
-            }
-            const payloadRevision = first && first.payloadRevision;
-            if (!Number.isSafeInteger(payloadRevision) || payloadRevision < 0) {
-                throw new Error('Missing userscript payload revision');
-            }
+            if (first?.error) throw new Error(first.error);
+            const totalChunks = typeof first?.totalChunks === 'number' ? first.totalChunks : 1;
+            if (!Number.isInteger(totalChunks) || totalChunks < 1 || totalChunks > 256) throw new Error('Invalid userscript chunk response');
+            const payloadRevision = first?.payloadRevision;
+            if (!Number.isSafeInteger(payloadRevision) || payloadRevision < 0) throw new Error('Missing userscript payload revision');
+            if (typeof first?.chunk !== 'string') throw new Error('Missing userscript chunk data');
 
             const chunks = new Array(totalChunks);
-            if (!first || typeof first.chunk !== 'string') {
-                throw new Error('Missing userscript chunk data');
-            }
             chunks[0] = first.chunk;
-
-            // Read remaining chunks concurrently, with six workers per transfer.
-            // Responses are assembled by index regardless of completion order.
-            const maxConcurrentChunkRequests = 6;
             let nextChunkIndex = 1;
-            const fetchChunkWorker = async () => {
-                for (;;) {
-                    const i = nextChunkIndex++;
-                    if (i >= totalChunks) return;
+            const workerCount = Math.min(6, Math.max(0, totalChunks - 1));
+            await Promise.all(Array.from({ length: workerCount }, async () => {
+                for (let i; (i = nextChunkIndex++) < totalChunks;) {
                     const resp = await this.sendNativeRequest(action, { ...params, chunkIndex: i, chunkSize, payloadRevision });
-                    if (resp && resp.error) throw new Error(resp.error);
-                    if (!resp || typeof resp.chunk !== 'string') {
-                        throw new Error('Missing userscript chunk data');
-                    }
+                    if (resp?.error) throw new Error(resp.error);
+                    if (typeof resp?.chunk !== 'string') throw new Error('Missing userscript chunk data');
                     chunks[i] = resp.chunk;
                 }
-            };
-            const workerCount = Math.min(maxConcurrentChunkRequests, Math.max(0, totalChunks - 1));
-            const workers = [];
-            for (let w = 0; w < workerCount; w++) {
-                workers.push(fetchChunkWorker());
-            }
-            await Promise.all(workers);
+            }));
 
             const byteArrays = chunks.map(c => this.base64ToBytes(c));
-            return decoder.decode(this.concatBytes(byteArrays));
+            const out = new Uint8Array(byteArrays.reduce((sum, arr) => sum + arr.length, 0));
+            let offset = 0;
+            for (const arr of byteArrays) { out.set(arr, offset); offset += arr.length; }
+            return new TextDecoder('utf-8').decode(out);
         }
 
         async ensureScriptPayload(script) {
             if (script && typeof script.content === 'string' && script.content.length > 0) {
-                // Hydrated payload may already include content/resources.
-                if (script.resources == null && script.resourceContents != null) {
-                    script.resources = script.resourceContents;
-                }
+                if (script.resources == null && script.resourceContents != null) script.resources = script.resourceContents;
                 return script;
             }
-
-            if (!script || !script.id) {
-                throw new Error('Userscript descriptor missing id');
-            }
-
-            if (this.scriptPayloadPromises.has(script.id)) {
-                return await this.scriptPayloadPromises.get(script.id);
-            }
+            if (!script?.id) throw new Error('Userscript descriptor missing id');
+            if (this.scriptPayloadPromises.has(script.id)) return this.scriptPayloadPromises.get(script.id);
 
             const payloadPromise = (async () => {
-                const chunkParams = {
-                    scriptId: script.id,
-                    payloadRevision: script.payloadRevision
-                };
-                // Native validates the page URL and revision for the first request.
-                // Repeat the URL on every request so a chunk cannot cross pages.
-                chunkParams.url = window.location.href;
+                const chunkParams = { scriptId: script.id, payloadRevision: script.payloadRevision, url: window.location.href };
                 const content = await this.fetchTextFromChunks('getUserScriptContentChunk', chunkParams);
-                const resourceNames = Array.isArray(script.resourceNames) ? script.resourceNames : [];
                 const resources = {};
-                for (const resourceName of resourceNames) {
-                    resources[resourceName] = await this.fetchTextFromChunks('getUserScriptResourceChunk', {
-                        ...chunkParams,
-                        resourceName
-                    });
+                for (const resourceName of Array.isArray(script.resourceNames) ? script.resourceNames : []) {
+                    resources[resourceName] = await this.fetchTextFromChunks('getUserScriptResourceChunk', { ...chunkParams, resourceName });
                 }
-
                 return { ...script, content, resources };
             })();
 
             this.scriptPayloadPromises.set(script.id, payloadPromise);
-            try {
-                return await payloadPromise;
-            } catch (error) {
-                this.scriptPayloadPromises.delete(script.id);
-                throw error;
-            }
+            try { return await payloadPromise; }
+            catch (error) { this.scriptPayloadPromises.delete(script.id); throw error; }
         }
 
         setupDocumentEventListeners() {
-            if (this.documentEventsReady) return;
+            if (this.documentEventsReady || document.readyState === 'complete') return;
             this.documentEventsReady = true;
-            // Listen for document ready states to inject pending scripts
-            if (document.readyState !== 'complete') {
-                wBlockLog('[wBlock] Waiting for document readiness.');
-                
-                document.addEventListener('DOMContentLoaded', () => {
-                    wBlockLog('[wBlock] DOMContentLoaded event fired, retrying pending scripts.');
+            const retry = () => this.retryPendingScripts();
+            document.addEventListener('DOMContentLoaded', retry);
+            window.addEventListener('load', retry);
+            if (!document.body && typeof MutationObserver !== 'undefined') {
+                const bodyObserver = new MutationObserver(() => {
+                    if (!document.body) return;
+                    bodyObserver.disconnect();
                     this.retryPendingScripts();
                 });
-                
-                window.addEventListener('load', () => {
-                    wBlockLog('[wBlock] Window load event fired, retrying pending scripts.');
-                    this.retryPendingScripts();
-                });
-
-                if (!document.body && typeof MutationObserver !== 'undefined') {
-                    const bodyObserver = new MutationObserver(() => {
-                        if (!document.body) return;
-                        bodyObserver.disconnect();
-                        wBlockLog('[wBlock] document.body appeared, retrying pending scripts.');
-                        this.retryPendingScripts();
-                    });
-                    bodyObserver.observe(document.documentElement || document, { childList: true, subtree: true });
-                }
-            } else {
-                wBlockLog(`[wBlock] Document already ready (${document.readyState}), no need for event listeners.`);
+                bodyObserver.observe(document.documentElement || document, { childList: true, subtree: true });
             }
         }
 
         async retryPendingScripts() {
-            if (this.pendingScripts.length === 0) {
-                wBlockLog('[wBlock] No pending scripts to retry.');
-                return;
-            }
-
-            wBlockLog(`[wBlock] Retrying ${this.pendingScripts.length} pending scripts...`);
+            if (this.pendingScripts.length === 0) return;
             const scriptsToRetry = [...this.pendingScripts];
             this.pendingScripts = [];
             for (const script of scriptsToRetry) {
-                await this.injectUserScript(script);
+                this.validationPrefetches.delete(this.scriptExecutionKey(script));
+                this.prefetchScriptValidation(script);
             }
+            for (const script of scriptsToRetry) await this.injectUserScript(script);
         }
+
         scriptMatchesCurrentURL(script) {
             try {
                 const pageURL = new URL(window.location.href);
                 const host = pageURL.hostname.toLowerCase();
-                if (Object.prototype.hasOwnProperty.call(script, 'allowedHosts')
-                    && (!Array.isArray(script.allowedHosts) || !script.allowedHosts.some(value => {
-                        const allowed = String(value).trim().toLowerCase();
-                        return allowed && (host === allowed || host.endsWith('.' + allowed));
-                    }))) return false;
-                const disabled = Array.isArray(script.disabledHosts) ? script.disabledHosts : [];
-                if (disabled.some(value => {
-                    const blocked = String(value).trim().toLowerCase();
-                    return blocked && (host === blocked || host.endsWith('.' + blocked));
-                })) return false;
+                const siteHost = host.replace(/\.+$/, '');
+                const hostMatchesList = list => list.some(value => {
+                    const entry = String(value).trim().toLowerCase().replace(/\.+$/, '');
+                    return entry && (siteHost === entry || siteHost.endsWith('.' + entry));
+                });
+                if (Object.prototype.hasOwnProperty.call(script, 'allowedHosts') && (!Array.isArray(script.allowedHosts) || !hostMatchesList(script.allowedHosts))) return false;
+                if (Array.isArray(script.disabledHosts) && hostMatchesList(script.disabledHosts)) return false;
 
+                const target = pageURL.pathname + pageURL.search;
                 return (Array.isArray(script.matches) ? script.matches : []).some(pattern => {
                     const match = String(pattern).match(/^([^:]+):\/\/([^/]+)(\/.*)$/);
                     if (!match) return false;
                     const scheme = match[1].toLowerCase();
-                    const schemeMatches = scheme === '*'
-                        ? pageURL.protocol === 'http:' || pageURL.protocol === 'https:'
-                        : pageURL.protocol === scheme + ':';
-                    if (!schemeMatches) return false;
-
-                    const hostPattern = match[2].toLowerCase();
-                    const hostMatches = hostPattern === '*'
-                        || hostPattern === host
-                        || (hostPattern.startsWith('*.')
-                            && (host === hostPattern.slice(2) || host.endsWith('.' + hostPattern.slice(2))));
-                    if (!hostMatches) return false;
-
-                    const pathPattern = match[3].replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*');
-                    return new RegExp('^' + pathPattern + '$').test(pageURL.pathname + pageURL.search + pageURL.hash);
+                    if (!(scheme === '*' ? (pageURL.protocol === 'http:' || pageURL.protocol === 'https:') : pageURL.protocol === scheme + ':')) return false;
+                    const hp = match[2].toLowerCase();
+                    if (!(hp === '*' || hp === host || (hp.startsWith('*.') && (host === hp.slice(2) || host.endsWith('.' + hp.slice(2)))))) return false;
+                    const parts = match[3].split('*');
+                    if (parts.length === 1) return target === parts[0];
+                    if (!target.startsWith(parts[0]) || !target.endsWith(parts[parts.length - 1])) return false;
+                    let pos = parts[0].length;
+                    const end = target.length - parts[parts.length - 1].length;
+                    if (pos > end) return false;
+                    for (let i = 1; i < parts.length - 1; i += 1) {
+                        if (!parts[i]) continue;
+                        const found = target.indexOf(parts[i], pos);
+                        if (found === -1 || found + parts[i].length > end) return false;
+                        pos = found + parts[i].length;
+                    }
+                    return true;
                 });
             } catch (_) { return false; }
         }
 
         isWarmStartEligible(script) {
-            if (!script || script.isEnabled !== true) return false;
-            if (script.runAt !== 'document-start'
-                || script.noframes === true && window !== window.top) return false;
+            if (!script || script.isEnabled !== true || script.runAt !== 'document-start' || (script.noframes === true && window !== window.top)) return false;
             if (script.kind === 'style') return this.isStyleWarmStartEligible(script);
             const isRemote = script.isLocal === false && /^https:\/\//i.test(script.sourceURL || '');
-            // Cached page scripts retain page authority only, even after validation.
             const isPageWarmStart = script.injectInto === 'page' && (isRemote || script.isLocal === true);
-            const isDarkReaderContentWarmStart = isRemote
-                && script.injectInto === 'content'
-                && script.sourceURL === WBLOCK_DARK_READER_URL
-                && typeof script.contentDigest === 'string'
-                && /^[0-9a-f]{64}$/.test(script.contentDigest);
-            if (!isPageWarmStart && !isDarkReaderContentWarmStart) return false;
-            if (isPageWarmStart && requiresIsolatedGM(script)) return false;
-            if (typeof script.content !== 'string' || !script.content) return false;
-            if (!this.scriptMatchesCurrentURL(script)) return false;
+            const isDarkReaderContentWarmStart = isRemote && script.injectInto === 'content'
+                && script.sourceURL === WBLOCK_DARK_READER_URL && typeof script.contentDigest === 'string' && /^[0-9a-f]{64}$/.test(script.contentDigest);
+            if ((!isPageWarmStart && !isDarkReaderContentWarmStart) || (isPageWarmStart && requiresIsolatedGM(script))) return false;
+            if (typeof script.content !== 'string' || !script.content || !this.scriptMatchesCurrentURL(script)) return false;
             if ((script.includes || []).length || (script.excludes || []).length || (script.excludeMatches || []).length) return false;
             if ((script.resourceNames || []).length || (script.resourceURLs || []).length
-                || script.resources && Object.keys(script.resources).length
+                || (script.resources && Object.keys(script.resources).length)
                 || Object.prototype.hasOwnProperty.call(script, 'storageSnapshot')) return false;
             if (script.storageBridgeId || script.menuBridgeId || script.xhrBridgeId || script.portBridgeId) return false;
             const safeGrants = new Set(['none', 'unsafewindow', 'gm_info', 'gm.info']);
-            // Content-world GM_xmlhttpRequest holds no secret; the background
-            // checks each request against native policy for this script and page.
-            if (usesPageOnlyNetwork(script) || isDarkReaderContentWarmStart) {
-                safeGrants.add('gm_xmlhttprequest'); safeGrants.add('gm.xmlhttprequest');
-            }
-            const grants = Array.isArray(script.grant) ? script.grant : [];
-            return grants.every(grant => safeGrants.has(String(grant).toLowerCase()));
+            if (usesPageOnlyNetwork(script) || isDarkReaderContentWarmStart) { safeGrants.add('gm_xmlhttprequest'); safeGrants.add('gm.xmlhttprequest'); }
+            return (Array.isArray(script.grant) ? script.grant : []).every(grant => safeGrants.has(String(grant).toLowerCase()));
         }
 
-        // Cached CSS needs both a matching digest and current site permission.
         isStyleWarmStartEligible(style) {
-            if (typeof style.content !== 'string' || !style.content) return false;
-            if (typeof style.contentDigest !== 'string' || !/^[0-9a-f]{64}$/.test(style.contentDigest)) return false;
-            if (!this.scriptMatchesCurrentURL(style)) return false;
-            if ((style.includes || []).length || (style.excludes || []).length || (style.excludeMatches || []).length) return false;
-            return true;
+            return typeof style.content === 'string' && Boolean(style.content)
+                && typeof style.contentDigest === 'string' && /^[0-9a-f]{64}$/.test(style.contentDigest)
+                && this.scriptMatchesCurrentURL(style)
+                && !((style.includes || []).length || (style.excludes || []).length || (style.excludeMatches || []).length);
         }
 
         loadWarmStartScripts() {
@@ -1750,9 +1309,7 @@ if (window.wBlockUserscriptInjectorHasRun) {
                 const raw = readWarmStartCache();
                 if (!raw) return null;
                 this.hadWarmStartCache = true;
-                // A UTF-16 unit is at most 3 UTF-8 bytes; encode only near the limit.
-                if (raw.length * 3 > WBLOCK_WARM_START_MAX_BYTES
-                    && new TextEncoder().encode(raw).length > WBLOCK_WARM_START_MAX_BYTES) {
+                if (raw.length * 3 > WBLOCK_WARM_START_MAX_BYTES && new TextEncoder().encode(raw).length > WBLOCK_WARM_START_MAX_BYTES) {
                     removeWarmStartCache();
                     this.hadWarmStartCache = false;
                     return;
@@ -1760,25 +1317,17 @@ if (window.wBlockUserscriptInjectorHasRun) {
                 const cache = JSON.parse(raw);
                 const age = cache && Number.isFinite(cache.savedAt) ? Date.now() - cache.savedAt : -1;
                 const readable = cache && cache.version === 1 && Array.isArray(cache.scripts);
-                // The guard is plain CSS, so it needs no trust and outlives the lease.
-                const darkReader = readable && cache.scripts.find(script => script && script.isEnabled === true
-                    && script.sourceURL === WBLOCK_DARK_READER_URL && this.scriptMatchesCurrentURL(script));
+                const darkReader = readable && cache.scripts.find(s => s?.isEnabled === true && s.sourceURL === WBLOCK_DARK_READER_URL && this.scriptMatchesCurrentURL(s));
                 if (darkReader) this.showDarkReaderGuard(darkReader);
                 if (!readable || age < 0 || age > WBLOCK_WARM_START_LEASE_MS) {
                     removeWarmStartCache();
                     this.hadWarmStartCache = false;
                     return;
                 }
-                const scripts = cache.scripts
-                    .filter(script => this.isWarmStartEligible(script))
-                    .slice(0, WBLOCK_WARM_START_MAX_SCRIPTS)
-                    .map(script => {
-                        const {
-                            storageBridgeId, menuBridgeId, xhrBridgeId, portBridgeId,
-                            storageSnapshot, __wblockWarmStart, ...cached
-                        } = script;
-                        return { ...cached, __wblockWarmStart: true };
-                    });
+                const scripts = cache.scripts.filter(s => this.isWarmStartEligible(s)).slice(0, WBLOCK_WARM_START_MAX_SCRIPTS).map(script => {
+                    const { storageBridgeId, menuBridgeId, xhrBridgeId, portBridgeId, storageSnapshot, __wblockWarmStart, ...cached } = script;
+                    return { ...cached, __wblockWarmStart: true };
+                });
                 if (scripts.length) {
                     const validationDispatch = this.prepareWarmStartValidations(scripts);
                     this.injectUserScripts(scripts);
@@ -1792,41 +1341,29 @@ if (window.wBlockUserscriptInjectorHasRun) {
             return null;
         }
 
-        // Dark Reader waits on native validation, which lands well after first
-        // paint. Paint the root dark meanwhile (#973). The guard goes just before
-        // Dark Reader runs, since its adapter installs its own and must not
-        // measure ours, or once this load turns out not to run it.
         darkReaderFollowsSystem(script) {
-            return script.followsSystem !== false
-                && !String(script.content).startsWith('const __wblockDarkReaderFollowsSystemAppearance = false;');
+            return script.followsSystem !== false && !String(script.content).startsWith('const __wblockDarkReaderFollowsSystemAppearance = false;');
         }
 
         showDarkReaderGuard(script) {
             if (window !== window.top) return;
-            const followsSystem = this.darkReaderFollowsSystem(script);
-            if (followsSystem && !(typeof matchMedia === 'function' && matchMedia('(prefers-color-scheme: dark)').matches)) return;
+            if (this.darkReaderFollowsSystem(script) && !(typeof matchMedia === 'function' && matchMedia('(prefers-color-scheme: dark)').matches)) return;
             const guard = document.createElement('style');
-            // Dark Reader's own fallback, so the page looks the same once it takes over.
             guard.textContent = 'html { color-scheme: dark !important; } html, body, body :not(iframe) { background-color: #181a1b !important; border-color: #776e62 !important; color: #e8e6e3 !important; }';
             this.darkReaderGuard = guard;
-            this.waitForDocumentRoot().then(root => {
-                if (this.darkReaderGuard === guard) root.appendChild(guard);
-            });
+            this.waitForDocumentRoot().then(root => { if (this.darkReaderGuard === guard) root.appendChild(guard); });
             setTimeout(() => this.removeDarkReaderGuard(), 3000);
         }
 
         removeDarkReaderGuard(script) {
-            if (!this.darkReaderGuard || script && script.sourceURL !== WBLOCK_DARK_READER_URL) return;
+            if (!this.darkReaderGuard || (script && script.sourceURL !== WBLOCK_DARK_READER_URL)) return;
             this.darkReaderGuard.remove();
             this.darkReaderGuard = null;
         }
 
         async warmStartContentDigest(content) {
-            if (typeof crypto === 'undefined' || !crypto.subtle || typeof crypto.subtle.digest !== 'function') {
-                return null;
-            }
-            const bytes = new TextEncoder().encode(content);
-            const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+            if (typeof crypto === 'undefined' || typeof crypto.subtle?.digest !== 'function') return null;
+            const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(content)));
             return Array.from(digest, byte => byte.toString(16).padStart(2, '0')).join('');
         }
 
@@ -1834,14 +1371,12 @@ if (window.wBlockUserscriptInjectorHasRun) {
             const validationDispatches = [];
             for (const script of scripts) {
                 if (!this.isWarmStartEligible(script)) continue;
-                const key = this.scriptExecutionKey(script);
                 let markDispatched;
                 const dispatched = new Promise(resolve => { markDispatched = resolve; });
                 const validation = (async () => {
                     try {
                         if (script.injectInto === 'content' || script.kind === 'style') {
-                            const actualDigest = await this.warmStartContentDigest(script.content);
-                            if (actualDigest !== script.contentDigest) return { ok: false, error: 'userscript-integrity-mismatch' };
+                            if (await this.warmStartContentDigest(script.content) !== script.contentDigest) return { ok: false, error: 'userscript-integrity-mismatch' };
                         }
                         const nativeValidation = this.requestScriptValidation(script);
                         markDispatched();
@@ -1850,7 +1385,7 @@ if (window.wBlockUserscriptInjectorHasRun) {
                         markDispatched();
                     }
                 })();
-                this.warmStartValidationPromises.set(key, validation);
+                this.warmStartValidationPromises.set(script, validation);
                 validationDispatches.push(dispatched);
             }
             return validationDispatches.length > 0 ? Promise.all(validationDispatches) : null;
@@ -1859,250 +1394,120 @@ if (window.wBlockUserscriptInjectorHasRun) {
         persistWarmStartScripts(scripts) {
             try {
                 if ((!scripts || scripts.length === 0) && !this.hadWarmStartCache) return;
-                // Serialize and measure each script once; the cache is the
-                // JSON of { version, savedAt, scripts } built from these parts.
                 const savedAt = Date.now();
                 const head = JSON.stringify({ version: 1, savedAt, scripts: [] }).slice(0, -2);
-                const encoder = new TextEncoder();
-                const parts = [];
+                const encoder = new TextEncoder(), parts = [];
                 let bytes = encoder.encode(head).length + 2;
                 for (const script of scripts) {
                     if (parts.length >= WBLOCK_WARM_START_MAX_SCRIPTS) break;
                     let part;
                     if (this.isWarmStartEligible(script)) {
-                        const {
-                            storageBridgeId, menuBridgeId, xhrBridgeId, portBridgeId,
-                            storageSnapshot, __wblockWarmStart, ...cached
-                        } = script;
+                        const { storageBridgeId, menuBridgeId, xhrBridgeId, portBridgeId, storageSnapshot, disabledHosts, allowedHosts, __wblockWarmStart, ...cached } = script;
                         part = JSON.stringify(cached);
                     } else if (script?.sourceURL === WBLOCK_DARK_READER_URL && script.isEnabled && script.storageSnapshot) {
-                        // Site overrides require fresh native storage. Cache only enough to paint before it arrives.
-                        part = JSON.stringify({
-                            sourceURL: script.sourceURL, isEnabled: true, matches: script.matches,
-                            followsSystem: this.darkReaderFollowsSystem(script)
-                        });
+                        part = JSON.stringify({ sourceURL: script.sourceURL, isEnabled: true, matches: script.matches, followsSystem: this.darkReaderFollowsSystem(script) });
                     } else continue;
                     const partBytes = encoder.encode(part).length + (parts.length > 0 ? 1 : 0);
-                    if (bytes + partBytes <= WBLOCK_WARM_START_MAX_BYTES) {
-                        parts.push(part);
-                        bytes += partBytes;
-                    }
+                    if (bytes + partBytes <= WBLOCK_WARM_START_MAX_BYTES) { parts.push(part); bytes += partBytes; }
                 }
-                // Every frame lands here. A page with nothing to cache keeps no
-                // entry, and an unchanged cache is rewritten only to renew its
-                // lease, at most once a minute.
                 if (parts.length === 0) {
-                    if (this.hadWarmStartCache) {
-                        removeWarmStartCache();
-                        this.hadWarmStartCache = false;
-                    }
+                    if (this.hadWarmStartCache) { removeWarmStartCache(); this.hadWarmStartCache = false; }
                     return;
                 }
                 const previous = readWarmStartCache();
                 const scriptsJSON = parts.join(',') + ']}';
                 const previousAt = previous && /^\{"version":1,"savedAt":(\d+),"scripts":\[/.exec(previous);
                 if (previousAt && savedAt - previousAt[1] >= 0 && savedAt - previousAt[1] < 60 * 1000
-                    && previous.length === previousAt[0].length + scriptsJSON.length
-                    && previous.endsWith(scriptsJSON)) return;
+                    && previous.length === previousAt[0].length + scriptsJSON.length && previous.endsWith(scriptsJSON)) return;
                 writeWarmStartCache(head + scriptsJSON);
                 this.hadWarmStartCache = true;
-            } catch (_) { /* page storage is optional */ }
+            } catch (_) {}
         }
 
         requestUserScripts(attempt = 0, generation = this.documentStartRequestGeneration) {
             if (this.pageHidden || generation !== this.documentStartRequestGeneration) return;
-            const url = window.location.href;
-            wBlockLog(`[wBlock] Requesting userscripts for URL: ${url}`);
-
-            this.sendNativeRequest('getUserScripts', {
-                url,
-                includeContent: true,
-                // Keep ordinary scripts within one chunk-sized response. Native grants
-                // document-start scripts a larger allowance so timing-critical shims arrive
-                // inline (no chunked round-trips) and can run before the page's own code.
-                maxInlineContentBytes: 512 * 1024
-            })
+            this.sendNativeRequest('getUserScripts', { url: window.location.href, includeContent: true, maxInlineContentBytes: 512 * 1024 })
                 .then((response) => {
                     if (generation !== this.documentStartRequestGeneration) return;
-                    if (response && response.error) {
-                        throw new Error(response.error);
-                    }
-
-                    const scripts = response && response.userScripts ? response.userScripts : [];
+                    if (response?.error) throw new Error(response.error);
+                    const scripts = response?.userScripts || [];
                     this.persistWarmStartScripts(scripts);
-                    if (!scripts.some(script => script && script.sourceURL === WBLOCK_DARK_READER_URL)) this.removeDarkReaderGuard();
+                    if (!scripts.some(s => s?.sourceURL === WBLOCK_DARK_READER_URL)) this.removeDarkReaderGuard();
                     this.enableReturnYouTubeDislikePrefetch(scripts);
-                    if (scripts.length === 0) wBlockLog('[wBlock] No userscripts found in getUserScripts response.');
                     this.injectUserScripts(scripts, generation);
                 })
-                .catch((error) => {
-                    this.retryUserScriptRequest(attempt, error, generation);
-                });
+                .catch((error) => this.retryUserScriptRequest(attempt, error, generation));
         }
 
         enableReturnYouTubeDislikePrefetch(scripts) {
             if (this.rydPrefetchEnabled || typeof fetch !== 'function') return;
-            const hasRYD = scripts.some((script) =>
-                script && script.name === 'Return YouTube Dislike'
-                    && /^https:\/\/raw\.githubusercontent\.com\/Anarios\/return-youtube-dislike\//i.test(script.sourceURL || '')
-            );
-            if (!hasRYD) return;
-
+            if (!scripts.some(s => s?.name === 'Return YouTube Dislike' && /^https:\/\/raw\.githubusercontent\.com\/Anarios\/return-youtube-dislike\//i.test(s.sourceURL || ''))) return;
             this.rydPrefetchEnabled = true;
-            const prefetchCurrentVideo = () => setTimeout(() => this.prefetchReturnYouTubeDislike(), 0);
-            document.addEventListener('yt-navigate-start', prefetchCurrentVideo, true);
+            document.addEventListener('yt-navigate-start', () => setTimeout(() => this.prefetchReturnYouTubeDislike(), 0), true);
             this.prefetchReturnYouTubeDislike();
         }
 
         prefetchReturnYouTubeDislike() {
             const pageURL = new URL(window.location.href);
             if (!/(^|\.)youtube\.com$/i.test(pageURL.hostname) || pageURL.hostname === 'music.youtube.com') return;
-            const videoId = pageURL.pathname.startsWith('/shorts/')
-                ? pageURL.pathname.split('/')[2]
-                : pageURL.searchParams.get('v');
+            const videoId = pageURL.pathname.startsWith('/shorts/') ? pageURL.pathname.split('/')[2] : pageURL.searchParams.get('v');
             if (!/^[A-Za-z0-9_-]{11}$/.test(videoId || '')) return;
-
-            const url = `https://returnyoutubedislikeapi.com/votes?videoId=${encodeURIComponent(videoId)}`;
-            fetch(url).then(response => response.text()).catch(() => {});
+            fetch(`https://returnyoutubedislikeapi.com/votes?videoId=${encodeURIComponent(videoId)}`).then(r => r.text()).catch(() => {});
         }
 
         retryUserScriptRequest(attempt, error, generation = this.documentStartRequestGeneration) {
             const delay = this.userScriptRequestRetryDelays[attempt];
-            if (typeof delay !== 'number') {
-                wBlockError('[wBlock] Failed to request userscripts:', error);
-                return;
-            }
+            if (typeof delay !== 'number') { wBlockError('[wBlock] Failed to request userscripts:', error); return; }
             wBlockError(`[wBlock] Userscript request ${attempt + 1} failed, retrying in ${delay} ms:`, error);
-
-            setTimeout(() => {
-                if (generation === this.documentStartRequestGeneration) {
-                    this.requestUserScripts(attempt + 1, generation);
-                }
-            }, delay);
+            setTimeout(() => { if (generation === this.documentStartRequestGeneration) this.requestUserScripts(attempt + 1, generation); }, delay);
         }
 
         setupMessageListener() {
-            if (this.messageListenerAttached) {
-                wBlockLog('[wBlock] Message listener already attached.');
-                return;
-            }
-            wBlockLog('[wBlock] Setting up message listener.');
-
-            if (typeof browser !== 'undefined' && browser.runtime && browser.runtime.onMessage) {
-                wBlockLog('[wBlock] Using browser.runtime.onMessage for listening.');
+            if (this.messageListenerAttached) return;
+            if (typeof browser !== 'undefined' && browser.runtime?.onMessage) {
                 listenWhileShown(browser.runtime.onMessage, (message) => {
-                    wBlockLog('[wBlock] Received message via browser.runtime.onMessage:', message);
-
-                    if (message && message.type === 'wblock:clearDocumentStartSessionCache') {
-                        this.invalidateDocumentStartSessionCache();
-                        return Promise.resolve({ ok: true });
-                    }
-
-                    if (message && message.type === 'wblock:menu:invokeCommand') {
-                        return this.invokeMenuCommand(message.bridgeId, message.commandId);
-                    }
-
-                    if (message && message.type === 'wblock:menu:syncState') {
-                        this.syncMenuCommandsToBackground();
-                        return Promise.resolve({ ok: true });
-                    }
-
-                    if (message && message.type === 'wblock:gm-port-message') {
-                        // Isolated wrappers receive this directly from runtime.onMessage.
-                        return Promise.resolve({ ok: true });
-                    }
-
-                    let scriptsToInject = null;
-                    if (message && message.userScripts) {
-                        scriptsToInject = message.userScripts;
-                    } else if (message && message.payload && message.payload.userScripts) {
-                        scriptsToInject = message.payload.userScripts;
-                    }
-
-                    if (scriptsToInject) {
-                        wBlockLog('[wBlock] Extracted userscripts from message (browser.runtime.onMessage):', scriptsToInject);
-                        this.injectUserScripts(scriptsToInject);
-                    } else {
-                        wBlockLog('[wBlock] No userscripts found in received message (browser.runtime.onMessage).');
-                    }
-
+                    if (message?.type === 'wblock:clearDocumentStartSessionCache') { this.invalidateDocumentStartSessionCache(); return Promise.resolve({ ok: true }); }
+                    if (message?.type === 'wblock:menu:invokeCommand') return this.invokeMenuCommand(message.bridgeId, message.commandId);
+                    if (message?.type === 'wblock:menu:syncState') { this.syncMenuCommandsToBackground(); return Promise.resolve({ ok: true }); }
+                    if (message?.type === 'wblock:gm-port-message') return Promise.resolve({ ok: true });
+                    const scriptsToInject = message?.userScripts || message?.payload?.userScripts;
+                    if (scriptsToInject) this.injectUserScripts(scriptsToInject);
                 });
                 this.messageListenerAttached = true;
                 this.extensionContextAvailable = true;
-                wBlockLog('[wBlock] browser.runtime.onMessage listener attached.');
-            } else {
-                if (!this.extensionContextUnavailableLogged) {
-                    this.extensionContextUnavailableLogged = true;
-                    wBlockWarn('[wBlock] Extension context is unavailable in this frame.');
-                }
+            } else if (!this.extensionContextUnavailableLogged) {
+                this.extensionContextUnavailableLogged = true;
+                wBlockWarn('[wBlock] Extension context is unavailable in this frame.');
             }
         }
 
         injectUserScripts(userScripts, generation = this.documentStartRequestGeneration) {
-            if (this.pageHidden || generation !== this.documentStartRequestGeneration) return;
-            wBlockLog('[wBlock] injectUserScripts called with:', userScripts);
-            if (!Array.isArray(userScripts)) {
-                wBlockWarn('[wBlock] injectUserScripts called with non-array:', userScripts);
-                return;
-            }
-            if (userScripts.length === 0) {
-                wBlockLog('[wBlock] No userscripts to inject.');
-                return;
-            }
+            if (this.pageHidden || generation !== this.documentStartRequestGeneration || !Array.isArray(userScripts) || userScripts.length === 0) return;
             const runAtPriority = { 'document-start': 0, 'document-body': 1, 'document-end': 2, 'document-idle': 3 };
-            const orderedScripts = [...userScripts].sort((left, right) => {
-                const leftPriority = runAtPriority[left && left.runAt] ?? 2;
-                const rightPriority = runAtPriority[right && right.runAt] ?? 2;
-                return leftPriority - rightPriority;
+            const orderedScripts = [...userScripts].sort((a, b) => (runAtPriority[a?.runAt] ?? 2) - (runAtPriority[b?.runAt] ?? 2));
+            // Preload payloads and dispatch native validation in parallel while preserving execution order (#537).
+            orderedScripts.filter(s => s?.id).forEach(script => {
+                this.ensureScriptPayload(script)
+                    .then(fullScript => this.prefetchScriptValidation(fullScript))
+                    .catch(error => wBlockWarn(`[wBlock] Failed to preload userscript payload for ${script.name}:`, error));
             });
-
-            // Hydrate payloads and dispatch native execution validation for every
-            // script up front. The ordered loop below still executes
-            // scripts one at a time, but their native round-trips overlap instead of
-            // serializing, so a queued script no longer loses the race against the
-            // page's own code just because other scripts are enabled (issue #537).
-            orderedScripts
-                .filter(script => script && script.id)
-                .forEach(script => {
-                    this.ensureScriptPayload(script)
-                        .then(fullScript => this.prefetchScriptValidation(fullScript))
-                        .catch(error => {
-                            wBlockWarn(`[wBlock] Failed to preload userscript payload for ${script.name}:`, error);
-                        });
-                });
-
-            // Await each script: payload hydration and execution must preserve native order.
-            const runInOrder = async () => {
+            (async () => {
                 for (const script of orderedScripts) {
                     if (generation !== this.documentStartRequestGeneration) return;
                     await this.injectUserScript(script, generation);
                 }
-            };
-            runInOrder().catch(error => wBlockWarn('[wBlock] Ordered userscript injection failed:', error));
+            })().catch(error => wBlockWarn('[wBlock] Ordered userscript injection failed:', error));
         }
 
-        scriptExecutionKey(script) {
-            return script && script.id ? String(script.id) : String(script && script.name || '');
-        }
+        scriptExecutionKey(script) { return script?.id ? String(script.id) : String(script?.name || ''); }
 
         async injectUserScript(script, generation = this.documentStartRequestGeneration) {
-            if (generation !== this.documentStartRequestGeneration) return;
-            if (!script || !script.name) {
-                wBlockWarn('[wBlock] Attempted to inject invalid script object:', script);
-                return;
-            }
-            wBlockLog(`[wBlock] Processing userscript: ${script.name}`);
-
+            if (generation !== this.documentStartRequestGeneration || !script?.name) return;
             const executionKey = this.scriptExecutionKey(script);
             if (this.injectedScripts.has(executionKey)) {
                 this.notifyPageFeatures(executionKey, script.runtimeFeatures);
-                wBlockLog(`[wBlock] Userscript ${script.name} already injected. Skipping.`);
                 return;
             }
-            // A copy of this script may still be in flight, usually a warm-start
-            // copy waiting on native validation. Run after it, not instead of
-            // it: native rejects a copy cached under an earlier native host
-            // (first page after Safari starts), and this one must then run.
             const previous = this.scriptInjections.get(executionKey);
             const injection = (async () => {
                 await previous;
@@ -2122,9 +1527,7 @@ if (window.wBlockUserscriptInjectorHasRun) {
                     for (let offset = 0; offset < pending.length; offset += 256) {
                         const batch = pending.slice(offset, offset + 256);
                         try {
-                            const reply = await this.sendNativeRequest('validateUserScriptExecutions', {
-                                scripts: batch.map(entry => entry.request)
-                            });
+                            const reply = await this.sendNativeRequest('validateUserScriptExecutions', { scripts: batch.map(e => e.request) });
                             batch.forEach((entry, index) => entry.resolve(reply?.results?.[index] || { ok: false }));
                         } catch (error) {
                             batch.forEach(entry => entry.reject(error));
@@ -2132,16 +1535,17 @@ if (window.wBlockUserscriptInjectorHasRun) {
                     }
                 });
             }
-            return new Promise((resolve, reject) => this.pendingValidations.push({ resolve, reject, request: {
-                scriptId: script.id,
-                payloadRevision: script.payloadRevision,
-                ...(typeof script.contentDigest === 'string' && script.contentDigest.length > 0
-                    ? { contentDigest: script.contentDigest } : {})
-            }}));
+            return new Promise((resolve, reject) => this.pendingValidations.push({
+                resolve, reject,
+                request: {
+                    scriptId: script.id, payloadRevision: script.payloadRevision,
+                    ...(typeof script.contentDigest === 'string' && script.contentDigest ? { contentDigest: script.contentDigest } : {})
+                }
+            }));
         }
 
         prefetchScriptValidation(script) {
-            if (!script || !script.id || script.__wblockWarmStart === true) return;
+            if (!script?.id || script.__wblockWarmStart === true || (script.kind !== 'style' && !this.shouldRunScript(script))) return;
             if (!Number.isSafeInteger(script.payloadRevision) || script.payloadRevision < 0) return;
             const executionKey = this.scriptExecutionKey(script);
             if (this.injectedScripts.has(executionKey)) return;
@@ -2149,44 +1553,30 @@ if (window.wBlockUserscriptInjectorHasRun) {
             const existing = this.validationPrefetches.get(executionKey);
             if (existing && existing.url === url && existing.payloadRevision === script.payloadRevision) return;
             const promise = this.requestScriptValidation(script);
-            // The outcome is consumed (or the request retried) in
-            // validateScriptForExecution; never surface an unhandled rejection here.
             promise.catch(() => {});
             this.validationPrefetches.set(executionKey, { url, payloadRevision: script.payloadRevision, promise });
         }
 
         async validateScriptForExecution(script, generation) {
-            if (!script || !script.id || !Number.isSafeInteger(script.payloadRevision) || script.payloadRevision < 0) {
-                return false;
-            }
+            if (!script?.id || !Number.isSafeInteger(script.payloadRevision) || script.payloadRevision < 0) return false;
             const executionKey = this.scriptExecutionKey(script);
-            const warmValidation = script.__wblockWarmStart === true
-                ? this.warmStartValidationPromises.get(executionKey)
-                : null;
             let result;
-            if (warmValidation) {
+            if (script.__wblockWarmStart === true) {
+                const warmValidation = this.warmStartValidationPromises.get(script);
+                if (!warmValidation) return false;
                 result = await warmValidation;
             } else {
                 const prefetched = this.validationPrefetches.get(executionKey);
                 this.validationPrefetches.delete(executionKey);
-                if (prefetched && prefetched.url === window.location.href
-                    && prefetched.payloadRevision === script.payloadRevision) {
-                    try {
-                        result = await prefetched.promise;
-                    } catch (_) {
-                        result = await this.requestScriptValidation(script);
-                    }
+                if (prefetched && prefetched.url === window.location.href && prefetched.payloadRevision === script.payloadRevision) {
+                    try { result = await prefetched.promise; } catch (_) { result = await this.requestScriptValidation(script); }
                 } else {
                     result = await this.requestScriptValidation(script);
                 }
             }
             if (!result || result.ok !== true) {
-                if (result && result.error) wBlockLog(`[wBlock] Native execution validation rejected ${script.name}: ${result.error}`);
-                // The script list changed after native sent this copy. Ask for
-                // the current one, once: a copy from that request never asks again.
-                if (result && result.error === 'userscript-state-changed' && script.__wblockWarmStart !== true
-                    && generation === this.documentStartRequestGeneration
-                    && generation !== this.stateChangeRetryGeneration) {
+                if (result?.error === 'userscript-state-changed' && script.__wblockWarmStart !== true
+                    && generation === this.documentStartRequestGeneration && generation !== this.stateChangeRetryGeneration) {
                     this.stateChangeRetryGeneration = generation + 1;
                     this.invalidateDocumentStartSessionCache();
                 }
@@ -2196,19 +1586,10 @@ if (window.wBlockUserscriptInjectorHasRun) {
         }
 
         async injectSingleScriptAsync(script, generation = this.documentStartRequestGeneration) {
-            if (generation !== this.documentStartRequestGeneration) return;
-            // Check @noframes directive - skip if in iframe
-            if (script.noframes && window !== window.top) {
-                wBlockLog(`[wBlock] Skipping ${script.name} in iframe due to @noframes directive`);
-                return;
-            }
-            // Userstyles bypass the userscript machinery entirely: the payload is
-            // ready-to-apply CSS, so inject a <style> element and stop.
+            if (generation !== this.documentStartRequestGeneration || (script.noframes && window !== window.top)) return;
+            const executionKey = this.scriptExecutionKey(script);
             if (script.kind === 'style') {
-                const executionKey = this.scriptExecutionKey(script);
-                if (this.injectedScripts.has(executionKey) || this.injectingScripts.get(executionKey) === generation) {
-                    return;
-                }
+                if (this.injectedScripts.has(executionKey) || this.injectingScripts.get(executionKey) === generation) return;
                 this.injectingScripts.set(executionKey, generation);
                 try {
                     const fullStyle = await this.ensureScriptPayload(script);
@@ -2217,143 +1598,85 @@ if (window.wBlockUserscriptInjectorHasRun) {
                     if (css.length > 0) {
                         await this.waitForDocumentRoot();
                         if (generation !== this.documentStartRequestGeneration) return;
-                        const validated = await this.validateScriptForExecution(fullStyle, generation);
-                        if (generation !== this.documentStartRequestGeneration || !validated) return;
+                        if (!await this.validateScriptForExecution(fullStyle, generation) || generation !== this.documentStartRequestGeneration) return;
                         this.injectStyleElement(fullStyle, css);
-                        if (generation === this.documentStartRequestGeneration) {
-                            this.injectedScripts.add(executionKey);
-                        }
+                        if (generation === this.documentStartRequestGeneration) this.injectedScripts.add(executionKey);
                     }
                 } finally {
-                    if (this.injectingScripts.get(executionKey) === generation) {
-                        this.injectingScripts.delete(executionKey);
-                    }
+                    if (this.injectingScripts.get(executionKey) === generation) this.injectingScripts.delete(executionKey);
                 }
                 return;
             }
 
             if (!this.shouldRunScript(script)) {
-                // Add to pending scripts if it's not ready to run
                 if (!this.pendingScripts.some(s => s.name === script.name)) {
-                    wBlockLog(`[wBlock] Adding ${script.name} to pending scripts list.`);
                     this.pendingScripts.push(script);
                     this.setupDocumentEventListeners();
                 }
                 return;
             }
 
-            const executionKey = this.scriptExecutionKey(script);
             this.injectingScripts.set(executionKey, generation);
             const warmStart = script.__wblockWarmStart === true;
             if (warmStart) {
-                // The warm-start cache belongs to the page. Strip every bridge field
-                // before the first await. Cached page code receives no native capability.
-                delete script.storageBridgeId;
-                delete script.menuBridgeId;
-                delete script.xhrBridgeId;
-                delete script.portBridgeId;
-                delete script.storageSnapshot;
+                delete script.storageBridgeId; delete script.menuBridgeId; delete script.xhrBridgeId;
+                delete script.portBridgeId; delete script.storageSnapshot;
             }
             try {
                 if (script.runAt === 'document-idle' && typeof requestIdleCallback === 'function') {
                     await new Promise(resolve => requestIdleCallback(resolve, { timeout: 1000 }));
                     if (generation !== this.documentStartRequestGeneration) return;
                 }
-                const fullScript = await this.ensureScriptPayload(script);
+                const hydratedScript = await this.ensureScriptPayload(script);
+                const fullScript = warmStart ? hydratedScript : { ...hydratedScript };
                 if (generation !== this.documentStartRequestGeneration) return;
                 if (warmStart) fullScript.storageSnapshot = {};
-                if (!warmStart && fullScript.id && !fullScript.menuBridgeId) {
-                    fullScript.menuBridgeId = this.generateSecret('gmmenu');
-                }
-                // Token used to namespace this script's GM runtime ports so other
-                // page scripts cannot guess the channel name and spoof port
-                // messages (see channelNameForPort in the wrapper).
-                if (!warmStart && !fullScript.portBridgeId) {
-                    fullScript.portBridgeId = this.generateSecret('gmport');
-                }
+                if (!warmStart && fullScript.id && !fullScript.menuBridgeId) fullScript.menuBridgeId = this.generateSecret('gmmenu');
+                if (!warmStart && !fullScript.portBridgeId) fullScript.portBridgeId = this.generateSecret('gmport');
 
                 const injectInto = requiresIsolatedGM(fullScript) ? 'content' : (fullScript.injectInto || 'page');
                 if (injectInto !== 'content') {
-                    // No secret, arbitrary storage snapshot or native capability enters MAIN.
-                    delete fullScript.storageBridgeId;
-                    delete fullScript.xhrBridgeId;
-                    delete fullScript.portBridgeId;
-                }
-                wBlockLog(`[wBlock] Injecting userscript: ${fullScript.name} (mode: ${injectInto})`);
-
-                // Page-world injection requires an element parent. Start fetching
-                // document-start scripts immediately, but wait only until <html>
-                // exists—not until DOMContentLoaded—before appending the wrapper.
-                if (injectInto !== 'content') {
+                    delete fullScript.storageBridgeId; delete fullScript.xhrBridgeId; delete fullScript.portBridgeId;
                     await this.waitForDocumentRoot();
                     if (generation !== this.documentStartRequestGeneration) return;
-                    if (fullScript.runAt === 'document-start' && !getCspNonce()) {
-                        if (fullScript.wblockWaitForCspNonce || !this.inlinePageScriptsCanRun()) {
-                            await this.waitForCspNonce();
-                        }
+                    if (fullScript.runAt === 'document-start' && !getCspNonce() && (fullScript.wblockWaitForCspNonce || !this.inlinePageScriptsCanRun())) {
+                        await this.waitForCspNonce();
                     }
                 }
 
                 if (generation !== this.documentStartRequestGeneration) return;
-                // Cached code must obey current site permissions before it runs, too.
-                const validated = await this.validateScriptForExecution(fullScript, generation);
-                if (generation !== this.documentStartRequestGeneration || !validated) return;
-                // Styles and scripts waiting for their run-at phase need no GM bridges.
+                if (!await this.validateScriptForExecution(fullScript, generation) || generation !== this.documentStartRequestGeneration) return;
                 if (!this.scriptRuntimeReady) {
                     this.scriptRuntimeReady = true;
                     this.setupMenuCommandBridge();
                     this.setupStorageBridge();
                 }
                 this.removeDarkReaderGuard(fullScript);
-                if (!warmStart && injectInto !== 'content' && isTubeCleanerPageScript(fullScript)) {
-                    this.tubeCleanerSettingsScript = fullScript;
-                }
+                if (!warmStart && injectInto !== 'content' && isTubeCleanerPageScript(fullScript)) this.tubeCleanerSettingsScript = fullScript;
                 if (!warmStart && injectInto !== 'content' && isPopupBlockerPageScript(fullScript)) {
                     this.popupBlockerScript = fullScript;
                     this.popupBlockerState = popupBlockerStorage(fullScript.storageSnapshot);
                 }
-                if (injectInto === 'content') {
-                    // Execute directly in content script context (CSP-safe)
-                    this.injectInContentContext(fullScript);
-                } else if (injectInto === 'auto') {
-                    // Try page context first, fall back to content if CSP blocks
-                    if (!this.tryInjectInPageContext(fullScript)) {
-                        wBlockLog(`[wBlock] Page injection blocked (likely CSP), falling back to content context for ${fullScript.name}`);
-                        this.injectInContentContext(fullScript);
-                    }
-                } else {
-                    // Default: page context
-                    this.injectInPageContext(fullScript);
-                }
+                if (injectInto === 'content') this.injectInContentContext(fullScript);
+                else if (injectInto === 'auto') { if (!this.tryInjectInPageContext(fullScript)) this.injectInContentContext(fullScript); }
+                else this.injectInPageContext(fullScript);
 
-                if (generation === this.documentStartRequestGeneration) {
-                    this.injectedScripts.add(executionKey);
-                    wBlockLog(`[wBlock] Successfully injected and registered userscript: ${fullScript.name} at ${fullScript.runAt || 'document-end'}`);
-                }
+                if (generation === this.documentStartRequestGeneration) this.injectedScripts.add(executionKey);
             } finally {
-                if (this.injectingScripts.get(executionKey) === generation) {
-                    this.injectingScripts.delete(executionKey);
-                }
+                if (this.injectingScripts.get(executionKey) === generation) this.injectingScripts.delete(executionKey);
             }
         }
 
         buildGMConfig(script, isContent) {
             const exposePageGlobals = !isContent && isPopupBlockerPageScript(script);
             const grants = (script.grant || []).map(grant => String(grant).toLowerCase());
-            const definesUnsafeWindow = !isContent || grants.includes('unsafewindow') || grants.every(grant => grant === 'none');
             return {
-                name: script.name || 'Unknown Script',
-                id: script.id || '',
-                version: script.version || '1.0.0',
-                description: script.description || '',
-                namespace: script.namespace || 'wblock',
-                updateURL: script.updateURL || '',
-                downloadURL: script.downloadURL || '',
-                resources: script.resources || {},
-                storageSnapshot: isContent ? (script.storageSnapshot || {}) : pageStorageSnapshot(script),
-                definesUnsafeWindow,
-                exposeGMGlobals: isContent || exposePageGlobals,
-                exposePageGlobals,
+                name: script.name || 'Unknown Script', id: isContent ? (script.id || '') : '',
+                version: script.version || '1.0.0', description: script.description || '',
+                namespace: script.namespace || 'wblock', updateURL: script.updateURL || '', downloadURL: script.downloadURL || '',
+                resources: script.resources || {}, storageSnapshot: isContent ? (script.storageSnapshot || {}) : pageStorageSnapshot(script),
+                definesUnsafeWindow: !isContent || grants.includes('unsafewindow') || grants.every(g => g === 'none'),
+                exposeGMGlobals: isContent || exposePageGlobals, exposePageGlobals,
                 storageBridgeKind: isContent ? 'content' : (isTubeCleanerPageScript(script) ? 'tube' : (exposePageGlobals ? 'popup' : 'none')),
                 debug: WBLOCK_DEBUG_LOGGING
             };
@@ -2362,114 +1685,68 @@ if (window.wBlockUserscriptInjectorHasRun) {
         notifyPageFeatures(executionKey, features) {
             if (!features || typeof features !== 'object') return;
             const scriptElement = this.pageFeatureBridges.get(executionKey);
-            if (!scriptElement || typeof scriptElement.dispatchEvent !== 'function') return;
-            scriptElement.dispatchEvent(new CustomEvent('wblock-features-update', {
-                detail: JSON.stringify(features)
-            }));
+            if (typeof scriptElement?.dispatchEvent === 'function') {
+                scriptElement.dispatchEvent(new CustomEvent('wblock-features-update', { detail: JSON.stringify(features) }));
+            }
         }
 
-        // Page context injection (default behavior - via <script> tag)
         injectInPageContext(script) {
             const scriptElement = document.createElement('script');
             assignScriptText(scriptElement, this.wrapUserScript(script));
             scriptElement.setAttribute('data-userscript', script.name);
             scriptElement.setAttribute('type', 'text/javascript');
             const nonce = getCspNonce();
-            if (nonce) {
-                scriptElement.nonce = nonce;
-            }
-            if (script.menuBridgeId) {
-                this.attachPageMenuCommandBridge(scriptElement, script);
-            }
+            if (nonce) scriptElement.nonce = nonce;
+            if (script.menuBridgeId) this.attachPageMenuCommandBridge(scriptElement, script);
             if (script.runtimeFeatures && typeof script.runtimeFeatures === 'object') {
                 this.pageFeatureBridges.set(this.scriptExecutionKey(script), scriptElement);
             }
             (document.head || document.documentElement).appendChild(scriptElement);
             scriptElement.remove();
-            wBlockLog(`[wBlock] Injected ${script.name} in page context via <script> tag`);
         }
 
-        // Try page context, return false if CSP blocks
         tryInjectInPageContext(script) {
             if (!this.inlinePageScriptsCanRun(true)) return false;
             this.injectInPageContext(script);
             return true;
         }
 
-        // Content script context injection (CSP-safe, runs in extension context)
         injectInContentContext(script) {
             try {
                 const cfg = this.buildGMConfig(script, true);
                 const env = createGMRuntime(cfg, {
-                    menuBridgeId: script.menuBridgeId || '',
-                    portBridgeId: script.portBridgeId || '',
+                    menuBridgeId: script.menuBridgeId || '', portBridgeId: script.portBridgeId || '',
                     contentMenuBridge: window.__wBlockMenuCommandBridge || null,
-                    sendMessage: typeof browser !== 'undefined' && browser.runtime && browser.runtime.sendMessage
-                        ? (msg) => browser.runtime.sendMessage(msg) : null,
-                    listenPort: typeof browser !== 'undefined' && browser.runtime && browser.runtime.onMessage
-                        ? (fn) => listenWhileShown(browser.runtime.onMessage, fn) : null
+                    sendMessage: typeof browser !== 'undefined' && browser.runtime?.sendMessage ? (msg) => browser.runtime.sendMessage(msg) : null
                 });
                 const params = cfg.definesUnsafeWindow ? CONTENT_GM_PARAMS_WITH_UNSAFE : CONTENT_GM_PARAMS;
                 const executeScript = new Function(...params, `'use strict';\n${script.content}\n`);
                 try {
                     executeScript(...params.map(name => env[name]));
-                    wBlockLog(`[wBlock UserScript] Finished executing: ${cfg.name}`);
                 } catch (error) {
                     wBlockError(`[wBlock UserScript Execution Error] in ${cfg.name}:`, error);
                     wBlockError('[wBlock UserScript Error Stack]:', error && error.stack);
-                    wBlockWarn(`[wBlock] Error in userscript "${cfg.name}": ${error && error.message ? error.message : String(error)}`);
                 }
-                wBlockLog(`[wBlock] Injected ${script.name} in content context (CSP-safe)`);
             } catch (error) {
                 wBlockError(`[wBlock] Content context execution failed for ${script.name}:`, error);
             }
         }
 
-        // Userstyle injection: CSS applied through a <style> element. Works under any
-        // CSP (style-src does not block extension-inserted inline styles in Safari
-        // content-script worlds the way script-src blocks scripts) and applies before
-        // first paint when injected at document_start.
         injectStyleElement(style, css) {
             const styleElement = document.createElement('style');
             styleElement.textContent = css;
             styleElement.setAttribute('data-wblock-userstyle', style.name || '');
             (document.head || document.documentElement).appendChild(styleElement);
-            wBlockLog(`[wBlock] Injected userstyle ${style.name} (${css.length} chars)`);
             return styleElement;
         }
 
         shouldRunScript(script) {
-            const runAt = script.runAt || 'document-end'; 
+            const runAt = script.runAt || 'document-end';
             const readyState = document.readyState;
-            let shouldRun = false;
-
-            wBlockLog(`[wBlock] Checking shouldRunScript for ${script.name}: runAt='${runAt}', document.readyState='${readyState}'`);
-
-            switch (runAt) {
-                case 'document-start':
-                    shouldRun = true; 
-                    break;
-                case 'document-end':
-                    shouldRun = readyState === 'interactive' || readyState === 'complete';
-                    break;
-                case 'document-body':
-                    shouldRun = !!document.body;
-                    break;
-                case 'document-idle':
-                    shouldRun = readyState === 'complete';
-                    break;
-                default:
-                    wBlockWarn(`[wBlock] Unknown runAt value: '${runAt}' for script ${script.name}. Defaulting to document-end behavior.`);
-                    shouldRun = readyState === 'interactive' || readyState === 'complete';
-                    break;
-            }
-            
-            if (!shouldRun) {
-                wBlockLog(`[wBlock] Userscript ${script.name} will NOT run at this time (runAt: '${runAt}', readyState: '${readyState}').`);
-            } else {
-                wBlockLog(`[wBlock] Userscript ${script.name} WILL run at this time (runAt: '${runAt}', readyState: '${readyState}').`);
-            }
-            return shouldRun;
+            if (runAt === 'document-start') return true;
+            if (runAt === 'document-body') return Boolean(document.body);
+            if (runAt === 'document-idle') return readyState === 'complete';
+            return readyState === 'interactive' || readyState === 'complete';
         }
 
         wrapUserScript(script) {
@@ -2490,12 +1767,6 @@ ${script.content}
         }
     }
 
-    // Start native lookup immediately even when Safari runs us before the parser
-    // has created <html>. waitForDocumentRoot() gates only the final DOM insertion.
     new UserScriptEngine();
 }
-
-// Ensure that if this script is injected multiple times (e.g. in iframes),
-// each frame gets its own engine, but a single frame doesn't run it multiple times.
-// The window.wBlockUserscriptInjectorHasRun flag handles the single-frame case.
 })();

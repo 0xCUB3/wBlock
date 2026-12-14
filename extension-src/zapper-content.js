@@ -1,7 +1,7 @@
 // wBlock Element Zapper — lightweight rule-applier (WebExtension content script)
 //
-// - Persists per-site CSS selectors in browser.storage.local
-// - Applies saved selectors on every page load
+// - Delegates per-site state persistence and USER-origin CSS to background.js
+// - Applies saved selectors on every page load without exposing them to page scripts
 // - Exposes core state and helpers for on-demand zapper-picker.js
 
 (function () {
@@ -23,11 +23,6 @@
   if (window.__wblockZapperLoaded) return;
   window.__wblockZapperLoaded = true;
 
-  const STORAGE_PREFIX = 'wblock.zapperRules.v1:';
-  const META_PREFIX = 'wblock.zapperMeta.v1:';
-  // Until native answers on a fresh page, the last known pause keeps rules off.
-  const PAUSED_CACHE_KEY = 'wblock.zapperPaused.v1';
-  const HAS_RULES_CACHE_KEY = 'wblock.zapperHasRules.v1';
   const STYLE_ID = 'wblock-zapper-style';
   const TEMP_STYLE_ID = 'wblock-zapper-temp-style';
   const MAX_RULES_PER_SITE = 200;
@@ -35,25 +30,19 @@
   // coarse top-frame fallback for Safari sessions where that port is lost.
   const RULE_SYNC_FALLBACK_INTERVAL_MS = 5 * 60 * 1000;
   const NATIVE_MESSAGE_TIMEOUT_MS = 3500;
+  const isShareSheet = typeof window.wblockShareDispatch === 'function';
 
   function t(key, substitutions, fallback = '') {
     const message = browser.i18n?.getMessage ? browser.i18n.getMessage(key, substitutions) : '';
-    if (typeof message === 'string' && message.length > 0) {
-      return message;
-    }
-    return fallback;
+    return typeof message === 'string' && message.length > 0 ? message : fallback;
   }
 
-  function withTimeout(promise, timeoutMs, message = 'Operation timed out.') {
+  function sendWithTimeout(message, errorMessage) {
     let timer = null;
     return Promise.race([
-      Promise.resolve(promise).finally(() => {
-        if (timer !== null) clearTimeout(timer);
-      }),
-      new Promise((_, reject) => {
-        timer = setTimeout(() => reject(new Error(message)), timeoutMs);
-      }),
-    ]);
+      Promise.resolve(browser.runtime.sendMessage(message)).finally(() => { if (timer !== null) clearTimeout(timer); }),
+      new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(errorMessage)), NATIVE_MESSAGE_TIMEOUT_MS); }),
+    ]).catch(() => null);
   }
 
   const state = {
@@ -61,11 +50,9 @@
     rules: [],
     inheritedRules: [],
     tempRules: [],
+    zappedHere: new Set(),
     rulesDisabled: false,
-    // The global Element Zapper pause, kept apart from this site's switch.
     zapperPaused: false,
-    // Set when the popup already confirmed active state directly with native
-    // so activation works if Safari 17.5 never wakes the background (#1041).
     verifiedSiteActive: false,
   };
 
@@ -75,70 +62,16 @@
   let ruleReloadPending = false;
   let ruleReloadActive = false;
   let ruleReloadForceNative = false;
+  let lastSavedSheetSig = '';
 
   function safeHostname() {
-    try {
-      return typeof location !== 'undefined' ? (location.hostname || '') : '';
-    } catch {
-      return '';
-    }
-  }
-
-  function storageKey(host) {
-    return `${STORAGE_PREFIX}${host}`;
-  }
-
-  function metaKey(host) {
-    return `${META_PREFIX}${host}`;
-  }
-
-  async function setSiteZapperDisabled(host, disabled) {
-    if (!host) return null;
-    try {
-      return await withTimeout(browser.runtime.sendMessage({
-        action: 'wblock:zapper:setDisabled',
-        hostname: host,
-        disabled: Boolean(disabled)
-      }), NATIVE_MESSAGE_TIMEOUT_MS, 'Zapper state update timed out.');
-    } catch {
-      return null;
-    }
-  }
-
-  async function migrateLegacyZapperRulesDisabled(host, rules = null, legacyDisabled) {
-    if (!host) return false;
-    const key = `wblock.zapperRulesDisabled.v1:${host}`;
-    try {
-      if (legacyDisabled === undefined) legacyDisabled = (await browser.storage.local.get(key))[key] === true;
-      if (!legacyDisabled) {
-        return false;
-      }
-      if (Array.isArray(rules) && rules.length > 0) {
-        await syncRulesToNative(host, rules);
-      }
-      const response = await setSiteZapperDisabled(host, true);
-      // Keep the legacy flag unless native confirmed the write, so a failed or timed-out write retries on the next load.
-      if (response && response.ok === true) await browser.storage.local.remove(key);
-      return Boolean(response && response.disabled);
-    } catch {
-      return false;
-    }
+    try { return typeof location !== 'undefined' ? (location.hostname || '') : ''; } catch { return ''; }
   }
 
   async function getSiteDisabledState(host) {
     if (!host) return false;
-    try {
-      const response = await withTimeout(browser.runtime.sendMessage({
-        action: 'wblock:getSiteDisabledState',
-        host
-      }), NATIVE_MESSAGE_TIMEOUT_MS, 'Site state lookup timed out.');
-      if (!response || response.ok !== true || typeof response.disabled !== 'boolean') {
-        return null;
-      }
-      return Boolean(response && response.disabled);
-    } catch {
-      return null;
-    }
+    const response = await sendWithTimeout({ action: 'wblock:getSiteDisabledState', host }, 'Site state lookup timed out.');
+    return response && response.ok === true && typeof response.disabled === 'boolean' ? response.disabled : null;
   }
 
   async function shouldSuppressZapperRules(host) {
@@ -148,143 +81,36 @@
       state.verifiedSiteActive = false;
       return true;
     }
-    if (siteDisabled === false) return false;
-    // Unknown must not reactivate rules on a site that may be globally disabled,
-    // unless the popup already verified this page directly with native (#1041).
-    return !state.verifiedSiteActive;
+    return siteDisabled === false ? false : !state.verifiedSiteActive;
+  }
+
+  function isHideSelector(selector) {
+    if (typeof selector !== 'string') return false;
+    const trimmed = selector.trim();
+    if (!trimmed || /[{}]|\/\*/.test(trimmed.replace(/\\[^]/g, ''))) return false;
+    if (typeof document !== 'undefined' && typeof document.createDocumentFragment === 'function') {
+      try { document.createDocumentFragment().querySelector(trimmed); } catch { return false; }
+    }
+    return true;
   }
 
   function normalizeRules(rules) {
     return Array.from(new Set(
-      (Array.isArray(rules) ? rules : [])
-        .filter((s) => typeof s === 'string')
-        .map((s) => s.trim())
-        .filter((s) => s.length > 0)
+      (Array.isArray(rules) ? rules : []).filter((s) => typeof s === 'string').map((s) => s.trim()).filter(Boolean)
     ));
   }
 
-  function rulesSignature(rules) {
-    return normalizeRules(rules).join('\u001f');
-  }
+  const rulesSignature = (rules) => normalizeRules(rules).join('\u001f');
 
-  function normalizeMeta(raw) {
-    const source = raw && typeof raw === 'object' ? raw : {};
-    const lastLocalEditAt = Number(source.lastLocalEditAt);
-    const lastSyncAt = Number(source.lastSyncAt);
-    const pendingSync = Boolean(source.pendingSync);
-    return {
-      pendingSync,
-      // Null marks pending state saved before edits were kept as deltas. A synced
-      // host has no delta, so a leftover one can never be replayed later.
-      pendingAdded: !pendingSync ? [] : Array.isArray(source.pendingAdded) ? normalizeRules(source.pendingAdded) : null,
-      pendingRemoved: pendingSync ? normalizeRules(source.pendingRemoved) : [],
-      lastLocalEditAt: Number.isFinite(lastLocalEditAt) ? lastLocalEditAt : 0,
-      lastSyncAt: Number.isFinite(lastSyncAt) ? lastSyncAt : 0,
-      disabled: source.disabled === true
-    };
-  }
-
-  // Pending edits travel as add/remove deltas. Pushing the full local list after a
-  // failed sync would erase rules added elsewhere (Share Sheet, another tab).
-  const pendingDeltaOf = (meta) => (meta.pendingAdded === null ? null : { added: meta.pendingAdded, removed: meta.pendingRemoved });
-  const deltaKey = (delta) => JSON.stringify([delta.added, delta.removed]);
-  function mergeDelta(base, edit) {
-    const added = new Set(base.added);
-    const removed = new Set(base.removed);
-    for (const selector of edit.added) {
-      removed.delete(selector);
-      added.add(selector);
-    }
-    for (const selector of edit.removed) {
-      added.delete(selector);
-      removed.add(selector);
-    }
-    return { added: [...added], removed: [...removed] };
-  }
-
-  async function getSyncMeta(host) {
-    if (!host) return normalizeMeta(null);
-    try {
-      const key = metaKey(host);
-      const result = await browser.storage.local.get(key);
-      return normalizeMeta(result[key]);
-    } catch {
-      return normalizeMeta(null);
-    }
-  }
-
-  async function loadSiteState(host) {
-    const legacyKey = `wblock.zapperRulesDisabled.v1:${host}`;
-    const cached = await browser.storage.local.get([
-      storageKey(host), metaKey(host), legacyKey, PAUSED_CACHE_KEY, HAS_RULES_CACHE_KEY
-    ]).catch(() => ({}));
-    return {
-      rules: normalizeRules(cached[storageKey(host)]),
-      meta: normalizeMeta(cached[metaKey(host)]),
-      legacyDisabled: cached[legacyKey] === true,
-      paused: cached[PAUSED_CACHE_KEY] === true,
-      hasAnyRules: cached[HAS_RULES_CACHE_KEY],
-    };
-  }
-
-  function normalizeNativeZapperState(response) {
-    if (!response || !Array.isArray(response.rules)) {
-      return null;
-    }
-    return {
-      rules: normalizeRules(response.rules),
-      inheritedRules: normalizeRules(response.inheritedRules),
-      disabled: response.disabled === true,
-      paused: response.paused === true
-    };
-  }
-
-  async function setSyncMeta(host, patch) {
-    if (!host) return;
-    const key = metaKey(host);
-    const current = await getSyncMeta(host);
-    const next = normalizeMeta({
-      ...current,
-      ...patch
-    });
-    await browser.storage.local.set({ [key]: next });
-  }
-
-  // A delta merges into the native list. The full list always rides along: relays
-  // that only forward `rules` (the Share Sheet shim) then fall back to a full replace
-  // instead of clearing the host.
   async function syncRulesToNative(host, rules, delta = null) {
     if (!host) return null;
-    const payload = { rules: normalizeRules(rules) };
+    const payload = { action: 'wblock:zapper:syncRules', hostname: host, rules: normalizeRules(rules) };
     if (delta) {
       payload.added = normalizeRules(delta.added);
       payload.removed = normalizeRules(delta.removed);
     }
-    try {
-      const response = await withTimeout(browser.runtime.sendMessage({
-        action: 'wblock:zapper:syncRules',
-        hostname: host,
-        ...payload
-      }), NATIVE_MESSAGE_TIMEOUT_MS, 'Zapper sync timed out.');
-      // If the native side returned an authoritative rules list (e.g. after
-      // filtering out app-deleted rules), update browser.storage.local to match.
-      if (response && Array.isArray(response.rules)) {
-        const key = storageKey(host);
-        const normalized = normalizeRules(response.rules);
-        await browser.storage.local.set({ [key]: normalized });
-        // An edit that merged into the pending delta while this sync was in flight
-        // stays pending; its own sync clears it.
-        const current = pendingDeltaOf(await getSyncMeta(host));
-        const settled = !delta || (current !== null && deltaKey(current) === deltaKey(delta));
-        await setSyncMeta(host, settled
-          ? { pendingSync: false, pendingAdded: [], pendingRemoved: [], lastSyncAt: Date.now() }
-          : { lastSyncAt: Date.now() });
-        return normalized;
-      }
-      return null;
-    } catch {
-      return null;
-    }
+    const response = await sendWithTimeout(payload, 'Zapper sync timed out.');
+    return response && response.ok === true && Array.isArray(response.rules) ? normalizeRules(response.rules) : null;
   }
 
   async function fetchRulesFromNative(host) {
@@ -292,165 +118,119 @@
     try {
       const initialization = globalThis.__wblockZapperInitialization;
       delete globalThis.__wblockZapperInitialization;
-      const response = await initialization || await withTimeout(browser.runtime.sendMessage({
-        action: 'wblock:zapper:getRules',
-        hostname: host
-      }), NATIVE_MESSAGE_TIMEOUT_MS, 'Zapper fetch timed out.');
-      const nativeState = normalizeNativeZapperState(response);
-      if (!nativeState) {
-        return null;
-      }
-      const { rules: localRules, meta, legacyDisabled, paused: cachedPaused } = await loadSiteState(host);
-      const localSig = rulesSignature(localRules);
-      const nativeSig = rulesSignature(nativeState.rules);
-      if (meta.pendingSync && localSig !== nativeSig) {
-        const reconciled = await syncRulesToNative(host, localRules, pendingDeltaOf(meta));
-        const rules = Array.isArray(reconciled) ? reconciled : localRules;
-        const disabled = nativeState.disabled || await migrateLegacyZapperRulesDisabled(host, rules, legacyDisabled);
-        await setSyncMeta(host, { disabled });
-        return { rules, disabled, paused: nativeState.paused, inheritedRules: nativeState.inheritedRules };
-      }
-      const disabled = nativeState.disabled || await migrateLegacyZapperRulesDisabled(host, nativeState.rules.length === 0 ? localRules : null, legacyDisabled);
-      const updates = {};
-      if (localSig !== nativeSig || meta.disabled !== disabled || meta.pendingSync) {
-        updates[storageKey(host)] = nativeState.rules;
-        updates[metaKey(host)] = { ...meta, pendingSync: false, pendingAdded: [], pendingRemoved: [], lastSyncAt: Date.now(), disabled };
-      }
-      if (cachedPaused !== nativeState.paused) updates[PAUSED_CACHE_KEY] = nativeState.paused;
-      if (Object.keys(updates).length) await browser.storage.local.set(updates);
-      return { rules: nativeState.rules, disabled, paused: nativeState.paused, inheritedRules: nativeState.inheritedRules };
+      const response = await initialization || await sendWithTimeout({ action: 'wblock:zapper:getRules', hostname: host }, 'Zapper fetch timed out.');
+      if (!response || response.ok !== true || !Array.isArray(response.rules)) return null;
+      return {
+        rules: normalizeRules(response.rules),
+        inheritedRules: normalizeRules(response.inheritedRules),
+        disabled: response.disabled === true,
+        paused: response.paused === true,
+      };
     } catch {
       return null;
     }
   }
 
-  // `edit` lists the selectors this change added and removed. Only that delta is
-  // sent, so a stale local list cannot erase rules saved from another surface.
-  // Resolves to the list native kept, which the caller should adopt.
   async function saveRulesForHost(host, rules, edit) {
     if (!host) return null;
-    const key = storageKey(host);
     const unique = normalizeRules(rules).slice(0, MAX_RULES_PER_SITE);
-    const meta = await getSyncMeta(host);
-    // Pending state from before deltas can only be resolved by pushing the full list.
-    const legacyPending = meta.pendingSync && meta.pendingAdded === null;
-    const pending = legacyPending ? null : mergeDelta(pendingDeltaOf(meta) || { added: [], removed: [] }, edit);
-    await browser.storage.local.set({ [key]: unique });
-    await setSyncMeta(host, {
-      pendingSync: true,
-      pendingAdded: pending ? pending.added : null,
-      pendingRemoved: pending ? pending.removed : [],
-      lastLocalEditAt: Date.now()
-    });
-    const reconciled = await syncRulesToNative(host, unique, pending);
+    const delta = edit ? { added: normalizeRules(edit.added), removed: normalizeRules(edit.removed) } : null;
+    if (delta) {
+      for (const s of delta.added) state.zappedHere.add(s);
+      for (const s of delta.removed) state.zappedHere.delete(s);
+    }
+    const reconciled = await syncRulesToNative(host, unique, delta);
     return Array.isArray(reconciled) ? reconciled : unique;
   }
 
-  function ensureStyleElement(id) {
+  function setInlineStyle(id, css) {
     let style = document.getElementById(id);
+    if (!css) {
+      if (style && style.textContent) style.textContent = '';
+      return;
+    }
     if (!style) {
       style = document.createElement('style');
       style.id = id;
       (document.documentElement || document).appendChild(style);
     }
-    return style;
+    style.textContent = css;
   }
 
-  function buildHideCss(selectors) {
-    return selectors.map((sel) => `${sel} { display: none !important; }`).join('\n');
+  const buildHideCss = (selectors) => selectors.filter(isHideSelector).map((sel) => `${sel} { display: none !important; }`).join('\n');
+
+  async function applySavedSheet(selectors, { force = false } = {}) {
+    const safeSelectors = selectors.filter(isHideSelector);
+    const sig = safeSelectors.join('\u001f');
+    if (!force && sig === lastSavedSheetSig) return;
+    const response = await browser.runtime.sendMessage({ action: 'wblock:zapper:setStyles', selectors: safeSelectors }).catch(() => null);
+    if (response && response.ok === true) lastSavedSheetSig = sig;
   }
 
-  async function applyRulesToPage(rules) {
+  async function applyRulesToPage(rules, { forceSheet = false } = {}) {
     const selectors = normalizeRules([...rules, ...state.inheritedRules]);
     if (selectors.length === 0 && state.tempRules.length === 0) {
-      // Clearing needs no permission lookup, and empty frames need no styles.
-      for (const id of [STYLE_ID, TEMP_STYLE_ID]) {
-        const style = document.getElementById(id);
-        if (style && style.textContent) style.textContent = '';
-      }
+      setInlineStyle(STYLE_ID, '');
+      setInlineStyle(TEMP_STYLE_ID, '');
+      if (!isShareSheet && lastSavedSheetSig) await applySavedSheet([], { force: forceSheet });
       return;
     }
-    const style = ensureStyleElement(STYLE_ID);
-    const tempStyle = ensureStyleElement(TEMP_STYLE_ID);
     const suppressed = await shouldSuppressZapperRules(state.host || safeHostname());
-    style.textContent = suppressed ? '' : buildHideCss(selectors);
-    tempStyle.textContent = suppressed ? '' : buildHideCss(state.tempRules);
+    const activeSaved = suppressed ? [] : selectors;
+    const activeTemp = suppressed ? [] : state.tempRules;
+    if (isShareSheet) {
+      setInlineStyle(STYLE_ID, buildHideCss(activeSaved));
+    } else {
+      await applySavedSheet(activeSaved, { force: forceSheet });
+      setInlineStyle(STYLE_ID, buildHideCss(activeSaved.filter((s) => state.zappedHere.has(s))));
+    }
+    setInlineStyle(TEMP_STYLE_ID, buildHideCss(activeTemp));
   }
 
   function startRuleSyncLoop() {
-    if (ruleSyncIntervalId !== null) return;
-    if (window.top !== window) return;
+    if (ruleSyncIntervalId !== null || window.top !== window) return;
     ruleSyncIntervalId = window.setInterval(() => {
-      if (document.visibilityState === 'hidden') return;
-      if (ruleSyncInFlight) return;
+      if (document.visibilityState === 'hidden' || ruleSyncInFlight) return;
       ruleSyncInFlight = true;
-      browser.runtime.sendMessage({ action: 'wblock:zapper:broadcastReload' })
-        .catch(() => {})
-        .finally(() => {
-          ruleSyncInFlight = false;
-        });
+      browser.runtime.sendMessage({ action: 'wblock:zapper:broadcastReload' }).catch(() => {}).finally(() => { ruleSyncInFlight = false; });
     }, RULE_SYNC_FALLBACK_INTERVAL_MS);
-    window.addEventListener('pagehide', () => {
+    const stopRuleSyncLoop = (event) => {
+      if (!event || !event.isTrusted) return;
+      window.removeEventListener('pagehide', stopRuleSyncLoop);
       if (ruleSyncIntervalId !== null) {
         clearInterval(ruleSyncIntervalId);
         ruleSyncIntervalId = null;
       }
-    }, { once: true });
+    };
+    window.addEventListener('pagehide', stopRuleSyncLoop);
   }
 
   async function reloadRulesAndApply({ forceNative = false } = {}) {
-    state.inheritedRules = [];
     state.host = safeHostname();
-    const cached = await loadSiteState(state.host);
-    state.rules = cached.rules;
-    state.rulesDisabled = cached.meta.disabled;
-    state.zapperPaused = cached.paused;
-    if (await migrateLegacyZapperRulesDisabled(state.host, state.rules, cached.legacyDisabled)) {
-      state.rulesDisabled = true;
-      await setSyncMeta(state.host, { disabled: true });
-    }
-    await applyRulesToPage(state.rules);
-
-    const skipNative = !forceNative
-      && cached.hasAnyRules === false
-      && state.rules.length === 0
-      && !cached.meta.pendingSync
-      && !cached.legacyDisabled
-      && !globalThis.__wblockZapperInitialization;
-    if (skipNative) return;
-
     const nativeState = await fetchRulesFromNative(state.host);
-    if (nativeState && Array.isArray(nativeState.rules)) {
-      const nextInherited = Array.isArray(nativeState.inheritedRules) ? nativeState.inheritedRules : [];
-      const nextDisabled = nativeState.disabled === true;
-      const nextPaused = nativeState.paused === true;
-      const changed = rulesSignature(nativeState.rules) !== rulesSignature(state.rules)
-        || rulesSignature(nextInherited) !== rulesSignature(state.inheritedRules)
-        || nextDisabled !== state.rulesDisabled
-        || nextPaused !== state.zapperPaused;
-      state.inheritedRules = nextInherited;
-      state.rulesDisabled = nextDisabled;
-      state.zapperPaused = nextPaused;
-      state.rules = nativeState.rules;
-      if (changed) {
-        await applyRulesToPage(state.rules);
-      }
+    if (!nativeState || !Array.isArray(nativeState.rules)) return;
+    const nextInherited = Array.isArray(nativeState.inheritedRules) ? nativeState.inheritedRules : [];
+    const nextDisabled = nativeState.disabled === true;
+    const nextPaused = nativeState.paused === true;
+    const changed = rulesSignature(nativeState.rules) !== rulesSignature(state.rules)
+      || rulesSignature(nextInherited) !== rulesSignature(state.inheritedRules)
+      || nextDisabled !== state.rulesDisabled
+      || nextPaused !== state.zapperPaused;
+    state.inheritedRules = nextInherited;
+    state.rulesDisabled = nextDisabled;
+    state.zapperPaused = nextPaused;
+    state.rules = nativeState.rules;
+    if (changed || forceNative || ((state.rules.length > 0 || state.inheritedRules.length > 0) && !lastSavedSheetSig)) {
+      await applyRulesToPage(state.rules);
     }
-    // A failed fetch keeps the cached rules as they are. Pending edits retry on the next successful fetch.
   }
 
   function reloadRulesAndApplyCoalesced(options = {}) {
-    if (options.forceNative === true) {
-      ruleReloadForceNative = true;
-    }
+    if (options.forceNative === true) ruleReloadForceNative = true;
     if (ruleReloadPromise) {
-      // A native invalidation racing an older read must not be swallowed. Fold
-      // any burst into exactly one follow-up pass after the current pass ends.
       if (ruleReloadActive) ruleReloadPending = true;
       return ruleReloadPromise;
     }
-    // Start on the next microtask so same-tick invalidation bursts collapse into
-    // one pass before any native read has actually begun.
     ruleReloadPromise = Promise.resolve().then(async () => {
       ruleReloadActive = true;
       do {
@@ -470,17 +250,28 @@
   // listener, so detach on pagehide or iframe-heavy pages run out of memory (#861).
   const listenWhileShown = (event, listener) => {
     event.addListener(listener);
-    window.addEventListener('pagehide', () => {
-      if (typeof event.removeListener === 'function') event.removeListener(listener);
+    window.addEventListener('pagehide', (e) => {
+      if (e && e.isTrusted && typeof event.removeListener === 'function') event.removeListener(listener);
     });
-    window.addEventListener('pageshow', (e) => { if (e.persisted) event.addListener(listener); });
+    window.addEventListener('pageshow', (e) => { if (e && e.isTrusted && e.persisted) event.addListener(listener); });
   };
+
+  if (!isShareSheet) {
+    const refreshSavedSheet = () => {
+      if (lastSavedSheetSig) void applyRulesToPage(state.rules, { forceSheet: true });
+    };
+    window.addEventListener('pageshow', (e) => { if (e && e.isTrusted && e.persisted) refreshSavedSheet(); });
+    document.addEventListener('visibilitychange', (e) => {
+      if (e && e.isTrusted && document.visibilityState === 'visible') refreshSavedSheet();
+    });
+  }
 
   globalThis.__wblockZapperCore = {
     STYLE_ID,
     MAX_RULES_PER_SITE,
     state,
     t,
+    isHideSelector,
     shouldSuppressZapperRules,
     saveRulesForHost,
     applyRulesToPage,
