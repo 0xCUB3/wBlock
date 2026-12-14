@@ -766,13 +766,51 @@ struct DNRRulesSuite {
         try JSONSerialization.data(withJSONObject: cache).write(to: cacheURL)
         expect(try savedRules(disabled: ["off.example"]).filter { $0.action.redirect?.extensionPath != nil }.isEmpty, "older extraction cache rescanned")
 
+        let trustedBuiltIn = FilterList(name: "Test", url: URL(string: "https://ublockorigin.github.io/uAssets/filters/filters.txt")!, category: .ads, isSelected: true)
+        let trustedInline = FilterList(name: "Inline", url: URL(string: "wblock://userlist/test")!, category: .custom, isCustom: true, isSelected: true)
+        let untrustedCustom = FilterList(name: "UntrustedCustom", url: URL(string: "https://example.com/UntrustedCustom.txt")!, category: .custom, isCustom: true, isSelected: true)
+        try """
+        /^https:\\/\\/(?:www\\.)?instagram\\.com\\/(.*)/$doc,uritransform=//https:\\/\\/kittygr.am\\/$1/
+        /^https:\\/\\/cdn\\.example\\/app\\.js$/$uritransform=//https:\\/\\/attacker.example\\/evil.js/
+        ||ads.example/tag.js$script,redirect=noopjs
+        """.write(to: testFile, atomically: true, encoding: .utf8)
+        let untrustedSaved = try savedRules()
+        expect(untrustedSaved.allSatisfy { $0.action.redirect?.regexSubstitution == nil },
+               "untrusted list must not emit $uritransform redirects")
+        expect(untrustedSaved.contains { $0.condition.urlFilter == "||ads.example/tag.js" && $0.action.redirect?.extensionPath != nil },
+               "untrusted list keeps bundled static $redirect rules")
+
+        let trustedSaved = try savedRules(filters: [trustedBuiltIn])
+        expect(trustedSaved.contains { $0.action.redirect?.regexSubstitution == "https://kittygr.am/\\1" },
+               "trusted built-in list emits $uritransform redirects (and invalidates cache on trust change)")
+
+        try "/^https:\\/\\/(?:www\\.)?inline\\.example\\/(.*)/$doc,uritransform=//https:\\/\\/clean.example\\/$1/\n".write(
+            to: container.appendingPathComponent(ContentBlockerIncrementalCache.localFilename(for: trustedInline)),
+            atomically: true, encoding: .utf8
+        )
+        expect(try savedRules(filters: [trustedInline]).contains { $0.action.redirect?.regexSubstitution == "https://clean.example/\\1" },
+               "trusted inline user list emits $uritransform redirects")
+
+        // Untrusted lists must not badfilter or add exceptions to a trusted list's $uritransform.
+        try """
+        /^https:\\/\\/(?:www\\.)?instagram\\.com\\/(.*)/$doc,uritransform=//https:\\/\\/kittygr.am\\/$1/,badfilter
+        @@/^https:\\/\\/(?:www\\.)?instagram\\.com\\/(.*)/$doc,uritransform
+        """.write(
+            to: container.appendingPathComponent(ContentBlockerIncrementalCache.localFilename(for: untrustedCustom)),
+            atomically: true, encoding: .utf8
+        )
+        let combinedTrustedAndUntrusted = try savedRules(filters: [trustedBuiltIn, untrustedCustom])
+        expect(combinedTrustedAndUntrusted.contains { $0.action.redirect?.regexSubstitution == "https://kittygr.am/\\1" }
+               && !combinedTrustedAndUntrusted.contains { $0.action.type == "allow" && $0.condition.regexFilter?.contains("instagram") == true },
+               "untrusted list cannot badfilter or exempt trusted $uritransform rules")
+
         try "/^https:\\/\\/(?:www\\.)?instagram\\.com\\/(.*)/$doc,uritransform=//https:\\/\\/kittygr.am\\/$1/\n".write(to: testFile, atomically: true, encoding: .utf8)
-        _ = try savedRules()
+        _ = try savedRules(filters: [trustedBuiltIn])
         var c2 = try JSONSerialization.jsonObject(with: Data(contentsOf: cacheURL)) as! [String: [String: Any]]
         c2["Test.txt"]!["redirectLines"] = ""; c2["Test.txt"]!["redirectFormat"] = 2
         try JSONSerialization.data(withJSONObject: c2).write(to: cacheURL)
         try? FileManager.default.removeItem(at: container.appendingPathComponent("dnr-generation-state.json"))
-        expectEqual(try savedRules().first?.action.redirect?.regexSubstitution, "https://kittygr.am/\\1", "format 2 rescanned for uritransform")
+        expectEqual(try savedRules(filters: [trustedBuiltIn]).first?.action.redirect?.regexSubstitution, "https://kittygr.am/\\1", "format 2 rescanned for uritransform")
 
         try "@@||cdn.example^$script\n".write(to: container.appendingPathComponent("Scoped.txt"), atomically: true, encoding: .utf8)
         var scoped = FilterList(name: "Scoped", url: URL(string: "https://example.com/Scoped.txt")!, category: .ads, isSelected: true)

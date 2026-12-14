@@ -269,7 +269,7 @@ public struct FilterList: Identifiable, Codable, Hashable, Sendable {
         }
     }
 
-    /// Whether this list may use trusted scriptlets. uBO trusts its own lists
+    /// Whether this list may use trusted scriptlets and `$uritransform`. uBO trusts its own lists
     /// and the user's rules; AdGuard trusts its own filters, which its
     /// registry (filters.json) marks `"trustLevel": "full"`: IDs 1-27 (12 and
     /// 24 are unused) and 224. Third-party lists it redistributes stay untrusted.

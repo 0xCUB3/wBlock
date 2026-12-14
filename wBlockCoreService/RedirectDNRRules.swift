@@ -251,9 +251,11 @@ extension RemoveParamDNRRuleGenerator {
     /// Resolves redirect and `$uritransform` directives from each list's
     /// extracted lines. Badfilters and exceptions apply across lists;
     /// `$redirect-rule` blocking dependencies are checked within the list that
-    /// declared them.
+    /// declared them. `$uritransform` is restricted to trusted sources.
     static func resourceRedirectRules(
-        fromSources sources: [String], scopedSources: Set<Int> = []
+        fromSources sources: [String],
+        scopedSources: Set<Int> = [],
+        untrustedSources: Set<Int> = []
     ) -> (rules: [DeclarativeRule], skipped: Int, exceptions: Int) {
         var parsedSources: [[RedirectLine]] = []
         var hostBlocks: [HostBlocks] = []
@@ -269,7 +271,7 @@ extension RemoveParamDNRRuleGenerator {
                 if RuleText.contains(rawLine, "uritransform"),
                    !RuleText.contains(rawLine, "redirect"),
                    let transform = URITransformLine(rawLine) {
-                    if !scopedSources.contains(sourceIndex) {
+                    if !scopedSources.contains(sourceIndex) && !untrustedSources.contains(sourceIndex) {
                         if transform.isBadfilter {
                             uriTransformBadfilters.insert(transform.identity)
                         } else {

@@ -228,12 +228,13 @@ public enum RemoveParamDNRRuleGenerator {
         from rulesText: String,
         redirectSources: [String] = [],
         scopedRedirectSources: Set<Int> = [],
+        untrustedRedirectSources: Set<Int> = [],
         regexRedirects: [RegexRedirectPreference.Rule] = [],
         disabledSites: [String] = []
     ) -> (rules: [DeclarativeRule], summary: Summary) {
         let generated = generateRulesEncoded(
             from: rulesText, redirectSources: redirectSources, scopedRedirectSources: scopedRedirectSources,
-            regexRedirects: regexRedirects, disabledSites: disabledSites
+            untrustedRedirectSources: untrustedRedirectSources, regexRedirects: regexRedirects, disabledSites: disabledSites
         ) { (try? encodeRules($0)) ?? emptyRulesData }
         return (generated.rules, generated.summary)
     }
@@ -242,11 +243,16 @@ public enum RemoveParamDNRRuleGenerator {
         from rulesText: String,
         redirectSources: [String],
         scopedRedirectSources: Set<Int>,
+        untrustedRedirectSources: Set<Int>,
         regexRedirects: [RegexRedirectPreference.Rule],
         disabledSites: [String],
         encode: ([DeclarativeRule]) throws -> Data
     ) rethrows -> (rules: [DeclarativeRule], data: Data, summary: Summary) {
-        let resolvedRedirects = resourceRedirectRules(fromSources: redirectSources, scopedSources: scopedRedirectSources)
+        let resolvedRedirects = resourceRedirectRules(
+            fromSources: redirectSources,
+            scopedSources: scopedRedirectSources,
+            untrustedSources: untrustedRedirectSources
+        )
         let customRegexRedirectRules: [DeclarativeRule] = {
             guard !regexRedirects.isEmpty else { return [] }
             var rules: [DeclarativeRule] = []
@@ -444,7 +450,9 @@ public enum RemoveParamDNRRuleGenerator {
         )
         let generated = try generateRulesEncoded(
             from: extracted.removeParam, redirectSources: extracted.redirectSources,
-            scopedRedirectSources: extracted.scopedRedirectSources, regexRedirects: resolvedRegexRedirects,
+            scopedRedirectSources: extracted.scopedRedirectSources,
+            untrustedRedirectSources: extracted.untrustedRedirectSources,
+            regexRedirects: resolvedRegexRedirects,
             disabledSites: [], encode: encodeRules
         )
         let blockedCountRules = blockedCount ? generateBlockedCountRules(from: extracted.blockedCount) : []
@@ -555,7 +563,7 @@ public enum RemoveParamDNRRuleGenerator {
     }
 
     /// Bump when the generator's output changes for the same inputs.
-    private static let generationSchema = 15
+    private static let generationSchema = 16
     private static let generationStateFilename = "dnr-generation-state.json"
 
     private final class BuildMarker {}
@@ -585,7 +593,7 @@ public enum RemoveParamDNRRuleGenerator {
                 containerURL: containerURL
             ) else { continue }
             canonical += "\(sourceURL.lastPathComponent)|\(fileFingerprint(at: sourceURL) ?? "missing")"
-            canonical += "|\(filter.isSelected)|" + FilterListSiteExclusion.scopeMarker(
+            canonical += "|\(filter.isSelected)|\(filter.isTrustedSource)|" + FilterListSiteExclusion.scopeMarker(
                 excluding: filter.appliedExcludedSites, including: filter.appliedSelectedSites) + "\n"
         }
         return sha256Hex(data: Data(canonical.utf8))
@@ -635,7 +643,7 @@ public enum RemoveParamDNRRuleGenerator {
         for filters: [FilterList],
         containerURL: URL,
         includeBlockedCount: Bool
-    ) -> (removeParam: String, redirectSources: [String], scopedRedirectSources: Set<Int>, blockedCount: String, pageRules: [PageRule], cacheData: Data?) {
+    ) -> (removeParam: String, redirectSources: [String], scopedRedirectSources: Set<Int>, untrustedRedirectSources: Set<Int>, blockedCount: String, pageRules: [PageRule], cacheData: Data?) {
         let cacheURL = containerURL.appendingPathComponent(extractionCacheFilename)
         var cache: [String: ExtractionEntry] = [:]
         if let data = try? Data(contentsOf: cacheURL),
@@ -682,6 +690,7 @@ public enum RemoveParamDNRRuleGenerator {
         var blockedCount = ""
         var redirectSources = [compatibilityRedirectLines].filter { !$0.isEmpty }
         var scopedRedirectSources = Set<Int>()
+        var untrustedRedirectSources = Set<Int>()
         var updated: [String: ExtractionEntry] = [:]
         var cacheChanged = false
         for (index, source) in sources.enumerated() {
@@ -720,6 +729,7 @@ public enum RemoveParamDNRRuleGenerator {
             }
             if !entry.redirectLines.isEmpty {
                 if scoped { scopedRedirectSources.insert(redirectSources.count) }
+                if !source.filter.isTrustedSource { untrustedRedirectSources.insert(redirectSources.count) }
                 redirectSources.append(entry.redirectLines)
             }
         }
@@ -733,7 +743,7 @@ public enum RemoveParamDNRRuleGenerator {
             return rule.isException || rule.options.contains("important") ||
                 (!scopedExceptions.contains("") && !scopedExceptions.contains(rule.removeParamValue ?? "")) ? line : nil
         }.joined(separator: "\n")
-        return (combined, redirectSources, scopedRedirectSources, blockedCount, pageRules, cacheData)
+        return (combined, redirectSources, scopedRedirectSources, untrustedRedirectSources, blockedCount, pageRules, cacheData)
     }
 
     /// Scans lists in parallel on macOS. Phones scan one at a time, since each
