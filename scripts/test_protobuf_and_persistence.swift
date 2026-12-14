@@ -46,45 +46,30 @@ struct ProtobufAndPersistenceSuite {
         print("PASS: protobuf and persistence suite (21 sections)")
     }
 
-    private static func makeManager(root: URL) -> ProtobufDataManager {
-        ProtobufDataManager.makeIsolatedForTesting(dataDirectoryURL: root)
-    }
-
-    // MARK: - ProtobufDataManager Reliability
+    private static func makeManager(root: URL) -> ProtobufDataManager { ProtobufDataManager.makeIsolatedForTesting(dataDirectoryURL: root) }
+    private static func openManager(root: URL) async -> ProtobufDataManager { let m = makeManager(root: root); await m.loadData(); return m }
 
     private static func testFilterAutomaticUpdates(root: URL) async {
-        let writer = makeManager(root: root); await writer.loadData()
-        let lists = [false, true].map { custom in
-            FilterList(name: custom ? "Custom" : "Built-in", url: URL(string: "https://example.com/\(custom).txt")!, category: .ads, isCustom: custom, isSelected: true)
-        }
+        let writer = await openManager(root: root)
+        let lists = [false, true].map { FilterList(name: $0 ? "Custom" : "Built-in", url: URL(string: "https://example.com/\($0).txt")!, category: .ads, isCustom: $0, isSelected: true) }
         await writer.updateFilterLists(lists)
-        let bg = makeManager(root: root); await bg.loadData()
+        let bg = await openManager(root: root)
         expect(bg.getFilterLists().count == 2 && bg.getFilterLists().allSatisfy(\.updatesAutomatically), "default auto-update true")
-
-        var optedOut = writer.getFilterLists(); for i in optedOut.indices { optedOut[i].updatesAutomatically = false }
-        await writer.updateFilterLists(optedOut)
-        var meta = bg.getFilterLists(); for i in meta.indices { meta[i].version = "2" }
-        await bg.updateFilterLists(meta)
-
-        let restarted = makeManager(root: root); await restarted.loadData()
+        var optedOut = writer.getFilterLists(); for i in optedOut.indices { optedOut[i].updatesAutomatically = false }; await writer.updateFilterLists(optedOut)
+        var meta = bg.getFilterLists(); for i in meta.indices { meta[i].version = "2" }; await bg.updateFilterLists(meta)
+        let restarted = await openManager(root: root)
         expect(restarted.getFilterLists().count == 2 && restarted.getFilterLists().allSatisfy { !$0.updatesAutomatically && $0.version == "2" }, "metadata writer preserves opt-outs")
-
-        var enabled = restarted.getFilterLists(); for i in enabled.indices { enabled[i].updatesAutomatically = true }
-        await restarted.updateFilterLists(enabled)
-        let verifier = makeManager(root: root); await verifier.loadData()
+        var enabled = restarted.getFilterLists(); for i in enabled.indices { enabled[i].updatesAutomatically = true }; await restarted.updateFilterLists(enabled)
+        let verifier = await openManager(root: root)
         expect(verifier.getFilterLists().allSatisfy(\.updatesAutomatically), "re-enabling persists")
-
-        await restarted.removeFilterList(withId: lists[1].id)
-        verifier.setUserScriptShowEnabledOnly(true); _ = await verifier.saveDataImmediately()
-        let afterDel = makeManager(root: root); await afterDel.loadData()
-        expect(!afterDel.getFilterLists().contains { $0.id == lists[1].id }, "stale writer must not resurrect removed filter")
+        await restarted.removeFilterList(withId: lists[1].id); verifier.setUserScriptShowEnabledOnly(true); _ = await verifier.saveDataImmediately()
+        expect(!(await openManager(root: root)).getFilterLists().contains { $0.id == lists[1].id }, "stale writer must not resurrect removed filter")
     }
 
     private static func testCustomRegionalLanguages(root: URL) async {
         let custom = FilterList(name: "Custom", url: URL(string: "https://example.com/fa.txt")!, category: .foreign, isCustom: true, isSelected: true, languages: ["fa", "ps"])
         let builtIn = FilterList(name: "Built-in", url: URL(string: "https://example.com/de.txt")!, category: .foreign, isSelected: true, languages: ["de"])
-        let w = makeManager(root: root); await w.loadData(); await w.updateFilterLists([custom, builtIn])
-        let r = makeManager(root: root); await r.loadData()
+        let w = await openManager(root: root); await w.updateFilterLists([custom, builtIn]); let r = await openManager(root: root)
         expect(r.getFilterLists().first { $0.id == custom.id }?.languages == ["fa", "ps"] && r.getFilterLists().first { $0.id == builtIn.id }?.languages == [], "custom vs built-in regional languages")
     }
 
@@ -395,47 +380,43 @@ struct ProtobufAndPersistenceSuite {
     }
 
     private static func testThreeWayDeletionAndInsertion(root: URL) async {
-        let seed = makeManager(root: root); await seed.loadData()
-        let base = FilterList(name: "Base", url: URL(string: "https://example.com/base.txt")!, category: .ads, isSelected: true)
+        let seed = await openManager(root: root), base = FilterList(name: "Base", url: URL(string: "https://example.com/base.txt")!, category: .ads, isSelected: true)
         await seed.updateFilterLists([base])
-
-        let del = makeManager(root: root), stale = makeManager(root: root)
-        await del.loadData(); await stale.loadData()
-        await del.removeFilterList(withId: base.id)
-        stale.setUserScriptShowEnabledOnly(true); expect(await stale.saveDataImmediately(), "stale save")
-        let v1 = makeManager(root: root); await v1.loadData()
-        expect(v1.getFilterLists().isEmpty, "stale save does not resurrect deleted filter")
+        let del = await openManager(root: root), stale = await openManager(root: root)
+        await del.removeFilterList(withId: base.id); stale.setUserScriptShowEnabledOnly(true); expect(await stale.saveDataImmediately(), "stale save")
+        let v1 = await openManager(root: root); expect(v1.getFilterLists().isEmpty, "stale save does not resurrect deleted filter")
 
         await v1.updateFilterLists([base])
-        let ins = makeManager(root: root), staleCol = makeManager(root: root)
-        await ins.loadData(); await staleCol.loadData()
+        let ins = await openManager(root: root), staleCol = await openManager(root: root)
         let extra = FilterList(name: "Concurrent", url: URL(string: "https://example.com/concurrent.txt")!, category: .privacy)
         await ins.updateFilterLists([base, extra]); await staleCol.updateFilterLists([base])
-        let v2 = makeManager(root: root); await v2.loadData()
-        expect(Set(v2.getFilterLists().map(\.id)) == [base.id, extra.id], "stale collection preserves concurrent insert")
+        expect(Set((await openManager(root: root)).getFilterLists().map(\.id)) == [base.id, extra.id], "stale collection preserves concurrent insert")
+
+        let s1 = UserScript(name: "One", url: URL(string: "https://example.com/1.user.js")!, content: "// 1")
+        let s2 = UserScript(name: "Two", url: URL(string: "https://example.com/2.user.js")!, content: "// 2")
+        _ = await (await openManager(root: root)).updateUserScripts([s1, s2])
+        let usDel = await openManager(root: root), usStale = await openManager(root: root)
+        await usDel.removeUserScript(withId: s1.id); _ = await usStale.updateUserScripts([s1, s2]); _ = await usStale.updateUserScripts([s1, s2])
+        expect((await openManager(root: root)).getUserScripts().map(\.id) == [s2.id], "repeated stale updateUserScripts must not resurrect deleted script")
     }
 
     private static func testLegacyBpcURLMigration(root: URL) async {
         let gitflic = URL(string: "https://gitflic.ru/project/magnolia1234/bypass-paywalls-clean-filters/blob/raw?file=bpc-paywall-filter.txt")!
         let custom = FilterList(name: "BPC", url: gitflic, category: .custom, isCustom: true, isSelected: true)
         let builtIn = FilterList(name: "Bypass Paywalls Clean Filter", url: gitflic, category: .annoyances)
-        let seed = makeManager(root: root); await seed.loadData(); _ = await seed.updateFilterLists([custom, builtIn])
-        let r = makeManager(root: root); await r.loadData()
-        expect(r.getFilterLists().first { $0.id == custom.id }?.url == gitflic
-               && r.getFilterLists().first { $0.id == builtIn.id }?.url.host == "pub-d303b9085c0b41b5aa749fc74609d4d9.r2.dev", "BPC URL migration (#871)")
+        _ = await (await openManager(root: root)).updateFilterLists([custom, builtIn])
+        let r = await openManager(root: root)
+        expect(r.getFilterLists().first { $0.id == custom.id }?.url == gitflic && r.getFilterLists().first { $0.id == builtIn.id }?.url.host == "pub-d303b9085c0b41b5aa749fc74609d4d9.r2.dev", "BPC URL migration (#871)")
     }
 
     private static func testDebouncedEditSurvivesExternalWrite(root: URL) async {
-        let app = makeManager(root: root); await app.loadData()
-        let ext = makeManager(root: root); await ext.loadData()
-        await app.setIsForeignFiltersExpanded(true)
-        await ext.setZapperRules(forHost: "example.com", rules: ["#ad"])
-        await app.setIsBadgeCounterEnabled(true)
+        let app = await openManager(root: root), ext = await openManager(root: root)
+        await app.setIsForeignFiltersExpanded(true); await ext.setZapperRules(forHost: "example.com", rules: ["#ad"]); await app.setIsBadgeCounterEnabled(true)
         expect(app.isForeignFiltersExpanded && app.getZapperRules(forHost: "example.com") == ["#ad"], "debounced edit merges with external write")
     }
 
     private static func testAutoUpdateCategorySeparationAndOptIn(root: URL) async {
-        let m = makeManager(root: root); await m.loadData()
+        let m = await openManager(root: root)
         var filter = FilterList(name: "EasyList", url: URL(string: "https://example.com/easylist.txt")!, category: .ads, isSelected: true)
         await m.updateFilterLists([filter])
         expect(m.autoUpdateEnabled && m.autoUpdateFiltersEnabled && m.autoUpdateUserScriptsEnabled && m.isAutoUpdateScheduleActive, "defaults enabled")
@@ -443,15 +424,12 @@ struct ProtobufAndPersistenceSuite {
         expect(m.autoUpdateEnabled && !m.autoUpdateFiltersEnabled && m.autoUpdateUserScriptsEnabled, "filters off, scripts on")
         await m.setAutoUpdateCategories(filtersEnabled: false, userScriptsEnabled: false)
         expect(!m.autoUpdateEnabled && !m.isAutoUpdateScheduleActive, "both off deactivates schedule")
-
         filter.applyAutoUpdateToggle(true, categoryEnabled: false)
         expect(filter.updatesAutomatically && filter.autoUpdateOptIn, "per-filter opt-in")
         await m.updateFilterLists([filter]); _ = await m.saveDataImmediately()
-        let r = makeManager(root: root); await r.loadData()
-        let loaded = r.getFilterLists().first { $0.id == filter.id }!
+        let r = await openManager(root: root), loaded = r.getFilterLists().first { $0.id == filter.id }!
         expect(loaded.updatesAutomatically && loaded.autoUpdateOptIn && !r.autoUpdateFiltersEnabled && r.hasOptedInAutoUpdateFilters && r.isAutoUpdateScheduleActive, "opt-in persists & activates schedule")
-        await r.setAutoUpdateEnabled(true)
-        expect(r.autoUpdateFiltersEnabled && r.autoUpdateUserScriptsEnabled, "master re-enables both")
+        await r.setAutoUpdateEnabled(true); expect(r.autoUpdateFiltersEnabled && r.autoUpdateUserScriptsEnabled, "master re-enables both")
     }
 
     // MARK: - Issue #508: Backup Matching, Import Identity, Oversized Import & Protobuf Round-Trip

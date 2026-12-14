@@ -25,28 +25,51 @@ struct SearchKeyboardDismissal: ViewModifier {
     }
 }
 
-/// Grouped `Form` on macOS 13+ / iOS 16+, and a scrollable inset `List` on
-/// macOS 12 Monterey where `Form` has no `.grouped` style, does not scroll,
-/// overflows behind the toolbar, and clips `Picker` labels on the leading edge (#1194).
-struct CompatibleGroupedForm<Content: View>: View {
-    private let content: Content
+extension Binding where Value == Bool {
+    init<T>(isPresented binding: Binding<T?>) {
+        self.init(
+            get: { binding.wrappedValue != nil },
+            set: { if !$0 { binding.wrappedValue = nil } }
+        )
+    }
+}
 
-    init(@ViewBuilder content: () -> Content) {
-        self.content = content()
+/// On iOS 18+ `AppTabView` wraps each tab in a `NavigationStack`; older iOS
+/// and macOS wrap tab roots explicitly here.
+struct CompatibleTabNavigationStack<Content: View>: View {
+    let requiresNavigationView: Bool
+    @ViewBuilder var content: () -> Content
+
+    init(requiresNavigationView: Bool = true, @ViewBuilder content: @escaping () -> Content) {
+        self.requiresNavigationView = requiresNavigationView
+        self.content = content
     }
 
     var body: some View {
         #if os(macOS)
-        if #available(macOS 13.0, *) {
-            Form { content }
-                .formStyle(.grouped)
-        } else {
-            List { content }
-                .listStyle(.inset)
-        }
+        CompatibleNavigationStack(requiresNavigationView: requiresNavigationView, content: content)
         #else
-        Form { content }
-            .groupedFormStyleCompat()
+        if #available(iOS 18.0, *) {
+            content()
+        } else {
+            CompatibleNavigationStack(requiresNavigationView: requiresNavigationView, content: content)
+        }
+        #endif
+    }
+}
+
+/// Grouped `Form` on macOS 13+ / iOS 16+, and a scrollable inset `List` on
+/// macOS 12 Monterey where `Form` has no `.grouped` style (#1194).
+struct CompatibleGroupedForm<Content: View>: View {
+    private let content: Content
+    init(@ViewBuilder content: () -> Content) { self.content = content() }
+
+    var body: some View {
+        #if os(macOS)
+        if #available(macOS 13.0, *) { Form { content }.formStyle(.grouped) }
+        else { List { content }.listStyle(.inset) }
+        #else
+        Form { content }.groupedFormStyleCompat()
         #endif
     }
 }
@@ -65,11 +88,7 @@ struct CompatibleNavigationStack<Content: View>: View {
     var body: some View {
         #if os(macOS)
         if !requiresNavigationView {
-            if #unavailable(macOS 26.0) {
-                content()
-            } else {
-                NavigationStack(root: content)
-            }
+            if #unavailable(macOS 26.0) { content() } else { NavigationStack(root: content) }
         } else if #available(macOS 13.0, *) {
             NavigationStack(root: content)
         } else {
@@ -79,8 +98,7 @@ struct CompatibleNavigationStack<Content: View>: View {
         if #available(iOS 16.0, *) {
             NavigationStack(root: content)
         } else {
-            NavigationView(content: content)
-                .navigationViewStyle(StackNavigationViewStyle())
+            NavigationView(content: content).navigationViewStyle(StackNavigationViewStyle())
         }
         #endif
     }
@@ -89,13 +107,9 @@ struct CompatibleNavigationStack<Content: View>: View {
 private struct OnChangeCompatModifier<Value: Equatable>: ViewModifier {
     let value: Value
     let action: (_ oldValue: Value, _ newValue: Value) -> Void
-
     @State private var previousValue: Value
 
-    init(
-        value: Value,
-        action: @escaping (_ oldValue: Value, _ newValue: Value) -> Void
-    ) {
+    init(value: Value, action: @escaping (_ oldValue: Value, _ newValue: Value) -> Void) {
         self.value = value
         self.action = action
         _previousValue = State(initialValue: value)
@@ -158,11 +172,7 @@ private struct SearchableCompatModifier: ViewModifier {
 extension View {
     @ViewBuilder
     func hideEditorBackgroundCompat() -> some View {
-        if #available(macOS 13.0, iOS 16.0, *) {
-            self.scrollContentBackground(.hidden)
-        } else {
-            self
-        }
+        if #available(macOS 13.0, iOS 16.0, *) { scrollContentBackground(.hidden) } else { self }
     }
 
     @ViewBuilder
@@ -183,9 +193,7 @@ extension View {
         perform action: @escaping (_ newValue: Value) -> Void
     ) -> some View {
         if #available(iOS 17.0, macOS 14.0, *) {
-            onChange(of: value) { _, newValue in
-                action(newValue)
-            }
+            onChange(of: value) { _, newValue in action(newValue) }
         } else {
             onChange(of: value, perform: action)
         }
@@ -195,21 +203,14 @@ extension View {
     @ViewBuilder
     func topScrollEdgeEffectCompat() -> some View {
         #if os(iOS)
-        if #available(iOS 26.0, *) {
-            scrollEdgeEffectStyle(.soft, for: .top)
-        } else {
-            self
-        }
+        if #available(iOS 26.0, *) { scrollEdgeEffectStyle(.soft, for: .top) } else { self }
         #else
         self
         #endif
     }
 
     /// A strip under the top toolbar. iOS 26 blends it into the toolbar's
-    /// scroll edge effect. Older systems and the Mac, whose lists are AppKit
-    /// scroll views that effect never reaches, get the bar material (#1059).
-    /// Skips mounting `safeAreaBar(edge: .top)` when `isVisible` is false so
-    /// an empty bar never pushes iOS/iPadOS scroll content down (#1168).
+    /// scroll edge effect; older systems and macOS get the bar material (#1059, #1168).
     @ViewBuilder
     func topBarCompat<Bar: View>(isVisible: Bool = true, @ViewBuilder _ bar: () -> Bar) -> some View {
         if isVisible {
@@ -218,44 +219,31 @@ extension View {
                 safeAreaBar(edge: .top, content: bar)
             } else {
                 safeAreaInset(edge: .top, spacing: 0) {
-                    bar()
-                        .background(.bar)
-                        .overlay(alignment: .bottom) { Divider() }
+                    bar().background(.bar).overlay(alignment: .bottom) { Divider() }
                 }
             }
             #else
             safeAreaInset(edge: .top, spacing: 0) {
-                bar()
-                    .background(.bar)
-                    .overlay(alignment: .bottom) { Divider() }
+                bar().background(.bar).overlay(alignment: .bottom) { Divider() }
             }
             .background(MacTitlebarSeparatorSuppression(isSuppressed: true))
             #endif
         } else {
             #if os(macOS)
-            self.background(MacTitlebarSeparatorSuppression(isSuppressed: false))
+            background(MacTitlebarSeparatorSuppression(isSuppressed: false))
             #else
             self
             #endif
         }
     }
 
-    /// The bar stays up while searching: hiding it on focus and bringing it
-    /// back on exit made the page jump (#1100).
+    /// The bar stays up while searching (#1100).
     @ViewBuilder
     func searchKeepsBarCompat() -> some View {
-        if #available(iOS 17.1, macOS 14.1, *) {
-            searchPresentationToolbarBehavior(.avoidHidingContent)
-        } else {
-            self
-        }
+        if #available(iOS 17.1, macOS 14.1, *) { searchPresentationToolbarBehavior(.avoidHidingContent) } else { self }
     }
 
-    func searchableCompat(
-        text: Binding<String>,
-        isPresented: Binding<Bool>,
-        prompt: LocalizedStringKey
-    ) -> some View {
+    func searchableCompat(text: Binding<String>, isPresented: Binding<Bool>, prompt: LocalizedStringKey) -> some View {
         modifier(SearchableCompatModifier(text: text, isPresented: isPresented, prompt: prompt))
     }
 
@@ -263,11 +251,7 @@ extension View {
     @ViewBuilder
     func menuStaysOpenCompat() -> some View {
         #if os(iOS)
-        if #available(iOS 16.4, *) {
-            menuActionDismissBehavior(.disabled)
-        } else {
-            self
-        }
+        if #available(iOS 16.4, *) { menuActionDismissBehavior(.disabled) } else { self }
         #else
         self
         #endif
@@ -275,29 +259,17 @@ extension View {
 
     @ViewBuilder
     func scrollDismissesKeyboardCompat() -> some View {
-        if #available(iOS 16.0, macOS 13.0, *) {
-            scrollDismissesKeyboard(.interactively)
-        } else {
-            self
-        }
+        if #available(iOS 16.0, macOS 13.0, *) { scrollDismissesKeyboard(.interactively) } else { self }
     }
 
     @ViewBuilder
     func scrollBounceBasedOnSizeCompat() -> some View {
-        if #available(iOS 16.4, macOS 13.3, *) {
-            scrollBounceBehavior(.basedOnSize)
-        } else {
-            self
-        }
+        if #available(iOS 16.4, macOS 13.3, *) { scrollBounceBehavior(.basedOnSize) } else { self }
     }
 
     @ViewBuilder
     func scrollBounceAlwaysCompat() -> some View {
-        if #available(iOS 16.4, macOS 13.3, *) {
-            scrollBounceBehavior(.always)
-        } else {
-            self
-        }
+        if #available(iOS 16.4, macOS 13.3, *) { scrollBounceBehavior(.always) } else { self }
     }
 }
 
@@ -339,52 +311,30 @@ struct PendingItemDeletion {
 
 extension View {
     func deleteItemConfirmationAlert(_ pending: Binding<PendingItemDeletion?>) -> some View {
-        alert(
-            pending.wrappedValue?.title ?? "",
-            isPresented: Binding(
-                get: { pending.wrappedValue != nil },
-                set: { if !$0 { pending.wrappedValue = nil } }
-            ),
-            presenting: pending.wrappedValue
-        ) { item in
+        alert(pending.wrappedValue?.title ?? "", isPresented: Binding(isPresented: pending), presenting: pending.wrappedValue) { item in
             Button("Delete", role: .destructive) {
                 pending.wrappedValue = nil
                 item.confirm()
             }
-            Button("Cancel", role: .cancel) {
-                pending.wrappedValue = nil
-            }
+            Button("Cancel", role: .cancel) { pending.wrappedValue = nil }
         } message: { item in
             Text(item.message)
         }
     }
 
-    /// Sub-sheets (Settings, Fallbacks, Match Patterns, Category Info) open
-    /// expanded so forms and lists have full height.
-    @ViewBuilder
-    func infoSheetPresentationCompat() -> some View {
-        if #available(iOS 16.0, macOS 13.0, *) {
-            presentationDetents([.large])
-                .presentationDragIndicator(.visible)
-        } else {
-            self
-        }
-    }
+    /// Sub-sheets open expanded so forms and lists have full height.
+    func infoSheetPresentationCompat() -> some View { largeSheetPresentationCompat() }
 
     @ViewBuilder
     func largeSheetPresentationCompat() -> some View {
         if #available(iOS 16.0, macOS 13.0, *) {
-            presentationDetents([.large])
-                .presentationDragIndicator(.visible)
+            presentationDetents([.large]).presentationDragIndicator(.visible)
         } else {
             self
         }
     }
 
-    /// iPad form sheets are a fixed size no matter how little they hold, which
-    /// left the rule capacity sheet mostly empty (#612). On iOS 18 the sheet
-    /// fits the content in both dimensions; iPhone ignores sizing and keeps
-    /// its detents.
+    /// Fits iPad form sheets to their content on iOS 18+ (#612).
     @ViewBuilder
     func fittedFormSheetSizingCompat(fitsHorizontally: Bool = true) -> some View {
         #if os(iOS)
@@ -406,13 +356,7 @@ extension View {
     ) -> some View {
         if #available(iOS 16.0, macOS 13.0, *) {
             #if os(iOS)
-            // Keep the system background: an explicit material plus fitted detents
-            // and a nested sheet can make SwiftUI loop during presentation.
-            applySheetDetentsCompat(
-                prefersLarge: prefersLarge,
-                contentHeight: contentHeight,
-                fitsHorizontally: fitsHorizontally
-            )
+            applySheetDetentsCompat(prefersLarge: prefersLarge, contentHeight: contentHeight, fitsHorizontally: fitsHorizontally)
             #else
             applySheetDetentsCompat(prefersLarge: prefersLarge)
             #endif
@@ -429,28 +373,21 @@ extension View {
         fitsHorizontally: Bool = true
     ) -> some View {
         if prefersLarge {
-            presentationDetents([.large])
-                .presentationDragIndicator(.visible)
+            presentationDetents([.large]).presentationDragIndicator(.visible)
         } else if let contentHeight {
             presentationDetents([.height(max(1, contentHeight))])
                 .presentationDragIndicator(.visible)
                 .fittedFormSheetSizingCompat(fitsHorizontally: fitsHorizontally)
         } else {
-            presentationDetents([.medium])
-                .presentationDragIndicator(.visible)
+            presentationDetents([.medium]).presentationDragIndicator(.visible)
         }
     }
 
-    /// Plain-styled card and icon buttons on macOS otherwise keep a blue focus
-    /// ring after a click, which reads as a stray highlight.
+    /// Plain-styled card and icon buttons on macOS otherwise keep a blue focus ring after a click.
     @ViewBuilder
     func noFocusRingCompat() -> some View {
         #if os(macOS)
-        if #available(macOS 14.0, *) {
-            focusEffectDisabled()
-        } else {
-            focusable(false)
-        }
+        if #available(macOS 14.0, *) { focusEffectDisabled() } else { focusable(false) }
         #else
         self
         #endif
@@ -458,20 +395,12 @@ extension View {
 
     @ViewBuilder
     func groupedFormStyleCompat() -> some View {
-        if #available(iOS 16.0, macOS 13.0, *) {
-            formStyle(.grouped)
-        } else {
-            self
-        }
+        if #available(iOS 16.0, macOS 13.0, *) { formStyle(.grouped) } else { self }
     }
 
     @ViewBuilder
     func hiddenListRowSeparatorCompat() -> some View {
-        if #available(iOS 15.0, macOS 13.0, *) {
-            listRowSeparator(.hidden)
-        } else {
-            self
-        }
+        if #available(iOS 15.0, macOS 13.0, *) { listRowSeparator(.hidden) } else { self }
     }
 
     @ViewBuilder
@@ -488,27 +417,19 @@ struct CompatibleLabeledContent<Label: View, Content: View>: View {
     private let label: Label
     private let content: Content
 
-    init(
-        @ViewBuilder content: () -> Content,
-        @ViewBuilder label: () -> Label
-    ) {
+    init(@ViewBuilder content: () -> Content, @ViewBuilder label: () -> Label) {
         self.content = content()
         self.label = label()
     }
 
     var body: some View {
         if #available(iOS 16.0, macOS 13.0, *) {
-            LabeledContent {
-                content
-            } label: {
-                label
-            }
+            LabeledContent { content } label: { label }
         } else {
             HStack(alignment: .firstTextBaseline) {
                 label
                 Spacer(minLength: 12)
-                content
-                    .multilineTextAlignment(.trailing)
+                content.multilineTextAlignment(.trailing)
             }
         }
     }
@@ -516,39 +437,23 @@ struct CompatibleLabeledContent<Label: View, Content: View>: View {
 
 extension CompatibleLabeledContent where Label == Text, Content == Text {
     init(_ titleKey: LocalizedStringKey, value: String) {
-        self.init {
-            Text(value)
-        } label: {
-            Text(titleKey)
-        }
+        self.init { Text(value) } label: { Text(titleKey) }
     }
 
     init(_ title: String, value: String) {
-        self.init {
-            Text(value)
-        } label: {
-            Text(title)
-        }
+        self.init { Text(value) } label: { Text(title) }
     }
 }
 
 extension CompatibleLabeledContent where Label == Text {
-    init(
-        _ titleKey: LocalizedStringKey,
-        @ViewBuilder content: () -> Content
-    ) {
-        self.init(content: content) {
-            Text(titleKey)
-        }
+    init(_ titleKey: LocalizedStringKey, @ViewBuilder content: () -> Content) {
+        self.init(content: content) { Text(titleKey) }
     }
 }
 
-/// Toolbar overflow order: high priority keeps an item visible longest, such as
-/// on iPhone Duo's vertical bars or a narrow Mac window. A no-op before iOS 27
-/// and macOS 26.1 so the deployment targets stay where they are.
+/// Toolbar overflow order; a no-op before iOS 27 and macOS 26.1.
 enum ToolbarVisibilityPriorityCompat {
-    case high
-    case low
+    case high, low
 }
 
 @available(iOS 16.0, macOS 13.0, *)
@@ -572,25 +477,17 @@ private struct CustomizableToolbarVisibilityPriorityContent<Base: CustomizableTo
 
     var body: some CustomizableToolbarContent {
         #if os(iOS) && compiler(>=6.4)
-        if #available(iOS 27.0, *) {
-            base.visibilityPriority(priority == .high ? .high : .low)
-        } else {
-            base
-        }
+        if #available(iOS 27.0, *) { base.visibilityPriority(priority == .high ? .high : .low) } else { base }
         #elseif os(macOS) && compiler(>=6.2.1)
-        if #available(macOS 26.1, *) {
-            base.visibilityPriority(priority == .high ? .high : .low)
-        } else {
-            base
-        }
+        if #available(macOS 26.1, *) { base.visibilityPriority(priority == .high ? .high : .low) } else { base }
         #else
         base
         #endif
     }
 }
 
-/// ToolbarContentBuilder has no branching before iOS 16, so the availability
-/// check lives in a wrapper's body rather than inside the builder.
+/// Availability check lives in a wrapper body because ToolbarContentBuilder
+/// cannot branch before iOS 16.
 @available(iOS 16.0, macOS 13.0, *)
 private struct ToolbarVisibilityPriorityContent<Base: ToolbarContent>: ToolbarContent {
     let base: Base
@@ -598,17 +495,9 @@ private struct ToolbarVisibilityPriorityContent<Base: ToolbarContent>: ToolbarCo
 
     var body: some ToolbarContent {
         #if os(iOS) && compiler(>=6.4)
-        if #available(iOS 27.0, *) {
-            base.visibilityPriority(priority == .high ? .high : .low)
-        } else {
-            base
-        }
+        if #available(iOS 27.0, *) { base.visibilityPriority(priority == .high ? .high : .low) } else { base }
         #elseif os(macOS) && compiler(>=6.2.1)
-        if #available(macOS 26.1, *) {
-            base.visibilityPriority(priority == .high ? .high : .low)
-        } else {
-            base
-        }
+        if #available(macOS 26.1, *) { base.visibilityPriority(priority == .high ? .high : .low) } else { base }
         #else
         base
         #endif
@@ -825,18 +714,9 @@ private struct MacTitlebarSeparatorSuppression: NSViewRepresentable {
         private static func setToken(_ token: UUID, active: Bool, for window: NSWindow) {
             let key = ObjectIdentifier(window)
             var tokens = activeTokensByWindow[key] ?? []
-            if active {
-                tokens.insert(token)
-            } else {
-                tokens.remove(token)
-            }
-            if tokens.isEmpty {
-                activeTokensByWindow.removeValue(forKey: key)
-                window.titlebarSeparatorStyle = .automatic
-            } else {
-                activeTokensByWindow[key] = tokens
-                window.titlebarSeparatorStyle = .none
-            }
+            if active { tokens.insert(token) } else { tokens.remove(token) }
+            activeTokensByWindow[key] = tokens.isEmpty ? nil : tokens
+            window.titlebarSeparatorStyle = tokens.isEmpty ? .automatic : .none
         }
 
         override func hitTest(_ point: NSPoint) -> NSView? { nil }

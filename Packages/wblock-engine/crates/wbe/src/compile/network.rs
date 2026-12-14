@@ -9,13 +9,14 @@ use super::regex::{apart, domain_top_url, host_top_url, split_negative_lookahead
 use super::prune::{domain_host, if_page, unless_page, Page, Shape};
 use super::{DomainSpan, Emitted, Entry, Stats, Tier};
 use crate::ast::{
-    DomainList, DomainMatcher, ExceptionScope, NetworkAction, NetworkRule, Party, Pattern,
+    DomainList, DomainMatcher, ExceptionScope, HostSet, NetworkAction, NetworkRule, Party, Pattern,
     PatternKind, ResourceTypes, SourceRef,
 };
 use crate::webkit::{SafariVersion, WkLoadContext, WkLoadType, WkResourceType};
-use rustc_hash::{FxHashMap, FxHasher};
-use std::collections::hash_map::Entry as MapEntry;
-use std::hash::Hasher;
+use std::collections::hash_map::{Entry as MapEntry, RandomState};
+use std::collections::HashMap;
+use std::hash::{BuildHasher, Hasher};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// uBO's default for a rule without `$type`: every type except the main
 /// document, popups and inline resources (static-net-filtering.js,
@@ -28,37 +29,57 @@ const DEFAULT_TYPES: ResourceTypes = ResourceTypes::all().difference(
         .union(ResourceTypes::INLINE_FONT),
 );
 
+/// Per-blocker cap on total domain bytes repeated across multi-rule expansions
+/// (`$denyallow`, multi-target `$to=`, scoped `#767` companions).
+const MAX_REPEATED_DOMAIN_BYTES: usize = 8 << 20;
+
 /// What a blocker's network rules need from the whole set before any of them
 /// compiles: the `$badfilter` rules that cancel identical filters and the
 /// `$genericblock` page hosts.
 #[derive(Default)]
 pub(crate) struct Context {
-    /// `$badfilter` rules by pattern body.
-    bad: FxHashMap<String, Vec<Bad>>,
+    /// `$badfilter` rules keyed by their normalized shape -> cancelled `(typeless, typed)`.
+    bad: HashMap<NetworkRule, (bool, ResourceTypes)>,
+    /// "Just origin" `$badfilter` rules keyed by `(origin_shape, origin)` -> cancelled `(typeless, typed)`.
+    bad_origins: HashMap<(NetworkRule, DomainMatcher), (bool, ResourceTypes)>,
     /// The pages of `$genericblock` exceptions (`genericblock_host`).
-    generic_pages: Vec<String>,
+    generic_pages: HostSet,
+    /// Repeated domain bytes emitted so far in this blocker.
+    repeated_domain_bytes: AtomicUsize,
 }
 
-/// A `$badfilter` rule with the shapes `surviving` compares, made once.
-struct Bad {
-    types: ResourceTypes,
-    include: Vec<DomainMatcher>,
-    shape: NetworkRule,
-    /// The shape for a "just origin" filter, when the rule is one.
-    origin_shape: Option<NetworkRule>,
+fn split_types(t: ResourceTypes) -> (bool, ResourceTypes) {
+    match t {
+        t if t.is_empty() => (true, t),
+        t if t.contains(NETWORK_TYPES) => (true, t.difference(NETWORK_TYPES)),
+        t => (false, t),
+    }
+}
+
+fn merge_cancelled(slot: &mut (bool, ResourceTypes), add: (bool, ResourceTypes)) {
+    slot.0 |= add.0;
+    slot.1 |= add.1;
 }
 
 impl Context {
     pub(crate) fn add(&mut self, rule: &NetworkRule) {
-        self.generic_pages.extend(genericblock_host(rule));
+        if let Some(host) = genericblock_host(rule) {
+            self.generic_pages.insert(&host);
+        }
         if rule.badfilter {
-            let bad = Bad {
-                types: rule.types,
-                include: rule.from.include.clone(),
-                shape: shape(rule, false),
-                origin_shape: just_origin(rule).then(|| shape(rule, true)),
-            };
-            self.bad.entry(rule.pattern.body.clone()).or_default().push(bad);
+            let cancel = split_types(rule.types);
+            merge_cancelled(self.bad.entry(shape(rule, false)).or_default(), cancel);
+            if just_origin(rule) {
+                let origin_shape = shape(rule, true);
+                for origin in &rule.from.include {
+                    merge_cancelled(
+                        self.bad_origins
+                            .entry((origin_shape.clone(), origin.clone()))
+                            .or_default(),
+                        cancel,
+                    );
+                }
+            }
         }
     }
 
@@ -72,17 +93,51 @@ impl Context {
         let DomainMatcher::Hostname(host) = domain else {
             return !self.generic_pages.is_empty();
         };
-        self.generic_pages
-            .iter()
-            .any(|page| crate::host_within(host, page) || crate::host_within(page, host))
+        self.generic_pages.related(host)
+    }
+
+    /// Reserves `bytes` from the per-blocker repeated-domain budget.
+    fn take_domain_budget(&self, bytes: usize) -> bool {
+        if bytes == 0 {
+            return true;
+        }
+        self.repeated_domain_bytes
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |cur| {
+                let next = cur.saturating_add(bytes);
+                (next <= MAX_REPEATED_DOMAIN_BYTES).then_some(next)
+            })
+            .is_ok()
     }
 
     pub(crate) fn merge(&mut self, other: Context) {
-        self.generic_pages.extend(other.generic_pages);
-        for (body, bad) in other.bad {
-            self.bad.entry(body).or_default().extend(bad);
+        self.generic_pages.merge(other.generic_pages);
+        for (k, v) in other.bad {
+            merge_cancelled(self.bad.entry(k).or_default(), v);
+        }
+        for (k, v) in other.bad_origins {
+            merge_cancelled(self.bad_origins.entry(k).or_default(), v);
         }
     }
+}
+
+/// Estimates repeated domain bytes for a single expanding block rule.
+fn repeated_domain_bytes(r: &NetworkRule) -> usize {
+    if r.exception {
+        return 0;
+    }
+    let copies = if !r.denyallow.is_empty() {
+        r.denyallow.len().saturating_add(1)
+    } else if r.to.exclude.is_empty() && r.pattern.is_match_all() && r.to.include.len() > 1 {
+        r.to.include.len()
+    } else if !r.from.skip.is_empty() && !r.from.include.is_empty() {
+        2
+    } else {
+        return 0;
+    };
+    let domain_len = |m: &DomainMatcher| m.text().len().max(16);
+    let inc: usize = r.from.include.iter().map(domain_len).sum();
+    let exc: usize = r.from.exclude.iter().map(domain_len).sum();
+    inc.max(exc).saturating_mul(copies)
 }
 
 /// The host of a `$genericblock` exception Safari can represent: one
@@ -135,50 +190,62 @@ pub(crate) fn surviving(ctx: &Context, rule: NetworkRule) -> Vec<NetworkRule> {
     if rule.badfilter {
         return Vec::new();
     }
-    let Some(bad) = ctx.bad.get(rule.pattern.body.as_str()) else {
+    if ctx.bad.is_empty() && ctx.bad_origins.is_empty() {
         return vec![rule];
-    };
-    // (typeless entry, typed entries) of a type set.
-    let split = |t: ResourceTypes| match t {
-        t if t.is_empty() => (true, t),
-        t if t.contains(NETWORK_TYPES) => (true, t.difference(NETWORK_TYPES)),
-        t => (false, t),
-    };
-    let by_origin = just_origin(&rule);
-    let key = shape(&rule, by_origin);
-    let origins: Vec<Option<&DomainMatcher>> = if by_origin {
-        rule.from.include.iter().map(Some).collect()
+    }
+    let orig = split_types(rule.types);
+    let network = if rule.types.is_empty() {
+        ResourceTypes::empty()
     } else {
-        vec![None]
+        NETWORK_TYPES
     };
-    let mut left = vec![split(rule.types); origins.len()];
-    let same = |b: &&Bad| match by_origin {
-        true => b.origin_shape.as_ref() == Some(&key),
-        false => b.shape == key,
-    };
-    for bad in bad.iter().filter(same) {
-        let (typeless, typed) = split(bad.types);
-        for (origin, left) in origins.iter().zip(&mut left) {
-            if origin.is_none_or(|o| bad.include.contains(o)) {
-                left.0 &= !typeless;
-                left.1.remove(typed);
-            }
+    if !just_origin(&rule) {
+        let Some(&(typeless, typed)) = ctx.bad.get(&shape(&rule, false)) else {
+            return vec![rule];
+        };
+        let left = (orig.0 && !typeless, orig.1.difference(typed));
+        if left == orig {
+            return vec![rule];
+        }
+        if !left.0 && left.1.is_empty() {
+            return Vec::new();
+        }
+        let mut r = rule;
+        r.types = if left.0 { network.union(left.1) } else { left.1 };
+        return vec![r];
+    }
+    if ctx.bad_origins.is_empty() {
+        return vec![rule];
+    }
+    let key = shape(&rule, true);
+    let mut changed = false;
+    let mut groups: Vec<((bool, ResourceTypes), Vec<DomainMatcher>)> = Vec::new();
+    for origin in &rule.from.include {
+        let left = match ctx.bad_origins.get(&(key.clone(), origin.clone())) {
+            Some(&(typeless, typed)) => (orig.0 && !typeless, orig.1.difference(typed)),
+            None => orig,
+        };
+        if left != orig {
+            changed = true;
+        }
+        if !left.0 && left.1.is_empty() {
+            continue;
+        }
+        if let Some((_, list)) = groups.iter_mut().find(|(k, _)| *k == left) {
+            list.push(origin.clone());
+        } else {
+            groups.push((left, vec![origin.clone()]));
         }
     }
-    if left.iter().all(|&l| l == split(rule.types)) {
+    if !changed {
         return vec![rule];
     }
-    let network = if rule.types.is_empty() { ResourceTypes::empty() } else { NETWORK_TYPES };
-    origins
+    groups
         .into_iter()
-        .zip(left)
-        .filter(|(_, (typeless, typed))| *typeless || !typed.is_empty())
-        .map(|(origin, (typeless, typed))| {
+        .map(|((typeless, typed), include)| {
             let mut r = rule.clone();
             r.types = if typeless { network.union(typed) } else { typed };
-            if let Some(origin) = origin {
-                r.from.include = vec![origin.clone()];
-            }
+            r.from.include = include;
             r
         })
         .collect()
@@ -240,6 +307,18 @@ fn compile_rule(
         NetworkAction::Permissions(_) => return Err("dnr:permissions".into()),
         NetworkAction::Other { option, .. } => return Err(format!("dnr:{option}")),
     }
+    // An exception's `$top=` scopes it to top-level pages, matching WebKit's
+    // `if-domain`/`if-top-url` semantics. Drop if combined with `$domain=`.
+    if r.exception && !r.top.is_empty() {
+        if !r.from.is_empty() {
+            return Err("dnr:runtime-option".into());
+        }
+        let mut paged = r.clone();
+        paged.from = r.top.clone();
+        paged.top = DomainList::default();
+        paged.runtime_only_options.retain(|o| !o.starts_with("top=") && o != "top");
+        return compile_rule(&paged, v, ctx, out, tier, use_barrier);
+    }
     // A dropped restriction on a catch-all exception can disable filtering
     // on every page. Preserve intentionally global exceptions (e.g. @@*$image).
     if r.exception && r.pattern.is_match_all() && r.from.include.is_empty()
@@ -277,6 +356,48 @@ fn compile_rule(
     }
     if !exception && (!r.method.include.is_empty() || !r.method.exclude.is_empty()) {
         return Err("dnr:method".into());
+    }
+    if !exception && tier.is_none() {
+        let rep = repeated_domain_bytes(r);
+        if rep > 0 && !ctx.take_domain_budget(rep) {
+            return Err("dnr:domain-expansion".into());
+        }
+    }
+    // #767 + EQVILKVN: a domain-scoped block with user-excluded subdomains/sites
+    // compiles in DenyallowBlock/DenyallowException so its companion lifts ONLY
+    // this block and never lifts another list's blocks on the excluded site.
+    if !exception && tier.is_none() && !r.from.skip.is_empty() && !r.from.include.is_empty() {
+        let mut block = r.clone();
+        let skip = std::mem::take(&mut block.from.skip);
+        block.important = false;
+        let companion = NetworkRule {
+            exception: true,
+            important: false,
+            denyallow: Vec::new(),
+            from: DomainList {
+                include: skip,
+                ..Default::default()
+            },
+            ..block.clone()
+        };
+        let block_tier = block.denyallow.is_empty().then_some(Tier::DenyallowBlock);
+        let allow_tier = if !block.denyallow.is_empty()
+            && block.from.include.iter().any(|d| ctx.generic_page(d))
+        {
+            Tier::Exception
+        } else {
+            Tier::DenyallowException
+        };
+        let arena = out.arena();
+        let mark = (out.arenas[arena].len(), out.entries.len());
+        let result = compile_rule(&block, v, ctx, out, block_tier, use_barrier)
+            .and_then(|()| compile_rule(&companion, v, ctx, out, Some(allow_tier), use_barrier));
+        if result.is_err() {
+            out.arenas[arena].truncate(mark.0);
+            out.entries.truncate(mark.1);
+            out.anchored.retain(|a| a.entry < mark.1);
+        }
+        return result;
     }
     if !exception && !r.denyallow.is_empty() {
         return compile_denyallow(r, v, ctx, out, use_barrier);
@@ -537,9 +658,7 @@ fn compile_denyallow(
     if !r.pattern.is_match_all() || r.from.include.is_empty() {
         return Err("dnr:denyallow".into());
     }
-    let (block_tier, allow_tier) = if r.important {
-        (Tier::ImportantDenyallowBlock, Tier::ImportantDenyallowException)
-    } else if r.from.include.iter().any(|d| ctx.generic_page(d)) {
+    let (block_tier, allow_tier) = if r.from.include.iter().any(|d| ctx.generic_page(d)) {
         (Tier::Block, Tier::Exception)
     } else {
         (Tier::DenyallowBlock, Tier::DenyallowException)
@@ -610,9 +729,7 @@ fn compile_negative_lookahead(
     if url_filter(&block.pattern).is_none() || url_filter(&allow.pattern).is_none() {
         return Err("dnr:url-filter".into());
     }
-    let (block_tier, allow_tier) = if r.important {
-        (Tier::ImportantDenyallowBlock, Tier::ImportantDenyallowException)
-    } else if r.from.include.iter().any(|d| ctx.generic_page(d)) {
+    let (block_tier, allow_tier) = if r.from.include.iter().any(|d| ctx.generic_page(d)) {
         (Tier::Block, Tier::Exception)
     } else {
         (Tier::DenyallowBlock, Tier::DenyallowException)
@@ -722,6 +839,7 @@ fn compile_scope(
         .collect();
     let conds = match (host, hostnames) {
         _ if r.pattern.is_match_all() => domain_conds(&r.from, v, true)?,
+        _ if !r.from.skip.is_empty() => return Err("dnr:domain".into()),
         _ if r.from.include.is_empty() => vec![page_cond(&r.pattern, v)],
         (Some(host), Some(hostnames)) => {
             let domains: Vec<_> = hostnames
@@ -744,6 +862,9 @@ fn compile_scope(
         // EasyList's `@@http://adsense.google.$document,domain=google.*`.
         _ => return Err("dnr:scope-domain-intersection".into()),
     };
+    if !r.to.include.is_empty() && conds.iter().any(Option::is_none) {
+        return Err("dnr:to".into());
+    }
     if conds.iter().any(Option::is_none) && (!r.pattern.is_match_all() || !r.from.is_empty() || !r.to.is_empty()) {
         return Err("dnr:unscoped-exception".into());
     }
@@ -832,11 +953,11 @@ pub(super) struct Anchored {
 /// later one, so every exception that cancels it cancels them too. Blocks of
 /// one tier are interchangeable: no exception sits between them.
 fn drop_subsumed(entries: &[Entry], anchored: &[Anchored], keep: &mut [bool]) {
-    let mut bare_all: FxHashMap<&str, Tier> = FxHashMap::default();
-    let mut bare_default: FxHashMap<&str, Tier> = FxHashMap::default();
-    let mut bare_3p: FxHashMap<&str, Tier> = FxHashMap::default();
-    let mut bare_top_doc: FxHashMap<&str, Tier> = FxHashMap::default();
-    let mut bare_top_doc_3p: FxHashMap<&str, Tier> = FxHashMap::default();
+    let mut bare_all: HashMap<&str, Tier> = HashMap::new();
+    let mut bare_default: HashMap<&str, Tier> = HashMap::new();
+    let mut bare_3p: HashMap<&str, Tier> = HashMap::new();
+    let mut bare_top_doc: HashMap<&str, Tier> = HashMap::new();
+    let mut bare_top_doc_3p: HashMap<&str, Tier> = HashMap::new();
     for a in anchored {
         let tier = entries[a.entry].tier;
         if a.top_doc_phase {
@@ -918,7 +1039,12 @@ fn filters(r: &NetworkRule, exception: bool) -> Result<Vec<String>, String> {
     if r.to.is_empty() {
         return Ok(pattern);
     }
-    let folded = (r.to.exclude.is_empty() && r.pattern.is_match_all())
+    let fold = if exception {
+        pattern == [".*"] && !r.to.include.is_empty()
+    } else {
+        r.to.exclude.is_empty() && r.pattern.is_match_all()
+    };
+    let folded = fold
         .then(|| {
             r.to.include
                 .iter()
@@ -928,6 +1054,7 @@ fn filters(r: &NetworkRule, exception: bool) -> Result<Vec<String>, String> {
                         body: format!("{h}^"),
                         ..Default::default()
                     }),
+                    _ if exception => domain_top_url(m),
                     _ => None,
                 })
                 .collect::<Option<Vec<_>>>()
@@ -935,7 +1062,7 @@ fn filters(r: &NetworkRule, exception: bool) -> Result<Vec<String>, String> {
         .flatten();
     match folded {
         Some(urls) => Ok(urls.concat()),
-        None if exception => Ok(pattern),
+        None if exception && !fold => Ok(pattern),
         None => Err("dnr:to".into()),
     }
 }
@@ -962,6 +1089,10 @@ fn domain_conds(
         }
         (hosts, tops, all)
     };
+    let (skip_hosts, skip_tops, skip_ok) = split(&list.skip);
+    if !skip_ok || (!list.skip.is_empty() && !list.include.is_empty()) {
+        return Err("dnr:domain".into());
+    }
     let (mut inc_hosts, mut inc_tops, inc_ok) = split(&list.include);
     if !inc_ok {
         // Dropping an include item would narrow the exception, so the
@@ -1002,6 +1133,18 @@ fn domain_conds(
     if !exc_ok && !exception {
         return Err("dnr:domain".into());
     }
+    let strict_skip = !skip_tops.is_empty();
+    let (own_hosts, own_tops) = (exc_hosts.len(), exc_tops.len());
+    for host in skip_hosts {
+        if !exc_hosts[..own_hosts].contains(&host) {
+            exc_hosts.push(host);
+        }
+    }
+    for url in skip_tops {
+        if !exc_tops[..own_tops].contains(&url) {
+            exc_tops.push(url);
+        }
+    }
     super::cosmetic::dedup_star_domains(&mut exc_hosts);
     if !exc_tops.is_empty() {
         exc_tops.sort_unstable();
@@ -1018,8 +1161,8 @@ fn domain_conds(
                 urls.extend(exc_tops);
                 vec![Some(Cond::UnlessTopUrl(urls))]
             }
-            // WebKit allows one domain condition per trigger.
-            _ if exception => vec![Some(Cond::UnlessDomain(exc_hosts))],
+            // WebKit allows one domain condition per trigger; never drop a user `skip`.
+            _ if exception && !strict_skip => vec![Some(Cond::UnlessDomain(exc_hosts))],
             _ => return Err("dnr:domain".into()),
         },
     })
@@ -1295,6 +1438,8 @@ where
         let mut stats = Stats::default();
         let mut page = Vec::new();
         for rule in rules {
+            // One unit may carry a blocker's whole rule set, so cancellation is honoured per rule, not per unit.
+            crate::cancel::check();
             let page_exception = (rule.exception && !rule.scope.is_empty()).then(|| rule.raw.clone());
             let survivors = surviving(ctx, rule);
             let popup = |r: &NetworkRule| r.types.contains(ResourceTypes::POPUP) && !r.negated_types.contains(ResourceTypes::POPUP);
@@ -1337,6 +1482,7 @@ fn dedupe_and_merge(out: &mut Emitted) {
     let count = entries.len();
     let mut keep = vec![true; count];
     drop_subsumed(entries, &std::mem::take(anchored), &mut keep);
+    let hash_state = RandomState::new();
     let hashes = {
         let (arenas, entries, keep): (&[Vec<u8>], &[Entry], &[bool]) = (arenas, entries, &keep);
         super::parallel_indices(count, |j| {
@@ -1344,14 +1490,14 @@ fn dedupe_and_merge(out: &mut Emitted) {
                 return 0;
             }
             let e = &entries[j];
-            let mut hasher = FxHasher::default();
+            let mut hasher = hash_state.build_hasher();
             hasher.write(&arenas[e.arena as usize][e.start..e.end]);
             hasher.finish()
         })
     };
     // Per (tier, hash of the rule's bytes), the newest entry; `older` chains
     // the entries with the same key, and bytes decide each match exactly.
-    let mut newest: FxHashMap<(Tier, u64), usize> = FxHashMap::default();
+    let mut newest: HashMap<(Tier, u64), usize> = HashMap::new();
     let mut older = vec![usize::MAX; count];
     for j in 0..count {
         if !keep[j] {
@@ -1377,7 +1523,7 @@ fn dedupe_and_merge(out: &mut Emitted) {
     }
     // An `if-domain` rule whose base (the rule without that key) matches an
     // earlier kept rule's adds its domains to that rule and is dropped.
-    let mut merged: FxHashMap<(Tier, bool, Vec<u8>), usize> = FxHashMap::default();
+    let mut merged: HashMap<(Tier, bool, Vec<u8>), usize> = HashMap::new();
     let mut dirty_targets: Vec<usize> = Vec::new();
     for j in 0..count {
         if !keep[j] {
@@ -1509,79 +1655,44 @@ mod tests {
         }
     }
 
-    fn exc(s: &str) -> NetworkRule {
-        NetworkRule {
-            exception: true,
-            ..net(s)
-        }
-    }
-
-    fn hosts(v: &[&str]) -> Vec<DomainMatcher> {
-        v.iter()
-            .map(|h| DomainMatcher::Hostname(h.to_string()))
-            .collect()
-    }
-
+    fn exc(s: &str) -> NetworkRule { NetworkRule { exception: true, ..net(s) } }
+    fn hosts(v: &[&str]) -> Vec<DomainMatcher> { v.iter().map(|h| DomainMatcher::Hostname((*h).into())).collect() }
     fn list(include: &[&str], exclude: &[&str]) -> DomainList {
-        DomainList {
-            include: hosts(include),
-            exclude: hosts(exclude),
-        }
+        DomainList { include: hosts(include), exclude: hosts(exclude), ..Default::default() }
+    }
+    fn with_types(mut r: NetworkRule, types: RT) -> NetworkRule { r.types = types; r }
+    fn comp18(text: &str) -> crate::CompileOutput {
+        crate::compile(&[crate::ListInput { text, trusted: false }], &crate::CompileOptions { safari: SafariVersion::new(18, 0) })
     }
 
     fn run(rules: &[NetworkRule], v: SafariVersion) -> (Vec<Tiered>, Stats) {
         let mut ctx = Context::default();
         rules.iter().for_each(|r| ctx.add(r));
-        let mut out = Emitted::default();
-        let mut stats = Stats::default();
-        for rule in rules {
-            emit_rule(&ctx, v, rule.clone(), &mut out, &mut stats);
-        }
+        let (mut out, mut stats) = (Emitted::default(), Stats::default());
+        for rule in rules { emit_rule(&ctx, v, rule.clone(), &mut out, &mut stats); }
         dedupe_and_merge(&mut out);
         (out.tiered(), stats)
     }
 
-    fn json(out: &[Tiered]) -> String {
-        let rules: Vec<WkRule> = out.iter().map(|t| t.rule.clone()).collect();
-        to_json(&rules)
-    }
+    fn json(out: &[Tiered]) -> String { to_json(&out.iter().map(|t| t.rule.clone()).collect::<Vec<_>>()) }
+    fn tiers(out: &[Tiered]) -> Vec<Tier> { out.iter().map(|t| t.tier).collect() }
 
-    fn tiers(out: &[Tiered]) -> Vec<Tier> {
-        out.iter().map(|t| t.tier).collect()
-    }
-
-    /// `expect` with its domain lists as `emit` writes them for `v`: from
-    /// Safari 15, `if-domain` and `unless-domain` become top-URL regexes.
+    /// `expect` with its domain lists as `emit` writes them for `v`: from Safari 15, top-URL regexes.
     fn as_written(expect: &str, v: SafariVersion) -> String {
-        if !v.at_least(15, 0) {
-            return expect.into();
-        }
+        if !v.at_least(15, 0) { return expect.into(); }
         let mut rules: Vec<WkRule> = serde_json::from_str(expect).expect("expected JSON");
-        let urls = |list: Option<Vec<String>>| {
-            list.map(|l| l.iter().map(|d| host_top_url(d).unwrap()).collect())
-        };
+        let urls = |l: Option<Vec<String>>| l.map(|l| l.iter().map(|d| host_top_url(d).unwrap()).collect());
         for r in &mut rules {
-            let t = &mut r.trigger;
-            if let Some(list) = urls(t.if_domain.take()) {
-                t.if_top_url = Some(list);
-            }
-            if let Some(list) = urls(t.unless_domain.take()) {
-                t.unless_top_url = Some(list);
-            }
+            if let Some(l) = urls(r.trigger.if_domain.take()) { r.trigger.if_top_url = Some(l); }
+            if let Some(l) = urls(r.trigger.unless_domain.take()) { r.trigger.unless_top_url = Some(l); }
         }
         to_json(&rules)
     }
 
-    /// Asserts the JSON (domain lists as `as_written`) and the drop count,
-    /// and returns the rules for other checks.
     fn check(rules: &[NetworkRule], v: SafariVersion, expect: &str) -> Vec<Tiered> {
         let (out, stats) = run(rules, v);
         assert_eq!(json(&out), as_written(expect, v));
-        assert!(
-            stats.dropped.is_empty(),
-            "unexpected drops: {:?}",
-            stats.dropped
-        );
+        assert!(stats.dropped.is_empty(), "unexpected drops: {:?}", stats.dropped);
         out
     }
 
@@ -1593,695 +1704,296 @@ mod tests {
 
     #[test]
     fn plain_host_block_excludes_top_level_document() {
-        // Safari Content Blockers have no strict-blocking interstitial (#1234),
-        // so untyped `||host^` never targets top-level navigation.
-        check(
-            &[net("||ads.example.com^")],
-            V15,
-            r#"[{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?ads\\.example\\.com[/:?#]","resource-type":["image","style-sheet","script","font","raw","media"]},"action":{"type":"block"}},{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?ads\\.example\\.com[/:?#]","resource-type":["document"],"load-context":["child-frame"]},"action":{"type":"block"}}]"#,
-        );
-        check(
-            &[net("||ads.example.com^")],
-            V26,
-            r#"[{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?ads\\.example\\.com[/:?#]","resource-type":["child-document","image","style-sheet","script","font","raw","media"]},"action":{"type":"block"}}]"#,
-        );
+        check(&[net("||ads.example.com^")], V15,
+            r#"[{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?ads\\.example\\.com[/:?#]","resource-type":["image","style-sheet","script","font","raw","media"]},"action":{"type":"block"}},{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?ads\\.example\\.com[/:?#]","resource-type":["document"],"load-context":["child-frame"]},"action":{"type":"block"}}]"#);
+        check(&[net("||ads.example.com^")], V26,
+            r#"[{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?ads\\.example\\.com[/:?#]","resource-type":["child-document","image","style-sheet","script","font","raw","media"]},"action":{"type":"block"}}]"#);
     }
 
     #[test]
     fn host_exception_never_cancels_top_level_document_or_hides() {
-        check(
-            &[exc("@@||cdn.x.com^")],
-            V15,
-            r#"[{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?cdn\\.x\\.com[/:?#]","resource-type":["image","style-sheet","script","font","raw","media"]},"action":{"type":"ignore-previous-rules"}},{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?cdn\\.x\\.com[/:?#]","resource-type":["document"],"load-context":["child-frame"]},"action":{"type":"ignore-previous-rules"}}]"#,
-        );
-        check(
-            &[exc("@@||cdn.x.com^")],
-            V26,
-            r#"[{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?cdn\\.x\\.com[/:?#]","resource-type":["child-document","image","style-sheet","script","font","raw","media"]},"action":{"type":"ignore-previous-rules"}}]"#,
-        );
+        check(&[exc("@@||cdn.x.com^")], V15,
+            r#"[{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?cdn\\.x\\.com[/:?#]","resource-type":["image","style-sheet","script","font","raw","media"]},"action":{"type":"ignore-previous-rules"}},{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?cdn\\.x\\.com[/:?#]","resource-type":["document"],"load-context":["child-frame"]},"action":{"type":"ignore-previous-rules"}}]"#);
+        check(&[exc("@@||cdn.x.com^")], V26,
+            r#"[{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?cdn\\.x\\.com[/:?#]","resource-type":["child-document","image","style-sheet","script","font","raw","media"]},"action":{"type":"ignore-previous-rules"}}]"#);
         for block in ["||x.com^", "||cdn.x.com^", "||a.cdn.x.com^"] {
             let (out, _) = run(&[net(block), exc("@@||cdn.x.com^")], V26);
-            assert!(
-                out.iter().all(|t| t.rule.trigger.resource_type.as_ref().is_some_and(|rt| !rt.contains(&WkResourceType::Document) && !rt.contains(&WkResourceType::TopDocument))),
-                "{block}"
-            );
+            assert!(out.iter().all(|t| t.rule.trigger.resource_type.as_ref().is_some_and(|rt| !rt.contains(&WkResourceType::Document) && !rt.contains(&WkResourceType::TopDocument))), "{block}");
         }
     }
 
     #[test]
     fn path_block_default_types() {
-        check(
-            &[net("||ads.example.com/x")],
-            V15,
-            r#"[{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?ads\\.example\\.com/x","resource-type":["image","style-sheet","script","font","raw","media"]},"action":{"type":"block"}},{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?ads\\.example\\.com/x","resource-type":["document"],"load-context":["child-frame"]},"action":{"type":"block"}}]"#,
-        );
-        check(
-            &[net("||ads.example.com/x")],
-            V26,
-            r#"[{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?ads\\.example\\.com/x","resource-type":["child-document","image","style-sheet","script","font","raw","media"]},"action":{"type":"block"}}]"#,
-        );
+        check(&[net("||ads.example.com/x")], V15,
+            r#"[{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?ads\\.example\\.com/x","resource-type":["image","style-sheet","script","font","raw","media"]},"action":{"type":"block"}},{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?ads\\.example\\.com/x","resource-type":["document"],"load-context":["child-frame"]},"action":{"type":"block"}}]"#);
+        check(&[net("||ads.example.com/x")], V26,
+            r#"[{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?ads\\.example\\.com/x","resource-type":["child-document","image","style-sheet","script","font","raw","media"]},"action":{"type":"block"}}]"#);
     }
 
     #[test]
     fn default_types_on_safari_14_use_raw_and_no_documents() {
-        check(
-            &[net("||ads.com/x")],
-            V14,
-            r#"[{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?ads\\.com/x","resource-type":["image","style-sheet","script","font","raw","media"]},"action":{"type":"block"}}]"#,
-        );
+        check(&[net("||ads.com/x")], V14,
+            r#"[{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?ads\\.com/x","resource-type":["image","style-sheet","script","font","raw","media"]},"action":{"type":"block"}}]"#);
     }
 
     #[test]
     fn explicit_script_type() {
-        check(
-            &[NetworkRule {
-                types: RT::SCRIPT,
-                ..net("||cdn.com/ads.js")
-            }],
-            V15,
-            r#"[{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?cdn\\.com/ads\\.js","resource-type":["script"]},"action":{"type":"block"}}]"#,
-        );
+        check(&[with_types(net("||cdn.com/ads.js"), RT::SCRIPT)], V15,
+            r#"[{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?cdn\\.com/ads\\.js","resource-type":["script"]},"action":{"type":"block"}}]"#);
     }
 
     #[test]
     fn xhr_maps_to_fetch_on_15_and_raw_before() {
-        let rule = NetworkRule {
-            types: RT::XHR,
-            ..net("||t.com^")
-        };
-        check(
-            std::slice::from_ref(&rule),
-            V15,
-            r#"[{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?t\\.com[/:?#]","resource-type":["fetch"]},"action":{"type":"block"}}]"#,
-        );
-        check(
-            std::slice::from_ref(&rule),
-            V13,
-            r#"[{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?t\\.com[/:?#]","resource-type":["raw"]},"action":{"type":"block"}}]"#,
-        );
+        let rule = [with_types(net("||t.com^"), RT::XHR)];
+        check(&rule, V15, r#"[{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?t\\.com[/:?#]","resource-type":["fetch"]},"action":{"type":"block"}}]"#);
+        check(&rule, V13, r#"[{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?t\\.com[/:?#]","resource-type":["raw"]},"action":{"type":"block"}}]"#);
     }
 
     #[test]
     fn object_and_other_share_one_type_and_websocket_is_gated() {
-        let rule = NetworkRule {
-            types: RT::OBJECT | RT::OTHER | RT::WEBSOCKET,
-            ..net("||t.com^")
-        };
-        check(
-            std::slice::from_ref(&rule),
-            V15,
-            r#"[{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?t\\.com[/:?#]","resource-type":["websocket","other"]},"action":{"type":"block"}}]"#,
-        );
-        check(
-            std::slice::from_ref(&rule),
-            V14,
-            r#"[{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?t\\.com[/:?#]","resource-type":["raw"]},"action":{"type":"block"}}]"#,
-        );
+        let rule = [with_types(net("||t.com^"), RT::OBJECT | RT::OTHER | RT::WEBSOCKET)];
+        check(&rule, V15, r#"[{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?t\\.com[/:?#]","resource-type":["websocket","other"]},"action":{"type":"block"}}]"#);
+        check(&rule, V14, r#"[{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?t\\.com[/:?#]","resource-type":["raw"]},"action":{"type":"block"}}]"#);
     }
 
     #[test]
     fn ping_needs_safari_14() {
-        let rule = NetworkRule {
-            types: RT::PING,
-            ..net("||t.com^")
-        };
-        check(
-            std::slice::from_ref(&rule),
-            V14,
-            r#"[{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?t\\.com[/:?#]","resource-type":["ping"]},"action":{"type":"block"}}]"#,
-        );
-        assert_eq!(drop_reason(std::slice::from_ref(&rule), V13), ["dnr:type"]);
+        let rule = [with_types(net("||t.com^"), RT::PING)];
+        check(&rule, V14, r#"[{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?t\\.com[/:?#]","resource-type":["ping"]},"action":{"type":"block"}}]"#);
+        assert_eq!(drop_reason(&rule, V13), ["dnr:type"]);
     }
 
     #[test]
     fn subdocument_block_uses_child_frame_on_15_and_child_document_on_26() {
-        let rule = NetworkRule {
-            types: RT::FRAME,
-            ..net("||frames.com^")
-        };
-        check(
-            std::slice::from_ref(&rule),
-            V15,
-            r#"[{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?frames\\.com[/:?#]","resource-type":["document"],"load-context":["child-frame"]},"action":{"type":"block"}}]"#,
-        );
-        check(
-            std::slice::from_ref(&rule),
-            V26,
-            r#"[{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?frames\\.com[/:?#]","resource-type":["child-document"]},"action":{"type":"block"}}]"#,
-        );
-        assert_eq!(
-            drop_reason(std::slice::from_ref(&rule), V14),
-            ["dnr:document-needs-safari-15"]
-        );
+        let rule = [with_types(net("||frames.com^"), RT::FRAME)];
+        check(&rule, V15, r#"[{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?frames\\.com[/:?#]","resource-type":["document"],"load-context":["child-frame"]},"action":{"type":"block"}}]"#);
+        check(&rule, V26, r#"[{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?frames\\.com[/:?#]","resource-type":["child-document"]},"action":{"type":"block"}}]"#);
+        assert_eq!(drop_reason(&rule, V14), ["dnr:document-needs-safari-15"]);
     }
 
     #[test]
     fn document_block_uses_top_frame_on_15_and_top_document_on_26() {
-        let rule = NetworkRule {
-            types: RT::DOC,
-            ..net("||top.com^")
-        };
-        check(
-            std::slice::from_ref(&rule),
-            V15,
-            r#"[{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?top\\.com[/:?#]","resource-type":["document"],"load-context":["top-frame"]},"action":{"type":"block"}}]"#,
-        );
-        check(
-            std::slice::from_ref(&rule),
-            V26,
-            r#"[{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?top\\.com[/:?#]","resource-type":["top-document"]},"action":{"type":"block"}}]"#,
-        );
+        let rule = [with_types(net("||top.com^"), RT::DOC)];
+        check(&rule, V15, r#"[{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?top\\.com[/:?#]","resource-type":["document"],"load-context":["top-frame"]},"action":{"type":"block"}}]"#);
+        check(&rule, V26, r#"[{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?top\\.com[/:?#]","resource-type":["top-document"]},"action":{"type":"block"}}]"#);
     }
 
     #[test]
     fn document_and_frame_together_need_no_context() {
-        let rule = NetworkRule {
-            types: RT::DOC | RT::FRAME | RT::SCRIPT,
-            ..net("||x.com^")
-        };
-        check(
-            std::slice::from_ref(&rule),
-            V15,
-            r#"[{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?x\\.com[/:?#]","resource-type":["document","script"]},"action":{"type":"block"}}]"#,
-        );
+        check(&[with_types(net("||x.com^"), RT::DOC | RT::FRAME | RT::SCRIPT)], V15,
+            r#"[{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?x\\.com[/:?#]","resource-type":["document","script"]},"action":{"type":"block"}}]"#);
     }
 
     #[test]
     fn all_types_keeps_documents_and_drops_popups() {
-        let rule = NetworkRule {
-            types: RT::all(),
-            ..net("||x.com^")
-        };
-        let (out, _) = run(std::slice::from_ref(&rule), V15);
+        let (out, _) = run(&[with_types(net("||x.com^"), RT::all())], V15);
         assert_eq!(out.len(), 1, "{}", json(&out));
-        assert!(json(&out).contains(r#""document","#) || json(&out).contains(r#""document"]"#));
-        assert!(!json(&out).contains("popup"));
+        assert!((json(&out).contains(r#""document","#) || json(&out).contains(r#""document"]"#)) && !json(&out).contains("popup"));
     }
 
     #[test]
     fn negated_types_come_off_the_default() {
-        let rule = NetworkRule {
-            negated_types: RT::IMAGE,
-            ..net("||x.com^")
-        };
-        let (out, _) = run(std::slice::from_ref(&rule), V15);
-        assert!(!json(&out).contains("image"));
-        assert!(json(&out).contains("script"));
+        let (out, _) = run(&[NetworkRule { negated_types: RT::IMAGE, ..net("||x.com^") }], V15);
+        assert!(!json(&out).contains("image") && json(&out).contains("script"));
     }
 
     #[test]
     fn popup_only_block_is_dropped() {
-        assert_eq!(
-            drop_reason(
-                &[NetworkRule {
-                    types: RT::POPUP,
-                    ..net("||x.com^")
-                }],
-                V15
-            ),
-            ["dnr:popup"]
-        );
+        assert_eq!(drop_reason(&[with_types(net("||x.com^"), RT::POPUP)], V15), ["dnr:popup"]);
     }
 
     #[test]
     fn popup_exception_is_a_no_op() {
-        let (out, stats) = run(
-            &[NetworkRule {
-                types: RT::POPUP,
-                ..exc("@@||x.com^")
-            }],
-            V15,
-        );
-        assert!(out.is_empty());
-        assert!(stats.dropped.is_empty());
+        let (out, stats) = run(&[with_types(exc("@@||x.com^"), RT::POPUP)], V15);
+        assert!(out.is_empty() && stats.dropped.is_empty());
     }
 
     #[test]
     fn third_party_and_first_party_load_type() {
-        let third = NetworkRule {
-            party: Party::Third,
-            ..net("||t.com/x")
-        };
-        let first = NetworkRule {
-            party: Party::First,
-            types: RT::SCRIPT,
-            ..net("||t.com^")
-        };
-        check(
-            &[third, first],
-            V15,
-            r#"[{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?t\\.com/x","resource-type":["image","style-sheet","script","font","raw","media"],"load-type":["third-party"]},"action":{"type":"block"}},{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?t\\.com/x","resource-type":["document"],"load-type":["third-party"],"load-context":["child-frame"]},"action":{"type":"block"}},{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?t\\.com[/:?#]","resource-type":["script"],"load-type":["first-party"]},"action":{"type":"block"}}]"#,
-        );
+        check(&[
+            NetworkRule { party: Party::Third, ..net("||t.com/x") },
+            NetworkRule { party: Party::First, types: RT::SCRIPT, ..net("||t.com^") },
+        ], V15, r#"[{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?t\\.com/x","resource-type":["image","style-sheet","script","font","raw","media"],"load-type":["third-party"]},"action":{"type":"block"}},{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?t\\.com/x","resource-type":["document"],"load-type":["third-party"],"load-context":["child-frame"]},"action":{"type":"block"}},{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?t\\.com[/:?#]","resource-type":["script"],"load-type":["first-party"]},"action":{"type":"block"}}]"#);
     }
 
     #[test]
     fn strict_party_blocks_are_dropped_and_exceptions_widen() {
-        let strict = NetworkRule {
-            party: Party::StrictThird,
-            types: RT::SCRIPT,
-            ..net("||t.com^")
-        };
-        assert_eq!(
-            drop_reason(std::slice::from_ref(&strict), V15),
-            ["dnr:strict-party"]
-        );
-        let widened = NetworkRule {
-            party: Party::StrictThird,
-            types: RT::SCRIPT,
-            ..exc("@@||t.com^")
-        };
-        check(
-            std::slice::from_ref(&widened),
-            V15,
-            r#"[{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?t\\.com[/:?#]","resource-type":["script"]},"action":{"type":"ignore-previous-rules"}}]"#,
-        );
+        assert_eq!(drop_reason(&[NetworkRule { party: Party::StrictThird, types: RT::SCRIPT, ..net("||t.com^") }], V15), ["dnr:strict-party"]);
+        check(&[NetworkRule { party: Party::StrictThird, types: RT::SCRIPT, ..exc("@@||t.com^") }], V15,
+            r#"[{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?t\\.com[/:?#]","resource-type":["script"]},"action":{"type":"ignore-previous-rules"}}]"#);
     }
 
     #[test]
     fn match_case_sets_case_sensitive_flag() {
-        check(
-            &[NetworkRule {
-                match_case: true,
-                types: RT::SCRIPT,
-                ..net("/Ads[0-9]+\\.js/")
-            }],
-            V15,
-            r#"[{"trigger":{"url-filter":"Ads[0-9]+\\.js","url-filter-is-case-sensitive":true,"resource-type":["script"]},"action":{"type":"block"}}]"#,
-        );
+        check(&[NetworkRule { match_case: true, types: RT::SCRIPT, ..net("/Ads[0-9]+\\.js/") }], V15,
+            r#"[{"trigger":{"url-filter":"Ads[0-9]+\\.js","url-filter-is-case-sensitive":true,"resource-type":["script"]},"action":{"type":"block"}}]"#);
     }
 
     #[test]
     fn important_block_uses_its_own_tier() {
-        let rule = NetworkRule {
-            important: true,
-            types: RT::SCRIPT,
-            ..net("||x.com^")
-        };
-        let out = check(
-            std::slice::from_ref(&rule),
-            V15,
-            r#"[{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?x\\.com[/:?#]","resource-type":["script"]},"action":{"type":"block"}}]"#,
-        );
+        let out = check(&[NetworkRule { important: true, types: RT::SCRIPT, ..net("||x.com^") }], V15,
+            r#"[{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?x\\.com[/:?#]","resource-type":["script"]},"action":{"type":"block"}}]"#);
         assert_eq!(tiers(&out), [Tier::ImportantBlock]);
     }
 
     #[test]
     fn exception_is_ignore_previous_at_exception_tier() {
-        let out = check(
-            &[NetworkRule {
-                types: RT::SCRIPT,
-                ..exc("@@||x.com^")
-            }],
-            V15,
-            r#"[{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?x\\.com[/:?#]","resource-type":["script"]},"action":{"type":"ignore-previous-rules"}}]"#,
-        );
+        let out = check(&[with_types(exc("@@||x.com^"), RT::SCRIPT)], V15,
+            r#"[{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?x\\.com[/:?#]","resource-type":["script"]},"action":{"type":"ignore-previous-rules"}}]"#);
         assert_eq!(tiers(&out), [Tier::Exception]);
     }
 
     #[test]
     fn exception_with_no_types_uses_default_set() {
-        let out = check(
-            &[exc("@@||x.com/x")],
-            V15,
-            r#"[{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?x\\.com/x","resource-type":["image","style-sheet","script","font","raw","media"]},"action":{"type":"ignore-previous-rules"}},{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?x\\.com/x","resource-type":["document"],"load-context":["child-frame"]},"action":{"type":"ignore-previous-rules"}}]"#,
-        );
+        let out = check(&[exc("@@||x.com/x")], V15,
+            r#"[{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?x\\.com/x","resource-type":["image","style-sheet","script","font","raw","media"]},"action":{"type":"ignore-previous-rules"}},{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?x\\.com/x","resource-type":["document"],"load-context":["child-frame"]},"action":{"type":"ignore-previous-rules"}}]"#);
         assert_eq!(tiers(&out), [Tier::Exception, Tier::Exception]);
     }
 
     #[test]
     fn redirect_block_is_native_and_rule_only_is_dropped() {
-        let native = NetworkRule {
-            action: NetworkAction::Redirect {
-                resource: "noop.js".into(),
-                rule_only: false,
-            },
-            types: RT::SCRIPT,
-            ..net("||x.com^")
-        };
-        check(
-            std::slice::from_ref(&native),
-            V15,
-            r#"[{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?x\\.com[/:?#]","resource-type":["script"]},"action":{"type":"block"}}]"#,
-        );
-        let rule_only = NetworkRule {
-            action: NetworkAction::Redirect {
-                resource: "noop.js".into(),
-                rule_only: true,
-            },
-            ..net("||x.com^")
-        };
-        assert_eq!(
-            drop_reason(std::slice::from_ref(&rule_only), V15),
-            ["dnr:redirect-rule"]
-        );
+        check(&[NetworkRule { action: NetworkAction::Redirect { resource: "noop.js".into(), rule_only: false }, types: RT::SCRIPT, ..net("||x.com^") }], V15,
+            r#"[{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?x\\.com[/:?#]","resource-type":["script"]},"action":{"type":"block"}}]"#);
+        assert_eq!(drop_reason(&[NetworkRule { action: NetworkAction::Redirect { resource: "noop.js".into(), rule_only: true }, ..net("||x.com^") }], V15), ["dnr:redirect-rule"]);
     }
 
     #[test]
     fn non_native_actions_are_dropped_including_exceptions() {
-        let cases = [
-            (
-                NetworkAction::RemoveParam(Some("utm_source".into())),
-                "dnr:removeparam",
-            ),
-            (
-                NetworkAction::Csp(Some("script-src 'none'".into())),
-                "dnr:csp",
-            ),
-            (
-                NetworkAction::Permissions(Some("camera=()".into())),
-                "dnr:permissions",
-            ),
-            (
-                NetworkAction::Other {
-                    option: "urlskip".into(),
-                    value: Some("x".into()),
-                },
-                "dnr:urlskip",
-            ),
-        ];
-        for (action, reason) in cases {
-            let block = NetworkRule {
-                action: action.clone(),
-                ..net("||x.com^")
-            };
-            let except = NetworkRule {
-                action,
-                ..exc("@@||x.com^")
-            };
-            assert_eq!(drop_reason(std::slice::from_ref(&block), V15), [reason]);
-            assert_eq!(drop_reason(std::slice::from_ref(&except), V15), [reason]);
+        for (action, reason) in [
+            (NetworkAction::RemoveParam(Some("utm_source".into())), "dnr:removeparam"),
+            (NetworkAction::Csp(Some("script-src 'none'".into())), "dnr:csp"),
+            (NetworkAction::Permissions(Some("camera=()".into())), "dnr:permissions"),
+            (NetworkAction::Other { option: "urlskip".into(), value: Some("x".into()) }, "dnr:urlskip"),
+        ] {
+            assert_eq!(drop_reason(&[NetworkRule { action: action.clone(), ..net("||x.com^") }], V15), [reason]);
+            assert_eq!(drop_reason(&[NetworkRule { action, ..exc("@@||x.com^") }], V15), [reason]);
         }
     }
 
     #[test]
     fn domain_include_becomes_if_domain_with_subdomains() {
-        check(
-            &[NetworkRule {
-                from: list(&["a.com", "b.org"], &[]),
-                types: RT::SCRIPT,
-                ..net("||t.com^")
-            }],
-            V15,
-            r#"[{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?t\\.com[/:?#]","resource-type":["script"],"if-domain":["*a.com","*b.org"]},"action":{"type":"block"}}]"#,
-        );
+        check(&[NetworkRule { from: list(&["a.com", "b.org"], &[]), types: RT::SCRIPT, ..net("||t.com^") }], V15,
+            r#"[{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?t\\.com[/:?#]","resource-type":["script"],"if-domain":["*a.com","*b.org"]},"action":{"type":"block"}}]"#);
     }
 
     #[test]
     fn domains_are_anchored_top_urls_from_safari_15() {
-        let rule = NetworkRule { from: list(&["a.com"], &["b.a.com"]), ..exc("@@||t.com^$script") };
-        let (old, _) = run(std::slice::from_ref(&rule), V14);
-        assert!(json(&old).contains(r#""if-domain":["*a.com"]"#), "{}", json(&old));
-        let (new, _) = run(std::slice::from_ref(&rule), V15);
-        assert!(json(&new).contains(r#""if-top-url":["^[a-z]+://([a-z0-9._-]+\\.)?a\\.com[/:?#]"]"#), "{}", json(&new));
-        let block = NetworkRule { from: list(&[], &["a.com"]), types: RT::SCRIPT, ..net("||t.com^") };
-        let (new, _) = run(&[block], V15);
-        assert!(json(&new).contains(r#""unless-top-url":["^[a-z]+://([a-z0-9._-]+\\.)?a\\.com[/:?#]"]"#), "{}", json(&new));
+        let rule = [NetworkRule { from: list(&["a.com"], &["b.a.com"]), ..exc("@@||t.com^$script") }];
+        assert!(json(&run(&rule, V14).0).contains(r#""if-domain":["*a.com"]"#));
+        assert!(json(&run(&rule, V15).0).contains(r#""if-top-url":["^[a-z]+://([a-z0-9._-]+\\.)?a\\.com[/:?#]"]"#));
+        let block = [NetworkRule { from: list(&[], &["a.com"]), types: RT::SCRIPT, ..net("||t.com^") }];
+        assert!(json(&run(&block, V15).0).contains(r#""unless-top-url":["^[a-z]+://([a-z0-9._-]+\\.)?a\\.com[/:?#]"]"#));
     }
 
     #[test]
     fn domain_lists_in_different_top_forms_do_not_merge() {
-        // At Safari 15 an ASCII list is written as if-top-url and a non-ASCII
-        // one as if-domain. The two have the same base, but must stay apart.
-        let ascii = NetworkRule { from: list(&["a.com"], &[]), types: RT::SCRIPT, ..net("||t.com^") };
-        let unicode = NetworkRule { from: list(&["bücher.de"], &[]), types: RT::SCRIPT, ..net("||t.com^") };
-        let (out, _) = run(&[ascii, unicode], V15);
-        let out = json(&out);
+        let out = json(&run(&[
+            NetworkRule { from: list(&["a.com"], &[]), types: RT::SCRIPT, ..net("||t.com^") },
+            NetworkRule { from: list(&["bücher.de"], &[]), types: RT::SCRIPT, ..net("||t.com^") },
+        ], V15).0);
         assert_eq!(out.matches(r#""trigger""#).count(), 2, "{out}");
-        assert!(out.contains(r#""if-top-url":["^[a-z]+://([a-z0-9._-]+\\.)?a\\.com[/:?#]"]"#), "{out}");
-        assert!(out.contains(r#""if-domain":["*bücher.de"]"#), "{out}");
+        assert!(out.contains(r#""if-top-url":["^[a-z]+://([a-z0-9._-]+\\.)?a\\.com[/:?#]"]"#) && out.contains(r#""if-domain":["*bücher.de"]"#), "{out}");
     }
 
     #[test]
     fn domain_exclude_becomes_unless_domain() {
-        check(
-            &[NetworkRule {
-                from: list(&[], &["a.com"]),
-                types: RT::SCRIPT,
-                ..net("||t.com^")
-            }],
-            V15,
-            r#"[{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?t\\.com[/:?#]","resource-type":["script"],"unless-domain":["*a.com"]},"action":{"type":"block"}}]"#,
-        );
+        check(&[NetworkRule { from: list(&[], &["a.com"]), types: RT::SCRIPT, ..net("||t.com^") }], V15,
+            r#"[{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?t\\.com[/:?#]","resource-type":["script"],"unless-domain":["*a.com"]},"action":{"type":"block"}}]"#);
     }
 
     #[test]
     fn include_plus_exclude_drops_block_and_widens_exception() {
-        let block = NetworkRule {
-            from: list(&["a.com"], &["b.a.com"]),
-            types: RT::SCRIPT,
-            ..net("||t.com^")
-        };
-        assert_eq!(
-            drop_reason(std::slice::from_ref(&block), V15),
-            ["dnr:domain"]
-        );
-        let except = NetworkRule {
-            from: list(&["a.com"], &["b.a.com"]),
-            types: RT::SCRIPT,
-            ..exc("@@||t.com^")
-        };
-        check(
-            std::slice::from_ref(&except),
-            V15,
-            r#"[{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?t\\.com[/:?#]","resource-type":["script"],"if-domain":["*a.com"]},"action":{"type":"ignore-previous-rules"}}]"#,
-        );
+        assert_eq!(drop_reason(&[NetworkRule { from: list(&["a.com"], &["b.a.com"]), types: RT::SCRIPT, ..net("||t.com^") }], V15), ["dnr:domain"]);
+        check(&[NetworkRule { from: list(&["a.com"], &["b.a.com"]), types: RT::SCRIPT, ..exc("@@||t.com^") }], V15,
+            r#"[{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?t\\.com[/:?#]","resource-type":["script"],"if-domain":["*a.com"]},"action":{"type":"ignore-previous-rules"}}]"#);
     }
 
     #[test]
     fn entity_domain_uses_if_top_url() {
-        let rule = NetworkRule {
-            from: DomainList {
-                include: vec![DomainMatcher::Entity("google".into())],
-                exclude: vec![],
-            },
-            types: RT::SCRIPT,
-            ..net("||t.com^")
-        };
-        check(
-            std::slice::from_ref(&rule),
-            V15,
-            r#"[{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?t\\.com[/:?#]","resource-type":["script"],"if-top-url":["^[a-z]+://([a-z0-9._-]+\\.)?google\\.(com?\\.)?[^:/.]+[/:?#]"]},"action":{"type":"block"}}]"#,
-        );
+        let rule = NetworkRule { from: DomainList { include: vec![DomainMatcher::Entity("google".into())], ..Default::default() }, types: RT::SCRIPT, ..net("||t.com^") };
+        check(&[rule], V15, r#"[{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?t\\.com[/:?#]","resource-type":["script"],"if-top-url":["^[a-z]+://([a-z0-9._-]+\\.)?google\\.(com?\\.)?[^:/.]+[/:?#]"]},"action":{"type":"block"}}]"#);
     }
 
     #[test]
     fn mixed_include_unifies_into_one_if_top_url_trigger() {
-        let rule = NetworkRule {
-            from: DomainList {
-                include: vec![
-                    DomainMatcher::Hostname("a.com".into()),
-                    DomainMatcher::Entity("google".into()),
-                ],
-                exclude: vec![],
-            },
-            types: RT::SCRIPT,
-            ..net("||t.com^")
-        };
-        let (out, _) = run(std::slice::from_ref(&rule), V15);
+        let rule = NetworkRule { from: DomainList { include: vec![DomainMatcher::Hostname("a.com".into()), DomainMatcher::Entity("google".into())], ..Default::default() }, types: RT::SCRIPT, ..net("||t.com^") };
+        let (out, _) = run(&[rule], V15);
         assert_eq!(out.len(), 1);
-        let text = json(&out);
-        assert!(text.contains(r#""if-top-url":["^[a-z]+://([a-z0-9._-]+\\.)?a\\.com[/:?#]","^[a-z]+://([a-z0-9._-]+\\.)?google\\.(com?\\.)?[^:/.]+[/:?#]"]"#), "{text}");
+        assert!(json(&out).contains(r#""if-top-url":["^[a-z]+://([a-z0-9._-]+\\.)?a\\.com[/:?#]","^[a-z]+://([a-z0-9._-]+\\.)?google\\.(com?\\.)?[^:/.]+[/:?#]"]"#));
     }
 
     #[test]
     fn entity_domains_are_gated_by_version() {
-        let rule = NetworkRule {
-            from: DomainList {
-                include: vec![DomainMatcher::Entity("google".into())],
-                exclude: vec![],
-            },
-            types: RT::SCRIPT,
-            ..net("||t.com^")
-        };
-        assert_eq!(
-            drop_reason(std::slice::from_ref(&rule), V14),
-            ["dnr:domain"]
-        );
+        let rule = NetworkRule { from: DomainList { include: vec![DomainMatcher::Entity("google".into())], ..Default::default() }, types: RT::SCRIPT, ..net("||t.com^") };
+        assert_eq!(drop_reason(&[rule], V14), ["dnr:domain"]);
     }
 
     #[test]
     fn regex_domain_include_uses_if_top_url() {
-        let rule = NetworkRule {
-            from: DomainList {
-                include: vec![DomainMatcher::Regex("^ads\\d+".into())],
-                exclude: vec![],
-            },
-            types: RT::SCRIPT,
-            ..net("||t.com^")
-        };
-        let (out, stats) = run(std::slice::from_ref(&rule), V15);
-        assert!(stats.dropped.is_empty());
-        assert!(
-            json(&out).contains(r#""if-top-url":["^[^:]+://ads[0-9]+[^/:?#]*[/:?#]"]"#),
-            "{}",
-            json(&out)
-        );
+        let rule = NetworkRule { from: DomainList { include: vec![DomainMatcher::Regex("^ads\\d+".into())], ..Default::default() }, types: RT::SCRIPT, ..net("||t.com^") };
+        let (out, stats) = run(&[rule], V15);
+        assert!(stats.dropped.is_empty() && json(&out).contains(r#""if-top-url":["^[^:]+://ads[0-9]+[^/:?#]*[/:?#]"]"#), "{}", json(&out));
     }
 
     #[test]
     fn regex_domain_that_cannot_translate_drops_the_block() {
-        let rule = NetworkRule {
-            from: DomainList {
-                include: vec![DomainMatcher::Regex("(?=a)b".into())],
-                exclude: vec![],
-            },
-            types: RT::SCRIPT,
-            ..net("||t.com^")
-        };
-        assert_eq!(
-            drop_reason(std::slice::from_ref(&rule), V15),
-            ["dnr:domain"]
-        );
+        let rule = NetworkRule { from: DomainList { include: vec![DomainMatcher::Regex("(?=a)b".into())], ..Default::default() }, types: RT::SCRIPT, ..net("||t.com^") };
+        assert_eq!(drop_reason(&[rule], V15), ["dnr:domain"]);
     }
 
     #[test]
     fn exception_with_unconvertible_domain_widens_to_no_condition() {
-        let rule = NetworkRule {
-            from: DomainList {
-                include: vec![DomainMatcher::Regex("(?=a)b".into())],
-                exclude: vec![],
-            },
-            types: RT::SCRIPT,
-            ..exc("@@||t.com^")
-        };
-        check(
-            std::slice::from_ref(&rule),
-            V15,
-            r#"[{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?t\\.com[/:?#]","resource-type":["script"]},"action":{"type":"ignore-previous-rules"}}]"#,
-        );
+        let rule = NetworkRule { from: DomainList { include: vec![DomainMatcher::Regex("(?=a)b".into())], ..Default::default() }, types: RT::SCRIPT, ..exc("@@||t.com^") };
+        check(&[rule], V15, r#"[{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?t\\.com[/:?#]","resource-type":["script"]},"action":{"type":"ignore-previous-rules"}}]"#);
     }
 
     #[test]
     fn to_hostnames_fold_into_url_filters() {
-        let rule = NetworkRule {
-            to: DomainList {
-                include: hosts(&["tracker.com", "t2.net"]),
-                exclude: vec![],
-            },
-            types: RT::SCRIPT,
-            ..net("*")
-        };
-        check(
-            std::slice::from_ref(&rule),
-            V15,
-            r#"[{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?tracker\\.com[/:?#]","resource-type":["script"]},"action":{"type":"block"}},{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?t2\\.net[/:?#]","resource-type":["script"]},"action":{"type":"block"}}]"#,
-        );
-        // `@@*$script,to=tracker.com|t2.net` lifts those hosts' scripts, not
-        // every script.
-        check(
-            &[NetworkRule { exception: true, ..rule }],
-            V15,
-            r#"[{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?tracker\\.com[/:?#]","resource-type":["script"]},"action":{"type":"ignore-previous-rules"}},{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?t2\\.net[/:?#]","resource-type":["script"]},"action":{"type":"ignore-previous-rules"}}]"#,
-        );
+        let rule = NetworkRule { to: list(&["tracker.com", "t2.net"], &[]), types: RT::SCRIPT, ..net("*") };
+        check(std::slice::from_ref(&rule), V15,
+            r#"[{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?tracker\\.com[/:?#]","resource-type":["script"]},"action":{"type":"block"}},{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?t2\\.net[/:?#]","resource-type":["script"]},"action":{"type":"block"}}]"#);
+        check(&[NetworkRule { exception: true, ..rule }], V15,
+            r#"[{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?tracker\\.com[/:?#]","resource-type":["script"]},"action":{"type":"ignore-previous-rules"}},{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?t2\\.net[/:?#]","resource-type":["script"]},"action":{"type":"ignore-previous-rules"}}]"#);
     }
 
     #[test]
     fn to_with_a_specific_pattern_is_dropped_for_blocks() {
-        let rule = NetworkRule {
-            to: list(&["tracker.com"], &[]),
-            ..net("/ads/")
-        };
-        assert_eq!(drop_reason(std::slice::from_ref(&rule), V15), ["dnr:to"]);
-        let except = NetworkRule {
-            to: list(&["tracker.com"], &[]),
-            types: RT::SCRIPT,
-            ..exc("@@/ads/")
-        };
-        check(
-            std::slice::from_ref(&except),
-            V15,
-            r#"[{"trigger":{"url-filter":"ads","resource-type":["script"]},"action":{"type":"ignore-previous-rules"}}]"#,
-        );
+        assert_eq!(drop_reason(&[NetworkRule { to: list(&["tracker.com"], &[]), ..net("/ads/") }], V15), ["dnr:to"]);
+        check(&[NetworkRule { to: list(&["tracker.com"], &[]), types: RT::SCRIPT, ..exc("@@/ads/") }], V15,
+            r#"[{"trigger":{"url-filter":"ads","resource-type":["script"]},"action":{"type":"ignore-previous-rules"}}]"#);
     }
 
     #[test]
     fn denyallow_method_and_runtime_options_drop_blocks() {
-        let deny = NetworkRule {
-            denyallow: vec!["cdn.com".into()],
-            ..net("||x.com^")
-        };
-        assert_eq!(
-            drop_reason(std::slice::from_ref(&deny), V15),
-            ["dnr:denyallow"]
-        );
-        let method = NetworkRule {
-            method: MethodList {
-                include: vec!["POST".into()],
-                exclude: vec![],
-            },
-            ..net("||x.com^")
-        };
-        assert_eq!(
-            drop_reason(std::slice::from_ref(&method), V15),
-            ["dnr:method"]
-        );
-        let runtime = NetworkRule {
-            runtime_only_options: vec!["cname".into()],
-            ..net("||x.com^")
-        };
-        assert_eq!(
-            drop_reason(std::slice::from_ref(&runtime), V15),
-            ["dnr:runtime-option"]
-        );
+        assert_eq!(drop_reason(&[NetworkRule { denyallow: vec!["cdn.com".into()], ..net("||x.com^") }], V15), ["dnr:denyallow"]);
+        assert_eq!(drop_reason(&[NetworkRule { method: MethodList { include: vec!["POST".into()], exclude: vec![] }, ..net("||x.com^") }], V15), ["dnr:method"]);
+        assert_eq!(drop_reason(&[NetworkRule { runtime_only_options: vec!["cname".into()], ..net("||x.com^") }], V15), ["dnr:runtime-option"]);
     }
 
     #[test]
     fn exceptions_ignore_denyallow_method_and_runtime_options() {
-        let rules = [
-            NetworkRule {
-                denyallow: vec!["cdn.com".into()],
-                types: RT::SCRIPT,
-                ..exc("@@||x.com^")
-            },
-            NetworkRule {
-                method: MethodList {
-                    include: vec!["POST".into()],
-                    exclude: vec![],
-                },
-                types: RT::SCRIPT,
-                ..exc("@@||x.com^")
-            },
-            NetworkRule {
-                runtime_only_options: vec!["ipaddress".into()],
-                types: RT::SCRIPT,
-                ..exc("@@||x.com^")
-            },
-        ];
-        let (out, stats) = run(&rules, V15);
-        assert!(stats.dropped.is_empty());
-        // The three exceptions differ only in options that are ignored, so
-        // they collapse to one rule.
-        assert_eq!(out.len(), 1);
+        let (out, stats) = run(&[
+            NetworkRule { denyallow: vec!["cdn.com".into()], types: RT::SCRIPT, ..exc("@@||x.com^") },
+            NetworkRule { method: MethodList { include: vec!["POST".into()], exclude: vec![] }, types: RT::SCRIPT, ..exc("@@||x.com^") },
+            NetworkRule { runtime_only_options: vec!["ipaddress".into()], types: RT::SCRIPT, ..exc("@@||x.com^") },
+        ], V15);
+        assert!(stats.dropped.is_empty() && out.len() == 1);
     }
 
     #[test]
     fn match_all_denyallow_is_a_block_plus_exceptions() {
-        let rule = NetworkRule {
-            types: RT::SCRIPT,
-            party: Party::Third,
-            from: list(&["s.com"], &[]),
-            denyallow: vec!["a.net".into(), "b.com".into()],
-            ..net("*")
-        };
+        let rule = NetworkRule { types: RT::SCRIPT, party: Party::Third, from: list(&["s.com"], &[]), denyallow: vec!["a.net".into(), "b.com".into()], ..net("*") };
         let (out, stats) = run(std::slice::from_ref(&rule), V15);
         assert!(stats.dropped.is_empty());
-        // Ahead of every other block, so the exclusions lift only this one.
         assert_eq!(tiers(&out), [Tier::DenyallowBlock, Tier::DenyallowException, Tier::DenyallowException]);
-        // A `$genericblock` exception there would lift the block on its page.
         let generic = NetworkRule { scope: ExceptionScope::GENERICBLOCK, ..exc("@@||sub.s.com^$genericblock") };
-        let out_generic = run(&[rule.clone(), generic], V15).0;
-        assert_eq!(tiers(&out_generic)[..3], [Tier::Block, Tier::Exception, Tier::Exception]);
-        assert!(out
-            .iter()
-            .all(|t| t.rule.trigger.if_top_url == host_top_url("*s.com").map(|u| vec![u])));
+        assert_eq!(tiers(&run(&[rule, generic], V15).0)[..3], [Tier::Block, Tier::Exception, Tier::Exception]);
+        assert!(out.iter().all(|t| t.rule.trigger.if_top_url == host_top_url("*s.com").map(|u| vec![u])));
     }
 
     #[test]
     fn cname_exception_lifts_nothing() {
-        let cname = NetworkRule {
-            runtime_only_options: vec!["cname".into()],
-            ..exc("@@||google.*^")
-        };
+        let cname = NetworkRule { runtime_only_options: vec!["cname".into()], ..exc("@@||google.*^") };
         let (out, stats) = run(&[net("||mail-ads.google.com^"), cname], V15);
         assert_eq!(out.len(), 2);
         assert!(out.iter().all(|t| matches!(t.rule.action, crate::webkit::WkAction::Block)));
@@ -2290,396 +2002,180 @@ mod tests {
 
     #[test]
     fn host_only_pattern_as_page_condition_for_document_exception() {
-        let rule = NetworkRule {
-            scope: ExceptionScope::DOC,
-            ..exc("@@||example.org^$document")
-        };
-        check(
-            std::slice::from_ref(&rule),
-            V15,
-            r#"[{"trigger":{"url-filter":".*","if-domain":["*example.org"]},"action":{"type":"ignore-previous-rules"}}]"#,
-        );
-        let out = run(std::slice::from_ref(&rule), V15).0;
+        let rule = [NetworkRule { scope: ExceptionScope::DOC, ..exc("@@||example.org^$document") }];
+        let out = check(&rule, V15, r#"[{"trigger":{"url-filter":".*","if-domain":["*example.org"]},"action":{"type":"ignore-previous-rules"}}]"#);
         assert_eq!(tiers(&out), [Tier::DocumentException]);
     }
 
     #[test]
     fn document_exception_without_pattern_matches_everything() {
-        let rule = NetworkRule {
-            scope: ExceptionScope::DOC,
-            ..exc("@@$document")
-        };
-        check(
-            std::slice::from_ref(&rule),
-            V15,
-            r#"[{"trigger":{"url-filter":".*"},"action":{"type":"ignore-previous-rules"}}]"#,
-        );
+        check(&[NetworkRule { scope: ExceptionScope::DOC, ..exc("@@$document") }], V15,
+            r#"[{"trigger":{"url-filter":".*"},"action":{"type":"ignore-previous-rules"}}]"#);
     }
 
     #[test]
     fn document_exception_with_path_uses_if_top_url() {
-        let rule = NetworkRule {
-            scope: ExceptionScope::DOC,
-            ..exc("@@||example.org/news^$document")
-        };
-        check(
-            std::slice::from_ref(&rule),
-            V15,
-            r#"[{"trigger":{"url-filter":".*","if-top-url":["^[a-z]+://([a-z0-9._-]+\\.)?example\\.org/news[^a-zA-Z0-9_.%-]","^[a-z]+://([a-z0-9._-]+\\.)?example\\.org/news$"]},"action":{"type":"ignore-previous-rules"}}]"#,
-        );
+        check(&[NetworkRule { scope: ExceptionScope::DOC, ..exc("@@||example.org/news^$document") }], V15,
+            r#"[{"trigger":{"url-filter":".*","if-top-url":["^[a-z]+://([a-z0-9._-]+\\.)?example\\.org/news[^a-zA-Z0-9_.%-]","^[a-z]+://([a-z0-9._-]+\\.)?example\\.org/news$"]},"action":{"type":"ignore-previous-rules"}}]"#);
     }
 
     #[test]
     fn generichide_exception_uses_generic_hide_tier() {
-        let rule = NetworkRule {
-            scope: ExceptionScope::GHIDE,
-            ..exc("@@||example.org^$generichide")
-        };
-        let out = check(
-            std::slice::from_ref(&rule),
-            V15,
-            r#"[{"trigger":{"url-filter":".*","if-domain":["*example.org"]},"action":{"type":"ignore-previous-rules"}}]"#,
-        );
+        let out = check(&[NetworkRule { scope: ExceptionScope::GHIDE, ..exc("@@||example.org^$generichide") }], V15,
+            r#"[{"trigger":{"url-filter":".*","if-domain":["*example.org"]},"action":{"type":"ignore-previous-rules"}}]"#);
         assert_eq!(tiers(&out), [Tier::GenericHideException]);
     }
 
     #[test]
     fn elemhide_and_specifichide_use_elemhide_tier() {
         for scope in [ExceptionScope::EHIDE, ExceptionScope::SHIDE] {
-            let rule = NetworkRule {
-                scope,
-                ..exc("@@||example.org^$elemhide")
-            };
-            let out = check(
-                std::slice::from_ref(&rule),
-                V15,
-                r#"[{"trigger":{"url-filter":".*","if-domain":["*example.org"]},"action":{"type":"ignore-previous-rules"}}]"#,
-            );
+            let out = check(&[NetworkRule { scope, ..exc("@@||example.org^$elemhide") }], V15,
+                r#"[{"trigger":{"url-filter":".*","if-domain":["*example.org"]},"action":{"type":"ignore-previous-rules"}}]"#);
             assert_eq!(tiers(&out), [Tier::ElemHideException]);
         }
     }
 
     #[test]
     fn page_exception_with_request_types_keeps_both_halves() {
-        // EasyList ships `@@||jokerly.com/Okidak/vastChecker.htm$document,subdocument`.
-        let rule = NetworkRule {
-            scope: ExceptionScope::DOC,
-            types: RT::DOC | RT::FRAME,
-            ..exc("@@||jokerly.com/v.htm$document,subdocument")
-        };
-        let out = check(
-            std::slice::from_ref(&rule),
-            V15,
-            r#"[{"trigger":{"url-filter":".*","if-top-url":["^[a-z]+://([a-z0-9._-]+\\.)?jokerly\\.com/v\\.htm"]},"action":{"type":"ignore-previous-rules"}},{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?jokerly\\.com/v\\.htm","resource-type":["document"],"load-context":["child-frame"]},"action":{"type":"ignore-previous-rules"}}]"#,
-        );
+        let out = check(&[NetworkRule { scope: ExceptionScope::DOC, types: RT::DOC | RT::FRAME, ..exc("@@||jokerly.com/v.htm$document,subdocument") }], V15,
+            r#"[{"trigger":{"url-filter":".*","if-top-url":["^[a-z]+://([a-z0-9._-]+\\.)?jokerly\\.com/v\\.htm"]},"action":{"type":"ignore-previous-rules"}},{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?jokerly\\.com/v\\.htm","resource-type":["document"],"load-context":["child-frame"]},"action":{"type":"ignore-previous-rules"}}]"#);
         assert_eq!(tiers(&out), [Tier::DocumentException, Tier::Exception]);
     }
 
     #[test]
     fn page_exception_intersects_host_prefix_and_drops_excludes() {
-        // uBO Quick Fixes ships `@@||shrink.$ghide,domain=shrink.icu|shrink.yt`.
-        let prefix = NetworkRule {
-            scope: ExceptionScope::GHIDE,
-            from: list(&["shrink.icu", "other.com"], &["a.shrink.icu"]),
-            ..exc("@@||shrink.$ghide")
-        };
-        let host = NetworkRule {
-            scope: ExceptionScope::EHIDE,
-            from: list(&[], &["y.com"]),
-            ..exc("@@||x.com^$elemhide")
-        };
-        check(
-            &[prefix, host],
-            V15,
-            r#"[{"trigger":{"url-filter":".*","if-domain":["*shrink.icu"]},"action":{"type":"ignore-previous-rules"}},{"trigger":{"url-filter":".*","if-domain":["*x.com"]},"action":{"type":"ignore-previous-rules"}}]"#,
-        );
-        // Either half alone would hand the exception to far more pages.
-        let google = NetworkRule {
-            scope: ExceptionScope::DOC,
-            from: list(&["google.com"], &[]),
-            ..exc("@@http://adsense.google.$document")
-        };
-        assert_eq!(drop_reason(&[google], V15), ["dnr:scope-domain-intersection"]);
+        check(&[
+            NetworkRule { scope: ExceptionScope::GHIDE, from: list(&["shrink.icu", "other.com"], &["a.shrink.icu"]), ..exc("@@||shrink.$ghide") },
+            NetworkRule { scope: ExceptionScope::EHIDE, from: list(&[], &["y.com"]), ..exc("@@||x.com^$elemhide") },
+        ], V15, r#"[{"trigger":{"url-filter":".*","if-domain":["*shrink.icu"]},"action":{"type":"ignore-previous-rules"}},{"trigger":{"url-filter":".*","if-domain":["*x.com"]},"action":{"type":"ignore-previous-rules"}}]"#);
+        assert_eq!(drop_reason(&[NetworkRule { scope: ExceptionScope::DOC, from: list(&["google.com"], &[]), ..exc("@@http://adsense.google.$document") }], V15), ["dnr:scope-domain-intersection"]);
     }
 
     #[test]
     fn unsupported_page_condition_does_not_disable_hiding_everywhere() {
-        let rule = NetworkRule {
-            scope: ExceptionScope::GHIDE,
-            ..exc("@@/news/$generichide")
-        };
-        assert_eq!(drop_reason(&[rule], V14), ["dnr:unscoped-exception"]);
+        assert_eq!(drop_reason(&[NetworkRule { scope: ExceptionScope::GHIDE, ..exc("@@/news/$generichide") }], V14), ["dnr:unscoped-exception"]);
     }
 
     #[test]
     fn genericblock_is_one_ignore_between_generic_and_specific_blocks() {
-        let genericblock = NetworkRule {
-            scope: ExceptionScope::GENERICBLOCK,
-            ..exc("@@||x.com^$genericblock")
-        };
-        let generic = NetworkRule { types: RT::SCRIPT, ..net("/ads.js") };
-        let specific = NetworkRule { types: RT::SCRIPT, from: list(&["y.com"], &[]), ..net("/ads.js") };
-        let (out, _) = run(&[generic, genericblock, specific], V15);
-        // The generic block keeps no unless-domain: that copy on every generic
-        // block crashed WebKit's compiler (Safari ContentBlockerLoader).
-        assert_eq!(
-            json(&out),
-            as_written(r#"[{"trigger":{"url-filter":"/ads\\.js","resource-type":["script"]},"action":{"type":"block"}},{"trigger":{"url-filter":".*","resource-type":["image","style-sheet","script","font","raw","media"],"if-domain":["*x.com"]},"action":{"type":"ignore-previous-rules"}},{"trigger":{"url-filter":"/ads\\.js","resource-type":["script"],"if-domain":["*y.com"]},"action":{"type":"block"}}]"#, V15)
-        );
+        let (out, _) = run(&[
+            with_types(net("/ads.js"), RT::SCRIPT),
+            NetworkRule { scope: ExceptionScope::GENERICBLOCK, ..exc("@@||x.com^$genericblock") },
+            NetworkRule { types: RT::SCRIPT, from: list(&["y.com"], &[]), ..net("/ads.js") },
+        ], V15);
+        assert_eq!(json(&out), as_written(r#"[{"trigger":{"url-filter":"/ads\\.js","resource-type":["script"]},"action":{"type":"block"}},{"trigger":{"url-filter":".*","resource-type":["image","style-sheet","script","font","raw","media"],"if-domain":["*x.com"]},"action":{"type":"ignore-previous-rules"}},{"trigger":{"url-filter":"/ads\\.js","resource-type":["script"],"if-domain":["*y.com"]},"action":{"type":"block"}}]"#, V15));
         assert_eq!(tiers(&out), [Tier::GenericBlock, Tier::GenericBlockException, Tier::Block]);
-        let scoped = NetworkRule {
-            scope: ExceptionScope::GHIDE,
-            ..net("||x.com^$generichide")
-        };
-        assert_eq!(
-            drop_reason(std::slice::from_ref(&scoped), V15),
-            ["dnr:scope-on-block"]
-        );
+        assert_eq!(drop_reason(&[NetworkRule { scope: ExceptionScope::GHIDE, ..net("||x.com^$generichide") }], V15), ["dnr:scope-on-block"]);
     }
 
-    /// uBO stores a filter per type and, for `*$domain=a|b`, per page
-    /// hostname; a badfilter removes the pieces it shares and no others.
     #[test]
     fn badfilter_cancels_the_types_and_origins_it_names() {
         let bad = |r: NetworkRule| NetworkRule { badfilter: true, ..r };
-        let typed = |t| NetworkRule { types: t, ..net("||ads.com^") };
-        let (out, _) = run(&[typed(RT::SCRIPT | RT::IMAGE), bad(typed(RT::SCRIPT))], V15);
-        assert_eq!(json(&out), r#"[{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?ads\\.com[/:?#]","resource-type":["image"]},"action":{"type":"block"}}]"#);
-        let origin = |d: &[&str]| NetworkRule {
-            types: RT::SCRIPT,
-            party: Party::Third,
-            from: list(d, &[]),
-            ..net("*")
-        };
-        let (out, _) = run(&[origin(&["a.com", "b.com", "c.com"]), bad(origin(&["b.com"]))], V15);
-        assert_eq!(json(&out), as_written(r#"[{"trigger":{"url-filter":".*","resource-type":["script"],"load-type":["third-party"],"if-domain":["*a.com","*c.com"]},"action":{"type":"block"}}]"#, V15));
-        // A typeless badfilter cancels a typed filter's network types only.
-        let (out, _) = run(&[typed(RT::all().difference(RT::POPUP | RT::POPUNDER)), bad(typed(RT::empty()))], V15);
-        assert_eq!(json(&out), r#"[{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?ads\\.com[/:?#]","resource-type":["document"],"load-context":["top-frame"]},"action":{"type":"block"}}]"#);
+        let typed = |t| with_types(net("||ads.com^"), t);
+        assert_eq!(json(&run(&[typed(RT::SCRIPT | RT::IMAGE), bad(typed(RT::SCRIPT))], V15).0),
+            r#"[{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?ads\\.com[/:?#]","resource-type":["image"]},"action":{"type":"block"}}]"#);
+        let origin = |d: &[&str]| NetworkRule { types: RT::SCRIPT, party: Party::Third, from: list(d, &[]), ..net("*") };
+        assert_eq!(json(&run(&[origin(&["a.com", "b.com", "c.com"]), bad(origin(&["b.com"]))], V15).0),
+            as_written(r#"[{"trigger":{"url-filter":".*","resource-type":["script"],"load-type":["third-party"],"if-domain":["*a.com","*c.com"]},"action":{"type":"block"}}]"#, V15));
+        assert_eq!(json(&run(&[typed(RT::all().difference(RT::POPUP | RT::POPUNDER)), bad(typed(RT::empty()))], V15).0),
+            r#"[{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?ads\\.com[/:?#]","resource-type":["document"],"load-context":["top-frame"]},"action":{"type":"block"}}]"#);
     }
 
     #[test]
     fn badfilter_cancels_identical_filter_only() {
-        let block = NetworkRule {
-            types: RT::SCRIPT,
-            ..net("||ads.com^")
-        };
-        let bad = NetworkRule {
-            badfilter: true,
-            types: RT::SCRIPT,
-            ..net("||ads.com^")
-        };
-        let rules = [
-            NetworkRule {
-                types: RT::SCRIPT,
-                ..net("||ads.com^")
-            },
-            bad.clone(),
-            block,
-        ];
-        let (out, stats) = run(&rules, V15);
-        assert!(out.is_empty());
-        assert!(stats.dropped.is_empty());
-        let other = NetworkRule {
-            types: RT::IMAGE,
-            ..net("||ads.com^")
-        };
-        let (out, _) = run(&[other, bad], V15);
-        assert_eq!(out.len(), 1);
+        let block = with_types(net("||ads.com^"), RT::SCRIPT);
+        let bad = NetworkRule { badfilter: true, ..block.clone() };
+        let (out, stats) = run(&[block.clone(), bad.clone(), block], V15);
+        assert!(out.is_empty() && stats.dropped.is_empty());
+        assert_eq!(run(&[with_types(net("||ads.com^"), RT::IMAGE), bad], V15).0.len(), 1);
     }
 
     #[test]
     fn badfilter_is_global_and_respects_exception_flag() {
-        let bad = NetworkRule {
-            badfilter: true,
-            types: RT::SCRIPT,
-            ..exc("@@||ads.com^")
-        };
-        let rules = [
-            NetworkRule {
-                types: RT::SCRIPT,
-                ..net("||ads.com^")
-            },
-            NetworkRule {
-                types: RT::SCRIPT,
-                ..exc("@@||ads.com^")
-            },
-            bad,
-        ];
-        let (out, _) = run(&rules, V15);
-        assert_eq!(out.len(), 1);
+        let (out, _) = run(&[
+            with_types(net("||ads.com^"), RT::SCRIPT),
+            with_types(exc("@@||ads.com^"), RT::SCRIPT),
+            NetworkRule { badfilter: true, types: RT::SCRIPT, ..exc("@@||ads.com^") },
+        ], V15);
         assert_eq!(tiers(&out), [Tier::GenericBlock]);
     }
 
     #[test]
     fn identical_rules_are_deduplicated() {
-        let rule = NetworkRule {
-            types: RT::SCRIPT,
-            ..net("||x.com^")
-        };
-        let (out, _) = run(&[rule.clone(), rule], V15);
-        assert_eq!(out.len(), 1);
+        let rule = with_types(net("||x.com^"), RT::SCRIPT);
+        assert_eq!(run(&[rule.clone(), rule], V15).0.len(), 1);
     }
 
     #[test]
     fn blocks_differing_only_in_if_domain_are_merged() {
-        let a = NetworkRule {
-            from: list(&["a.com"], &[]),
-            types: RT::SCRIPT,
-            ..net("||t.com^")
-        };
-        let b = NetworkRule {
-            from: list(&["b.com"], &[]),
-            types: RT::SCRIPT,
-            ..net("||t.com^")
-        };
-        check(
-            &[a, b],
-            V15,
-            r#"[{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?t\\.com[/:?#]","resource-type":["script"],"if-domain":["*a.com","*b.com"]},"action":{"type":"block"}}]"#,
-        );
+        check(&[
+            NetworkRule { from: list(&["a.com"], &[]), types: RT::SCRIPT, ..net("||t.com^") },
+            NetworkRule { from: list(&["b.com"], &[]), types: RT::SCRIPT, ..net("||t.com^") },
+        ], V15, r#"[{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?t\\.com[/:?#]","resource-type":["script"],"if-domain":["*a.com","*b.com"]},"action":{"type":"block"}}]"#);
     }
 
     #[test]
     fn blocks_a_later_bare_host_block_covers_are_dropped() {
         let scoped = |s: &str| NetworkRule { from: list(&["a.com"], &[]), ..net(s) };
-        let rules = [
-            net("||ads.x.com^"),
-            NetworkRule { types: RT::SCRIPT, ..net("||x.com/path") },
+        let (out, _) = run(&[
+            net("||ads.x.com^"), with_types(net("||x.com/path"), RT::SCRIPT),
             NetworkRule { party: Party::Third, ..net("||cdn.x.com:8080/") },
-            // An earlier tier than the bare block: a `$genericblock` sits between.
-            scoped("||ads.x.com^"),
-            // Not at a label of x.com, or not ending the host.
-            net("||ads.xx.com^"),
-            net("||ads.x.com.evil.net^"),
-            net("||ads.x.com"),
-            net("||x.com^"),
-            net("||x.com^"),
-            // An important bare block also covers scoped blocks.
-            scoped("||ads.y.com^"),
-            NetworkRule { important: true, ..net("||y.com^") },
-            // Only a bare block covers.
-            net("||ads.z.com^"),
-            NetworkRule { party: Party::Third, ..net("||z.com^") },
-        ];
-        let (out, _) = run(&rules, V26);
+            scoped("||ads.x.com^"), net("||ads.xx.com^"), net("||ads.x.com.evil.net^"),
+            net("||ads.x.com"), net("||x.com^"), net("||x.com^"),
+            scoped("||ads.y.com^"), NetworkRule { important: true, ..net("||y.com^") },
+            net("||ads.z.com^"), NetworkRule { party: Party::Third, ..net("||z.com^") },
+        ], V26);
         let kept: Vec<_> = out.iter().map(|t| (t.tier, t.rule.trigger.url_filter.replace("^[a-z]+://([a-z0-9._-]+\\.)?", ""))).collect();
-        assert_eq!(
-            kept,
-            [
-                (Tier::Block, r"ads\.x\.com[/:?#]".into()),
-                (Tier::GenericBlock, r"ads\.xx\.com[/:?#]".into()),
-                (Tier::GenericBlock, r"ads\.x\.com\.evil\.net[/:?#]".into()),
-                (Tier::GenericBlock, r"ads\.x\.com".into()),
-                (Tier::GenericBlock, r"x\.com[/:?#]".into()),
-                (Tier::ImportantBlock, r"y\.com[/:?#]".into()),
-                (Tier::GenericBlock, r"ads\.z\.com[/:?#]".into()),
-                (Tier::GenericBlock, r"z\.com[/:?#]".into()),
-            ]
-        );
-        // Bare untyped ||x.com^ must never subsume explicit ||x.com^$document.
-        let doc_and_bare = [
-            NetworkRule { types: RT::DOC, ..net("||x.com^") },
-            net("||x.com^"),
-        ];
-        let (doc_out, _) = run(&doc_and_bare, V26);
-        assert_eq!(doc_out.len(), 2, "bare untyped host must not drop $document rule");
+        assert_eq!(kept, [
+            (Tier::Block, r"ads\.x\.com[/:?#]".into()),
+            (Tier::GenericBlock, r"ads\.xx\.com[/:?#]".into()),
+            (Tier::GenericBlock, r"ads\.x\.com\.evil\.net[/:?#]".into()),
+            (Tier::GenericBlock, r"ads\.x\.com".into()),
+            (Tier::GenericBlock, r"x\.com[/:?#]".into()),
+            (Tier::ImportantBlock, r"y\.com[/:?#]".into()),
+            (Tier::GenericBlock, r"ads\.z\.com[/:?#]".into()),
+            (Tier::GenericBlock, r"z\.com[/:?#]".into()),
+        ]);
+        assert_eq!(run(&[with_types(net("||x.com^"), RT::DOC), net("||x.com^")], V26).0.len(), 2, "bare untyped host must not drop $document rule");
     }
 
     #[test]
     fn merge_keeps_tiers_apart() {
-        let block = NetworkRule {
-            from: list(&["a.com"], &[]),
-            types: RT::SCRIPT,
-            ..net("||t.com^")
-        };
-        let except = NetworkRule {
-            from: list(&["b.com"], &[]),
-            types: RT::SCRIPT,
-            ..exc("@@||t.com^")
-        };
-        let (out, _) = run(&[block, except], V15);
+        let (out, _) = run(&[
+            NetworkRule { from: list(&["a.com"], &[]), types: RT::SCRIPT, ..net("||t.com^") },
+            NetworkRule { from: list(&["b.com"], &[]), types: RT::SCRIPT, ..exc("@@||t.com^") },
+        ], V15);
         assert_eq!(tiers(&out), [Tier::Block, Tier::Exception]);
     }
 
     #[test]
     fn unsupported_action_and_no_types_on_block_report_reasons() {
-        assert_eq!(
-            drop_reason(
-                &[NetworkRule {
-                    types: RT::WEBRTC,
-                    ..net("||x.com^")
-                }],
-                V15
-            ),
-            ["dnr:type"]
-        );
-        assert_eq!(
-            drop_reason(
-                &[NetworkRule {
-                    types: RT::FRAME,
-                    ..net("||x.com^")
-                }],
-                V13
-            ),
-            ["dnr:document-needs-safari-15"]
-        );
+        assert_eq!(drop_reason(&[with_types(net("||x.com^"), RT::WEBRTC)], V15), ["dnr:type"]);
+        assert_eq!(drop_reason(&[with_types(net("||x.com^"), RT::FRAME)], V13), ["dnr:document-needs-safari-15"]);
     }
 
     #[test]
     fn match_all_pattern_with_no_conditions_is_every_request() {
-        check(
-            &[NetworkRule {
-                types: RT::IMAGE,
-                ..net("*")
-            }],
-            V15,
-            r#"[{"trigger":{"url-filter":".*","resource-type":["image"]},"action":{"type":"block"}}]"#,
-        );
+        check(&[with_types(net("*"), RT::IMAGE)], V15, r#"[{"trigger":{"url-filter":".*","resource-type":["image"]},"action":{"type":"block"}}]"#);
     }
 
     #[test]
     fn left_anchor_and_right_anchor_patterns() {
-        check(
-            &[NetworkRule {
-                types: RT::IMAGE,
-                ..net("|https://cdn.com/a.gif|")
-            }],
-            V15,
-            r#"[{"trigger":{"url-filter":"^https://cdn\\.com/a\\.gif$","resource-type":["image"]},"action":{"type":"block"}}]"#,
-        );
+        check(&[with_types(net("|https://cdn.com/a.gif|"), RT::IMAGE)], V15, r#"[{"trigger":{"url-filter":"^https://cdn\\.com/a\\.gif$","resource-type":["image"]},"action":{"type":"block"}}]"#);
     }
 
     #[test]
     fn separator_and_wildcard_patterns() {
-        check(
-            &[NetworkRule {
-                types: RT::IMAGE,
-                ..net("banner^*.gif")
-            }],
-            V15,
-            r#"[{"trigger":{"url-filter":"banner[^a-zA-Z0-9_.%-].*\\.gif","resource-type":["image"]},"action":{"type":"block"}}]"#,
-        );
+        check(&[with_types(net("banner^*.gif"), RT::IMAGE)], V15, r#"[{"trigger":{"url-filter":"banner[^a-zA-Z0-9_.%-].*\\.gif","resource-type":["image"]},"action":{"type":"block"}}]"#);
     }
 
     #[test]
     fn untranslatable_regex_cannot_cancel_unrelated_blocks() {
-        let block = NetworkRule {
-            types: RT::SCRIPT,
-            ..net("/(?=a)b/")
-        };
-        assert_eq!(
-            drop_reason(std::slice::from_ref(&block), V15),
-            ["dnr:url-filter"]
-        );
-        let except = NetworkRule {
-            types: RT::SCRIPT,
-            ..exc("@@/(?=a)b/")
-        };
-        assert_eq!(drop_reason(&[except], V15), ["dnr:url-filter"]);
+        assert_eq!(drop_reason(&[with_types(net("/(?=a)b/"), RT::SCRIPT)], V15), ["dnr:url-filter"]);
+        assert_eq!(drop_reason(&[with_types(exc("@@/(?=a)b/"), RT::SCRIPT)], V15), ["dnr:url-filter"]);
         for rule in [
-            NetworkRule { to: DomainList { include: vec![], exclude: hosts(&["except.org"]) }, ..exc("@@*") },
-            NetworkRule { from: DomainList { include: vec![DomainMatcher::Regex("(?=a)b".into())], exclude: vec![] }, ..exc("@@*") },
+            NetworkRule { to: DomainList { exclude: hosts(&["except.org"]), ..Default::default() }, ..exc("@@*") },
+            NetworkRule { from: DomainList { include: vec![DomainMatcher::Regex("(?=a)b".into())], ..Default::default() }, ..exc("@@*") },
             NetworkRule { scope: ExceptionScope::DOC, ..exc("@@/(?=a)b/") },
             NetworkRule { party: Party::StrictThird, ..exc("@@*") },
             NetworkRule { party: Party::Third, scope: ExceptionScope::DOC, ..exc("@@*") },
@@ -2690,455 +2186,190 @@ mod tests {
 
     #[test]
     fn regex_pattern_translates_digit_class() {
-        // The class gets the filter its own WebKit NFA (`regex::apart`).
-        check(
-            &[NetworkRule {
-                types: RT::SCRIPT,
-                ..net("/ads\\d{2}\\.js/")
-            }],
-            V15,
-            r#"[{"trigger":{"url-filter":"a*ads[0-9][0-9]\\.js","resource-type":["script"]},"action":{"type":"block"}}]"#,
-        );
+        check(&[with_types(net("/ads\\d{2}\\.js/"), RT::SCRIPT)], V15, r#"[{"trigger":{"url-filter":"a*ads[0-9][0-9]\\.js","resource-type":["script"]},"action":{"type":"block"}}]"#);
     }
 
     #[test]
     fn tiers_follow_block_important_and_exception_order() {
-        let rules = [
-            net("||x.com/a"),
-            NetworkRule {
-                important: true,
-                ..net("||y.com/a")
-            },
-            exc("@@||x.com/ok"),
-        ];
-        let (out, _) = run(&rules, V15);
-        assert_eq!(
-            tiers(&out),
-            [
-                Tier::GenericBlock,
-                Tier::GenericBlock,
-                Tier::ImportantBlock,
-                Tier::ImportantBlock,
-                Tier::Exception,
-                Tier::Exception
-            ]
-        );
+        let (out, _) = run(&[net("||x.com/a"), NetworkRule { important: true, ..net("||y.com/a") }, exc("@@||x.com/ok")], V15);
+        assert_eq!(tiers(&out), [Tier::GenericBlock, Tier::GenericBlock, Tier::ImportantBlock, Tier::ImportantBlock, Tier::Exception, Tier::Exception]);
     }
 
     #[test]
     fn same_rule_on_safari_26_matches_15() {
-        let rule = NetworkRule {
-            types: RT::SCRIPT,
-            ..net("||x.com^")
-        };
-        let (a, _) = run(std::slice::from_ref(&rule), V15);
-        let (b, _) = run(std::slice::from_ref(&rule), V26);
-        assert_eq!(json(&a), json(&b));
+        let rule = [with_types(net("||x.com^"), RT::SCRIPT)];
+        assert_eq!(json(&run(&rule, V15).0), json(&run(&rule, V26).0));
     }
 
     #[test]
     fn entity_exclude_on_block_uses_unless_top_url() {
-        let rule = NetworkRule {
-            from: DomainList {
-                include: vec![],
-                exclude: vec![DomainMatcher::Entity("google".into())],
-            },
-            types: RT::SCRIPT,
-            ..net("||t.com^")
-        };
-        check(
-            std::slice::from_ref(&rule),
-            V15,
-            r#"[{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?t\\.com[/:?#]","resource-type":["script"],"unless-top-url":["^[a-z]+://([a-z0-9._-]+\\.)?google\\.(com?\\.)?[^:/.]+[/:?#]"]},"action":{"type":"block"}}]"#,
-        );
+        let rule = NetworkRule { from: DomainList { exclude: vec![DomainMatcher::Entity("google".into())], ..Default::default() }, types: RT::SCRIPT, ..net("||t.com^") };
+        check(&[rule], V15, r#"[{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?t\\.com[/:?#]","resource-type":["script"],"unless-top-url":["^[a-z]+://([a-z0-9._-]+\\.)?google\\.(com?\\.)?[^:/.]+[/:?#]"]},"action":{"type":"block"}}]"#);
     }
 
     fn mixed_exclude(types: RT, exception: bool) -> NetworkRule {
-        let rule = NetworkRule {
-            from: DomainList {
-                include: vec![],
-                exclude: vec![DomainMatcher::Hostname("a.com".into()), DomainMatcher::Entity("google".into())],
-            },
+        NetworkRule {
+            exception,
+            from: DomainList { exclude: vec![DomainMatcher::Hostname("a.com".into()), DomainMatcher::Entity("google".into())], ..Default::default() },
             types,
             ..net("||t.com^")
-        };
-        NetworkRule { exception, ..rule }
+        }
     }
 
-    /// A hostname and an entity exclusion together are one `unless-top-url`,
-    /// so the block is kept, and an exception keeps both of them.
     #[test]
     fn mixed_exclude_on_block_uses_one_unless_top_url() {
-        check(
-            &[mixed_exclude(RT::SCRIPT, false)],
-            V15,
-            r#"[{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?t\\.com[/:?#]","resource-type":["script"],"unless-top-url":["^[a-z]+://([a-z0-9._-]+\\.)?a\\.com[/:?#]","^[a-z]+://([a-z0-9._-]+\\.)?google\\.(com?\\.)?[^:/.]+[/:?#]"]},"action":{"type":"block"}}]"#,
-        );
-        let (out, _) = run(&[mixed_exclude(RT::SCRIPT, true)], V15);
-        let text = json(&out);
+        check(&[mixed_exclude(RT::SCRIPT, false)], V15,
+            r#"[{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?t\\.com[/:?#]","resource-type":["script"],"unless-top-url":["^[a-z]+://([a-z0-9._-]+\\.)?a\\.com[/:?#]","^[a-z]+://([a-z0-9._-]+\\.)?google\\.(com?\\.)?[^:/.]+[/:?#]"]},"action":{"type":"block"}}]"#);
+        let text = json(&run(&[mixed_exclude(RT::SCRIPT, true)], V15).0);
         assert!(text.contains(r#""unless-top-url":["^[a-z]+://([a-z0-9._-]+\\.)?a\\.com[/:?#]","^[a-z]+://([a-z0-9._-]+\\.)?google"#), "{text}");
     }
 
-    /// Below Safari 15 a block with both kinds stays dropped, and so does one
-    /// whose hostname is not ASCII.
     #[test]
     fn mixed_exclude_needs_safari_15_and_ascii_hosts() {
         assert_eq!(drop_reason(&[mixed_exclude(RT::SCRIPT, false)], V14), ["dnr:domain"]);
-        let idn = NetworkRule {
-            from: DomainList {
-                include: vec![],
-                exclude: vec![DomainMatcher::Hostname("bücher.de".into()), DomainMatcher::Entity("google".into())],
-            },
-            types: RT::SCRIPT,
-            ..net("||t.com^")
-        };
+        let idn = NetworkRule { from: DomainList { exclude: vec![DomainMatcher::Hostname("bücher.de".into()), DomainMatcher::Entity("google".into())], ..Default::default() }, types: RT::SCRIPT, ..net("||t.com^") };
         assert_eq!(drop_reason(&[idn], V15), ["dnr:domain"]);
     }
 
     #[test]
     fn exception_with_left_anchor_and_match_case() {
-        let rule = NetworkRule {
-            match_case: true,
-            types: RT::IMAGE,
-            ..exc("@@|https://cdn.net/ok.gif")
-        };
-        check(
-            std::slice::from_ref(&rule),
-            V15,
-            r#"[{"trigger":{"url-filter":"^https://cdn\\.net/ok\\.gif","url-filter-is-case-sensitive":true,"resource-type":["image"]},"action":{"type":"ignore-previous-rules"}}]"#,
-        );
+        check(&[NetworkRule { match_case: true, types: RT::IMAGE, ..exc("@@|https://cdn.net/ok.gif") }], V15,
+            r#"[{"trigger":{"url-filter":"^https://cdn\\.net/ok\\.gif","url-filter-is-case-sensitive":true,"resource-type":["image"]},"action":{"type":"ignore-previous-rules"}}]"#);
     }
 
     #[test]
     fn exception_to_redirect_is_ignore_previous() {
-        let rule = NetworkRule {
-            action: NetworkAction::Redirect {
-                resource: "noop.js".into(),
-                rule_only: false,
-            },
-            types: RT::SCRIPT,
-            ..exc("@@||x.com^")
-        };
-        check(
-            std::slice::from_ref(&rule),
-            V15,
-            r#"[{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?x\\.com[/:?#]","resource-type":["script"]},"action":{"type":"ignore-previous-rules"}}]"#,
-        );
+        check(&[NetworkRule { action: NetworkAction::Redirect { resource: "noop.js".into(), rule_only: false }, types: RT::SCRIPT, ..exc("@@||x.com^") }], V15,
+            r#"[{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?x\\.com[/:?#]","resource-type":["script"]},"action":{"type":"ignore-previous-rules"}}]"#);
     }
 
     #[test]
     fn exception_with_denyallow_drops_only_the_option() {
-        let rule = NetworkRule {
-            denyallow: vec!["cdn.com".into()],
-            types: RT::IMAGE,
-            ..exc("@@||x.com^")
-        };
-        check(
-            std::slice::from_ref(&rule),
-            V15,
-            r#"[{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?x\\.com[/:?#]","resource-type":["image"]},"action":{"type":"ignore-previous-rules"}}]"#,
-        );
+        check(&[NetworkRule { denyallow: vec!["cdn.com".into()], types: RT::IMAGE, ..exc("@@||x.com^") }], V15,
+            r#"[{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?x\\.com[/:?#]","resource-type":["image"]},"action":{"type":"ignore-previous-rules"}}]"#);
     }
 
     #[test]
     fn exception_to_a_block_domain_with_exclude_widens_to_include() {
-        let rule = NetworkRule {
-            from: list(&["a.com"], &["b.a.com"]),
-            types: RT::IMAGE,
-            ..exc("@@||x.com^")
-        };
-        check(
-            std::slice::from_ref(&rule),
-            V15,
-            r#"[{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?x\\.com[/:?#]","resource-type":["image"],"if-domain":["*a.com"]},"action":{"type":"ignore-previous-rules"}}]"#,
-        );
+        check(&[NetworkRule { from: list(&["a.com"], &["b.a.com"]), types: RT::IMAGE, ..exc("@@||x.com^") }], V15,
+            r#"[{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?x\\.com[/:?#]","resource-type":["image"],"if-domain":["*a.com"]},"action":{"type":"ignore-previous-rules"}}]"#);
     }
 
     #[test]
     fn subdocument_exception_on_safari_14_is_a_no_op() {
-        let rule = NetworkRule {
-            types: RT::FRAME,
-            ..exc("@@||x.com^")
-        };
-        let (out, stats) = run(std::slice::from_ref(&rule), V14);
-        assert!(out.is_empty());
-        assert!(stats.dropped.is_empty());
+        let (out, stats) = run(&[with_types(exc("@@||x.com^"), RT::FRAME)], V14);
+        assert!(out.is_empty() && stats.dropped.is_empty());
     }
 
     #[test]
     fn ping_default_block_on_safari_13_skips_ping() {
-        let rule = NetworkRule {
-            types: RT::PING | RT::IMAGE,
-            ..net("||x.com^")
-        };
-        check(
-            std::slice::from_ref(&rule),
-            V13,
-            r#"[{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?x\\.com[/:?#]","resource-type":["image"]},"action":{"type":"block"}}]"#,
-        );
+        check(&[with_types(net("||x.com^"), RT::PING | RT::IMAGE)], V13,
+            r#"[{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?x\\.com[/:?#]","resource-type":["image"]},"action":{"type":"block"}}]"#);
     }
 
     #[test]
     fn important_exception_ordering_against_block() {
-        let rules = [
-            NetworkRule {
-                types: RT::SCRIPT,
-                ..net("||x.com^")
-            },
-            NetworkRule {
-                types: RT::SCRIPT,
-                ..exc("@@||x.com/ok")
-            },
-            NetworkRule {
-                types: RT::SCRIPT,
-                important: true,
-                ..net("||x.com/bad")
-            },
-        ];
-        let out = check(
-            &rules,
-            V15,
-            r#"[{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?x\\.com[/:?#]","resource-type":["script"]},"action":{"type":"block"}},{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?x\\.com/ok","resource-type":["script"]},"action":{"type":"ignore-previous-rules"}},{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?x\\.com/bad","resource-type":["script"]},"action":{"type":"block"}}]"#,
-        );
-        assert_eq!(
-            tiers(&out),
-            [Tier::GenericBlock, Tier::Exception, Tier::ImportantBlock]
-        );
+        let out = check(&[
+            with_types(net("||x.com^"), RT::SCRIPT),
+            with_types(exc("@@||x.com/ok"), RT::SCRIPT),
+            NetworkRule { types: RT::SCRIPT, important: true, ..net("||x.com/bad") },
+        ], V15, r#"[{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?x\\.com[/:?#]","resource-type":["script"]},"action":{"type":"block"}},{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?x\\.com/ok","resource-type":["script"]},"action":{"type":"ignore-previous-rules"}},{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?x\\.com/bad","resource-type":["script"]},"action":{"type":"block"}}]"#);
+        assert_eq!(tiers(&out), [Tier::GenericBlock, Tier::Exception, Tier::ImportantBlock]);
     }
 
     #[test]
     fn document_block_on_safari_14_is_dropped() {
-        let rule = NetworkRule {
-            types: RT::DOC,
-            ..net("||x.com^")
-        };
-        assert_eq!(
-            drop_reason(std::slice::from_ref(&rule), V14),
-            ["dnr:document-needs-safari-15"]
-        );
+        assert_eq!(drop_reason(&[with_types(net("||x.com^"), RT::DOC)], V14), ["dnr:document-needs-safari-15"]);
     }
 
     #[test]
     fn third_party_exception_keeps_load_type() {
-        let rule = NetworkRule {
-            party: Party::Third,
-            types: RT::IMAGE,
-            ..exc("@@||x.com^")
-        };
-        check(
-            std::slice::from_ref(&rule),
-            V15,
-            r#"[{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?x\\.com[/:?#]","resource-type":["image"],"load-type":["third-party"]},"action":{"type":"ignore-previous-rules"}}]"#,
-        );
+        check(&[NetworkRule { party: Party::Third, types: RT::IMAGE, ..exc("@@||x.com^") }], V15,
+            r#"[{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?x\\.com[/:?#]","resource-type":["image"],"load-type":["third-party"]},"action":{"type":"ignore-previous-rules"}}]"#);
     }
 
     #[test]
     fn exception_with_negated_type_drops_it_from_default() {
-        let rule = NetworkRule {
-            negated_types: RT::FRAME | RT::XHR,
-            ..exc("@@||x.com^")
-        };
-        check(
-            std::slice::from_ref(&rule),
-            V15,
-            r#"[{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?x\\.com[/:?#]","resource-type":["image","style-sheet","script","font","media","ping","websocket","other"]},"action":{"type":"ignore-previous-rules"}}]"#,
-        );
+        check(&[NetworkRule { negated_types: RT::FRAME | RT::XHR, ..exc("@@||x.com^") }], V15,
+            r#"[{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?x\\.com[/:?#]","resource-type":["image","style-sheet","script","font","media","ping","websocket","other"]},"action":{"type":"ignore-previous-rules"}}]"#);
     }
 
     #[test]
     fn all_types_exception_keeps_documents_in_one_trigger() {
-        let rule = NetworkRule {
-            types: RT::all(),
-            ..exc("@@||x.com^")
-        };
-        check(
-            std::slice::from_ref(&rule),
-            V15,
-            r#"[{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?x\\.com[/:?#]","resource-type":["document","image","style-sheet","script","font","raw","media"]},"action":{"type":"ignore-previous-rules"}}]"#,
-        );
+        check(&[with_types(exc("@@||x.com^"), RT::all())], V15,
+            r#"[{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?x\\.com[/:?#]","resource-type":["document","image","style-sheet","script","font","raw","media"]},"action":{"type":"ignore-previous-rules"}}]"#);
     }
 
     #[test]
     fn document_exception_with_domain_list_uses_if_domain() {
-        let rule = NetworkRule {
-            scope: ExceptionScope::DOC,
-            from: list(&["news.com"], &[]),
-            ..exc("@@$document")
-        };
-        check(
-            std::slice::from_ref(&rule),
-            V15,
-            r#"[{"trigger":{"url-filter":".*","if-domain":["*news.com"]},"action":{"type":"ignore-previous-rules"}}]"#,
-        );
+        check(&[NetworkRule { scope: ExceptionScope::DOC, from: list(&["news.com"], &[]), ..exc("@@$document") }], V15,
+            r#"[{"trigger":{"url-filter":".*","if-domain":["*news.com"]},"action":{"type":"ignore-previous-rules"}}]"#);
     }
 
     #[test]
     fn document_exception_intersects_pattern_and_from_domains() {
-        let rule = NetworkRule {
-            scope: ExceptionScope::DOC,
-            from: list(&["shop.example.com"], &[]),
-            ..exc("@@||example.com^$document")
-        };
-        let (out, _) = run(&[rule], V15);
-        assert_eq!(
-            out[0].rule.trigger.if_top_url,
-            host_top_url("*shop.example.com").map(|u| vec![u])
-        );
+        let (out, _) = run(&[NetworkRule { scope: ExceptionScope::DOC, from: list(&["shop.example.com"], &[]), ..exc("@@||example.com^$document") }], V15);
+        assert_eq!(out[0].rule.trigger.if_top_url, host_top_url("*shop.example.com").map(|u| vec![u]));
     }
 
     #[test]
     fn generichide_exception_with_entity_uses_if_top_url() {
-        let rule = NetworkRule {
-            scope: ExceptionScope::GHIDE,
-            from: DomainList {
-                include: vec![DomainMatcher::Entity("google".into())],
-                exclude: vec![],
-            },
-            ..exc("@@$generichide")
-        };
-        check(
-            std::slice::from_ref(&rule),
-            V15,
-            r#"[{"trigger":{"url-filter":".*","if-top-url":["^[a-z]+://([a-z0-9._-]+\\.)?google\\.(com?\\.)?[^:/.]+[/:?#]"]},"action":{"type":"ignore-previous-rules"}}]"#,
-        );
+        check(&[NetworkRule { scope: ExceptionScope::GHIDE, from: DomainList { include: vec![DomainMatcher::Entity("google".into())], ..Default::default() }, ..exc("@@$generichide") }], V15,
+            r#"[{"trigger":{"url-filter":".*","if-top-url":["^[a-z]+://([a-z0-9._-]+\\.)?google\\.(com?\\.)?[^:/.]+[/:?#]"]},"action":{"type":"ignore-previous-rules"}}]"#);
     }
 
     #[test]
     fn badfilter_leaves_unrelated_exception_in_place() {
-        let rules = [
-            NetworkRule {
-                types: RT::SCRIPT,
-                ..exc("@@||x.com^")
-            },
-            NetworkRule {
-                types: RT::SCRIPT,
-                badfilter: true,
-                ..net("||x.com^")
-            },
-        ];
-        check(
-            &rules,
-            V15,
-            r#"[{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?x\\.com[/:?#]","resource-type":["script"]},"action":{"type":"ignore-previous-rules"}}]"#,
-        );
+        check(&[
+            with_types(exc("@@||x.com^"), RT::SCRIPT),
+            NetworkRule { types: RT::SCRIPT, badfilter: true, ..net("||x.com^") },
+        ], V15, r#"[{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?x\\.com[/:?#]","resource-type":["script"]},"action":{"type":"ignore-previous-rules"}}]"#);
     }
 
-    /// Shapes covering every url-filter, top-url and domain form the compiler
-    /// emits, in both block and exception forms.
+    /// Shapes covering every url-filter, top-url and domain form the compiler emits.
     fn corpus() -> Vec<NetworkRule> {
         let patterns = [
-            "||ads.com^",
-            "||ads.com/x^*.js|",
-            "|https://cdn.net/a.gif",
-            "/banner\\d{2,4}\\.js/",
-            "/^(?:ab|cd)$/",
-            "ads^",
-            "*",
-            "||xn--bcher-kva.example^",
-            "/a{3}[\\w.-]+(\\/x)?$/",
-            "/(?=a)b/",
+            "||ads.com^", "||ads.com/x^*.js|", "|https://cdn.net/a.gif", "/banner\\d{2,4}\\.js/",
+            "/^(?:ab|cd)$/", "ads^", "*", "||xn--bcher-kva.example^", "/a{3}[\\w.-]+(\\/x)?$/", "/(?=a)b/",
         ];
         let types = [
-            RT::empty(),
-            RT::SCRIPT,
-            RT::DOC,
-            RT::FRAME,
-            RT::POPUP,
-            RT::IMAGE
-                | RT::CSS
-                | RT::FONT
-                | RT::MEDIA
-                | RT::PING
-                | RT::XHR
-                | RT::OTHER
-                | RT::OBJECT
-                | RT::WEBSOCKET,
+            RT::empty(), RT::SCRIPT, RT::DOC, RT::FRAME, RT::POPUP,
+            RT::IMAGE | RT::CSS | RT::FONT | RT::MEDIA | RT::PING | RT::XHR | RT::OTHER | RT::OBJECT | RT::WEBSOCKET,
             RT::all(),
         ];
         let domains = [
-            DomainList::default(),
-            list(&["a.com", "b.org"], &[]),
-            list(&[], &["a.com"]),
-            list(&["a.com"], &["b.a.com"]),
-            DomainList {
-                include: vec![DomainMatcher::Entity("google".into())],
-                exclude: vec![],
-            },
-            DomainList {
-                include: vec![DomainMatcher::Regex("^ads\\d+".into())],
-                exclude: vec![],
-            },
-            DomainList {
-                include: vec![],
-                exclude: vec![
-                    DomainMatcher::Entity("google".into()),
-                    DomainMatcher::Regex("cdn$".into()),
-                ],
-            },
-            DomainList {
-                include: vec![
-                    DomainMatcher::Hostname("a.com".into()),
-                    DomainMatcher::Entity("google".into()),
-                ],
-                exclude: vec![],
-            },
+            DomainList::default(), list(&["a.com", "b.org"], &[]), list(&[], &["a.com"]), list(&["a.com"], &["b.a.com"]),
+            DomainList { include: vec![DomainMatcher::Entity("google".into())], ..Default::default() },
+            DomainList { include: vec![DomainMatcher::Regex("^ads\\d+".into())], ..Default::default() },
+            DomainList { exclude: vec![DomainMatcher::Entity("google".into()), DomainMatcher::Regex("cdn$".into())], ..Default::default() },
+            DomainList { include: vec![DomainMatcher::Hostname("a.com".into()), DomainMatcher::Entity("google".into())], ..Default::default() },
         ];
         let mut out = Vec::new();
         for p in patterns {
-            for t in &types {
+            for &t in &types {
                 for d in &domains {
                     for party in [Party::Any, Party::First, Party::Third, Party::StrictFirst] {
                         for exception in [false, true] {
                             for match_case in [false, true] {
-                                out.push(NetworkRule {
-                                    exception,
-                                    match_case,
-                                    party,
-                                    types: *t,
-                                    from: d.clone(),
-                                    ..net(p)
-                                });
+                                out.push(NetworkRule { exception, match_case, party, types: t, from: d.clone(), ..net(p) });
                             }
                         }
                     }
-                    for scope in [
-                        ExceptionScope::DOC,
-                        ExceptionScope::GHIDE,
-                        ExceptionScope::EHIDE,
-                        ExceptionScope::SHIDE,
-                    ] {
-                        out.push(NetworkRule {
-                            exception: true,
-                            scope,
-                            from: d.clone(),
-                            ..net(p)
-                        });
+                    for scope in [ExceptionScope::DOC, ExceptionScope::GHIDE, ExceptionScope::EHIDE, ExceptionScope::SHIDE] {
+                        out.push(NetworkRule { exception: true, scope, from: d.clone(), ..net(p) });
                     }
                 }
             }
         }
-        out.push(NetworkRule {
-            to: list(&["tracker.com"], &[]),
-            ..net("*")
-        });
-        out.push(NetworkRule {
-            to: list(&["tracker.com", "t2.net"], &[]),
-            types: RT::SCRIPT,
-            ..net("*")
-        });
+        out.push(NetworkRule { to: list(&["tracker.com"], &[]), ..net("*") });
+        out.push(NetworkRule { to: list(&["tracker.com", "t2.net"], &[]), types: RT::SCRIPT, ..net("*") });
         out
     }
 
-    /// Every trigger the corpus produces at every Safari version we gate on is
-    /// accepted by the real WebKit compiler (`/tmp/research/bench/wk`). Skipped
-    /// when the binary is missing.
     #[test]
     fn webkit_accepts_every_generated_trigger() {
         const WK: &str = "/tmp/research/bench/wk";
-        if !std::path::Path::new(WK).exists() {
-            eprintln!("skipping: {WK} not found");
-            return;
-        }
+        if !std::path::Path::new(WK).exists() { eprintln!("skipping: {WK} not found"); return; }
         let mut seen = std::collections::BTreeSet::new();
         for rule in corpus() {
             for v in [V13, V14, V15, V26] {
@@ -3147,128 +2378,103 @@ mod tests {
                 }
             }
         }
-        let body = format!(
-            "[{}]",
-            seen.iter()
-                .map(|r| &r[1..r.len() - 1])
-                .collect::<Vec<_>>()
-                .join(",")
-        );
+        let body = format!("[{}]", seen.iter().map(|r| &r[1..r.len() - 1]).collect::<Vec<_>>().join(","));
         let path = std::env::temp_dir().join(format!("wbe-network-wk-{}.json", std::process::id()));
         std::fs::write(&path, body).expect("write rules");
-        let output = std::process::Command::new(WK)
-            .arg(&path)
-            .output()
-            .expect("run wk");
+        let output = std::process::Command::new(WK).arg(&path).output().expect("run wk");
         std::fs::remove_file(&path).ok();
         let stdout = String::from_utf8_lossy(&output.stdout);
-        assert!(
-            stdout.trim_end().ends_with(" ok"),
-            "{} distinct rules: {stdout}",
-            seen.len()
-        );
+        assert!(stdout.trim_end().ends_with(" ok"), "{} distinct rules: {stdout}", seen.len());
     }
 
     #[cfg(not(debug_assertions))]
     #[test]
     fn seventy_five_thousand_rules_compile_quickly() {
-        let rules: Vec<NetworkRule> = (0..75_000u32)
-            .map(|i| {
-                let host = format!("h{}.example", i % 30_000);
-                NetworkRule {
-                    types: if i % 3 == 0 { RT::SCRIPT } else { RT::empty() },
-                    from: if i % 5 == 0 {
-                        list(&["site.com"], &[])
-                    } else {
-                        DomainList::default()
-                    },
-                    exception: i % 11 == 0,
-                    ..net(&format!("||{host}^"))
-                }
-            })
-            .collect();
+        let rules: Vec<NetworkRule> = (0..75_000u32).map(|i| NetworkRule {
+            types: if i % 3 == 0 { RT::SCRIPT } else { RT::empty() },
+            from: if i % 5 == 0 { list(&["site.com"], &[]) } else { DomainList::default() },
+            exception: i % 11 == 0,
+            ..net(&format!("||h{}.example^", i % 30_000))
+        }).collect();
         let start = std::time::Instant::now();
         let (out, _) = run(&rules, V15);
-        let elapsed = start.elapsed();
-        assert!(!out.is_empty());
-        assert!(elapsed.as_millis() < 100, "75k rules took {elapsed:?}");
+        assert!(!out.is_empty() && start.elapsed().as_millis() < 100, "75k rules took {:?}", start.elapsed());
     }
+
     #[test]
     fn adguard_important_exceptions_follow_important_blocks() {
-        let text = "||ads.example^$important\n@@||ads.example^$important";
-        let output = crate::compile(&[crate::ListInput { text, trusted: false }], &crate::CompileOptions { safari: SafariVersion::new(18, 0) });
+        let output = comp18("||ads.example^$important\n@@||ads.example^$important");
         assert!(output.stats.dropped.is_empty(), "{:?}", output.stats.dropped);
-        let rules: serde_json::Value = serde_json::from_str(&crate::webkit::to_json(&output.webkit)).unwrap();
-        let arr = rules.as_array().unwrap();
-        assert_eq!(arr.len(), 4);
-        assert_eq!(arr[0]["action"]["type"], "block");
-        assert_eq!(arr[1]["action"]["type"], "block");
-        assert_eq!(arr[2]["action"]["type"], "ignore-previous-rules");
-        assert_eq!(arr[3]["action"]["type"], "ignore-previous-rules");
+        let rules: serde_json::Value = serde_json::from_str(&to_json(&output.webkit)).unwrap();
+        let types: Vec<_> = rules.as_array().unwrap().iter().map(|r| r["action"]["type"].as_str().unwrap()).collect();
+        assert_eq!(types, ["block", "block", "ignore-previous-rules", "ignore-previous-rules"]);
     }
 
     #[test]
     fn negative_lookahead_regex_splits_into_block_and_exception() {
-        let text = "/^https:\\/\\/nstatic\\.dcinside\\.com\\/dc\\/event\\/nft_gaejugi\\/(?!nftcon)/$domain=dcinside.com";
-        let output = crate::compile(
-            &[crate::ListInput { text, trusted: false }],
-            &crate::CompileOptions { safari: SafariVersion::new(18, 0) },
-        );
+        let output = comp18("/^https:\\/\\/nstatic\\.dcinside\\.com\\/dc\\/event\\/nft_gaejugi\\/(?!nftcon)/$domain=dcinside.com");
         assert!(output.stats.dropped.is_empty(), "{:?}", output.stats.dropped);
-        let rules: serde_json::Value = serde_json::from_str(&crate::webkit::to_json(&output.webkit)).unwrap();
+        let rules: serde_json::Value = serde_json::from_str(&to_json(&output.webkit)).unwrap();
         let arr = rules.as_array().unwrap();
-        // Untyped rules emit two type triggers (subresources + child-frame document) per side.
         assert_eq!(arr.len(), 4);
-        assert!(arr[0..2].iter().all(|r| r["action"]["type"] == "block"));
-        assert!(arr[2..4].iter().all(|r| r["action"]["type"] == "ignore-previous-rules"));
-        let block_re = ::regex::RegexBuilder::new(arr[0]["trigger"]["url-filter"].as_str().unwrap())
-            .case_insensitive(true).build().unwrap();
-        let allow_re = ::regex::RegexBuilder::new(arr[2]["trigger"]["url-filter"].as_str().unwrap())
-            .case_insensitive(true).build().unwrap();
-        let blocked = "https://nstatic.dcinside.com/dc/event/nft_gaejugi/puppy.png";
-        let allowed = "https://nstatic.dcinside.com/dc/event/nft_gaejugi/nftcon_01.png";
-        assert!(block_re.is_match(blocked) && !allow_re.is_match(blocked));
-        assert!(block_re.is_match(allowed) && allow_re.is_match(allowed));
+        assert!(arr[0..2].iter().all(|r| r["action"]["type"] == "block") && arr[2..4].iter().all(|r| r["action"]["type"] == "ignore-previous-rules"));
+        let re = |i: usize| ::regex::RegexBuilder::new(arr[i]["trigger"]["url-filter"].as_str().unwrap()).case_insensitive(true).build().unwrap();
+        let (block_re, allow_re) = (re(0), re(2));
+        let (blocked, allowed) = ("https://nstatic.dcinside.com/dc/event/nft_gaejugi/puppy.png", "https://nstatic.dcinside.com/dc/event/nft_gaejugi/nftcon_01.png");
+        assert!(block_re.is_match(blocked) && !allow_re.is_match(blocked) && block_re.is_match(allowed) && allow_re.is_match(allowed));
     }
 
     #[test]
     fn negative_lookahead_with_alternation_and_suffix() {
-        let text = concat!(
+        let output = comp18(concat!(
             "/^https?:\\/\\/www\\.tinnews\\.co\\.kr\\/data\\/tinnews_co_kr\\/banner\\/(?!(favicon\\.ico|2020040642392902))/$domain=tinnews.co.kr\n",
             "/^https:\\/\\/image\\.aladin\\.co\\.kr\\/img\\/banner\\/flash\\/welcome\\/nav\\/(?!181010)[0-9]+_tab/$domain=aladin.co.kr\n",
             "/^https:\\/\\/bad\\.example\\/(?!a(?=b))/$domain=bad.example\n"
-        );
-        let output = crate::compile(
-            &[crate::ListInput { text, trusted: false }],
-            &crate::CompileOptions { safari: SafariVersion::new(18, 0) },
-        );
-        // First two compile; nested positive lookahead inside negative lookahead is dropped cleanly.
+        ));
         assert_eq!(output.stats.dropped.get("dnr:url-filter").copied(), Some(1));
-        let rules: serde_json::Value = serde_json::from_str(&crate::webkit::to_json(&output.webkit)).unwrap();
+        let rules: serde_json::Value = serde_json::from_str(&to_json(&output.webkit)).unwrap();
         let arr = rules.as_array().unwrap();
-        // tinnews: 1 block + 2 allows; aladin: 1 block + 1 allow; x2 type triggers each = 10.
-        assert_eq!(arr.len(), 10);
-        assert_eq!(arr.iter().filter(|r| r["action"]["type"] == "block").count(), 4);
-        assert_eq!(arr.iter().filter(|r| r["action"]["type"] == "ignore-previous-rules").count(), 6);
+        assert_eq!((arr.len(), arr.iter().filter(|r| r["action"]["type"] == "block").count(), arr.iter().filter(|r| r["action"]["type"] == "ignore-previous-rules").count()), (10, 4, 6));
         assert!(arr.iter().all(|r| r["trigger"]["url-filter"].as_str().unwrap() != ".*"));
     }
 
     #[test]
     fn uritransform_directives_and_doc_exceptions_stay_out_of_content_blocker() {
-        let text = concat!(
+        let output = comp18(concat!(
             "/^https:\\/\\/(?:www\\.)?instagram\\.com\\/(.*)/$doc,uritransform=//https:\\/\\/kittygr.am\\/$1/\n",
             "@@/^https:\\/\\/(?:www\\.)?instagram\\.com\\/specificpath/$doc,uritransform\n",
             "@@/^https:\\/\\/(?:www\\.)?instagram\\.com\\/other/$doc,uritransform=//https:\\/\\/kittygr.am\\/$1/\n"
-        );
-        let output = crate::compile(
-            &[crate::ListInput { text, trusted: false }],
-            &crate::CompileOptions { safari: SafariVersion::new(18, 0) },
-        );
-        // Handled by Safari DNR rather than native content blockers; crucially,
-        // `@@...$doc,uritransform` must never emit a page-wide ignore-previous-rules.
+        ));
         assert_eq!(output.stats.dropped.get("dnr:uritransform").copied(), Some(3));
-        let rules: serde_json::Value = serde_json::from_str(&crate::webkit::to_json(&output.webkit)).unwrap();
-        assert_eq!(rules.as_array().unwrap().len(), 0);
+        assert_eq!(serde_json::from_str::<serde_json::Value>(&to_json(&output.webkit)).unwrap().as_array().unwrap().len(), 0);
+    }
+
+    #[test]
+    fn hardening_top_to_lookahead_and_badfilter_grouping() {
+        assert_eq!(comp18("||x.com^\n@@||x.com^$script,top=bank.example").webkit, comp18("||x.com^\n@@||x.com^$script,domain=bank.example").webkit);
+        assert_eq!(comp18("||x.com^\n@@||x.com^$script,top=bank.example,domain=shop.example").stats.dropped.get("dnr:runtime-option"), Some(&1));
+        assert!(to_json(&comp18("||google.com^\n@@*$script,to=google.*|/ads\\d+/").webkit).contains("google\\\\."));
+        assert_eq!(comp18("@@*$document,to=google.com").stats.dropped.get("dnr:to"), Some(&1));
+        let la = comp18("||tracker.example^$script\n/^https:\\/\\/(?!www\\.)[a-z0-9]+\\.evil\\.example\\//$script,important");
+        let arr: serde_json::Value = serde_json::from_str(&to_json(&la.webkit)).unwrap();
+        let actions: Vec<_> = arr.as_array().unwrap().iter().map(|r| r["action"]["type"].as_str().unwrap()).collect();
+        assert_eq!(actions, ["block", "ignore-previous-rules", "block"]);
+        let mut ctx = Context::default();
+        ctx.add(&NetworkRule { badfilter: true, from: list(&["a.com"], &[]), ..net("*") });
+        let left = surviving(&ctx, NetworkRule { from: list(&["a.com", "b.com", "c.com"], &[]), ..net("*") });
+        assert_eq!((left.len(), left[0].from.include.len()), (1, 2));
+    }
+
+    #[test]
+    fn cancellation_stops_a_unit_before_its_next_rule() {
+        let token = crate::cancel::CancelToken::new();
+        let popup = with_types(net("||popup.example^"), RT::POPUP);
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            crate::cancel::with_token(Some(token.clone()), || {
+                compile_units(&Context::default(), 1, |_| { token.cancel(); vec![popup.clone()] }, V15, false)
+            })
+        }));
+        assert!(result.is_err_and(|payload| payload.is::<crate::cancel::Cancelled>()));
     }
 
 }

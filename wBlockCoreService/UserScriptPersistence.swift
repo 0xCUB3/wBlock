@@ -77,15 +77,17 @@ enum UserScriptPersistence {
         baseline: [Wblock_Data_UserScriptData]
     ) -> [Wblock_Data_UserScriptData] {
         let baselineByID = Dictionary(baseline.map { ($0.id, $0) }, uniquingKeysWith: { _, latest in latest })
+        // Only rebase records changed or created locally so stale copies keep persisted fields.
+        let edited = incoming.filter { baselineByID[$0.id] != $0 }
         var explicitEnabledStates: [String: Bool] = [:]
-        for script in incoming where baselineByID[script.id]?.isEnabled != script.isEnabled {
+        for script in edited where baselineByID[script.id]?.isEnabled != script.isEnabled {
             explicitEnabledStates[script.id] = script.isEnabled
         }
         return merge(
             persisted: persisted,
-            incoming: incoming,
+            incoming: edited,
             explicitEnabledStates: explicitEnabledStates,
-            allowedInsertIDs: Set(incoming.map(\.id)).subtracting(baselineByID.keys)
+            allowedInsertIDs: Set(edited.map(\.id)).subtracting(baselineByID.keys)
         )
     }
 

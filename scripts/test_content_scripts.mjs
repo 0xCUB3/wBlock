@@ -8,48 +8,55 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import vm from "node:vm";
-import {
-  createSuite,
-  makeBackgroundHarness,
-  makeContentHarness,
-  readRepo,
-  resDir,
-  settle,
-} from "./helpers/extension-harness.mjs";
+import { createSuite, makeBackgroundHarness, makeContentHarness, readRepo, settle } from "./helpers/extension-harness.mjs";
 
 const suite = createSuite("content script, BFCache restore, set-cookie, and subscription link checks");
 const { check } = suite;
-
-const contentSource = process.argv[2]
-  ? readFileSync(process.argv[2], "utf8")
-  : readRepo("wBlock Scripts (iOS)", "Resources", "content.js");
+const contentSource = process.argv[2] ? readFileSync(process.argv[2], "utf8") : readRepo("wBlock Scripts (iOS)", "Resources", "content.js");
 const backgroundSource = readRepo("wBlock Scripts (iOS)", "Resources", "background.js");
 
-// 1. Blank-frame payload application (CSS, styles, procedural, no page scripts, empty)
+// 1. Blank-frame payload application (attribute-keyed CSS hides without leaking selectors, procedural, no page scripts, empty)
 {
-  const runBlank = async (payload) => {
+  const runBlank = async (payload, matchingSelectors = []) => {
     const applied = [];
+    const matchedEls = new Map();
     const h = makeContentHarness({
       source: contentSource, href: "about:blank", readyState: "loading",
       wbeProcedural: { apply: (f) => applied.push(f) },
       sendMessage: (m) => (m?.type === "InitContentScript" ? { type: "InitContentScript", disabled: false, paused: false, payload } : {}),
     });
+    h.document.querySelectorAll = (sel) => {
+      if (!matchingSelectors.includes(sel)) return [];
+      if (!matchedEls.has(sel)) {
+        const attrs = new Map();
+        matchedEls.set(sel, { attrs, setAttribute: (k, v) => attrs.set(k, v) });
+      }
+      return [matchedEls.get(sel)];
+    };
     await settle();
-    return { applied, styles: h.styles(), scripts: h.scripts() };
+    return { applied, styles: h.styles(), scripts: h.scripts(), matchedEls, messages: h.messages };
   };
 
-  const full = await runBlank({ css: ["#blank-probe", "div.ad"], procedural: ['{"selector":[{"type":"css","arg":"div"}]}'], scriptlets: [["set-constant", "p", "1"]] });
-  check("blank frame applies per-selector CSS, forwards procedural, and injects no page script",
-    full.styles.length === 1
-      && full.styles[0].textContent === "#blank-probe { display: none !important; }\ndiv.ad { display: none !important; }"
+  const unmatched = await runBlank({ css: ["#secret-user-rule"], procedural: [], scriptlets: [] }, []);
+  const full = await runBlank(
+    { css: ["#blank-probe", "div.ad"], procedural: ['{"selector":[{"type":"css","arg":"div"}]}'], scriptlets: [["set-constant", "p", "1"]] },
+    ["#blank-probe", "div.ad"],
+  );
+  check("blank frame hides matched elements without leaking raw selector text, forwards procedural, and injects no page script",
+    unmatched.styles.length === 0
+      && full.styles.length === 1
+      && !full.styles[0].textContent.includes("#blank-probe") && !full.styles[0].textContent.includes("div.ad")
+      && full.styles[0].textContent.includes('data-wblock-r-0="1"') && full.styles[0].textContent.includes("display: none !important;")
+      && full.matchedEls.get("#blank-probe")?.attrs.get("data-wblock-r-0") === "1"
       && full.applied.length === 1 && full.applied[0][0] === '{"selector":[{"type":"css","arg":"div"}]}'
       && full.scripts.length === 0);
 
   const media = "@media (max-width: 768px) { .ad { margin: 0 !important; } }";
-  const styled = await runBlank({ css: [], styles: [media], procedural: [], scriptlets: [] });
+  const styled = await runBlank({ css: [], styles: [media], procedural: [], scriptlets: [] }, [".ad"]);
   const empty = await runBlank({ css: [], procedural: [], scriptlets: [] });
-  check("blank frame preserves conditional stylesheets and ignores empty payloads",
-    styled.styles.length === 1 && styled.styles[0].textContent === media
+  check("blank frame preserves conditional stylesheets via attribute selector and ignores empty payloads",
+    styled.styles.length === 1
+      && styled.styles[0].textContent === '@media (max-width: 768px) { [data-wblock-r-0="1"] { margin: 0 !important; } }'
       && empty.styles.length === 0 && empty.scripts.length === 0 && empty.applied.length === 0);
 }
 
@@ -60,14 +67,16 @@ const backgroundSource = readRepo("wBlock Scripts (iOS)", "Resources", "backgrou
     sendMessage: (m) => {
       if (m.action === "wblock:getBlockingState") return { disabled: true, paused: false };
       if (m.type === "InitContentScript") return { disabled: false, paused: false, payload: { css: ["#race-probe"], procedural: [], scriptlets: [] } };
+      if (m.action === "wblock:restoreFrameStyles") return { restored: true };
       return {};
     },
   });
   await settle();
-  check("authoritative Init response applies payload without disabled-state fallback lookup",
-    ok.messages.some((m) => m?.type === "InitContentScript")
+  check("authoritative Init response requests USER sheets instead of DOM style without disabled-state fallback lookup",
+    ok.messages.some((m) => m?.type === "InitContentScript" && "origin" in m)
       && !ok.messages.some((m) => m?.action === "wblock:getSiteDisabledState" || m?.action === "wblock:getBlockingState")
-      && ok.styles().some((el) => (el.textContent || "").includes("#race-probe")));
+      && ok.styles().length === 0
+      && ok.messages.some((m) => m?.action === "wblock:restoreFrameStyles"));
 
   const err = makeContentHarness({
     source: contentSource, href: "https://youtube.com/?utm_source=test", readyState: "loading",
@@ -109,10 +118,7 @@ const backgroundSource = readRepo("wBlock Scripts (iOS)", "Resources", "backgrou
   check("Cloudflare frame skips InitContentScript", !cf.messages.some((m) => m?.type === "InitContentScript"));
 
   const subInit = makeContentHarness({
-    source: contentSource,
-    href: "https://www.youtube.com/embed/abc?autoplay=1",
-    readyState: "loading",
-    topLevel: false,
+    source: contentSource, href: "https://www.youtube.com/embed/abc?autoplay=1", readyState: "loading", topLevel: false,
     sendMessage: (m) => (m?.type === "InitContentScript" ? { type: "InitContentScript", disabled: false, paused: false } : {}),
   });
   await settle();
@@ -128,13 +134,11 @@ const backgroundSource = readRepo("wBlock Scripts (iOS)", "Resources", "backgrou
       source: contentSource, href, readyState: "loading", title: "Example Page",
       sendMessage: (m, { documentObj, locationObj }) => {
         if (m?.type === "InitContentScript") return { type: "InitContentScript", disabled: false, paused: false, payload: { css: [], procedural: [], scriptlets: [] } };
-        if (m?.action === "wblock:getCleanURL") {
-          if (runtimeError) return Promise.reject(new Error("runtime disconnected"));
-          if (challengeDuring) documentObj.querySelector = () => ({});
-          if (navigateDuring) locationObj.href = "https://example.com/another-page";
-          return { ok: true, cleanUrl: cleanUrlResponse };
-        }
-        return {};
+        if (m?.action !== "wblock:getCleanURL") return {};
+        if (runtimeError) return Promise.reject(new Error("runtime disconnected"));
+        if (challengeDuring) documentObj.querySelector = () => ({});
+        if (navigateDuring) locationObj.href = "https://example.com/another-page";
+        return { ok: true, cleanUrl: cleanUrlResponse };
       },
     });
     await settle();
@@ -184,6 +188,7 @@ const backgroundSource = readRepo("wBlock Scripts (iOS)", "Resources", "backgrou
     querySelector: (sel) => (sel.includes("challenges.cloudflare.com") || sel.includes("challenge-platform") ? {} : null),
     sendMessage: (m) => {
       if (m.type === "InitContentScript") return { disabled: false, paused: false, payload: { styles: ["#newsletterModal { display: none !important; }"], procedural: procRules } };
+      if (m.action === "wblock:restoreFrameStyles") return { restored: true };
       if (m.action === "wblock:injectProcedural") { procReqs.push(m.procedural); return procReqs.length === 1 ? { injected: false } : { injected: true }; }
       return {};
     },
@@ -196,27 +201,31 @@ const backgroundSource = readRepo("wBlock Scripts (iOS)", "Resources", "backgrou
     sendMessage: (m) => (m.type === "InitContentScript" ? { disabled: false, paused: false, payload: { styles: ["#ad { display: none !important; }"] } } : {}),
   });
   await settle();
-  check("Turnstile precursor applies fallback styles & retries procedural; real #challenge-form skips",
-    artnet.styles().some((s) => s.textContent.includes("#newsletterModal")) && procReqs.length === 2
-      && interstitial.styles().length === 0);
+  check("Turnstile precursor requests USER fallback styles & retries procedural; real #challenge-form skips",
+    artnet.styles().length === 0 && artnet.messages.some((m) => m?.action === "wblock:restoreFrameStyles") && procReqs.length === 2
+      && !interstitial.messages.some((m) => m?.action === "wblock:restoreFrameStyles") && interstitial.styles().length === 0);
 }
 
 // 6. BFCache frame style restore (virtual timers — zero 4.7s wall-clock wait)
 {
   const bgReply = { type: "InitContentScript", disabled: false, paused: false };
   const pageReply = { type: "InitContentScript", disabled: false, paused: false, payload: { css: [".ad-slot-0"], styles: [], procedural: [], scriptlets: [] } };
-  const openRestore = async ({ initReply = bgReply, title = "page", marker = "", restoreReply = () => ({ restored: true }) } = {}) => {
+  const openRestore = async ({ href = "https://example.com/", initReply = bgReply, title = "page", marker = "", restoreReply = () => ({ restored: true }) } = {}) => {
     const h = makeContentHarness({
-      source: contentSource, title, marker, fakeTimers: true,
+      source: contentSource, href, title, marker, fakeTimers: true,
       sendMessage: (m, { messages }) => {
         if (m?.type === "InitContentScript") return initReply;
         if (m?.action === "wblock:restoreFrameStyles") return restoreReply(messages, h.timers);
         return {};
       },
     });
+    if (href === "about:blank") {
+      h.document.querySelectorAll = () => [{ setAttribute() {} }];
+    }
     await settle();
     return {
       ...h,
+      trustedPageshow: (persisted) => { for (const fn of h.winListeners.get("pageshow") || []) fn({ persisted, isTrusted: true }); },
       restores: () => h.messages.filter((m) => m?.action === "wblock:restoreFrameStyles"),
       inits: () => h.messages.filter((m) => m?.type === "InitContentScript").length,
     };
@@ -226,12 +235,12 @@ const backgroundSource = readRepo("wBlock Scripts (iOS)", "Resources", "backgrou
     ["non-persisted pageshow", {}, false, 0],
     ["persisted with missing styles", {}, true, 1],
     ["persisted with marker present", { marker: "1" }, true, 0],
-    ["blank frame applied in-page", { initReply: pageReply }, true, 0],
+    ["blank frame applied in-page", { href: "about:blank", initReply: pageReply }, true, 0],
     ["Cloudflare challenge title", { title: "Just a moment..." }, true, 0],
     ["site disabled while cached", { initReply: { ...bgReply, disabled: true } }, true, 1],
   ]) {
     const p = await openRestore(opts);
-    p.pageshow(persisted);
+    p.trustedPageshow(persisted);
     await settle();
     const rs = p.restores();
     check(`BFCache restore (${label})`,
@@ -241,13 +250,19 @@ const backgroundSource = readRepo("wBlock Scripts (iOS)", "Resources", "backgrou
         && (opts.initReply !== pageReply || p.appended.length > 0));
   }
 
+  // Forged (untrusted) persisted pageshow must never send restoreFrameStyles (ANT-2026-LONTB79S)
+  const forged = await openRestore();
+  forged.pageshow(true);
+  await settle();
+  check("forged untrusted pageshow does not trigger BFCache restore", forged.restores().length === 0);
+
   // Failed restore retries once and stops after success
   const retried = await openRestore({
     restoreReply: (msgs) => msgs.filter((m) => m?.action === "wblock:restoreFrameStyles").length === 1
       ? { state: "error", error: "native unavailable" }
       : { restored: true },
   });
-  retried.pageshow(true);
+  retried.trustedPageshow(true);
   await settle();
   await retried.timers.advance(1000);
   check("BFCache failed restore retries after delay and stops on success", retried.restores().length === 2);
@@ -256,22 +271,22 @@ const backgroundSource = readRepo("wBlock Scripts (iOS)", "Resources", "backgrou
   const overlap = await openRestore({
     restoreReply: (_m, timers) => new Promise((r) => timers.setTimeout(() => r({ restored: true }), 50)),
   });
-  overlap.pageshow(true); overlap.pageshow(true);
+  overlap.trustedPageshow(true); overlap.trustedPageshow(true);
   await settle();
   await overlap.timers.advance(150);
   check("overlapping persisted pageshows send one restore request", overlap.restores().length === 1);
 
-  // Non-error state not retried; persistent errors bounded at 4 total attempts (1 + 3 retries)
+  // Non-error state not retried; persistent errors bounded at 5 total attempts (1 + 4 retries)
   const skipped = await openRestore({ restoreReply: () => ({ restored: false, state: "skipped" }) });
-  skipped.pageshow(true);
+  skipped.trustedPageshow(true);
   await settle();
   await skipped.timers.advance(1000);
   const bounded = await openRestore({ restoreReply: () => ({ restored: false, state: "error", error: "native unavailable" }) });
-  bounded.pageshow(true);
+  bounded.trustedPageshow(true);
   await settle();
-  await bounded.timers.advance(5000);
-  check("non-error restore is not retried; persistent errors cap at 3 retries (4 total)",
-    skipped.restores().length === 1 && bounded.restores().length === 4);
+  await bounded.timers.advance(15000);
+  check("non-error restore is not retried; persistent errors cap at 4 retries (5 total)",
+    skipped.restores().length === 1 && bounded.restores().length === 5);
 }
 
 // 7. set-cookie & set-cookie-reload scriptlets + cosmetic.rs SAFE_COOKIE_VALUES sync (#1169)
@@ -374,31 +389,22 @@ const backgroundSource = readRepo("wBlock Scripts (iOS)", "Resources", "backgrou
       && rl.h.location.href === "https://github.com/example/lists"
       && fb.h.location.href === "wblockapp://subscribe?location=https%3A%2F%2Fexample.com%2Ffb.txt&title=Fallback");
 
-  // background.js native vs iOS tab handoff + rate limit + security rejections
-  const bgMac = makeBackgroundHarness({
-    source: backgroundSource, fakeTimers: true,
-    nativeHandler: (m) => (m?.action === "openApp" ? { ok: true } : undefined),
-  });
+  const bgMac = makeBackgroundHarness({ source: backgroundSource, fakeTimers: true, nativeHandler: (m) => (m?.action === "openApp" ? { ok: true } : undefined) });
   const s7 = { tab: { id: 7 }, frameId: 0, url: "https://github.com/0xCUB3/wBlock" };
-  const macRes = await bgMac.onMessage({ action: "wblock:openFilterSubscription", location: "https://example.com/list.txt", title: "List" }, s7);
-  const limited = await bgMac.onMessage({ action: "wblock:openFilterSubscription", location: "https://example.com/list2.txt", title: "List 2" }, s7);
+  const openSub = (bg, location, title, sender = s7) => bg.onMessage({ action: "wblock:openFilterSubscription", location, title }, sender);
+  const macRes = await openSub(bgMac, "https://example.com/list.txt", "List");
+  const limited = await openSub(bgMac, "https://example.com/list2.txt", "List 2");
   await bgMac.timers.advance(1500);
-  const badSender = await bgMac.onMessage({ action: "wblock:openFilterSubscription", location: "https://example.com/list2.txt", title: "L" }, { frameId: 0, url: "safari-web-extension://test/page.html" });
-  const badUrl = await bgMac.onMessage({ action: "wblock:openFilterSubscription", location: "https://example.com/evil.user.js", title: "E" }, s7);
-  const nested = await bgMac.onMessage({ action: "wblock:openFilterSubscription", location: "https://subscribe.adblockplus.org/?location=https://example.com/a.txt", title: "N" }, s7);
-
-  const bgIos = makeBackgroundHarness({
-    source: backgroundSource,
-    nativeHandler: (m) => (m?.action === "openApp" ? { ok: false, error: "Unavailable" } : undefined),
-  });
-  const iosRes = await bgIos.onMessage({ action: "wblock:openFilterSubscription", location: "https://example.com/ios.txt?x=1&y=2", title: "iOS List" }, { tab: { id: 42 }, frameId: 0, url: "https://filterlists.com/" });
+  const badSender = await openSub(bgMac, "https://example.com/list2.txt", "L", { frameId: 0, url: "safari-web-extension://test/page.html" });
+  const badUrl = await openSub(bgMac, "https://example.com/evil.user.js", "E");
+  const nested = await openSub(bgMac, "https://subscribe.adblockplus.org/?location=https://example.com/a.txt", "N");
+  const bgIos = makeBackgroundHarness({ source: backgroundSource, nativeHandler: (m) => (m?.action === "openApp" ? { ok: false, error: "Unavailable" } : undefined) });
+  const iosRes = await openSub(bgIos, "https://example.com/ios.txt?x=1&y=2", "iOS List", { tab: { id: 42 }, frameId: 0, url: "https://filterlists.com/" });
   check("background.js handles macOS native openApp, rate limiting, security rejections, and iOS tabs.update fallback",
     macRes?.ok === true && macRes.openedBy === "native" && bgMac.tabUpdates.length === 0
       && bgMac.nativeMessages.some((m) => m?.action === "openApp" && m.destination === "subscribe" && m.location === "https://example.com/list.txt" && m.title === "List")
-      && limited?.ok === false && limited.error === "Rate limited"
-      && badSender?.ok === false && badUrl?.ok === false && nested?.ok === false
-      && iosRes?.ok === true && iosRes.openedBy === "tab"
-      && bgIos.tabUpdates.length === 1 && bgIos.tabUpdates[0].tabId === 42
+      && limited?.ok === false && limited.error === "Rate limited" && badSender?.ok === false && badUrl?.ok === false && nested?.ok === false
+      && iosRes?.ok === true && iosRes.openedBy === "tab" && bgIos.tabUpdates.length === 1 && bgIos.tabUpdates[0].tabId === 42
       && bgIos.tabUpdates[0].props.url === "wblockapp://subscribe?location=https%3A%2F%2Fexample.com%2Fios.txt%3Fx%3D1%26y%3D2&title=iOS+List");
 }
 

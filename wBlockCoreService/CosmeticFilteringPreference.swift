@@ -9,6 +9,7 @@
 //
 
 import Foundation
+internal import WBEngine
 
 public enum CosmeticFilteringPreference {
     public static let storageKey = "cosmeticFilteringEnabled"
@@ -110,7 +111,8 @@ public enum CosmeticFilteringPreference {
                 hostUTF8.formIndex(after: &hostIndex)
                 prefixUTF8.formIndex(after: &prefixIndex)
             }
-            if matched, hostUTF8[hostIndex] == UInt8(ascii: ".") {
+            if matched, hostUTF8[hostIndex] == UInt8(ascii: "."),
+               isDomainEnding(normalizedHost[hostUTF8.index(after: hostIndex)...], of: normalizedHost) {
                 return true
             }
 
@@ -122,6 +124,16 @@ public enum CosmeticFilteringPreference {
             labelStart = nextStart
         }
         return false
+    }
+
+    /// Whether `ending` is exactly the public suffix of `host`. What follows
+    /// the name in a `name.*` entry is a domain ending and nothing more:
+    /// `name.co.uk` is covered, `name.evil.com` is not.
+    private static func isDomainEnding(_ ending: Substring, of host: String) -> Bool {
+        guard let root = WBEngine.registrableDomain(of: host),
+              let dot = root.firstIndex(of: ".")
+        else { return false }
+        return root[root.index(after: dot)...] == ending
     }
 
     public enum OverrideState: String, Sendable, Equatable {

@@ -59,36 +59,25 @@ private struct MacClampedSheetSizeModifier: ViewModifier {
 struct SheetDoneButton: View {
     let action: () -> Void
 
-    @ViewBuilder
     var body: some View {
-        // The native glass X on both platforms; macOS drew a filled circle
-        // beside its glass source controls (#1089).
-        if #available(iOS 26.0, macOS 26.0, *) {
-            // A bare glyph makes the glass capsule shorter than the neighboring
-            // text buttons; sizing the label to a text line and asking for a
-            // circle keeps the X round and level with Save (cameren, Discord).
-            Button(action: action) {
-                Image(systemName: "xmark")
-                    .font(.body.weight(.medium))
-                    .frame(width: 20, height: 20)
+        Group {
+            if #available(iOS 26.0, macOS 26.0, *) {
+                Button(action: action) {
+                    Image(systemName: "xmark")
+                        .font(.body.weight(.medium))
+                        .frame(width: 20, height: 20)
+                }
+                .buttonStyle(.glass)
+                .buttonBorderShape(.circle)
+            } else {
+                Button(action: action) {
+                    Image(systemName: "xmark.circle.fill")
+                        .foregroundStyle(.gray)
+                        .font(.title2)
+                }
+                .buttonStyle(.plain)
             }
-            .buttonStyle(.glass)
-            .buttonBorderShape(.circle)
-            .noFocusRingCompat()
-            .accessibilityLabel("Close")
-            .keyboardShortcut(.cancelAction)
-        } else {
-            filledCloseButton
         }
-    }
-
-    private var filledCloseButton: some View {
-        Button(action: action) {
-            Image(systemName: "xmark.circle.fill")
-                .foregroundStyle(.gray)
-                .font(.title2)
-        }
-        .buttonStyle(.plain)
         .noFocusRingCompat()
         .accessibilityLabel("Close")
         .keyboardShortcut(.cancelAction)
@@ -218,13 +207,9 @@ private struct ExpandableInfoSheetDetentsModifier: ViewModifier {
             set: { detent in
                 if detent == .large, !isExpanded {
                     guard allowsDetentGestureExpand else { return }
-                    withMotion(.layout, reduceMotion: reduceMotion) {
-                        isExpanded = true
-                    }
+                    withMotion(.layout, reduceMotion: reduceMotion) { isExpanded = true }
                 } else if detent == .medium, isExpanded {
-                    withMotion(.layout, reduceMotion: reduceMotion) {
-                        isExpanded = false
-                    }
+                    withMotion(.layout, reduceMotion: reduceMotion) { isExpanded = false }
                 }
             }
         )
@@ -233,12 +218,7 @@ private struct ExpandableInfoSheetDetentsModifier: ViewModifier {
     func body(content: Content) -> some View {
         Group {
             if #available(iOS 16.4, *) {
-                // Keep `.resizes` constant across `.medium` <-> `.large` when
-                // compact scrolling isn't needed: at `.large` the sheet already
-                // scrolls normally, and flipping `presentationContentInteraction`
-                // mid-transition interferes with SwiftUI's detent animation.
-                content
-                    .presentationContentInteraction(allowsCompactScroll ? .scrolls : .resizes)
+                content.presentationContentInteraction(allowsCompactScroll ? .scrolls : .resizes)
             } else {
                 content
             }
@@ -247,9 +227,7 @@ private struct ExpandableInfoSheetDetentsModifier: ViewModifier {
         .presentationDragIndicator(.visible)
         .onAppear {
             allowsDetentGestureExpand = false
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
-                allowsDetentGestureExpand = true
-            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { allowsDetentGestureExpand = true }
         }
     }
 }
@@ -494,12 +472,9 @@ struct SheetHeader: View {
 
     var body: some View {
         HStack {
-            title
-                .font(.title2)
-                .fontWeight(.semibold)
-                .lineLimit(1)
+            title.font(.title2.weight(.semibold)).lineLimit(1)
             Spacer()
-            dismissControl
+            SheetDoneButton(action: onDismiss)
                 .disabled(isLoading)
                 .opacity(isLoading ? 0 : 1)
                 .accessibilityHidden(isLoading)
@@ -507,49 +482,29 @@ struct SheetHeader: View {
         }
         .padding(.horizontal, SheetDesign.contentHorizontalPadding)
         .padding(.top, SheetDesign.contentHorizontalPadding)
-        // Keeps the form's edge off the title and X, like InfoSheetHeader (Strawberry, Discord).
         .padding(.bottom, 12)
     }
-
-    private var dismissControl: some View {
-        SheetDoneButton(action: onDismiss)
-    }
 }
-
-// MARK: - Reusable Bottom Toolbar
 
 struct SheetBottomToolbar<Content: View>: View {
     let content: Content
-
-    init(@ViewBuilder content: () -> Content) {
-        self.content = content()
-    }
+    init(@ViewBuilder content: () -> Content) { self.content = content() }
 
     var body: some View {
-        HStack(spacing: 12) {
-            content
-        }
-        .padding(.horizontal, SheetDesign.contentHorizontalPadding)
-        .padding(.top, 12)
-        .padding(.bottom, SheetDesign.contentHorizontalPadding)
-        .background(Color.clear)
+        HStack(spacing: 12) { content }
+            .padding(.horizontal, SheetDesign.contentHorizontalPadding)
+            .padding(.top, 12)
+            .padding(.bottom, SheetDesign.contentHorizontalPadding)
+            .background(Color.clear)
     }
 }
 
-// MARK: - Sheet Container
-
 enum SheetFill {
-    /// Form-style sheets: gray grouped canvas with inset white cards.
-    case grouped
-    /// Apply Changes-style sheets: one continuous systemBackground card.
-    case system
-    /// No opaque fill — system sheet chrome (liquid glass) shows through.
-    case clear
+    case grouped, system, clear
 }
 
 struct SheetContainer<Content: View>: View {
     typealias Fill = SheetFill
-
     var fill: Fill = .grouped
     let content: Content
 
@@ -559,27 +514,17 @@ struct SheetContainer<Content: View>: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            content
-        }
+        VStack(spacing: 0) { content }
         #if os(iOS)
-        .background { fillBackground }
+        .background {
+            switch fill {
+            case .grouped: Color(.systemGroupedBackground).ignoresSafeArea()
+            case .system: Color(uiColor: .systemBackground).ignoresSafeArea()
+            case .clear: EmptyView()
+            }
+        }
         #endif
     }
-
-    #if os(iOS)
-    @ViewBuilder
-    private var fillBackground: some View {
-        switch fill {
-        case .grouped:
-            Color(.systemGroupedBackground).ignoresSafeArea()
-        case .system:
-            Color(uiColor: .systemBackground).ignoresSafeArea()
-        case .clear:
-            EmptyView()
-        }
-    }
-    #endif
 }
 
 // MARK: - Form Action Sheet

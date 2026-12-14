@@ -257,6 +257,13 @@ public enum WBEngine {
         return String(cString: root)
     }
 
+    /// Lowercase ASCII (punycode) form of `host`, or nil if invalid.
+    public static func asciiDomain(of host: String) -> String? {
+        guard let ascii = wbe_ascii_domain(host) else { return nil }
+        defer { wbe_string_free(ascii) }
+        return String(cString: ascii)
+    }
+
     /// Compact classification of one filter line returned by `classifyLines(utf8:)`.
     public enum LineKind: Sendable {
         case ignored

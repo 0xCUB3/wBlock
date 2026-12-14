@@ -101,39 +101,19 @@ struct ContentView: View {
     @Environment(\.scenePhase) var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private var enabledListsCount: Int {
-        filterManager.filterLists.filter { $0.isSelected }.count
-    }
+    private var enabledListsCount: Int { filterManager.filterLists.filter(\.isSelected).count }
 
     /// Total source rules from selected filters (handles nil gracefully)
     private var sourceRulesCount: Int {
-        filterManager.filterLists
-            .filter { $0.isSelected }
-            .reduce(0) { $0 + ($1.sourceRuleCount ?? 0) }
+        filterManager.filterLists.filter(\.isSelected).reduce(0) { $0 + ($1.sourceRuleCount ?? 0) }
     }
 
     /// Safari rules applied to content blockers (the count that matters for limits)
-    private var appliedSafariRulesCount: Int {
-        filterManager.lastRuleCount
-    }
-
-    /// Paused filters load empty blockers, so neither count means anything.
-    private var filtersPaused: Bool {
-        filterManager.pausedComponents.contains(.filters)
-    }
-
-    /// Whether filters have been applied at least once
-    private var hasAppliedFilters: Bool {
-        filterManager.lastRuleCount > 0
-    }
-
-    private var hasPendingChanges: Bool {
-        filterManager.hasUnappliedChanges
-    }
-
-    private var showsApply: Bool {
-        hasPendingChanges && !filterManager.isLoading && !filterManager.isAutoUpdateRunning
-    }
+    private var appliedSafariRulesCount: Int { filterManager.lastRuleCount }
+    private var filtersPaused: Bool { filterManager.pausedComponents.contains(.filters) }
+    private var hasAppliedFilters: Bool { filterManager.lastRuleCount > 0 }
+    private var hasPendingChanges: Bool { filterManager.hasUnappliedChanges }
+    private var showsApply: Bool { hasPendingChanges && !filterManager.isLoading && !filterManager.isAutoUpdateRunning }
     /// showsApply, changed inside an animation so the toolbar glass morphs as
     /// Apply splits off and rejoins (#1087, #1098).
     @State private var splitsApply = false
@@ -143,89 +123,40 @@ struct ContentView: View {
         return max(filterManager.safariRuleCapacityFraction, filterManager.safariByteCapacityFraction)
     }
 
-    private var applyChangesSymbolName: String {
-        "arrow.triangle.2.circlepath"
-    }
+    private let applyChangesSymbolName = "arrow.triangle.2.circlepath"
 
     private var categorizedFilters: [(category: FilterListCategory, filters: [FilterList])] {
         filterPresentation.sections.map { ($0.category, $0.filters) }
     }
 
-    /// Invisible zero-size buttons that surface hardware-keyboard shortcuts.
-    /// SwiftUI keeps delivering key events to them even though they render
-    /// nothing, so the same shortcuts work on macOS and on iOS with an
-    /// attached hardware keyboard.
+    #if os(iOS)
+    private func hiddenShortcut(_ key: KeyEquivalent, modifiers: EventModifiers = .command, action: @escaping () -> Void) -> some View {
+        Button(action: action) { Color.clear }.keyboardShortcut(key, modifiers: modifiers)
+    }
+
+    private func notificationShortcut(_ key: KeyEquivalent, modifiers: EventModifiers = .command, name: Notification.Name) -> some View {
+        hiddenShortcut(key, modifiers: modifiers) { NotificationCenter.default.post(name: name, object: nil) }
+    }
+    #endif
+
+    /// Invisible zero-size buttons that surface hardware-keyboard shortcuts on iPhone
+    /// (macOS and iPadOS get these from wBlockApp.commands).
     private var keyboardShortcutHandlers: some View {
         Group {
-            // macOS and iPadOS get these from the menu bar (wBlockApp.commands),
-            // so the hidden buttons only exist for iPhone hardware keyboards.
             #if os(iOS)
             if UIDevice.current.userInterfaceIdiom == .phone {
-            Button {
-                guard !filterManager.isLoading,
-                    !filterManager.showingApplyProgressSheet
-                else { return }
-                applyPendingChanges()
-            } label: {
-                Color.clear
-            }
-            .keyboardShortcut("r", modifiers: .command)
-
-            Button {
-                selectedTab = 0
-            } label: {
-                Color.clear
-            }
-            .keyboardShortcut("1", modifiers: .command)
-
-            Button {
-                selectedTab = 1
-            } label: {
-                Color.clear
-            }
-            .keyboardShortcut("2", modifiers: .command)
-
-            Button {
-                selectedTab = 2
-            } label: {
-                Color.clear
-            }
-            .keyboardShortcut("3", modifiers: .command)
-
-            Button {
-                NotificationCenter.default.post(name: .wBlockAddFilterListRequest, object: nil)
-            } label: {
-                Color.clear
-            }
-            .keyboardShortcut("n", modifiers: .command)
-
-            Button {
-                NotificationCenter.default.post(name: .wBlockAddUserScriptRequest, object: nil)
-            } label: {
-                Color.clear
-            }
-            .keyboardShortcut("n", modifiers: [.command, .shift])
-
-            Button {
-                NotificationCenter.default.post(name: .wBlockSearchRequest, object: nil)
-            } label: {
-                Color.clear
-            }
-            .keyboardShortcut("l", modifiers: .command)
-
-            Button {
-                NotificationCenter.default.post(name: .wBlockCheckFilterUpdatesRequest, object: nil)
-            } label: {
-                Color.clear
-            }
-            .keyboardShortcut("r", modifiers: [.command, .option])
-
-            Button {
-                NotificationCenter.default.post(name: .wBlockCheckScriptUpdatesRequest, object: nil)
-            } label: {
-                Color.clear
-            }
-            .keyboardShortcut("r", modifiers: [.command, .option, .shift])
+                hiddenShortcut("r") {
+                    guard !filterManager.isLoading, !filterManager.showingApplyProgressSheet else { return }
+                    applyPendingChanges()
+                }
+                hiddenShortcut("1") { selectedTab = 0 }
+                hiddenShortcut("2") { selectedTab = 1 }
+                hiddenShortcut("3") { selectedTab = 2 }
+                notificationShortcut("n", name: .wBlockAddFilterListRequest)
+                notificationShortcut("n", modifiers: [.command, .shift], name: .wBlockAddUserScriptRequest)
+                notificationShortcut("l", name: .wBlockSearchRequest)
+                notificationShortcut("r", modifiers: [.command, .option], name: .wBlockCheckFilterUpdatesRequest)
+                notificationShortcut("r", modifiers: [.command, .option, .shift], name: .wBlockCheckScriptUpdatesRequest)
             }
             #endif
         }
@@ -238,12 +169,7 @@ struct ContentView: View {
         let fromLists = filterManager.filterLists.compactMap(\.lastUpdated).max()
         let autoTs = dataManager.autoUpdateLastSuccessfulTime
         let fromAuto = autoTs > 0 ? Date(timeIntervalSince1970: TimeInterval(autoTs)) : nil
-        switch (fromLists, fromAuto) {
-        case let (a?, b?): return max(a, b)
-        case let (a?, nil): return a
-        case let (nil, b?): return b
-        case (nil, nil): return nil
-        }
+        return [fromLists, fromAuto].compactMap { $0 }.max()
     }
 
     private var healthStatus: SafariHealthStatus {
@@ -251,62 +177,40 @@ struct ContentView: View {
     }
 
     private var showPausedBottomAccessory: Bool {
-        guard filterManager.isBlockingPaused else { return false }
         // Basic Filters already surfaces paused protection in ProtectionHero with its own Resume button.
-        if appMode == .basic && tabSelection.value == 0 {
-            return false
-        }
-        return true
+        filterManager.isBlockingPaused && !(appMode == .basic && tabSelection.value == 0)
     }
 
     private var showBasicBottomAccessory: Bool {
         #if os(iOS)
-        guard appMode == .basic,
-              !healthStatus.isProtected,
-              healthStatus != .applying,
-              healthStatus != .checkingForUpdates
-        else { return false }
-        // Keep Filters owned solely by ProtectionHero so scrolling never resizes
-        // the iOS 26 floating tab bar mid-scroll; show the accessory on Extras/Settings.
-        if tabSelection.value == 0 || healthStatus.isPaused {
-            return false
-        }
-        return true
+        appMode == .basic
+            && !healthStatus.isProtected
+            && healthStatus != .applying
+            && healthStatus != .checkingForUpdates
+            && tabSelection.value != 0
+            && !healthStatus.isPaused
         #else
-        return false
+        false
         #endif
     }
 
-    private var showBottomAccessory: Bool {
-        showPausedBottomAccessory || showBasicBottomAccessory
-    }
+    private var showBottomAccessory: Bool { showPausedBottomAccessory || showBasicBottomAccessory }
 
     private func handleHealthAction(_ action: SafariHealthStatus.Action) {
         switch action {
-        case .openSafariSettings:
-            SafariExtensionSetupSupport.openScriptsExtensionSettings()
-        case .resume:
-            Task { await filterManager.setBlockingPaused(false) }
-        case .reviewRuleLimit:
-            showingCapacityPopover = true
+        case .openSafariSettings: SafariExtensionSetupSupport.openScriptsExtensionSettings()
+        case .resume: Task { await filterManager.setBlockingPaused(false) }
+        case .reviewRuleLimit: showingCapacityPopover = true
         case .tryAgain:
-            if !filterManager.failedReloadTargets.isEmpty {
-                filterManager.retryFailedReloads()
-            } else {
-                filterManager.forceApplyChanges()
-            }
+            if !filterManager.failedReloadTargets.isEmpty { filterManager.retryFailedReloads() }
+            else { filterManager.forceApplyChanges() }
         }
     }
 
-    private struct CapacityPopoverItem: Identifiable {
-        let id = "safariRuleCapacity"
-    }
+    private struct CapacityPopoverItem: Identifiable { let id = "safariRuleCapacity" }
 
     private var capacityPopoverItem: Binding<CapacityPopoverItem?> {
-        Binding(
-            get: { showingCapacityPopover ? CapacityPopoverItem() : nil },
-            set: { showingCapacityPopover = ($0 != nil) }
-        )
+        Binding(get: { showingCapacityPopover ? CapacityPopoverItem() : nil }, set: { showingCapacityPopover = ($0 != nil) })
     }
 
     private func clearFilterPopoverSelections() {
@@ -315,25 +219,26 @@ struct ContentView: View {
         showingCapacityPopover = false
     }
 
+    private func setWithoutAnimation(_ body: () -> Void) {
+        var transaction = Transaction(animation: nil)
+        transaction.disablesAnimations = true
+        withTransaction(transaction, body)
+    }
+
     private func switchAppMode(to newMode: AppMode, fromToggle: Bool = false) {
         layoutTransitionTask?.cancel()
         layoutTransitionTask = nil
         if modeSwitchState.activeMode != appMode && modeSwitchState.pendingMode == nil {
             modeSwitchState.activeMode = appMode
         }
-        let transition = AppModeSwitchReducer.reduce(
-            modeSwitchState,
-            event: .requestSwitch(target: newMode, needsFlush: true)
-        )
+        let transition = AppModeSwitchReducer.reduce(modeSwitchState, event: .requestSwitch(target: newMode, needsFlush: true))
         modeSwitchState = transition.state
         guard let targetMode = modeSwitchState.pendingMode else { return }
         let generation = modeSwitchState.generation
         clearFilterPopoverSelections()
         filterSearchText = ""
         showFilterSearch = false
-        if !fromToggle {
-            Haptics.play(.tap)
-        }
+        if !fromToggle { Haptics.play(.tap) }
         layoutTransitionTask = Task { @MainActor in
             if fromToggle {
                 // Let the native switch thumb finish gliding before rebuilding off-screen tabs.
@@ -344,25 +249,11 @@ struct ContentView: View {
             modeSwitchState = committed.state
             guard committed.didCommit else { return }
             #if os(macOS)
-            // Swap without overlapping macOS Form/List and NSToolbar animations,
-            // which crashes AppKit when triggered inside a grouped Form row action.
-            var transaction = Transaction(animation: nil)
-            transaction.disablesAnimations = true
-            withTransaction(transaction) {
-                appMode = targetMode
-            }
+            // Swap without overlapping macOS Form/List and NSToolbar animations.
+            setWithoutAnimation { appMode = targetMode }
             #else
-            if fromToggle {
-                var transaction = Transaction(animation: nil)
-                transaction.disablesAnimations = true
-                withTransaction(transaction) {
-                    appMode = targetMode
-                }
-            } else {
-                withMotion(.fade, reduceMotion: reduceMotion) {
-                    appMode = targetMode
-                }
-            }
+            if fromToggle { setWithoutAnimation { appMode = targetMode } }
+            else { withMotion(.fade, reduceMotion: reduceMotion) { appMode = targetMode } }
             #endif
         }
     }
@@ -394,54 +285,37 @@ struct ContentView: View {
                     showFilterSearch = true
                 }
             }
-            .onReceive(NotificationCenter.default.publisher(for: .wBlockCheckFilterUpdatesRequest)) { _ in
-                checkForUpdates(scope: .filters)
-            }
-            .onReceive(NotificationCenter.default.publisher(for: .wBlockCheckScriptUpdatesRequest)) { _ in
-                checkForUpdates(scope: .scripts)
-            }
+            .onReceive(NotificationCenter.default.publisher(for: .wBlockCheckFilterUpdatesRequest)) { _ in checkForUpdates(scope: .filters) }
+            .onReceive(NotificationCenter.default.publisher(for: .wBlockCheckScriptUpdatesRequest)) { _ in checkForUpdates(scope: .scripts) }
             .onReceive(NotificationCenter.default.publisher(for: .wBlockSelectTabRequest)) { note in
                 if let tab = note.object as? Int { selectedTab = tab }
             }
-            .onReceive(NotificationCenter.default.publisher(for: .wBlockScrollFiltersToTopRequest)) { _ in
-                filtersScrollToTopToken += 1
-            }
+            .onReceive(NotificationCenter.default.publisher(for: .wBlockScrollFiltersToTopRequest)) { _ in filtersScrollToTopToken += 1 }
             .onReceive(NotificationCenter.default.publisher(for: .wBlockUpdateRequest)) { _ in
                 guard !filterManager.isLoading, !filterManager.showingApplyProgressSheet else { return }
                 applyPendingChanges()
             }
             .onReceive(NotificationCenter.default.publisher(for: .wBlockToggleEnabledOnlyRequest)) { _ in
-                guard appMode == .advanced else { return }
-                if selectedTab == 0 { showOnlyEnabledLists.toggle() }
+                if appMode == .advanced && selectedTab == 0 { showOnlyEnabledLists.toggle() }
             }
-            .onReceive(NotificationCenter.default.publisher(for: .wBlockShowLogsRequest)) { _ in
-                showingLogs = true
-            }
-            .onReceive(NotificationCenter.default.publisher(for: .wBlockOpenSiteOverridesRequest)) { _ in
-                selectedTab = 2
-            }
-            .onReceive(dataManager.isForeignFiltersExpandedChanges) { newValue in
-                guard isForeignFiltersExpanded != newValue else { return }
-                isForeignFiltersExpanded = newValue
-            }
-            .onReceive(dataManager.filterLastModifiedChanges) { newValue in
-                guard filterLastModified != newValue else { return }
-                filterLastModified = newValue
-            }
+            .onReceive(NotificationCenter.default.publisher(for: .wBlockShowLogsRequest)) { _ in showingLogs = true }
+            .onReceive(NotificationCenter.default.publisher(for: .wBlockOpenSiteOverridesRequest)) { _ in selectedTab = 2 }
+            .onReceive(dataManager.isForeignFiltersExpandedChanges) { if isForeignFiltersExpanded != $0 { isForeignFiltersExpanded = $0 } }
+            .onReceive(dataManager.filterLastModifiedChanges) { if filterLastModified != $0 { filterLastModified = $0 } }
             .onChangeCompat(of: isForeignFiltersExpanded) { _, newValue in
                 recentlyDisabledForeignFilterIDs.removeAll()
                 guard dataManager.isForeignFiltersExpanded != newValue else { return }
-                Task {
-                    await dataManager.setIsForeignFiltersExpanded(newValue)
-                }
+                Task { await dataManager.setIsForeignFiltersExpanded(newValue) }
             }
             .onChangeCompat(of: filterManager.appliedSelectedFilterIDs) { _, current in
-                guard !recentlyDisabledForeignFilterIDs.isSubset(of: current) else { return }
-                recentlyDisabledForeignFilterIDs.formIntersection(current)
+                if !recentlyDisabledForeignFilterIDs.isSubset(of: current) {
+                    recentlyDisabledForeignFilterIDs.formIntersection(current)
+                }
             }
             .onChangeCompat(of: recentlyDisabledForeignFilterIDs.isEmpty ? [] : filterManager.selectedFilterIDs) { _, selected in
-                guard !recentlyDisabledForeignFilterIDs.isDisjoint(with: selected) else { return }
-                recentlyDisabledForeignFilterIDs.subtract(selected)
+                if !recentlyDisabledForeignFilterIDs.isDisjoint(with: selected) {
+                    recentlyDisabledForeignFilterIDs.subtract(selected)
+                }
             }
     }
 
@@ -506,29 +380,18 @@ struct ContentView: View {
             if let prepared = try? await FilterListPresentation.prepare(input),
                !Task.isCancelled, input == filterPresentationInput,
                !prepared.showsSameRows(as: filterPresentation) {
-                var transaction = Transaction(animation: nil)
-                transaction.disablesAnimations = true
-                withTransaction(transaction) { filterPresentation = prepared }
+                setWithoutAnimation { filterPresentation = prepared }
             }
         }
-        .modifier(
-            ContentModifiers(
-                filterManager: filterManager,
-                userScriptManager: userScriptManager,
-                dataManager: dataManager,
-                applyProgress: filterManager.applyProgressViewModel,
-                addFilterSheetPresentation: $addFilterSheetPresentation,
-                scenePhase: scenePhase
-            ))
-        .sheet(item: $editingCustomFilter) { filter in
-            EditCustomFilterView(filterManager: filterManager, filter: filter)
-        }
+        .modifier(ContentModifiers(
+            filterManager: filterManager, userScriptManager: userScriptManager,
+            dataManager: dataManager, applyProgress: filterManager.applyProgressViewModel,
+            addFilterSheetPresentation: $addFilterSheetPresentation, scenePhase: scenePhase
+        ))
+        .sheet(item: $editingCustomFilter) { EditCustomFilterView(filterManager: filterManager, filter: $0) }
         .sheet(item: $selectedFilterRules) { filter in
-            if filter.isInlineUserList {
-                EditUserListView(filterManager: filterManager, filter: filter)
-            } else {
-                FilterRulesView(filter: filter, filterManager: filterManager)
-            }
+            if filter.isInlineUserList { EditUserListView(filterManager: filterManager, filter: filter) }
+            else { FilterRulesView(filter: filter, filterManager: filterManager) }
         }
         .sheet(isPresented: $showingLogs) {
             #if os(iOS)
@@ -550,10 +413,7 @@ struct ContentView: View {
                 Text("Couldn't download this filter list. It was kept as not downloaded.")
             }
         }
-        .alert("Disable Essential Filter?", isPresented: Binding(
-            get: { pendingEssentialFilter != nil },
-            set: { if !$0 { pendingEssentialFilter = nil } }
-        ), presenting: pendingEssentialFilter) { filter in
+        .alert("Disable Essential Filter?", isPresented: Binding(isPresented: $pendingEssentialFilter), presenting: pendingEssentialFilter) { filter in
             Button("Cancel", role: .cancel) { pendingEssentialFilter = nil }
             Button("Disable", role: .destructive) {
                 setFilterRowSelection(filter, selected: false)
@@ -562,8 +422,7 @@ struct ContentView: View {
         } message: { _ in
             Text("This filter is essential protection. Disabling it may reduce blocking.")
         }
-        // The info sheet shows its own copy; presenting this one too would
-        // dismiss the sheet and then the alert with it.
+        // The info sheet shows its own copy; presenting this one too would dismiss the sheet.
         .riskyFilterAlert(selectedFilterInfo == nil ? $pendingRiskyEnable : .constant(nil))
         .deleteItemConfirmationAlert($pendingDeletion)
     }
@@ -661,24 +520,12 @@ struct ContentView: View {
         }
     }
 
-    @ViewBuilder
     private var filtersView: some View {
+        CompatibleTabNavigationStack(requiresNavigationView: false) {
+            filtersTabContent
+        }
         #if os(macOS)
-        CompatibleNavigationStack(requiresNavigationView: false) {
-            filtersTabContent
-        }
-        .frame(
-            minWidth: 480, idealWidth: 540, maxWidth: .infinity,
-            minHeight: 550, idealHeight: 720, maxHeight: .infinity
-        )
-        #else
-        if #available(iOS 18.0, *) {
-            filtersTabContent
-        } else {
-            CompatibleNavigationStack(requiresNavigationView: false) {
-                filtersTabContent
-            }
-        }
+        .frame(minWidth: 480, idealWidth: 540, maxWidth: .infinity, minHeight: 550, idealHeight: 720, maxHeight: .infinity)
         #endif
     }
 
@@ -850,21 +697,8 @@ struct ContentView: View {
         #endif
     }
 
-    @ViewBuilder
     private var userscriptsView: some View {
-        #if os(macOS)
-        CompatibleNavigationStack(requiresNavigationView: false) {
-            userscriptsTabContent
-        }
-        #else
-        if #available(iOS 18.0, *) {
-            userscriptsTabContent
-        } else {
-            CompatibleNavigationStack(requiresNavigationView: false) {
-                userscriptsTabContent
-            }
-        }
-        #endif
+        CompatibleTabNavigationStack(requiresNavigationView: false) { userscriptsTabContent }
     }
 
     private var userscriptsTabContent: some View {
@@ -1341,60 +1175,22 @@ struct FilterRowView: View, Equatable {
     @ViewBuilder
     private var contextMenuItems: some View {
         let actions = ContextMenuActionAvailability.filterActions(for: filter, isDownloaded: isDownloaded)
-        if actions.contains(.info) {
-            Button {
-                onInfo()
-            } label: {
-                Label("Info", systemImage: "info.circle")
-            }
-        }
-        if actions.contains(.settings) {
-            Button {
-                onWebsites()
-            } label: {
-                Label("Websites", systemImage: "globe")
-            }
-        }
-        if actions.contains(.fallbacks) {
-            Button {
-                onFallbacks()
-            } label: {
-                Label("Fallbacks", systemImage: "point.topleft.down.curvedto.point.bottomright.up")
-            }
-        }
-        if actions.contains(.viewRules) {
-            Button {
-                onViewRules()
-            } label: {
-                Label("View Rules", systemImage: "doc.text")
-            }
-        }
-        if actions.contains(.editRules) {
-            Button {
-                onEdit()
-            } label: {
-                Label("Edit Rules", systemImage: "pencil")
-            }
-        }
-        if actions.contains(.editInfo) {
-            Button(action: onEditInfo) { Label("Edit Info", systemImage: "square.and.pencil") }
-        }
-        if actions.contains(.deleteList) {
-            Button(role: .destructive, action: onDelete) {
-                Label("Delete Added List", systemImage: "trash")
-            }
-        }
+        if actions.contains(.info) { Button(action: onInfo) { Label("Info", systemImage: "info.circle") } }
+        if actions.contains(.settings) { Button(action: onWebsites) { Label("Websites", systemImage: "globe") } }
+        if actions.contains(.fallbacks) { Button(action: onFallbacks) { Label("Fallbacks", systemImage: "point.topleft.down.curvedto.point.bottomright.up") } }
+        if actions.contains(.viewRules) { Button(action: onViewRules) { Label("View Rules", systemImage: "doc.text") } }
+        if actions.contains(.editRules) { Button(action: onEdit) { Label("Edit Rules", systemImage: "pencil") } }
+        if actions.contains(.editInfo) { Button(action: onEditInfo) { Label("Edit Info", systemImage: "square.and.pencil") } }
+        if actions.contains(.deleteList) { Button(role: .destructive, action: onDelete) { Label("Delete Added List", systemImage: "trash") } }
     }
 
     var body: some View {
         HStack(alignment: .center, spacing: 10) {
             // Keep the iOS info button on the text column so it cannot consume switch taps
             // while matching Standard mode's plain-button press highlight.
-            // On macOS, MacReorderableList drives both onTap and press highlight on non-drag clicks.
             #if os(iOS)
             Button(action: onInfo) {
-                filterDetails
-                    .contentShape(Rectangle())
+                filterDetails.contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityElement(children: .combine)
@@ -1409,33 +1205,21 @@ struct FilterRowView: View, Equatable {
             if filter.isRemoteURL && (isDownloading || !isDownloaded) {
                 ContentDownloadControl(isDownloading: isDownloading, name: text.name, action: onDownload)
             } else {
-                Toggle(
-                    "",
-                    isOn: Binding(
-                        get: { filter.isSelected },
-                        set: { newValue in
-                            // Keep the explicit Toggle value across the deferred callback. The row's
-                            // captured filter can be stale after another state update.
-                            DispatchQueue.main.async {
-                                onToggle(newValue)
-                            }
-                        }
-                    )
-                )
+                Toggle("", isOn: Binding(
+                    get: { filter.isSelected },
+                    set: { newValue in
+                        // Keep the explicit Toggle value across the deferred callback.
+                        DispatchQueue.main.async { onToggle(newValue) }
+                    }
+                ))
                 .labelsHidden()
                 .toggleStyle(.switch)
                 .fixedSize()
             }
         }
+        .contextMenu { contextMenuItems }
         #if os(macOS)
-        .contextMenu { contextMenuItems }
         .padding(16)
-        #else
-        // iOS keeps one control flush right. The chevron by the title says
-        // the row opens; the Info sheet lists every action, and long press
-        // is a shortcut to the same actions.
-        .contextMenu { contextMenuItems }
-
         #endif
         .motion(.fade, value: isDownloading)
         .motion(.fade, value: isDownloaded)
@@ -1648,56 +1432,33 @@ struct ContentModifiers: ViewModifier {
                     )
                 }
             }
-            .alert(
-                "Duplicate Userscripts Found",
-                isPresented: Binding(
-                    get: { startupAlertsAllowed && !filterManager.showingAutoDisabledAlert && userScriptManager.showingDuplicatesAlert },
-                    set: { if !$0 { userScriptManager.showingDuplicatesAlert = false } }
-                )
-            ) {
-                Button("Remove Older Versions", role: .destructive) {
-                    userScriptManager.confirmDuplicateRemoval()
-                }
-                Button("Keep All", role: .cancel) {
-                    userScriptManager.cancelDuplicateRemoval()
-                }
+            .alert("Duplicate Userscripts Found", isPresented: Binding(
+                get: { startupAlertsAllowed && !filterManager.showingAutoDisabledAlert && userScriptManager.showingDuplicatesAlert },
+                set: { if !$0 { userScriptManager.showingDuplicatesAlert = false } }
+            )) {
+                Button("Remove Older Versions", role: .destructive) { userScriptManager.confirmDuplicateRemoval() }
+                Button("Keep All", role: .cancel) { userScriptManager.cancelDuplicateRemoval() }
             } message: {
                 Text(userScriptManager.duplicatesMessage)
             }
-            .alert(
-                "Duplicate Filter Lists",
-                isPresented: Binding(
-                    get: {
-                        startupAlertsAllowed
-                            && !filterManager.showingAutoDisabledAlert
-                            && !userScriptManager.showingDuplicatesAlert
-                            && filterManager.duplicateListPair != nil
-                    },
-                    set: { if !$0 { filterManager.duplicateListPair = nil } }
-                ),
-                presenting: filterManager.duplicateListPair
-            ) { pair in
-                Button("Remove Copy", role: .destructive) {
-                    filterManager.resolveDuplicateLists(pair, removeCopy: true)
-                }
-                Button("Keep Both", role: .cancel) {
-                    filterManager.resolveDuplicateLists(pair, removeCopy: false)
-                }
+            .alert("Duplicate Filter Lists", isPresented: Binding(
+                get: {
+                    startupAlertsAllowed
+                        && !filterManager.showingAutoDisabledAlert
+                        && !userScriptManager.showingDuplicatesAlert
+                        && filterManager.duplicateListPair != nil
+                },
+                set: { if !$0 { filterManager.duplicateListPair = nil } }
+            ), presenting: filterManager.duplicateListPair) { pair in
+                Button("Remove Copy", role: .destructive) { filterManager.resolveDuplicateLists(pair, removeCopy: true) }
+                Button("Keep Both", role: .cancel) { filterManager.resolveDuplicateLists(pair, removeCopy: false) }
             } message: { pair in
-                Text(
-                    String.localizedStringWithFormat(
-                        NSLocalizedString(
-                            "\"%@\" has almost the same rules as \"%@\", so wBlock is applying them twice. Remove the copy?",
-                            comment: "Duplicate filter lists alert"
-                        ),
-                        pair.copy.localizedDisplayName,
-                        pair.original.localizedDisplayName
-                    )
-                )
+                Text(String.localizedStringWithFormat(
+                    NSLocalizedString("\"%@\" has almost the same rules as \"%@\", so wBlock is applying them twice. Remove the copy?", comment: "Duplicate filter lists alert"),
+                    pair.copy.localizedDisplayName, pair.original.localizedDisplayName
+                ))
             }
-            .onAppear {
-                filterManager.setUserScriptManager(userScriptManager)
-            }
+            .onAppear { filterManager.setUserScriptManager(userScriptManager) }
             .sheet(isPresented: $showUpgradeNotice, onDismiss: {
                 UpgradeNotice.markSeen()
                 upgradeNoticeSettled = true
@@ -1706,14 +1467,11 @@ struct ContentModifiers: ViewModifier {
                     NotificationCenter.default.post(name: .wBlockSetAppModeRequest, object: nextMode.rawValue)
                 }
             }) {
-                UpgradeNoticeView { nextMode in
-                    pendingUpgradeNoticeModeSwitch = nextMode
-                }
+                UpgradeNoticeView { pendingUpgradeNoticeModeSwitch = $0 }
             }
             .onChangeCompat(of: showUpgradeNotice) { _, isPresented in
                 if !isPresented { upgradeNoticeSettled = true }
             }
-            // Show onboarding/setup sheets only on initial load
             .task {
                 await WBlockLaunchSetup.run()
                 await filterManager.waitUntilReady()
@@ -1724,55 +1482,34 @@ struct ContentModifiers: ViewModifier {
                         isRetiredBuiltInURL: FilterListLoader.isRetiredBuiltInURL
                     )
                 )
-                // Only check once on initial load
                 if !hasPerformedInitialCheck {
                     hasPerformedInitialCheck = true
                     updateSheetPresentation()
                 }
             }
-            // React to hasCompletedOnboarding changes
             .onChangeCompat(of: dataManager.hasCompletedOnboarding) { oldValue, newValue in
-                if newValue && !oldValue {
-                    showOnboardingSheet = false
-                } else if !newValue && oldValue {
-                    // Onboarding was reset (e.g., from Settings), show onboarding again
-                    showOnboardingSheet = true
-                }
+                if newValue != oldValue { showOnboardingSheet = !newValue }
             }
             #if os(iOS)
-                .onChangeCompat(of: scenePhase) { _, newPhase in
-                    if newPhase == .background && filterManager.hasUnappliedChanges {
-                        scheduleNotification(delay: 1)
-                    }
-                }
-                .onReceive(
-                    NotificationCenter.default.publisher(for: .applyWBlockChangesNotification)
-                ) { _ in
-                    applyFilterChangesFromExternalTrigger()
-                }
-                .modifier(OnboardingPresentationModifier(
-                    isPresented: $showOnboardingSheet,
-                    filterManager: filterManager,
-                    onDismiss: onboardingDismissed
-                ))
+            .onChangeCompat(of: scenePhase) { _, newPhase in
+                if newPhase == .background && filterManager.hasUnappliedChanges { scheduleNotification(delay: 1) }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .applyWBlockChangesNotification)) { _ in
+                guard !filterManager.isLoading else { return }
+                filterManager.checkAndEnableFilters(forceReload: true)
+            }
+            .modifier(OnboardingPresentationModifier(isPresented: $showOnboardingSheet, filterManager: filterManager, onDismiss: onboardingDismissed))
             #elseif os(macOS)
-                .sheet(isPresented: $showOnboardingSheet, onDismiss: onboardingDismissed) {
-                    OnboardingView(filterManager: filterManager)
-                }
+            .sheet(isPresented: $showOnboardingSheet, onDismiss: onboardingDismissed) {
+                OnboardingView(filterManager: filterManager)
+            }
             #endif
     }
 
-    /// A size-class swap dismisses one onboarding presenter while the other stays up.
-    private func onboardingDismissed() {
-        onboardingSettled = !showOnboardingSheet
-    }
+    private func onboardingDismissed() { onboardingSettled = !showOnboardingSheet }
 
-    /// Determines which sheet (if any) should be shown on initial app load.
-    /// Called only once after initial data load completes.
     private func updateSheetPresentation() {
-        if !dataManager.hasCompletedOnboarding {
-            showOnboardingSheet = true
-        }
+        if !dataManager.hasCompletedOnboarding { showOnboardingSheet = true }
         upgradeNoticeDue = UpgradeNotice.isPending(
             hasCompletedOnboarding: dataManager.hasCompletedOnboarding,
             canMarkNewInstall: dataManager.lastError == nil && !dataManager.didRecoverToDefaultData
@@ -1782,14 +1519,12 @@ struct ContentModifiers: ViewModifier {
     }
 
     private func presentPendingFilterSubscriptionIfReady() {
-        guard hasPerformedInitialCheck,
-              startupAlertsAllowed,
+        guard hasPerformedInitialCheck, startupAlertsAllowed,
               let subscription = filterManager.pendingFilterSubscription else { return }
         filterManager.pendingFilterSubscription = nil
         addFilterSheetPresentation = .subscription(subscription)
     }
 
-    /// SwiftUI shows one sheet at a time, so the notice waits while the apply sheet is up.
     private func presentUpgradeNoticeIfDue() {
         guard upgradeNoticeDue, !progressSheetPresented else { return }
         upgradeNoticeDue = false
@@ -1797,25 +1532,19 @@ struct ContentModifiers: ViewModifier {
         showUpgradeNotice = true
     }
 
-    private func applyFilterChangesFromExternalTrigger() {
-        guard !filterManager.isLoading else { return }
-        filterManager.checkAndEnableFilters(forceReload: true)
-    }
-
     #if os(iOS)
-        private func scheduleNotification(delay: TimeInterval = 1.0) {
-            let content = UNMutableNotificationContent()
-            content.title = String(localized: "Psst! You forgot something!")
-            content.body = String(localized: "You have unapplied filter changes in wBlock. Tap to apply them now!")
-            content.sound = .default
-            content.userInfo = ["action_type": "apply_wblock_changes"]
-
-            let trigger = UNTimeIntervalNotificationTrigger(timeInterval: delay, repeats: false)
-            let request = UNNotificationRequest(
-                identifier: UUID().uuidString, content: content, trigger: trigger)
-
-            UNUserNotificationCenter.current().add(request) { _ in }
-        }
+    private func scheduleNotification(delay: TimeInterval = 1.0) {
+        let content = UNMutableNotificationContent()
+        content.title = String(localized: "Psst! You forgot something!")
+        content.body = String(localized: "You have unapplied filter changes in wBlock. Tap to apply them now!")
+        content.sound = .default
+        content.userInfo = ["action_type": "apply_wblock_changes"]
+        let request = UNNotificationRequest(
+            identifier: UUID().uuidString, content: content,
+            trigger: UNTimeIntervalNotificationTrigger(timeInterval: delay, repeats: false)
+        )
+        UNUserNotificationCenter.current().add(request) { _ in }
+    }
     #endif
 }
 
@@ -1854,7 +1583,7 @@ struct AddFilterListView: View {
     @State private var urlLanguages: [String: Set<String>] = [:]
     @State private var userListAnnoyanceTopic: AnnoyanceTopic = .other
     @State private var userListLanguages: Set<String> = []
-    @State private var urlEntryMode: URLEntryMode = .single
+    @State private var urlEntryMode: AddContentURLEntryMode = .single
     @State private var urlInput: String
 
     init(filterManager: AppFilterManager, initialSubscription: FilterListSubscriptionLink? = nil) {
@@ -1891,30 +1620,17 @@ struct AddFilterListView: View {
     @State private var stagingGeneration = 0
     @State private var importsURLList = false
 
-    private struct StagedFilterFile {
-        let filename: String
-        let content: String
-    }
-
-    private enum URLEntryMode: String, CaseIterable, Identifiable {
-        case single
-        case bulk
-
-        var id: String { rawValue }
-    }
+    private struct StagedFilterFile { let filename: String; let content: String }
 
     private enum AddMode: String, CaseIterable, Identifiable, AddContentMode {
-        case url = "URL"
-        case paste = "Text"
-        case file = "File"
-
+        case url = "URL", paste = "Text", file = "File"
         var id: String { rawValue }
         var localizedTitle: LocalizedStringKey { LocalizedStringKey(rawValue) }
         var systemImage: String {
             switch self {
-            case .url: return "link"
-            case .paste: return "text.alignleft"
-            case .file: return "doc"
+            case .url: "link"
+            case .paste: "text.alignleft"
+            case .file: "doc"
             }
         }
     }
@@ -2032,15 +1748,12 @@ struct AddFilterListView: View {
                 }
             }
         }
-        .alert(
-            "Couldn’t Add List",
-            isPresented: Binding(get: { importErrorMessage != nil }, set: { _ in importErrorMessage = nil })
-        ) {
+        .alert("Couldn’t Add List", isPresented: Binding(isPresented: $importErrorMessage)) {
             Button("OK", role: .cancel) { importErrorMessage = nil }
         } message: {
             Text(importErrorMessage ?? "")
-	        }
-	    }
+        }
+    }
 
     private var backAction: (() -> Void)? {
         switch addMode {
@@ -2110,34 +1823,24 @@ struct AddFilterListView: View {
     }
 
     private var urlEntryModePicker: some View {
-        Picker("URL entry mode", selection: $urlEntryMode) {
-            Text("Single URL").tag(URLEntryMode.single)
-            Text("Bulk URLs").tag(URLEntryMode.bulk)
-        }
-        .pickerStyle(.segmented)
-        .labelsHidden()
-        .disabled(isSaving)
+        AddContentURLEntryModePicker(selection: $urlEntryMode, isDisabled: isSaving)
+    }
+
+    private func urlFieldBinding<Value>(_ dict: Binding<[String: Value]>, key: String, fallback: Value) -> Binding<Value> {
+        Binding(get: { dict.wrappedValue[key] ?? fallback }, set: { dict.wrappedValue[key] = $0 })
     }
 
     private var urlMetadataSections: some View {
         ForEach(newURLs, id: \.absoluteString) { url in
+            let key = url.absoluteString
             AddContentURLMetadataSection(
                 url: url,
                 name: nameBinding(for: url),
                 description: descriptionBinding(for: url),
-                category: Binding(
-                    get: { urlCategories[url.absoluteString] ?? selectedCategory },
-                    set: { urlCategories[url.absoluteString] = $0 }
-                ),
+                category: urlFieldBinding($urlCategories, key: key, fallback: selectedCategory),
                 categories: FilterListCategory.userListCategories,
-                annoyanceTopic: Binding(
-                    get: { urlAnnoyanceTopics[url.absoluteString] ?? userListAnnoyanceTopic },
-                    set: { urlAnnoyanceTopics[url.absoluteString] = $0 }
-                ),
-                languages: Binding(
-                    get: { urlLanguages[url.absoluteString] ?? [] },
-                    set: { urlLanguages[url.absoluteString] = $0 }
-                )
+                annoyanceTopic: urlFieldBinding($urlAnnoyanceTopics, key: key, fallback: userListAnnoyanceTopic),
+                languages: urlFieldBinding($urlLanguages, key: key, fallback: [])
             ) {
                 duplicateNameNote(for: nameBinding(for: url).wrappedValue)
             }
@@ -2160,57 +1863,38 @@ struct AddFilterListView: View {
     }
 
     // MARK: - Footer
-	    private var urlFooterMessage: some View {
-	        Group {
-	            if !isReviewingURLs {
-	                switch validationState {
-	                case .idle:
-	                    Text("wBlock will fetch and enable the filter list automatically")
-                            .foregroundStyle(.secondary)
-	                case .invalid:
-                        if urlEntryMode == .single {
-                            Text("This isn’t a valid http(s) filter URL.")
-                                .foregroundStyle(.orange)
-                        } else if let lineNumber = parsedURLInput.invalidLineNumbers.first {
-                            Text(LocalizedStrings.format(
-                                "Line %d isn’t a valid http(s) filter URL.",
-                                comment: "Invalid bulk filter URL line",
-                                lineNumber
-                            ))
+    private var urlFooterMessage: some View {
+        Group {
+            if !isReviewingURLs {
+                switch validationState {
+                case .idle:
+                    Text("wBlock will fetch and enable the filter list automatically").foregroundStyle(.secondary)
+                case .invalid:
+                    if urlEntryMode == .single {
+                        Text("This isn’t a valid http(s) filter URL.").foregroundStyle(.orange)
+                    } else if let lineNumber = parsedURLInput.invalidLineNumbers.first {
+                        Text(LocalizedStrings.format("Line %d isn’t a valid http(s) filter URL.", comment: "Invalid bulk filter URL line", lineNumber))
                             .foregroundStyle(.orange)
-                        }
-	                case .duplicate:
-                        if parsedURLInput.urls.count == 1,
-                           let url = parsedURLInput.urls.first,
-                           let existing = filterManager.existingFilterList(at: url) {
-                            Text(LocalizedStrings.format(
-                                "Already in wBlock as “%@”.",
-                                comment: "Duplicate filter URL naming the existing list",
-                                existing.name
-                            ))
+                    }
+                case .duplicate:
+                    if parsedURLInput.urls.count == 1, let url = parsedURLInput.urls.first, let existing = filterManager.existingFilterList(at: url) {
+                        Text(LocalizedStrings.format("Already in wBlock as “%@”.", comment: "Duplicate filter URL naming the existing list", existing.name))
                             .foregroundStyle(.orange)
-                        } else {
-                            Text(parsedURLInput.urls.count == 1
-                                ? LocalizedStrings.text(
-                                    "A filter list with this URL already exists in wBlock.",
-                                    comment: "Single duplicate filter URL validation"
-                                )
-                                : LocalizedStrings.text(
-                                    "All of these filter lists are already in wBlock.",
-                                    comment: "Bulk duplicate filter URL validation"
-                                ))
-                                .foregroundStyle(.orange)
-                        }
-	                case .valid:
-                        if existingURLCount > 0 {
-                            Text("Existing filter lists will be skipped.")
-                                .foregroundStyle(.secondary)
-                        }
-	                }
-	            }
-	        }
-	        .font(.footnote)
-	    }
+                    } else {
+                        Text(parsedURLInput.urls.count == 1
+                            ? LocalizedStrings.text("A filter list with this URL already exists in wBlock.", comment: "Single duplicate filter URL validation")
+                            : LocalizedStrings.text("All of these filter lists are already in wBlock.", comment: "Bulk duplicate filter URL validation"))
+                            .foregroundStyle(.orange)
+                    }
+                case .valid:
+                    if existingURLCount > 0 {
+                        Text("Existing filter lists will be skipped.").foregroundStyle(.secondary)
+                    }
+                }
+            }
+        }
+        .font(.footnote)
+    }
 
     private var canSubmit: Bool {
         if isSaving || isCustomNameDuplicate { return false }
@@ -2219,12 +1903,9 @@ struct AddFilterListView: View {
             if case .valid = validationState { return true }
             return false
         case .paste:
-            return (!isReviewingText || !userListTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                && !pastedRules.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            return (!isReviewingText || !trimmed(userListTitle).isEmpty) && !trimmed(pastedRules).isEmpty
         case .file:
-            return !isStagingFile
-                && stagedFile != nil
-                && !userListTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            return !isStagingFile && stagedFile != nil && !trimmed(userListTitle).isEmpty
         }
     }
 
@@ -2304,52 +1985,34 @@ struct AddFilterListView: View {
                 isReviewingText = true
                 return
             }
-            beginSaving()
-            Task { @MainActor in
-                let finalName = userListTitle.trimmingCharacters(in: .whitespacesAndNewlines)
-                let finalDescription = userListDescription.trimmingCharacters(in: .whitespacesAndNewlines)
-                let finalRules = pastedRules.trimmingCharacters(in: .whitespacesAndNewlines)
-                filterManager.addUserList(
-                    name: finalName,
-                    description: finalDescription.isEmpty ? nil : finalDescription,
-                    content: finalRules,
-                    category: selectedCategory,
-                    isSelected: true,
-                    languages: Array(userListLanguages),
-                    annoyanceTopic: AnnoyanceTopic.storedValue(userListAnnoyanceTopic, category: selectedCategory)
-                )
-                isSaving = false
-                if !filterManager.hasError {
-                    finishAdding()
-                } else {
-                    namesBeforeSave = nil
-                    importErrorMessage = filterManager.statusDescription
-                    Haptics.play(.failure)
-                }
-            }
+            addLocalUserList(content: pastedRules.trimmingCharacters(in: .whitespacesAndNewlines))
         case .file:
             guard let stagedFile else { return }
-            beginSaving()
-            Task { @MainActor in
-                let finalName = userListTitle.trimmingCharacters(in: .whitespacesAndNewlines)
-                let finalDescription = userListDescription.trimmingCharacters(in: .whitespacesAndNewlines)
-                filterManager.addUserList(
-                    name: finalName,
-                    description: finalDescription.isEmpty ? nil : finalDescription,
-                    content: stagedFile.content,
-                    category: selectedCategory,
-                    isSelected: true,
-                    languages: Array(userListLanguages),
-                    annoyanceTopic: AnnoyanceTopic.storedValue(userListAnnoyanceTopic, category: selectedCategory)
-                )
-                isSaving = false
-                if !filterManager.hasError {
-                    finishAdding()
-                } else {
-                    namesBeforeSave = nil
-                    importErrorMessage = filterManager.statusDescription
-                    Haptics.play(.failure)
-                }
+            addLocalUserList(content: stagedFile.content)
+        }
+    }
+
+    private func addLocalUserList(content: String) {
+        beginSaving()
+        Task { @MainActor in
+            let finalName = userListTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+            let finalDescription = userListDescription.trimmingCharacters(in: .whitespacesAndNewlines)
+            filterManager.addUserList(
+                name: finalName,
+                description: finalDescription.isEmpty ? nil : finalDescription,
+                content: content,
+                category: selectedCategory,
+                isSelected: true,
+                languages: Array(userListLanguages),
+                annoyanceTopic: AnnoyanceTopic.storedValue(userListAnnoyanceTopic, category: selectedCategory)
+            )
+            isSaving = false
+            if !filterManager.hasError {
+                finishAdding()
+            } else {
+                namesBeforeSave = nil
+                importErrorMessage = filterManager.statusDescription
+                Haptics.play(.failure)
             }
         }
     }
@@ -2463,51 +2126,32 @@ struct AddFilterListView: View {
         let didAccess = url.startAccessingSecurityScopedResource()
 
         Task { @MainActor in
-            defer {
-                if didAccess {
-                    url.stopAccessingSecurityScopedResource()
-                }
-            }
-
+            defer { if didAccess { url.stopAccessingSecurityScopedResource() } }
             do {
                 let result = try await Task.detached(priority: .userInitiated) {
                     () throws -> (content: String, title: String?, description: String?) in
-                    guard FilterListContentValidator.isSupportedLocalFile(url) else {
-                        throw NSError(domain: "wBlock.filterImport", code: 3, userInfo: [
-                            NSLocalizedDescriptionKey: LocalizedStrings.text(
-                                "That doesn't look like a filter list.",
-                                comment: "User list validation error"
-                            )
-                        ])
+                    func importError(_ code: Int, _ message: String) -> NSError {
+                        NSError(domain: "wBlock.filterImport", code: code, userInfo: [NSLocalizedDescriptionKey: message])
                     }
+                    let invalidMessage = LocalizedStrings.text("That doesn't look like a filter list.", comment: "User list validation error")
+                    guard FilterListContentValidator.isSupportedLocalFile(url) else { throw importError(3, invalidMessage) }
                     let fileSize = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
                     guard fileSize <= UserScriptImportLimits.maximumSourceFileBytes else {
-                        throw NSError(domain: "wBlock.filterImport", code: 2, userInfo: [
-                            NSLocalizedDescriptionKey: LocalizedStrings.text(
-                                "The selected file is too large. Maximum size is 10 MB.",
-                                comment: "Local filter import size error"
-                            )
-                        ])
+                        throw importError(2, LocalizedStrings.text("The selected file is too large. Maximum size is 10 MB.", comment: "Local filter import size error"))
                     }
                     let content = try String(contentsOf: url, encoding: .utf8)
                     let error = content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                        ? LocalizedStrings.text("That doesn't look like a filter list.", comment: "User list validation error")
-                        : AppFilterManager.userListContentError(content)
-                    if let error {
-                        throw NSError(domain: "wBlock.filterImport", code: 1, userInfo: [
-                            NSLocalizedDescriptionKey: error
-                        ])
-                    }
-
+                        ? invalidMessage : AppFilterManager.userListContentError(content)
+                    if let error { throw importError(1, error) }
                     let metadata = FilterListMetadataParser.parse(from: content, maxLines: 80)
                     return (content, metadata.title, metadata.description)
                 }.value
 
                 guard generation == stagingGeneration else { return }
                 stagedFile = StagedFilterFile(filename: url.lastPathComponent, content: result.content)
-                let metadataTitle = result.title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                let metadataTitle = trimmed(result.title)
                 userListTitle = metadataTitle.isEmpty ? fallbackFileName(for: url) : metadataTitle
-                userListDescription = result.description?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                userListDescription = trimmed(result.description)
                 isStagingFile = false
             } catch {
                 guard generation == stagingGeneration else { return }
@@ -2517,40 +2161,27 @@ struct AddFilterListView: View {
         }
     }
 
-    private func fallbackFileName(for url: URL) -> String {
+    private func sanitizedStem(for url: URL, fallback: String) -> String {
         let name = url.deletingPathExtension().lastPathComponent
             .replacingOccurrences(of: "-", with: " ")
             .replacingOccurrences(of: "_", with: " ")
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        return name.isEmpty ? "User List" : name
+        return name.isEmpty ? fallback : name
+    }
+
+    private func fallbackFileName(for url: URL) -> String {
+        sanitizedStem(for: url, fallback: "User List")
     }
 
     private func validationState(for rawValue: String) -> ValidationState {
-        guard !rawValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            return .idle
-        }
-
+        guard !rawValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return .idle }
         let parsed = FilterListURLSupport.parseRemoteURLs(from: rawValue)
-        guard parsed.invalidLineNumbers.isEmpty, !parsed.urls.isEmpty else {
-            return .invalid
-        }
-
-        guard !newURLs.isEmpty else {
-            return .duplicate
-        }
-
-        return .valid(newURLs)
+        guard parsed.invalidLineNumbers.isEmpty, !parsed.urls.isEmpty else { return .invalid }
+        return newURLs.isEmpty ? .duplicate : .valid(newURLs)
     }
 
     private func defaultName(for url: URL) -> String {
-        let lastComponent = url.deletingPathExtension().lastPathComponent
-        if lastComponent.isEmpty {
-            return url.host ?? "Custom Filter"
-        }
-        return lastComponent.replacingOccurrences(of: "-", with: " ").replacingOccurrences(
-            of: "_", with: " "
-        )
-        .trimmingCharacters(in: .whitespacesAndNewlines)
+        sanitizedStem(for: url, fallback: url.host ?? "Custom Filter")
     }
 
     private var isCustomNameDuplicate: Bool {
@@ -2638,13 +2269,7 @@ struct EditCustomFilterView: View {
                 }
             }
         }
-        .alert(
-            "Error",
-            isPresented: Binding(
-                get: { errorMessage != nil },
-                set: { _ in errorMessage = nil }
-            )
-        ) {
+        .alert("Error", isPresented: Binding(isPresented: $errorMessage)) {
             Button("OK", role: .cancel) { errorMessage = nil }
         } message: {
             Text(errorMessage ?? "")
@@ -2690,15 +2315,34 @@ struct EditUserListView: View {
 
     @StateObject private var editorController = CodeMirrorEditorController(text: "", language: .filterRules, classifiesRules: true)
     @State private var isLoaded = false
+    @State private var loadedContent: String?
+
+    private var liveFilter: FilterList {
+        filterManager.filterLists.first { $0.id == filter.id } ?? filter
+    }
 
     var body: some View {
         Group {
             if isLoaded {
-                SourceEditorSheet(title: filter.localizedDisplayName, editorController: editorController) { text in
+                SourceEditorSheet(title: liveFilter.localizedDisplayName, editorController: editorController) { text in
+                    if let loadedContent,
+                       FilterListContentProcessing.userListContent(from: text)
+                           == FilterListContentProcessing.userListContent(from: loadedContent) {
+                        return nil
+                    }
+                    let current = liveFilter
                     filterManager.updateUserList(
-                        id: filter.id, name: filter.name, description: filter.description,
-                        category: filter.category, content: text
+                        id: current.id, name: current.name, description: current.description,
+                        category: current.category, content: text,
+                        expectedOriginalContent: loadedContent
                     )
+                    if filterManager.hasError,
+                       let diskContent = FilterListLoader().readLocalFilterContent(current),
+                       let loadedContent,
+                       FilterListContentProcessing.userListContent(from: diskContent)
+                           != FilterListContentProcessing.userListContent(from: loadedContent) {
+                        self.loadedContent = diskContent
+                    }
                     return filterManager.hasError ? filterManager.statusDescription : nil
                 }
             } else {
@@ -2710,8 +2354,9 @@ struct EditUserListView: View {
             }
         }
         .task {
-            let snapshot = filter
+            let snapshot = liveFilter
             let rules = await Task.detached { FilterListLoader().readLocalFilterContent(snapshot) ?? "" }.value
+            loadedContent = rules
             editorController.replaceText(rules, markClean: true)
             isLoaded = true
         }
@@ -2726,57 +2371,22 @@ struct RuleCapacityPopoverView: View {
         ContentBlockerTargetManager.shared.allTargets(forPlatform: filterManager.currentPlatform)
     }
 
-    private var filtersPaused: Bool {
-        filterManager.pausedComponents.contains(.filters)
-    }
-
-    private var totalCapacity: Int {
-        filterManager.safariRuleCapacity
-    }
-
-    private var enabledListsCount: Int {
-        filterManager.filterLists.filter(\.isSelected).count
-    }
-
-    private var sourceRulesCount: Int {
-        filterManager.filterLists
-            .filter(\.isSelected)
-            .reduce(0) { $0 + ($1.sourceRuleCount ?? 0) }
-    }
-
-    private var totalUsed: Int {
-        filtersPaused ? 0 : filterManager.lastRuleCount
-    }
-
-    private var isUnapplied: Bool {
-        !filtersPaused && enabledListsCount > 0 && filterManager.lastRuleCount == 0
-    }
-
-    private var hidingRules: Int {
-        filtersPaused ? 0 : (filterManager.appliedRuleCounts?.elementHiding ?? 0)
-    }
-
-    private var networkRules: Int {
-        max(0, totalUsed - hidingRules)
-    }
-
-    private var capacityFraction: Double {
-        filtersPaused ? 0 : filterManager.safariRuleCapacityFraction
-    }
-
-    private var estimatedFraction: Double {
-        totalCapacity > 0 ? min(Double(sourceRulesCount) / Double(totalCapacity), 1.0) : 0
-    }
-
-    private var worstCapacityFraction: Double {
-        filtersPaused ? 0 : max(capacityFraction, filterManager.safariByteCapacityFraction)
-    }
+    private var filtersPaused: Bool { filterManager.pausedComponents.contains(.filters) }
+    private var totalCapacity: Int { filterManager.safariRuleCapacity }
+    private var enabledListsCount: Int { filterManager.filterLists.filter(\.isSelected).count }
+    private var sourceRulesCount: Int { filterManager.filterLists.filter(\.isSelected).reduce(0) { $0 + ($1.sourceRuleCount ?? 0) } }
+    private var totalUsed: Int { filtersPaused ? 0 : filterManager.lastRuleCount }
+    private var isUnapplied: Bool { !filtersPaused && enabledListsCount > 0 && filterManager.lastRuleCount == 0 }
+    private var hidingRules: Int { filtersPaused ? 0 : (filterManager.appliedRuleCounts?.elementHiding ?? 0) }
+    private var networkRules: Int { max(0, totalUsed - hidingRules) }
+    private var capacityFraction: Double { filtersPaused ? 0 : filterManager.safariRuleCapacityFraction }
+    private var estimatedFraction: Double { totalCapacity > 0 ? min(Double(sourceRulesCount) / Double(totalCapacity), 1.0) : 0 }
+    private var worstCapacityFraction: Double { filtersPaused ? 0 : max(capacityFraction, filterManager.safariByteCapacityFraction) }
 
     private var capacityPercentColor: Color {
         if filtersPaused || isUnapplied { return .secondary }
         if worstCapacityFraction >= 0.99 { return .red }
-        if worstCapacityFraction >= 0.95 { return .orange }
-        return .secondary
+        return worstCapacityFraction >= 0.95 ? .orange : .secondary
     }
 
     var body: some View {
@@ -3015,35 +2625,18 @@ struct RuleCapacityPopoverView: View {
     }
 
     private var footerSummary: some View {
-        let text: String = {
-            if enabledListsCount == 0 {
-                return String(localized: "No lists enabled")
-            }
-            if sourceRulesCount > 0 {
-                if enabledListsCount == 1 {
-                    return LocalizedStrings.format(
-                        "From 1 enabled list · %@ source rules",
-                        comment: "Applied rules sheet footer for a single enabled list with source rule count",
-                        sourceRulesCount.formatted()
-                    )
-                }
-                return LocalizedStrings.format(
-                    "From %@ enabled lists · %@ source rules",
-                    comment: "Applied rules sheet footer for multiple enabled lists with source rule count",
-                    enabledListsCount.formatted(),
-                    sourceRulesCount.formatted()
-                )
-            }
-            if enabledListsCount == 1 {
-                return String(localized: "From 1 enabled list")
-            }
-            return LocalizedStrings.format(
-                "From %@ enabled lists",
-                comment: "Applied rules sheet footer for multiple enabled lists",
-                enabledListsCount.formatted()
-            )
-        }()
-
+        let text: String
+        if enabledListsCount == 0 {
+            text = String(localized: "No lists enabled")
+        } else if sourceRulesCount > 0 {
+            text = enabledListsCount == 1
+                ? LocalizedStrings.format("From 1 enabled list · %@ source rules", comment: "Applied rules sheet footer for a single enabled list with source rule count", sourceRulesCount.formatted())
+                : LocalizedStrings.format("From %@ enabled lists · %@ source rules", comment: "Applied rules sheet footer for multiple enabled lists with source rule count", enabledListsCount.formatted(), sourceRulesCount.formatted())
+        } else {
+            text = enabledListsCount == 1
+                ? String(localized: "From 1 enabled list")
+                : LocalizedStrings.format("From %@ enabled lists", comment: "Applied rules sheet footer for multiple enabled lists", enabledListsCount.formatted())
+        }
         return Text(text)
             .font(.caption.monospacedDigit())
             .foregroundStyle(.secondary)
@@ -3065,6 +2658,10 @@ struct RuleCapacityPopoverView: View {
 
     @ViewBuilder
     private var safariLegendView: some View {
+        let stacked = VStack(alignment: .leading, spacing: 4) {
+            ruleTypeRow(.network, count: networkRules)
+            ruleTypeRow(.elementHiding, count: hidingRules)
+        }
         if #available(iOS 16.0, macOS 13.0, *) {
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 12) {
@@ -3072,30 +2669,18 @@ struct RuleCapacityPopoverView: View {
                     Spacer(minLength: 8)
                     compactLegendItem(.elementHiding, count: hidingRules)
                 }
-                VStack(alignment: .leading, spacing: 4) {
-                    ruleTypeRow(.network, count: networkRules)
-                    ruleTypeRow(.elementHiding, count: hidingRules)
-                }
+                stacked
             }
         } else {
-            VStack(alignment: .leading, spacing: 4) {
-                ruleTypeRow(.network, count: networkRules)
-                ruleTypeRow(.elementHiding, count: hidingRules)
-            }
+            stacked
         }
     }
 
     private func compactLegendItem(_ kind: FilterRuleKind, count: Int) -> some View {
         HStack(spacing: 6) {
-            Circle()
-                .fill(FilterRulesView.color(for: kind))
-                .frame(width: 8, height: 8)
-            Text(FilterRulesView.title(for: kind))
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            Text(count.formatted())
-                .font(.caption.monospacedDigit())
-                .foregroundStyle(.secondary)
+            Circle().fill(FilterRulesView.color(for: kind)).frame(width: 8, height: 8)
+            Text(FilterRulesView.title(for: kind)).font(.caption).foregroundStyle(.secondary)
+            Text(count.formatted()).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
         }
         .fixedSize(horizontal: true, vertical: false)
     }
@@ -3108,16 +2693,8 @@ struct RuleCapacityPopoverView: View {
         countColor: Color = .secondary
     ) -> some View {
         HStack(spacing: 8) {
-            Circle()
-                .fill(FilterRulesView.color(for: kind))
-                .frame(width: 8, height: 8)
-            if let title {
-                Text(title)
-                    .font(.subheadline)
-            } else {
-                Text(FilterRulesView.title(for: kind))
-                    .font(.subheadline)
-            }
+            Circle().fill(FilterRulesView.color(for: kind)).frame(width: 8, height: 8)
+            (title.map { Text($0) } ?? Text(FilterRulesView.title(for: kind))).font(.subheadline)
             Spacer()
             Text(limit.map { "\(count.formatted()) / \($0.formatted())" } ?? count.formatted())
                 .font(.caption.monospacedDigit())
@@ -3136,49 +2713,37 @@ struct RuleTypeCapacityBar: View {
 
     private let mode: Mode
 
-    init(hiding: Int, total: Int, capacity: Int) {
-        self.mode = .split(hiding: hiding, total: total, capacity: capacity)
-    }
-
-    init(fraction: Double, color: Color, opacity: Double = 1) {
-        self.mode = .single(fraction: fraction, color: color, opacity: opacity)
-    }
+    init(hiding: Int, total: Int, capacity: Int) { self.mode = .split(hiding: hiding, total: total, capacity: capacity) }
+    init(fraction: Double, color: Color, opacity: Double = 1) { self.mode = .single(fraction: fraction, color: color, opacity: opacity) }
 
     var body: some View {
         GeometryReader { proxy in
-            switch mode {
-            case let .split(hiding, total, capacity):
-                let scale = proxy.size.width / CGFloat(max(capacity, 1))
-                let hidingWidth = CGFloat(min(hiding, total)) * scale
-                let usedWidth = min(CGFloat(total) * scale, proxy.size.width)
-                // The filled part is its own capsule, so it ends rounded like a
-                // progress bar instead of square where element hiding stops.
-                HStack(spacing: 0) {
-                    Rectangle().fill(FilterRulesView.color(for: .network)).frame(width: max(0, usedWidth - hidingWidth))
-                    Rectangle().fill(FilterRulesView.color(for: .elementHiding)).frame(width: min(hidingWidth, usedWidth))
+            Group {
+                switch mode {
+                case let .split(hiding, total, capacity):
+                    let scale = proxy.size.width / CGFloat(max(capacity, 1))
+                    let hidingWidth = CGFloat(min(hiding, total)) * scale
+                    let usedWidth = min(CGFloat(total) * scale, proxy.size.width)
+                    HStack(spacing: 0) {
+                        Rectangle().fill(FilterRulesView.color(for: .network)).frame(width: max(0, usedWidth - hidingWidth))
+                        Rectangle().fill(FilterRulesView.color(for: .elementHiding)).frame(width: min(hidingWidth, usedWidth))
+                    }
+                    .clipShape(Capsule())
+                case let .single(fraction, color, opacity):
+                    Capsule()
+                        .fill(color.opacity(opacity))
+                        .frame(width: proxy.size.width * CGFloat(min(max(fraction, 0), 1)))
                 }
-                .clipShape(Capsule())
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Capsule().fill(Color.secondary.opacity(0.15)))
-
-            case let .single(fraction, color, opacity):
-                let clamped = min(max(fraction, 0), 1)
-                Capsule()
-                    .fill(color.opacity(opacity))
-                    .frame(width: proxy.size.width * CGFloat(clamped))
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Capsule().fill(Color.secondary.opacity(0.15)))
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Capsule().fill(Color.secondary.opacity(0.15)))
         }
     }
 }
 
 private extension View {
     func riskyFilterAlert(_ pending: Binding<RiskyFilterEnable?>) -> some View {
-        alert(pending.wrappedValue?.title ?? "", isPresented: Binding(
-            get: { pending.wrappedValue != nil },
-            set: { if !$0 { pending.wrappedValue = nil } }
-        ), presenting: pending.wrappedValue) { filter in
+        alert(pending.wrappedValue?.title ?? "", isPresented: Binding(isPresented: pending), presenting: pending.wrappedValue) { filter in
             Button("Cancel", role: .cancel) { pending.wrappedValue = nil }
             Button("Enable") {
                 filter.enable()

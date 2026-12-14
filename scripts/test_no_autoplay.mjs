@@ -101,6 +101,7 @@ function createEnv(options = {}) {
           if (m?.action === "wblock:getSiteDisabledState") {
             if (options.siteDisabledUnknown) return Promise.reject(new Error("background unavailable"));
             if (options.siteDisabledMalformed) return Promise.resolve({ ok: true });
+            if (options.siteDisabledFailed) return Promise.resolve({ ok: false, disabled: false });
             return Promise.resolve({ ok: true, disabled: options.nativeDisabled === true });
           }
           if (m?.action === "wblock:noAutoplay:getState") {
@@ -260,6 +261,7 @@ const playResult = async (media) => { try { await media.play(); return "ok"; } c
     ["hostname-less frame", { hint: true, storage: { [ENABLED_KEY]: true }, hostname: "" }],
     ["unknown site-disabled error", { hint: true, storage: { [ENABLED_KEY]: true }, siteDisabledUnknown: true }],
     ["malformed site-disabled response", { hint: true, storage: { [ENABLED_KEY]: true }, siteDisabledMalformed: true }],
+    ["ok:false site-disabled response", { hint: true, storage: { [ENABLED_KEY]: true }, siteDisabledFailed: true }],
   ]) {
     const env = createEnv(opts);
     env.run();
@@ -292,10 +294,14 @@ const playResult = async (media) => { try { await media.play(); return "ok"; } c
   ps.run(); await settle();
   const count = () => ps.runtimeMessages.filter((m) => m?.action === "wblock:noAutoplay:getState").length;
   const booted = count();
-  ps.dispatchWindow("pageshow", { persisted: false }); await settle();
+  ps.dispatchWindow("pageshow", { persisted: false, isTrusted: true }); await settle();
   const afterInit = count();
-  ps.dispatchWindow("pageshow", { persisted: true }); await settle();
-  check("initial pageshow skips extra fetch; persisted pageshow refreshes", booted === 1 && afterInit === 1 && count() === 2);
+  ps.dispatchWindow("pageshow", { persisted: true, isTrusted: false }); await settle();
+  ps.dispatch("visibilitychange", { isTrusted: false }); await settle();
+  const afterForged = count();
+  ps.dispatchWindow("pageshow", { persisted: true, isTrusted: true }); await settle();
+  check("initial/forged pageshow & visibilitychange skip fetches; trusted persisted pageshow refreshes",
+    booted === 1 && afterInit === 1 && afterForged === 1 && count() === 2);
 }
 
 // 6. CSP fallback (#676), deferred documentElement & cancellation, zero mutation observers on armed gate

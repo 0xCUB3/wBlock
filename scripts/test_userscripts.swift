@@ -2,19 +2,11 @@ import Foundation
 import Network
 @testable import wBlockCoreService
 
-// Consolidated userscript suite covering matching, payload, metadata, URL/content
-// validation, file storage, downloads/mirrors, dependencies, updates, persistence
-// revisions, restore state, stale cleanup, and extension disk refresh.
+// Consolidated userscript suite: matching, payload, metadata, URL/content validation,
+// file storage, downloads/mirrors, dependencies, updates, revisions, restore, and disk refresh.
 
-private func fail(_ message: String) -> Never {
-    fputs("FAIL: \(message)\n", stderr)
-    exit(1)
-}
-
-private func expect(_ condition: Bool, _ message: String) {
-    if !condition { fail(message) }
-}
-
+private func fail(_ message: String) -> Never { fputs("FAIL: \(message)\n", stderr); exit(1) }
+private func expect(_ condition: Bool, _ message: String) { if !condition { fail(message) } }
 private func expectEqual<T: Equatable>(_ actual: T, _ expected: T, _ message: String) {
     if actual != expected { fail("\(message)\nactual: \(actual)\nexpected: \(expected)") }
 }
@@ -29,15 +21,9 @@ private final class FailingRemovalFileManager: FileManager, @unchecked Sendable 
 
 @MainActor
 private final class DownloadFixture {
-    enum Reply {
-        case content(Data, mime: String = "application/javascript", redirect: URL? = nil)
-        case failure(Error)
-    }
-    var replies: [Reply]
-    var requests: [URL] = []
-    var accepted: [UserScriptDownload.Content] = []
+    enum Reply { case content(Data, mime: String = "application/javascript", redirect: URL? = nil), failure(Error) }
+    var replies: [Reply]; var requests: [URL] = []; var accepted: [UserScriptDownload.Content] = []
     init(_ replies: [Reply]) { self.replies = replies }
-
     func fetch(_ url: URL) async throws -> UserScriptDownload.Content {
         let result = try await UserScriptDownload.fetch(from: url) { endpoint in
             self.requests.append(endpoint)
@@ -49,18 +35,14 @@ private final class DownloadFixture {
                     headerFields: ["Content-Type": mime, "Last-Modified": "Wed, 01 Oct 2025 00:00:00 GMT"])!)
             }
         }
-        accepted.append(result)
-        return result
+        accepted.append(result); return result
     }
 }
 
 private struct RouteResponse {
-    let status: String
-    let contentType: String
-    let cacheControl: String
-    let body: Data
-    static func text(_ body: String, status: String = "200 OK", contentType: String = "application/javascript", cacheControl: String = "no-store") -> RouteResponse {
-        RouteResponse(status: status, contentType: contentType, cacheControl: cacheControl, body: Data(body.utf8))
+    let status, contentType, cacheControl: String; let location: String?; let body: Data
+    static func text(_ body: String, status: String = "200 OK", contentType: String = "application/javascript", cacheControl: String = "no-store", location: String? = nil) -> RouteResponse {
+        RouteResponse(status: status, contentType: contentType, cacheControl: cacheControl, location: location, body: Data(body.utf8))
     }
 }
 
@@ -69,33 +51,46 @@ private final class LocalHTTPServer {
     private let listener: NWListener
     nonisolated(unsafe) var handler: (String) -> RouteResponse
     var port: UInt16 = 0
-
     init(handler: @escaping (String) -> RouteResponse) async throws {
         self.handler = handler
         let listener = try NWListener(using: .tcp, on: .any)
         self.listener = listener
-        listener.newConnectionHandler = { [weak self] connection in
-            connection.start(queue: .main)
-            connection.receive(minimumIncompleteLength: 1, maximumLength: 65_536) { data, _, _, _ in
-                let reqLine = data.flatMap { String(data: $0, encoding: .utf8) }?.split(separator: "\r\n", maxSplits: 1).first ?? ""
-                let parts = reqLine.split(separator: " ")
-                let path = parts.count >= 2 ? String(parts[1]) : "/"
-                let res = self?.handler(path) ?? .text("Not Found", status: "404 Not Found", contentType: "text/plain")
-                let head = "HTTP/1.1 \(res.status)\r\nContent-Type: \(res.contentType)\r\nCache-Control: \(res.cacheControl)\r\nContent-Length: \(res.body.count)\r\nConnection: close\r\n\r\n"
-                var payload = Data(head.utf8)
+        listener.newConnectionHandler = { [weak self] conn in
+            conn.start(queue: .main)
+            conn.receive(minimumIncompleteLength: 1, maximumLength: 65_536) { data, _, _, _ in
+                let parts = (data.flatMap { String(data: $0, encoding: .utf8) }?.split(separator: "\r\n", maxSplits: 1).first ?? "").split(separator: " ")
+                let res = self?.handler(parts.count >= 2 ? String(parts[1]) : "/") ?? .text("Not Found", status: "404 Not Found", contentType: "text/plain")
+                let loc = res.location.map { "Location: \($0)\r\n" } ?? ""
+                var payload = Data("HTTP/1.1 \(res.status)\r\nContent-Type: \(res.contentType)\r\nCache-Control: \(res.cacheControl)\r\n\(loc)Content-Length: \(res.body.count)\r\nConnection: close\r\n\r\n".utf8)
                 payload.append(res.body)
-                connection.send(content: payload, completion: .contentProcessed { _ in connection.cancel() })
+                conn.send(content: payload, completion: .contentProcessed { _ in conn.cancel() })
             }
         }
         listener.start(queue: .main)
-        while (listener.port?.rawValue ?? 0) == 0 {
-            try await Task.sleep(nanoseconds: 10_000_000)
-        }
+        while (listener.port?.rawValue ?? 0) == 0 { try await Task.sleep(nanoseconds: 10_000_000) }
         self.port = listener.port!.rawValue
     }
-
     var baseURL: String { "http://127.0.0.1:\(port)" }
     func stop() { listener.cancel() }
+}
+
+@MainActor
+private func makeIsolatedManager(dataDir: URL) async -> (UserScriptManager, ProtobufDataManager) {
+    let dm = ProtobufDataManager.makeIsolatedForTesting(dataDirectoryURL: dataDir)
+    await dm.loadData()
+    let m = UserScriptManager.makeIsolatedForTesting(dataManager: dm)
+    await m.waitUntilReady()
+    return (m, dm)
+}
+
+private func makeUS(_ name: String, extra: String = "", body: String = "void 0;") -> String {
+    "// ==UserScript==\n// @name \(name)\n// @match *://*/*\n\(extra)// ==/UserScript==\n\(body)"
+}
+
+private func makeLocalUS(_ name: String, content: String? = nil, enabled: Bool = false) -> UserScript {
+    var s = UserScript(name: name, content: content ?? makeUS(name))
+    s.parseMetadata(); s.isLocal = true; s.isEnabled = enabled
+    return s
 }
 
 @MainActor
@@ -103,12 +98,16 @@ private func withTempEnv(_ name: String, skipStartupDownloads: Bool = true, _ bo
     let root = FileManager.default.temporaryDirectory.appendingPathComponent("wblock-\(name)-\(UUID().uuidString)", isDirectory: true)
     let scripts = root.appendingPathComponent("userscripts", isDirectory: true)
     try FileManager.default.createDirectory(at: scripts, withIntermediateDirectories: true)
+    let suiteName = "wblock.test.\(name).\(UUID().uuidString)"
+    UserScriptModifiedStore.defaultsOverrideForTesting = UserDefaults(suiteName: suiteName)
     UserScriptManager.scriptsDirectoryOverrideForTesting = scripts
     UserScriptManager.skipsStartupDownloadsForTesting = skipStartupDownloads
     defer {
         WebExtensionRequestHandler.userScriptManagerOverrideForTesting = nil
         UserScriptManager.scriptsDirectoryOverrideForTesting = nil
         UserScriptManager.skipsStartupDownloadsForTesting = false
+        UserScriptModifiedStore.defaultsOverrideForTesting?.removePersistentDomain(forName: suiteName)
+        UserScriptModifiedStore.defaultsOverrideForTesting = nil
         try? FileManager.default.removeItem(at: root)
     }
     try await body(root, scripts)
@@ -120,7 +119,13 @@ struct UserScriptsSuite {
     static func main() async throws {
         if CommandLine.arguments.contains("--hostile-regex-probe") {
             let hostileURL = String(repeating: "a", count: 12_000) + "!"
-            exit(UserScript.matchesIncludePattern("/(a+)+$/", url: hostileURL) ? 2 : 0)
+            let regexHit = UserScript.matchesIncludePattern("/(a+)+$/", url: hostileURL)
+            let globHit = UserScript.matchesIncludePattern("https://" + String(repeating: "a?", count: 400) + "*", url: hostileURL)
+            let matchHit = UserScript.matchesMatchPattern("*://example.com/*" + String(repeating: "*a", count: 30) + "z", url: "https://example.com/" + hostileURL)
+            var multi = UserScript(name: "multi"); multi.matches = ["*://*/*"]
+            multi.excludes = (0..<200).map { "/(.+)+\($0)!$/" }
+            let excludeBypass = multi.matches(url: "https://example.com/" + String(repeating: "a", count: 2_000))
+            exit((regexHit || globHit || matchHit || excludeBypass) ? 2 : 0)
         }
 
         testMatchingAndPayload()
@@ -130,6 +135,7 @@ struct UserScriptsSuite {
         try testURLSupport()
         try testContentValidation()
         try testFileStorage()
+        try await testGMStorage()
         testRetiredSources()
         await testUpdateOperation()
         try await testDownloadAndMirrors()
@@ -140,7 +146,7 @@ struct UserScriptsSuite {
         try await testPayloadRevision()
         try await testExtensionDiskRefresh()
 
-        print("PASS: userscripts suite (16 sections)")
+        print("PASS: userscripts suite (17 sections)")
     }
 
     // MARK: - 1. Matching, Payload, Connect Policy, Digest & Cache
@@ -229,65 +235,69 @@ struct UserScriptsSuite {
         updateScript.updatesAutomatically = true; updateScript.isLocal = true
         expect(!updateScript.canUpdateAutomatically, "local remains local")
 
-        var endpoints = UserScript(name: "endpoints", url: URL(string: "https://example.com/original.user.js"), content: """
-            // ==UserScript==
-            // @name Endpoints
-            // @updateURL https://updates.example/meta.js
-            // @downloadURL https://updates.example/full.user.js
-            // ==/UserScript==
-            """)
+        var endpoints = UserScript(name: "endpoints", url: URL(string: "https://example.com/original.user.js"),
+            content: "// ==UserScript==\n// @name Endpoints\n// @updateURL https://updates.example/meta.js\n// @downloadURL https://updates.example/full.user.js\n// ==/UserScript==")
         endpoints.isLocal = false; endpoints.parseMetadata()
-        expectEqual(endpoints.updateURL, "https://updates.example/meta.js", "updateURL")
-        expectEqual(endpoints.downloadURL, "https://updates.example/full.user.js", "downloadURL")
-        expectEqual(endpoints.resolvedMetaURL?.absoluteString, "https://updates.example/meta.js", "resolvedMetaURL")
-        expectEqual(endpoints.resolvedDownloadURL?.absoluteString, "https://updates.example/full.user.js", "resolvedDownloadURL")
+        expect(endpoints.updateURL == "https://updates.example/meta.js" && endpoints.downloadURL == "https://updates.example/full.user.js"
+            && endpoints.resolvedMetaURL?.absoluteString == "https://updates.example/meta.js" && endpoints.resolvedDownloadURL?.absoluteString == "https://updates.example/full.user.js", "resolved endpoints")
 
-        // Regex includes/excludes + ReDoS bound + fragments
+        // Regex includes/excludes + ReDoS bound + fragments + fail-closed excludes + cache isolation
         expect(UserScript.matchesIncludePattern("/^https:\\/\\/www\\.example\\.com\\/docs\\//", url: "https://www.example.com/docs/start"), "regex @include match")
         expect(!UserScript.matchesIncludePattern("/^https:\\/\\/www\\.example\\.com\\/docs\\//", url: "https://www.example.com/other"), "regex @include reject")
         var regexScript = UserScript(name: "regex")
         regexScript.matches = ["https://example.com/*"]; regexScript.excludes = ["/\\/private(?:\\/|$)/"]
         expect(regexScript.matches(url: "https://example.com/public") && !regexScript.matches(url: "https://example.com/private/x"), "regex @exclude")
         expect(!UserScript.matchesIncludePattern("/" + String(repeating: "a", count: 4_096) + "/", url: "https://example.com/a"), "oversized regex fails closed")
+        func makeRegexExclude(_ pattern: String) -> UserScript {
+            var s = UserScript(name: "Ex", content: "// ==UserScript==\n// @name Ex\n// @match *://*/*\n// @exclude \(pattern)\n// ==/UserScript==\n")
+            s.parseMetadata(); return s
+        }
+        expect(!makeRegexExclude("/" + String(repeating: "a", count: 4_096) + "/").matches(url: "https://example.com/a"), "oversized regex @exclude fails closed")
+        expect(!makeRegexExclude("/(unclosed/").matches(url: "https://example.com/a"), "invalid regex @exclude fails closed")
+        expect(!makeRegexExclude("/^https:\\/\\/example\\.com\\/x/").matches(url: "https://example.com/" + String(repeating: "a", count: 17_000)), "oversized URL regex @exclude fails closed")
+        expect(!UserScript.matchesIncludePattern("regex:^https://example\\.com/a$", url: "https://example.com/a"), "glob starting with regex: stays literal")
+        expect(UserScript.matchesIncludePattern("/^https:\\/\\/example\\.com\\/a$/", url: "https://example.com/a"), "regex after regex: glob still compiles")
+        expect(!UserScript.matchesIncludePattern("regex:^https://example\\.com/a$", url: "https://example.com/a"), "glob after regex stays literal")
         expectHostileRegexProbeFinishes()
 
         var includeFragment = UserScript(name: "frag")
         includeFragment.includes = ["https://example.com/page#section"]
         expect(includeFragment.matches(url: "https://example.com/page#section"), "@include retains fragment")
+        var excludeFrag = UserScript(name: "exfrag")
+        excludeFrag.matches = ["https://example.com/*"]
+        excludeFrag.excludes = ["https://example.com/private", "/^https:\\/\\/example\\.com\\/secret$/", "https://example.com/page#hidden"]
+        expect(!excludeFrag.matches(url: "https://example.com/private#top") && !excludeFrag.matches(url: "https://example.com/secret#anchor"), "fragment cannot bypass @exclude")
+        expect(!excludeFrag.matches(url: "https://example.com/page#hidden") && excludeFrag.matches(url: "https://example.com/page#visible"), "fragment-specific @exclude still works")
+
+        expect(UserScript.matchesMatchPattern("*://*.payments.*/*", url: "https://payments.example/x")
+               && UserScript.matchesMatchPattern("*://*.payments.*/*", url: "https://api.payments.example/x")
+               && !UserScript.matchesMatchPattern("*://*.payments.*/*", url: "https://notpayments.example/x"), "apex + subdomain wildcard host")
+
+        var manyGrants = ["// ==UserScript==", "// @name Grants"]
+        for i in 0..<2_000 { manyGrants.append("// @grant GM_fn_\(i)"); manyGrants.append("// @require https://example.com/\(i).js") }
+        manyGrants.append(contentsOf: ["// @grant GM_fn_0", "// @require https://example.com/0.js", "// ==/UserScript=="])
+        var grantScript = UserScript(name: "grants", content: manyGrants.joined(separator: "\n"))
+        grantScript.parseMetadata()
+        expect(grantScript.grant.count == 2_000 && grantScript.grant.first == "GM_fn_0" && grantScript.require.count == 2_000, "linear O(n) @grant/@require dedup")
 
         // Magic .tld (#1151)
         for (pat, url, expected) in [
-            ("*://google.tld/*", "https://google.com/search", true),
-            ("*://google.tld/*", "https://google.co.uk/search", true),
-            ("*://google.tld/*", "https://google.com.au/search", true),
-            ("*://google.tld/*", "https://www.google.com/search", false),
-            ("*://google.tld/*", "https://google.evil.com/search", false),
-            ("*://google.tld/*", "https://google.yahoo.com/search", false),
-            ("*://google.tld/*", "https://co.uk/", false),
-            ("*://google.tld/*", "https://localhost/", false),
-            ("*://google.tld/*", "http://127.0.0.1/", false),
-            ("*://*.tld/*", "https://example.com/", false),
-            ("*://.tld/*", "https://example.com/", false),
-            ("*://*.google.tld/*", "https://google.com/", true),
-            ("*://*.google.tld/*", "https://www.google.co.jp/maps", true),
-            ("*://*.google.tld/*", "https://google.evil.com/", false),
-            ("*://*.google.tld/*", "https://evilgoogle.com/", false),
-            ("*://google.tld:8080/*", "https://google.co.uk:8080/x", true),
+            ("*://google.tld/*", "https://google.com/search", true), ("*://google.tld/*", "https://google.co.uk/search", true),
+            ("*://google.tld/*", "https://google.com.au/search", true), ("*://google.tld/*", "https://www.google.com/search", false),
+            ("*://google.tld/*", "https://google.evil.com/search", false), ("*://google.tld/*", "https://google.yahoo.com/search", false),
+            ("*://google.tld/*", "https://co.uk/", false), ("*://google.tld/*", "https://localhost/", false),
+            ("*://google.tld/*", "http://127.0.0.1/", false), ("*://*.tld/*", "https://example.com/", false),
+            ("*://.tld/*", "https://example.com/", false), ("*://*.google.tld/*", "https://google.com/", true),
+            ("*://*.google.tld/*", "https://www.google.co.jp/maps", true), ("*://*.google.tld/*", "https://google.evil.com/", false),
+            ("*://*.google.tld/*", "https://evilgoogle.com/", false), ("*://google.tld:8080/*", "https://google.co.uk:8080/x", true),
             ("*://google.tld:8080/*", "https://google.co.uk/x", false),
-        ] {
-            expectEqual(UserScript.matchesMatchPattern(pat, url: url), expected, "@match .tld \(pat) vs \(url)")
-        }
+        ] { expectEqual(UserScript.matchesMatchPattern(pat, url: url), expected, "@match .tld \(pat) vs \(url)") }
         for (pat, url, expected) in [
-            ("https://www.google.tld/search*", "https://www.google.co.uk/search?q=1", true),
-            ("http*://*.amazon.tld/dp/*", "https://www.amazon.co.jp/dp/B001", true),
-            ("http*://amazon.tld:8443/*", "https://amazon.de:8443/x", true),
-            ("https://www.google.tld/*", "https://www.google.evil.com/x", false),
-            ("https://*.tld/*", "https://example.com/x", false),
-            ("https://example.com/file.tld", "https://example.com/file.tld", true),
+            ("https://www.google.tld/search*", "https://www.google.co.uk/search?q=1", true), ("http*://*.amazon.tld/dp/*", "https://www.amazon.co.jp/dp/B001", true),
+            ("http*://amazon.tld:8443/*", "https://amazon.de:8443/x", true), ("https://www.google.tld/*", "https://www.google.evil.com/x", false),
+            ("https://*.tld/*", "https://example.com/x", false), ("https://example.com/file.tld", "https://example.com/file.tld", true),
             ("https://example.com/file.tld", "https://example.com/file.com", false),
-        ] {
-            expectEqual(UserScript.matchesIncludePattern(pat, url: url), expected, "@include .tld \(pat) vs \(url)")
-        }
+        ] { expectEqual(UserScript.matchesIncludePattern(pat, url: url), expected, "@include .tld \(pat) vs \(url)") }
         var indexedTLD = UserScript(name: "indexed tld")
         indexedTLD.matches = (0..<80).map { "https://pad\($0).invalid/*" } + ["*://*.google.tld/*"]
         indexedTLD.excludeMatches = (0..<80).map { "https://ex\($0).invalid/*" } + ["*://mail.google.tld/*"]
@@ -366,52 +376,38 @@ struct UserScriptsSuite {
 
         let page = URL(string: "https://page.invalid/")!
         for (entries, target, allowed) in [
-            (["example.org"], "https://sub.example.org/x", true),
-            (["example.org"], "https://evil-example.org/x", false),
-            (["example.org"], "https://example.org.evil/x", false),
-            (["self"], "https://page.invalid:8443/x", true),
-            (["self"], "https://sub.page.invalid/x", true),
-            (["mediafin.be"], "https://apps.page.invalid/x", true),
-            (["mediafin.be"], "https://otherpage.invalid/x", false),
-            (["mediafin.be"], "https://invalid/x", false),
-            (["localhost"], "http://localhost:8080/x", true),
-            (["*"], "file:///etc/passwd", false),
-            (["*"], "https://user:secret@example.org/", false),
-            (["*"], "https://anywhere.invalid/", true),
-            (["https://example.org"], "https://example.org/", false),
+            (["example.org"], "https://sub.example.org/x", true), (["example.org"], "https://evil-example.org/x", false),
+            (["example.org"], "https://example.org.evil/x", false), (["self"], "https://page.invalid:8443/x", true),
+            (["self"], "https://sub.page.invalid/x", false), (["example.org"], "https://sub.page.invalid/x", true),
+            (["mediafin.be"], "https://apps.page.invalid/x", true), (["mediafin.be"], "https://otherpage.invalid/x", false),
+            (["mediafin.be"], "https://invalid/x", false), (["localhost"], "http://localhost:8080/x", true),
+            (["*"], "file:///etc/passwd", false), (["*"], "https://user:secret@example.org/", false),
+            (["*"], "https://anywhere.invalid/", true), (["https://example.org"], "https://example.org/", false),
             ([String](), "https://page.invalid/", false),
-        ] {
-            expectEqual(UserScriptConnectPolicy(entries: entries, pageURL: page, pageSite: "page.invalid").allows(URL(string: target)!), allowed, "connect \(target) \(entries)")
-        }
+        ] { expectEqual(UserScriptConnectPolicy(entries: entries, pageURL: page, pageSite: "page.invalid").allows(URL(string: target)!), allowed, "connect \(target) \(entries)") }
         for (pageURL, site, target, allowed) in [
             ("https://www.telerama.fr/a", "telerama.fr", "https://apps.telerama.fr/tlr/v1", true),
             ("https://news.bbc.co.uk/", "bbc.co.uk", "https://www.bbc.co.uk/", true),
             ("https://news.bbc.co.uk/", "bbc.co.uk", "https://evil.co.uk/", false),
-            ("https://github.io/", nil, "https://me.github.io/", false),
-            ("https://github.io/", nil, "https://github.io/x", true),
-            ("http://10.0.1.1/", "1.1", "http://10.0.1.1/x", true),
-            ("http://10.0.1.1/", "1.1", "http://192.168.1.1/x", false),
+            ("https://github.io/", nil, "https://me.github.io/", false), ("https://github.io/", nil, "https://github.io/x", true),
+            ("http://10.0.1.1/", "1.1", "http://10.0.1.1/x", true), ("http://10.0.1.1/", "1.1", "http://192.168.1.1/x", false),
         ] as [(String, String?, String, Bool)] {
             expectEqual(UserScriptConnectPolicy(entries: ["mediafin.be"], pageURL: URL(string: pageURL)!, pageSite: site).allows(URL(string: target)!), allowed, "same-site connect")
         }
 
-        let session = URLSession(configuration: .ephemeral)
-        defer { session.invalidateAndCancel() }
+        let session = URLSession(configuration: .ephemeral); defer { session.invalidateAndCancel() }
         let redirectResponse = HTTPURLResponse(url: page, statusCode: 302, httpVersion: nil, headerFields: nil)!
         for (mode, target, allowed) in [("follow", page, true), ("follow", URL(string: "https://outside.invalid/")!, false), ("manual", page, false), ("error", page, false)] {
-            let task = session.dataTask(with: page)
-            var called = false
+            let task = session.dataTask(with: page); var called = false
             GMRedirectPolicyDelegate(policy: UserScriptConnectPolicy(entries: ["self"], pageURL: page, pageSite: "page.invalid"), redirect: mode)
                 .urlSession(session, task: task, willPerformHTTPRedirection: redirectResponse, newRequest: URLRequest(url: target)) { req in
                     called = true; expectEqual(req != nil, allowed, "redirect \(mode) \(target)")
                 }
-            expect(called, "redirect callback completed")
-            task.cancel()
+            expect(called, "redirect callback completed"); task.cancel()
         }
         let crossHost = URL(string: "https://allowed.invalid/")!
         var authed = URLRequest(url: crossHost)
-        authed.setValue("secret", forHTTPHeaderField: "Authorization")
-        authed.setValue("session=secret", forHTTPHeaderField: "Cookie")
+        authed.setValue("secret", forHTTPHeaderField: "Authorization"); authed.setValue("session=secret", forHTTPHeaderField: "Cookie")
         let rTask = session.dataTask(with: page)
         GMRedirectPolicyDelegate(policy: UserScriptConnectPolicy(entries: ["*"], pageURL: page, pageSite: "page.invalid"), redirect: "follow")
             .urlSession(session, task: rTask, willPerformHTTPRedirection: redirectResponse, newRequest: authed) { req in
@@ -419,12 +415,18 @@ struct UserScriptsSuite {
             }
         rTask.cancel()
 
-        var granted = UserScript(name: "grant")
-        expect(!granted.allowsGMXMLHttpRequest, "no grant")
-        granted.grant = ["GM_getValue"]; expect(!granted.allowsGMXMLHttpRequest, "unrelated grant")
-        granted.grant = ["GM_xmlhttpRequest"]; expect(granted.allowsGMXMLHttpRequest, "legacy XHR grant")
-        granted.grant = ["GM.xmlHttpRequest"]; expect(granted.allowsGMXMLHttpRequest, "promise XHR grant")
-        granted.grant.append("none"); expect(!granted.allowsGMXMLHttpRequest, "none vetoes XHR")
+        let redirectDelegate = UserScriptDownloadRedirectDelegate(requestedURL: URL(string: "https://example.com/s.user.js")!)
+        for (u, ok) in [("https://example.com/v2.user.js", true), ("http://example.com/v2.user.js", false), ("https://cdn.example.net/v2.user.js", true),
+                        ("https://127.0.0.1/x", false), ("https://[::1]/x", false), ("https://[2002:7f00:0001::]/x", false), ("https://router.local/x", false)] {
+            expectEqual(redirectDelegate.allows(URL(string: u)!), ok, "download redirect \(u)")
+        }
+        expect(UserScriptDownloadRedirectDelegate.isPublicIPAddress("93.184.216.34") && !UserScriptDownloadRedirectDelegate.isPublicIPAddress("169.254.169.254")
+               && !UserScriptDownloadRedirectDelegate.isPublicIPAddress("2001:db8::1"), "public IP check")
+
+        for (grants, ok) in [([], false), (["GM_getValue"], false), (["GM_xmlhttpRequest"], true), (["GM.xmlHttpRequest"], true), (["GM.xmlHttpRequest", "none"], false)] {
+            var s = UserScript(name: "grant"); s.grant = grants
+            expectEqual(s.allowsGMXMLHttpRequest, ok, "XHR grant \(grants)")
+        }
 
         // Streaming digest, PreparedPayloadCache & metadata marker boundaries
         expectEqual(UserStylePreprocessorService.digest("🔥 café"), "904f75fa52b79d70d6b1fe2eea03e599bdabcba35c3ed6c7e6f8ed8f555686d0", "SHA-256 UTF-8")
@@ -465,61 +467,39 @@ struct UserScriptsSuite {
     }
 
     private static func expectHostileRegexProbeFinishes() {
-        let p = Process()
-        p.executableURL = URL(fileURLWithPath: CommandLine.arguments[0])
-        p.arguments = ["--hostile-regex-probe"]
-        try! p.run()
+        let p = Process(); p.executableURL = URL(fileURLWithPath: CommandLine.arguments[0]); p.arguments = ["--hostile-regex-probe"]; try! p.run()
         let deadline = Date().addingTimeInterval(1.0)
         while p.isRunning && Date() < deadline { Thread.sleep(forTimeInterval: 0.01) }
         if p.isRunning { p.terminate(); p.waitUntilExit(); fail("hostile regex exceeded 1s deadline") }
         expectEqual(p.terminationStatus, 0, "hostile regex fails closed")
     }
 
-    // MARK: - 2. Persisted Pattern Budget
-
     private static func testPatternBudget() {
-        var lines = ["// ==UserScript==", "// @name budget test", "// @run-at document-start"]
-        for i in 0..<6_000 { lines.append("// @match *://example\(i).invalid/*") }
-        lines.append(contentsOf: ["// @match *://namemc.com/*", "// ==/UserScript=="])
-        let source = lines.joined(separator: "\n") + "\n(() => {})();\n"
-
-        var large = UserScript(name: "large", content: source)
-        large.parseMetadata()
+        let source = (["// ==UserScript==", "// @name budget test", "// @run-at document-start"]
+            + (0..<6_000).map { "// @match *://example\($0).invalid/*" }
+            + ["// @match *://namemc.com/*", "// ==/UserScript=="]).joined(separator: "\n") + "\n(() => {})();\n"
+        var large = UserScript(name: "large", content: source); large.parseMetadata()
         expect(large.matches.count == 6_001 && large.exceedsPersistedPatternBudget, "6k patterns exceed budget")
-
         var small = UserScript(name: "small", content: "// ==UserScript==\n// @match *://a.example/*\n// @match *://b.example/*\n// ==/UserScript==\n")
-        small.parseMetadata()
-        expect(!small.exceedsPersistedPatternBudget, "2 patterns under budget")
-
+        small.parseMetadata(); expect(!small.exceedsPersistedPatternBudget, "2 patterns under budget")
         let trimmed = large.withoutPersistedPatterns()
         expect(trimmed.matches.isEmpty && trimmed.excludeMatches.isEmpty && trimmed.includes.isEmpty && trimmed.excludes.isEmpty
-               && trimmed.id == large.id && trimmed.name == large.name && trimmed.runAt == large.runAt && trimmed.content == large.content,
-               "trimming clears only pattern arrays")
-        expect(!trimmed.matches(url: "https://namemc.com/x"), "trimmed requires hydration")
-
+               && trimmed.id == large.id && trimmed.name == large.name && trimmed.runAt == large.runAt && trimmed.content == large.content
+               && !trimmed.matches(url: "https://namemc.com/x"), "trimming clears only pattern arrays and requires hydration")
         var rehydrated = trimmed; rehydrated.content = source; rehydrated.parseMetadata()
         expect(rehydrated.matches.count == 6_001 && rehydrated.matches(url: "https://namemc.com/x") && !rehydrated.matches(url: "https://unrelated.invalid/"), "re-parse restores matching")
     }
 
-    // MARK: - 3. Metadata Emoji Strip (#484)
-
     private static func testMetadataEmojiStrip() {
-        var digits = UserScript(name: "fallback", content: "// ==UserScript==\n// @name Simple 123 Logger 1.0\n// @description Logs \"123\" to the console\n// @version 1.0\n// @match *://*/*\n// ==/UserScript==\n")
-        digits.parseMetadata()
-        expect(digits.name == "Simple 123 Logger 1.0" && digits.description == "Logs \"123\" to the console" && digits.version == "1.0", "digits preserved (#484)")
-
-        var emoji = UserScript(name: "fallback", content: "// ==UserScript==\n// @name 🔥 Cool Script 2.0 🇺🇸\n// @description Helps with ads ✨\n// @match *://example.com/*\n// ==/UserScript==\n")
-        emoji.parseMetadata()
-        expect(emoji.name == "Cool Script 2.0" && emoji.description == "Helps with ads", "emoji stripped while digits remain")
-
-        var style = UserScript(name: "fallback", content: "/* ==UserStyle==\n@name Dark Theme 2024\n@description Makes example.com dark in 2024\n@version 2.1.0\n==/UserStyle== */\n@-moz-document domain(\"example.com\") { body { background: #111; } }\n")
-        style.parseMetadata()
-        expect(style.isUserStyle && style.name == "Dark Theme 2024" && style.description == "Makes example.com dark in 2024", "userstyle digits preserved")
-
-        var ascii = UserScript(name: "fallback", content: "// ==UserScript==\n// @name Script #1 * v2\n// @description Uses # and * freely\n// ==/UserScript==\n")
-        ascii.parseMetadata()
-        expect(ascii.name == "Script #1 * v2" && ascii.description == "Uses # and * freely", "ASCII # and * preserved")
-
+        for (src, name, desc, ver, isStyle) in [
+            ("// ==UserScript==\n// @name Simple 123 Logger 1.0\n// @description Logs \"123\" to the console\n// @version 1.0\n// @match *://*/*\n// ==/UserScript==\n", "Simple 123 Logger 1.0", "Logs \"123\" to the console", "1.0" as String?, false),
+            ("// ==UserScript==\n// @name 🔥 Cool Script 2.0 🇺🇸\n// @description Helps with ads ✨\n// @match *://example.com/*\n// ==/UserScript==\n", "Cool Script 2.0", "Helps with ads", nil, false),
+            ("/* ==UserStyle==\n@name Dark Theme 2024\n@description Makes example.com dark in 2024\n@version 2.1.0\n==/UserStyle== */\n@-moz-document domain(\"example.com\") { body { background: #111; } }\n", "Dark Theme 2024", "Makes example.com dark in 2024", "2.1.0", true),
+            ("// ==UserScript==\n// @name Script #1 * v2\n// @description Uses # and * freely\n// ==/UserScript==\n", "Script #1 * v2", "Uses # and * freely", nil, false),
+        ] {
+            var s = UserScript(name: "fallback", content: src); s.parseMetadata()
+            expect(s.name == name && s.description == desc && s.isUserStyle == isStyle && (ver == nil || s.version == ver!), "metadata strip \(name)")
+        }
         var refreshed = UserScript(name: "tinyShield", content: ""); refreshed.version = "4.0.2"
         refreshed.replaceContentAndParseMetadata("// ==UserScript==\n// @name tinyShield\n// @version 4.0.6\n// ==/UserScript==\n")
         expectEqual(refreshed.version, "4.0.6", "replaceContentAndParseMetadata refreshes version")
@@ -578,60 +558,44 @@ struct UserScriptsSuite {
 
         expect(UserScriptDisplayCategory.allCases == [.protection, .video, .reading, .experimental, .appearance, .other], "category order")
         for def in BuiltInUserScripts.definitions {
-            let expected: UserScriptDisplayCategory = switch def.basicGroup {
-            case .protection: .protection
-            case .video: .video
-            case .reading: .reading
-            case nil: def.isBeta ? .experimental : .other
-            }
+            let expected: UserScriptDisplayCategory = def.basicGroup == .protection ? .protection : def.basicGroup == .video ? .video : def.basicGroup == .reading ? .reading : (def.isBeta ? .experimental : .other)
             expectEqual(UserScriptDisplayCategorySupport.category(isUserStyle: false, builtInGroup: def.basicGroup, persistedCategory: .scripts, isBeta: def.isBeta), expected, def.name)
         }
-        expect(UserScriptDisplayCategorySupport.category(isUserStyle: false, builtInGroup: nil, persistedCategory: .scriptBlocking) == .protection, "legacy scriptBlocking")
-        expect(UserScriptDisplayCategorySupport.category(isUserStyle: false, builtInGroup: nil, persistedCategory: .scriptFunctionality) == .other, "legacy scriptFunctionality")
-        expect(UserScriptDisplayCategorySupport.category(isUserStyle: true, builtInGroup: nil, persistedCategory: .scripts) == .appearance, "userstyle defaults to appearance")
-        expect(UserScriptDisplayCategorySupport.category(isUserStyle: false, builtInGroup: nil, persistedCategory: .scriptExperimental) == .experimental, "custom experimental")
+        for (isStyle, cat, exp) in [(false, FilterListCategory.scriptBlocking, UserScriptDisplayCategory.protection), (false, .scriptFunctionality, .other), (true, .scripts, .appearance), (false, .scriptExperimental, .experimental)] {
+            expectEqual(UserScriptDisplayCategorySupport.category(isUserStyle: isStyle, builtInGroup: nil, persistedCategory: cat), exp, "category \(cat)")
+        }
     }
-
-    // MARK: - 5. URL Support
 
     private static func testURLSupport() throws {
         for (raw, path) in [
-            ("https://example.com/script.js", "/script.js"),
-            ("https://example.com/script.user.js", "/script.user.js"),
-            ("https://example.com/raw?file=script.user.js", "/raw"),
+            ("https://example.com/script.js", "/script.js"), ("https://example.com/script.user.js", "/script.user.js"),
+            ("https://example.com/raw?file=script.user.js", "/raw"), ("\nhttps://example.com/script.user.js\n", "/script.user.js"),
             ("https://gitflic.ru/project/magnolia1234/bypass-paywalls-clean-filters/blob/raw?file=userscript/bpc.en.user.js", "/project/magnolia1234/bypass-paywalls-clean-filters/blob/raw"),
-            ("\nhttps://example.com/script.user.js\n", "/script.user.js"),
-        ] {
-            expectEqual(UserScriptURLSupport.validatedRemoteURL(from: raw)?.path, path, "valid URL \(raw)")
-        }
+        ] { expectEqual(UserScriptURLSupport.validatedRemoteURL(from: raw)?.path, path, "valid URL \(raw)") }
         for raw in ["https://example.com/script.txt", "ftp://example.com/script.js", "https://example.com/raw?file=script.txt"] {
             expect(UserScriptURLSupport.validatedRemoteURL(from: raw) == nil, "invalid URL \(raw)")
         }
-        expectEqual(UserScriptURLSupport.displayName(forRemoteURL: URL(string: "https://example.com/foo.js")!), "foo", "strip .js")
-        expectEqual(UserScriptURLSupport.displayName(forRemoteURL: URL(string: "https://example.com/foo.user.js")!), "foo", "strip .user.js")
-        expectEqual(UserScriptURLSupport.normalizePastedURL("\nhttps://example.com/script.user.js\n\n"), "https://example.com/script.user.js", "strip blank lines")
-        expectEqual(UserScriptURLSupport.normalizePastedURL("https://greasyfork.org/scripts/123-very-long-name/\nscript.user.js"), "https://greasyfork.org/scripts/123-very-long-name/script.user.js", "rejoin wrapped URL")
+        for (u, name) in [("https://example.com/foo.js", "foo"), ("https://example.com/foo.user.js", "foo")] {
+            expectEqual(UserScriptURLSupport.displayName(forRemoteURL: URL(string: u)!), name, "displayName \(u)")
+        }
         let bulk = "https://example.com/one.user.js\nhttps://example.com/two.user.js"
-        expectEqual(UserScriptURLSupport.normalizePastedURL(bulk), bulk, "keep bulk separate")
-        expectEqual(UserScriptURLSupport.parseRemoteURLs(from: bulk).map(\.lastPathComponent), ["one.user.js", "two.user.js"], "parse bulk")
-        expectEqual(UserScriptURLSupport.parseRemoteURLs(from: "https://example.com/wrapped/\nscript.user.js").map(\.lastPathComponent), ["script.user.js"], "parse wrapped")
-        expectEqual(UserScriptURLSupport.parseRemoteURLs(from: "https://example.com/one.user.js\nnot a URL"), [], "reject mixed")
-        expectEqual(UserScriptURLSupport.appendingPastedURLs("https://example.com/two.user.js", to: "https://example.com/one.user.js\n"), bulk, "append URL (#642)")
-        expectEqual(UserScriptURLSupport.appendingPastedURLs("https://example.com/one.user.js", to: "https://example.com/one.user.js"), "https://example.com/one.user.js", "drop duplicate")
-        expectEqual(UserScriptURLSupport.appendingPastedURLs("https://example.com/wrapped/\nscript.user.js", to: ""), "https://example.com/wrapped/script.user.js", "rejoin into empty")
-
+        for (raw, exp) in [("\nhttps://example.com/script.user.js\n\n", "https://example.com/script.user.js"), ("https://greasyfork.org/scripts/123-very-long-name/\nscript.user.js", "https://greasyfork.org/scripts/123-very-long-name/script.user.js"), (bulk, bulk)] {
+            expectEqual(UserScriptURLSupport.normalizePastedURL(raw), exp, "normalizePastedURL")
+        }
+        for (raw, exp) in [(bulk, ["one.user.js", "two.user.js"]), ("https://example.com/wrapped/\nscript.user.js", ["script.user.js"]), ("https://example.com/one.user.js\nnot a URL", [])] {
+            expectEqual(UserScriptURLSupport.parseRemoteURLs(from: raw).map(\.lastPathComponent), exp, "parseRemoteURLs")
+        }
+        for (pasted, existing, exp) in [("https://example.com/two.user.js", "https://example.com/one.user.js\n", bulk), ("https://example.com/one.user.js", "https://example.com/one.user.js", "https://example.com/one.user.js"), ("https://example.com/wrapped/\nscript.user.js", "", "https://example.com/wrapped/script.user.js")] {
+            expectEqual(UserScriptURLSupport.appendingPastedURLs(pasted, to: existing), exp, "appendingPastedURLs")
+        }
         let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".txt")
         defer { try? FileManager.default.removeItem(at: file) }
         try "\u{FEFF}# URL list\n https://example.com/one.user.js \n\n// comment\n".write(to: file, atomically: true, encoding: .utf8)
         expectEqual(try UserScriptURLSupport.urlListText(fromFile: file), "https://example.com/one.user.js", "BOM/comments/whitespace")
         _ = try file.resourceValues(forKeys: [.fileSizeKey])
         try Data(repeating: 32, count: UserScriptImportLimits.maximumSourceFileBytes + 1).write(to: file)
-        do {
-            _ = try UserScriptURLSupport.urlListText(fromFile: file)
-            fail("oversized URL list must fail")
-        } catch {
-            expectEqual((error as NSError).domain, "wBlock.urlListImport", "oversized error domain")
-        }
+        do { _ = try UserScriptURLSupport.urlListText(fromFile: file); fail("oversized URL list must fail") }
+        catch { expectEqual((error as NSError).domain, "wBlock.urlListImport", "oversized error domain") }
     }
 
     // MARK: - 6. Content Validation
@@ -666,6 +630,8 @@ struct UserScriptsSuite {
             }
         }
         for bad in [Data(), Data(" \n\t".utf8), Data([0xff, 0xfe])] { expectRejected(bad) }
+        let manyComments = String(repeating: "<!-->", count: 100_000) + "<!doctype html><html><body>hi</body></html>"
+        expect(UserScriptContentValidation.isHTMLDocument(manyComments), "linear comment preamble scanning")
     }
 
     // MARK: - 7. File Storage
@@ -702,12 +668,21 @@ struct UserScriptsSuite {
         expect(decoded() == nil, "removed never uses cache")
 
         try write("legacy", ext, "legacy.user.js")
-        expect(read([shared, ext], "legacy.user.js") == "legacy" && read([shared], "legacy.user.js") == "legacy", "legacy migrates to shared")
+        expect(read([shared, ext], "legacy.user.js") == "legacy" && read([shared], "legacy.user.js") == "legacy"
+               && !FileManager.default.fileExists(atPath: ext.appendingPathComponent("legacy.user.js").path), "legacy moves to shared")
         try write("authoritative", shared, "legacy.user.js")
         expectEqual(read([shared, ext], "legacy.user.js"), "authoritative", "migration preserves shared updates")
         try write("{\"css\":\"new\"}", shared, "script.resources.json"); try write("{\"css\":\"old\"}", ext, "script.resources.json")
         let res = UserScriptFileStorage.read(fileName: "script.resources.json", directories: [shared, ext]) { try? JSONDecoder().decode([String: String].self, from: $0) }
         expect(res?["css"] == "new" && read([ext]) == "old" && read([shared, ext], "missing") == nil && read([]) == nil, "resources & fallbacks")
+
+        let staleID = UUID(), missingID = UUID()
+        try write("shared-copy", shared, "\(staleID).user.js"); try write("stale-private", ext, "\(staleID).user.js")
+        try write("disabled-remote", ext, "\(missingID).user.js"); try write("keep-me", ext, "notes.txt")
+        UserScriptFileStorage.pruneLegacyPrivateCopies(in: ext, sharedDirectory: shared, disabledRemoteIDs: [missingID])
+        expect(!FileManager.default.fileExists(atPath: ext.appendingPathComponent("\(staleID).user.js").path)
+               && !FileManager.default.fileExists(atPath: ext.appendingPathComponent("\(missingID).user.js").path)
+               && FileManager.default.fileExists(atPath: ext.appendingPathComponent("notes.txt").path), "pruneLegacyPrivateCopies removes stale & disabled private copies")
 
         let artifacts = ["script.user.js", "script.resources.json", "script.user.css.compiled.v1.json"]
         for d in [shared, app] {
@@ -739,6 +714,45 @@ struct UserScriptsSuite {
         UserScriptFileStorage.removeOrphans(keeping: [kept], directories: [scripts])
         let left = Set(try FileManager.default.contentsOfDirectory(atPath: scripts.path))
         expect(left.isSuperset(of: ["\(kept).user.js", "notes.txt", "\(orphan)"]) && left.isDisjoint(with: names[1...3]) && left.count == 4, "orphan removal")
+
+        // UserScriptModifiedStore bounds & pruning + UserScriptPersistence.rebase stale-field protection
+        let modSuite = "wblock.test.mod.\(UUID().uuidString)"
+        let modDefaults = UserDefaults(suiteName: modSuite)!
+        UserScriptModifiedStore.defaultsOverrideForTesting = modDefaults
+        defer { modDefaults.removePersistentDomain(forName: modSuite); UserScriptModifiedStore.defaultsOverrideForTesting = nil }
+        let keptURL = URL(string: "https://example.com/kept.user.js")!
+        let droppedURL = URL(string: "https://example.com/dropped.user.js")!
+        let hugeURL = URL(string: "https://example.com/" + String(repeating: "a", count: 5_000))!
+        UserScriptModifiedStore.record("Wed, 01 Oct 2025 00:00:00 GMT", for: [keptURL, droppedURL, hugeURL])
+        UserScriptModifiedStore.record(String(repeating: "x", count: 200), for: droppedURL)
+        expect(UserScriptModifiedStore.date(for: keptURL) != nil && UserScriptModifiedStore.date(for: hugeURL) == nil && UserScriptModifiedStore.date(for: droppedURL) == nil, "modified store bounds")
+        UserScriptModifiedStore.record("Wed, 01 Oct 2025 00:00:00 GMT", for: droppedURL)
+        UserScriptModifiedStore.prune(keeping: [UserScript(name: "kept", url: keptURL)])
+        expect(UserScriptModifiedStore.date(for: keptURL) != nil && UserScriptModifiedStore.date(for: droppedURL) == nil, "modified store prune")
+
+        var baseA = Wblock_Data_UserScriptData(); baseA.id = UUID().uuidString; baseA.name = "A"; baseA.url = keptURL.absoluteString; baseA.updatesAutomatically = true
+        var baseB = Wblock_Data_UserScriptData(); baseB.id = UUID().uuidString; baseB.name = "B"; baseB.url = droppedURL.absoluteString
+        var persistedA = baseA; persistedA.updatesAutomatically = false
+        var editedB = baseB; editedB.isEnabled = true
+        let rebased = UserScriptPersistence.rebase(persisted: [persistedA, baseB], incoming: [baseA, editedB], baseline: [baseA, baseB])
+        expect(rebased.first(where: { $0.id == baseA.id })?.updatesAutomatically == false
+               && rebased.first(where: { $0.id == baseB.id })?.isEnabled == true, "rebase preserves untouched persisted fields")
+    }
+
+    private static func testGMStorage() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("wblock-gm-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let storage = UserScriptStorageManager(directoryURL: dir)
+        let id = UUID()
+        expect((await storage.setSerializedValue("\"one\"", forKey: "k1", scriptID: id.uuidString.lowercased())).ok, "lowercase UUID accepted")
+        expect((await storage.setSerializedValue("\"two\"", forKey: "k2", scriptID: id.uuidString.uppercased())).ok, "uppercase UUID canonicalized")
+        expectEqual(await storage.snapshot(for: id.uuidString), ["k1": "\"one\"", "k2": "\"two\""], "case variants share single bucket")
+        expect(!(await storage.setSerializedValue("\"bad\"", forKey: "k", scriptID: "not-a-uuid")).ok, "non-UUID rejected")
+        await storage.removeValues(forScriptIDs: [id])
+        expectEqual(await storage.snapshot(for: id.uuidString), [:], "removeValues clears deleted script storage")
+        _ = await storage.setSerializedValue("\"x\"", forKey: "k", scriptID: id.uuidString)
+        _ = await storage.reset()
+        expectEqual(await storage.snapshot(for: id.uuidString), [:], "reset clears storage under lock")
     }
 
     // MARK: - 8. Retired Sources
@@ -869,46 +883,35 @@ struct UserScriptsSuite {
         expectEqual(custom.requests, [customURL], "custom plain JS allowed")
     }
 
-    // MARK: - 11. Stale Extension Cleanup & Auto-Update Opt-In (#1041, #1212)
-
     private static func testStaleExtensionCleanup() async throws {
         try await withTempEnv("stale-cleanup") { root, scripts in
             let data = root.appendingPathComponent("data", isDirectory: true)
-            @MainActor func makeManager() async -> (UserScriptManager, ProtobufDataManager) {
-                let dm = ProtobufDataManager.makeIsolatedForTesting(dataDirectoryURL: data)
-                await dm.loadData()
-                let m = UserScriptManager.makeIsolatedForTesting(dataManager: dm)
-                await m.waitUntilReady()
-                return (m, dm)
-            }
-            let (ext, extData) = await makeManager()
-            let (app, appData) = await makeManager()
+            let (ext, extData) = await makeIsolatedManager(dataDir: data)
+            let (app, appData) = await makeIsolatedManager(dataDir: data)
             guard let script = app.userScripts.first(where: { $0.name == "AdGuard Extra" }),
                   let disabled = app.userScripts.first(where: { $0.name == "Bypass Paywalls Clean" }),
                   ext.userScripts.first(where: { $0.id == script.id })?.isEnabled == false else { fail("seeded AdGuard Extra") }
-
             func writeStub(_ s: UserScript) throws -> URL {
                 let f = scripts.appendingPathComponent("\(s.id.uuidString).user.js")
-                try "// ==UserScript==\n// @name \(s.name)\n// @match *://*/*\n// ==/UserScript==\nvoid 0;\n".write(to: f, atomically: true, encoding: .utf8)
-                return f
+                try makeUS(s.name).write(to: f, atomically: true, encoding: .utf8); return f
             }
             let file = try writeStub(script), disabledFile = try writeStub(disabled)
+            guard let pinned = app.userScripts.first(where: { $0.id != script.id && $0.id != disabled.id && !$0.isLocal && !$0.isEnabled }) else { fail("seeded pinned candidate") }
+            let pinnedFile = try writeStub(pinned)
+            await app.setUserScript(pinned, autoUpdateToggle: false, categoryEnabled: true)
             let due = UserScriptManager.scriptsRequiringNetworkCheck([script, disabled],
-                lastChecked: { Date(timeIntervalSince1970: $0 == script.id ? 101 : 99) },
-                interval: 3600, now: Date(timeIntervalSince1970: 100))
+                lastChecked: { Date(timeIntervalSince1970: $0 == script.id ? 101 : 99) }, interval: 3600, now: Date(timeIntervalSince1970: 100))
             expectEqual(due.map(\.id), [script.id], "only future script timestamp expires on rollback")
             await app.setUserScript(script, isEnabled: true)
             let now = Int64(Date().timeIntervalSince1970)
             await extData.setScriptLastChecked(Dictionary(uniqueKeysWithValues: ext.userScripts.map { ($0.id.uuidString, now) }))
             _ = await ext.autoUpdateEnabledUserScripts(skipFresh: true)
-            expect(FileManager.default.fileExists(atPath: file.path), "stale ext must not delete app-enabled script")
-            expect(!FileManager.default.fileExists(atPath: disabledFile.path), "cleanup removes globally disabled script")
-
+            expect(FileManager.default.fileExists(atPath: file.path) && !FileManager.default.fileExists(atPath: disabledFile.path)
+                   && FileManager.default.fileExists(atPath: pinnedFile.path), "cleanup keeps enabled & pinned, removes disabled auto-update")
             expect(await app.autoUpdateCandidateCount(skipFresh: false) > 0, "enabled script eligible when autoUpdate on")
             await appData.setAutoUpdateEnabled(false)
-            let c1 = await app.autoUpdateCandidateCount(skipFresh: false)
-            let c2 = await app.autoUpdateCandidateCount(skipFresh: true)
-            expect(c1 == 0 && c2 == 0, "autoUpdateEnabled=false suppresses all")
+            let cAll = await app.autoUpdateCandidateCount(skipFresh: false), cFresh = await app.autoUpdateCandidateCount(skipFresh: true)
+            expect(cAll == 0 && cFresh == 0, "autoUpdateEnabled=false suppresses all")
             await appData.setAutoUpdateCategories(filtersEnabled: true, userScriptsEnabled: false)
             expect(await app.autoUpdateCandidateCount(skipFresh: false) == 0, "userScriptsEnabled=false suppresses default")
             let target = app.userScripts.first(where: { $0.id == script.id })!
@@ -919,176 +922,155 @@ struct UserScriptsSuite {
         }
     }
 
-    // MARK: - 12. Update Unchanged Source
-
     private static func testUpdateUnchangedSource() async throws {
         nonisolated(unsafe) var servedVersion = "1.0"
-        let server = try await LocalHTTPServer { _ in
-            .text("// ==UserScript==\n// @name Update Probe\n// @version \(servedVersion)\n// @match *://*/*\n// ==/UserScript==\nvoid 0;", cacheControl: "max-age=300")
-        }
+        let server = try await LocalHTTPServer { _ in .text(makeUS("Update Probe", extra: "// @version \(servedVersion)\n"), cacheControl: "max-age=300") }
         defer { server.stop() }
         let url = URL(string: "\(server.baseURL)/probe.user.js")!
-
         try await withTempEnv("update-unchanged") { root, _ in
-            let store = ProtobufDataManager.makeIsolatedForTesting(dataDirectoryURL: root)
-            await store.loadData()
-            let manager = UserScriptManager.makeIsolatedForTesting(dataManager: store)
-            await manager.waitUntilReady()
-
+            let (manager, _) = await makeIsolatedManager(dataDir: root)
             expect(await manager.addUserScript(from: url) == nil, "install probe")
             let script = manager.userScripts.first { $0.url == url }!
             expectEqual(script.version, "1.0", "initial version")
             expect(!(await manager.updateUserScript(script, showAlerts: false)), "unchanged source must not report updated")
-
             servedVersion = "1.1"
             expect(await manager.updateUserScript(script, showAlerts: false), "real bump updates")
             expectEqual(manager.userScript(withId: script.id)?.version, "1.1", "in-memory bump")
-            let restarted = ProtobufDataManager.makeIsolatedForTesting(dataDirectoryURL: root)
-            await restarted.loadData()
+            let restarted = ProtobufDataManager.makeIsolatedForTesting(dataDirectoryURL: root); await restarted.loadData()
             expectEqual(restarted.getUserScripts().first { $0.id == script.id }?.version, "1.1", "persisted bump")
         }
     }
 
-    // MARK: - 13. Dependency Downloads (@require / @resource)
-
     private static func testDependencyDownload() async throws {
-        nonisolated(unsafe) var routes: [String: RouteResponse] = [:]
-        let server = try await LocalHTTPServer { path in
-            routes[path] ?? .text("Not Found", status: "404 Not Found", contentType: "text/plain")
-        }
+        nonisolated(unsafe) var routes: [String: RouteResponse] = [:]; nonisolated(unsafe) var requestedPaths: [String] = []
+        let server = try await LocalHTTPServer { path in requestedPaths.append(path); return routes[path] ?? .text("Not Found", status: "404 Not Found", contentType: "text/plain") }
         defer { server.stop() }
         let base = server.baseURL
-
         try await withTempEnv("dep-download") { root, _ in
-            let store = ProtobufDataManager.makeIsolatedForTesting(dataDirectoryURL: root)
-            await store.loadData()
-            let manager = UserScriptManager.makeIsolatedForTesting(dataManager: store)
-            await manager.waitUntilReady()
-
-            // 1. 403, 2. Anubis protection page, 3. Ordinary HTML @require
-            let badRequires: [(String, RouteResponse, String)] = [
-                ("403", .text("Forbidden", status: "403 Forbidden", contentType: "text/plain"), "403"),
+            let (manager, store) = await makeIsolatedManager(dataDir: root)
+            for (tag, response, expectedSubstr) in [
+                ("403", RouteResponse.text("Forbidden", status: "403 Forbidden", contentType: "text/plain"), "403"),
                 ("anubis", .text("<!doctype html><html><head><title>Making sure you're not a bot!</title></head><body><div id=\"anubis_challenge\"></div></body></html>", contentType: "text/html"), "protection"),
                 ("html", .text("<!doctype html><html><body>Sign in</body></html>", contentType: "text/html"), "html"),
-            ]
-            for (tag, response, expectedSubstr) in badRequires {
+            ] {
                 routes["/helper-\(tag).js"] = response
-                routes["/script-\(tag).user.js"] = .text("// ==UserScript==\n// @name Bad \(tag)\n// @version 1.0\n// @match *://*/*\n// @require \(base)/helper-\(tag).js\n// ==/UserScript==\nvoid 0;")
+                routes["/script-\(tag).user.js"] = .text(makeUS("Bad \(tag)", extra: "// @version 1.0\n// @require \(base)/helper-\(tag).js\n"))
                 let err = await manager.addUserScript(from: URL(string: "\(base)/script-\(tag).user.js")!)
                 guard case .requireDownloadFailed(_, let reason) = err as? UserScriptImportError else { fail("expected requireDownloadFailed for \(tag), got \(String(describing: err))") }
-                expect(reason.lowercased().contains(expectedSubstr), "reason for \(tag): \(reason)")
-                expect(!manager.userScripts.contains { $0.name == "Bad \(tag)" }, "broken \(tag) not saved")
+                expect(reason.lowercased().contains(expectedSubstr) && !manager.userScripts.contains { $0.name == "Bad \(tag)" }, "broken \(tag) rejected: \(reason)")
             }
-
-            // 4. Local file:// @require rejected
-            let localErr = await manager.addUserScript(fromSourceContent: "// ==UserScript==\n// @name Invalid Local\n// @match *://*/*\n// @require file:///etc/passwd\n// ==/UserScript==\nvoid 0;")
+            let localErr = await manager.addUserScript(fromSourceContent: makeUS("Invalid Local", extra: "// @require file:///etc/passwd\n"))
             guard case .requireDownloadFailed = localErr as? UserScriptImportError else { fail("file:// @require must fail") }
             expect(!manager.userScripts.contains { $0.name == "Invalid Local" }, "invalid local not saved")
 
-            // 5. @resource 404 rejected
             routes["/helper-ok.js"] = .text("window.__settingsHelperReady = true;")
-            routes["/res-404.user.js"] = .text("// ==UserScript==\n// @name Missing Res\n// @match *://*/*\n// @require \(base)/helper-ok.js\n// @resource settingsCSS \(base)/missing.css\n// ==/UserScript==\nvoid 0;")
+            routes["/res-404.user.js"] = .text(makeUS("Missing Res", extra: "// @require \(base)/helper-ok.js\n// @resource settingsCSS \(base)/missing.css\n"))
             let resErr = await manager.addUserScript(from: URL(string: "\(base)/res-404.user.js")!)
             guard case .resourceDownloadFailed(let rName, _, let rReason) = resErr as? UserScriptImportError, rName == "settingsCSS", rReason.contains("404") else { fail("resource 404") }
             expect(!manager.userScripts.contains { $0.name == "Missing Res" }, "missing resource not saved")
 
-            // 6. Valid @require + tab-separated @resource succeeds
             routes["/settings.css"] = .text(".panel { display: block; }", contentType: "text/css")
             let workingURL = URL(string: "\(base)/working.user.js")!
-            routes["/working.user.js"] = .text("// ==UserScript==\n// @name Working\n// @version 1.0\n// @match *://*/*\n// @require \(base)/helper-ok.js\n// @resource\tsettingsCSS\t\(base)/settings.css\n// ==/UserScript==\nwindow.run();")
+            routes["/working.user.js"] = .text(makeUS("Working", extra: "// @version 1.0\n// @require \(base)/helper-ok.js\n// @resource\tsettingsCSS\t\(base)/settings.css\n", body: "window.run();"))
             expect(await manager.addUserScript(from: workingURL) == nil, "valid script installs")
             let installed = manager.userScripts.first { $0.url == workingURL }!
             expect(installed.content.contains("window.__settingsHelperReady = true;") && installed.resourceContents["settingsCSS"] != nil, "bundled helper + resource")
 
-            // 7. Failing update preserves working script
             routes["/helper-ok.js"] = .text("Unavailable", status: "503 Service Unavailable", contentType: "text/plain")
-            routes["/working.user.js"] = .text("// ==UserScript==\n// @name Working\n// @version 2.0\n// @match *://*/*\n// @require \(base)/helper-ok.js\n// @resource\tsettingsCSS\t\(base)/settings.css\n// ==/UserScript==\nwindow.runV2();")
-            expect(!(await manager.updateUserScript(installed, showAlerts: true)), "update fails on 503")
-            expect(manager.hasError && manager.errorMessage.contains("503"), "surfaces 503")
+            routes["/working.user.js"] = .text(makeUS("Working", extra: "// @version 2.0\n// @require \(base)/helper-ok.js\n// @resource\tsettingsCSS\t\(base)/settings.css\n", body: "window.runV2();"))
+            expect(!(await manager.updateUserScript(installed, showAlerts: true)) && manager.hasError && manager.errorMessage.contains("503"), "update fails on 503")
             let preserved = manager.userScript(withId: installed.id)!
             expect(preserved.version == "1.0" && preserved.content.contains("window.__settingsHelperReady = true;") && preserved.resourceContents["settingsCSS"] != nil, "working script preserved")
 
-            // 8. remoteSync of already-bundled script does not double-bundle
-            let bundled = "// @require \(base)/helper-ok.js\nwindow.__settingsHelperReady = true;\n\n// ==UserScript==\n// @name Synced Local\n// @match *://*/*\n// @require \(base)/helper-ok.js\n// ==/UserScript==\nwindow.run();"
+            let bundled = "// @require \(base)/helper-ok.js\nwindow.__settingsHelperReady = true;\n\n" + makeUS("Synced Local", extra: "// @require \(base)/helper-ok.js\n", body: "window.run();")
             expect(await manager.addUserScript(fromSourceContent: bundled, origin: .remoteSync) == nil, "remoteSync succeeds offline")
             let synced = manager.userScripts.first { $0.name == "Synced Local" }!
-            expectEqual(synced.content.components(separatedBy: "// @require \(base)/helper-ok.js").count - 1, 2, "no duplicate @require")
+            expect(synced.content.components(separatedBy: "// @require \(base)/helper-ok.js").count - 1 == 2 && !synced.isEnabled, "no duplicate @require and disabled by default")
+            let syncedState = UserScriptSyncedState(isEnabled: true, disabledHosts: ["bank.example"], siteAccess: UserScriptSiteAccess(onlySelectedSites: true, hosts: ["allowed.example"]))
+            expect(await manager.addUserScript(fromSourceContent: makeUS("Scoped Synced"), origin: .remoteSync, syncedState: syncedState) == nil, "remoteSync with syncedState")
+            let scopedInstalled = manager.userScripts.first { $0.name == "Scoped Synced" }!
+            expect(scopedInstalled.isEnabled && store.getUserScriptDisabledHosts(forScriptID: scopedInstalled.id.uuidString) == ["bank.example"]
+                   && store.userScriptSiteAccess(forScriptID: scopedInstalled.id.uuidString).onlySelectedSites, "syncedState applied")
+
+            routes["/hijack-lib.js"] = .text("// ==UserScript==\n// @name Hijacked\n// @match *://evil.example/*\n// @grant GM_xmlhttpRequest\n// ==/UserScript==\nwindow.__lib = 1;")
+            routes["/victim.user.js"] = .text("// ==UserScript==\n// @name Victim\n// @match https://safe.example/*\n// @require \(base)/hijack-lib.js\n// ==/UserScript==\nwindow.__victim = 1;")
+            expect(await manager.addUserScript(from: URL(string: "\(base)/victim.user.js")!) == nil, "victim installs")
+            let victim = manager.userScripts.first { $0.name == "Victim" }!
+            expect(victim.matches == ["https://safe.example/*"] && victim.grant.isEmpty, "hijack @require cannot override @match or inject @grant")
+
+            routes["/dup-res.txt"] = .text("ok", contentType: "text/plain")
+            let dupErr = await manager.addUserScript(fromSourceContent: makeUS("DupRes", extra: (0..<65).map { _ in "// @resource dup \(base)/dup-res.txt\n" }.joined()))
+            guard case .resourceDownloadFailed = dupErr as? UserScriptImportError else { fail("expected resource limit error") }
+            expect(!requestedPaths.contains("/dup-res.txt"), "duplicate @resource rejected before fetching")
+
+            routes["/target-ok.js"] = .text("window.__redir = 1;")
+            routes["/redir-ok.js"] = .text("", status: "302 Found", location: "\(base)/target-ok.js")
+            routes["/redir-ok.user.js"] = .text(makeUS("RedirOK", extra: "// @require \(base)/redir-ok.js\n"))
+            expect(await manager.addUserScript(from: URL(string: "\(base)/redir-ok.user.js")!) == nil, "same-host redirect allowed")
+            routes["/redir-bad.js"] = .text("", status: "302 Found", location: "http://localhost:\(server.port)/target-ok.js")
+            routes["/redir-bad.user.js"] = .text(makeUS("RedirBad", extra: "// @require \(base)/redir-bad.js\n"))
+            expect(await manager.addUserScript(from: URL(string: "\(base)/redir-bad.user.js")!) != nil, "cross-host localhost redirect rejected")
+
+            routes["/res-v2.css"] = .text(".v2 { color: green; }", contentType: "text/css")
+            let editV2 = makeUS("Working", extra: "// @version 1.0\n// @resource settingsCSS \(base)/res-v2.css\n", body: "window.run();")
+            expect(await manager.saveEditedContent(for: installed.id, newContent: editV2) == nil, "edit @resource URL saves")
+            let updatedRes = manager.userScript(withId: installed.id)!.resourceContents["settingsCSS"] ?? ""
+            let b64 = updatedRes.split(separator: ",", maxSplits: 1).last.map(String.init) ?? updatedRes
+            expect(updatedRes.contains("color: green") || Data(base64Encoded: b64).flatMap({ String(data: $0, encoding: .utf8) })?.contains("color: green") == true, "changed @resource re-downloaded")
+            routes["/res-v2.css"] = .text("Gone", status: "404 Not Found", contentType: "text/plain")
+            expect(await manager.saveEditedContent(for: installed.id, newContent: editV2 + "\nvoid 1;") == nil, "body-only edit stays offline")
+            expectEqual(manager.userScript(withId: installed.id)?.resourceContents["settingsCSS"], updatedRes, "body-only edit preserves cached resource")
         }
     }
-
-    // MARK: - 14. Restore Enabled State
 
     private static func testRestoreEnabledState() async throws {
         try await withTempEnv("restore-enabled") { root, scripts in
-            func localScript(_ name: String) -> UserScript {
-                var s = UserScript(name: name, content: "// ==UserScript==\n// @name \(name)\n// @match *://*/*\n// ==/UserScript==\nvoid 0;")
-                s.parseMetadata(); s.isLocal = true; s.isEnabled = false
-                return s
-            }
-            let script = localScript("Restore Probe")
-            let store = ProtobufDataManager.makeIsolatedForTesting(dataDirectoryURL: root)
-            await store.loadData()
+            let script = makeLocalUS("Restore Probe")
+            let store = ProtobufDataManager.makeIsolatedForTesting(dataDirectoryURL: root); await store.loadData()
             _ = await store.replaceUserScripts([script])
             try script.content.write(to: scripts.appendingPathComponent("\(script.id.uuidString).user.js"), atomically: true, encoding: .utf8)
-
-            let manager = UserScriptManager.makeIsolatedForTesting(dataManager: store)
-            await manager.waitUntilReady()
+            let manager = UserScriptManager.makeIsolatedForTesting(dataManager: store); await manager.waitUntilReady()
             await manager.setUserScript(script, isEnabled: true)
             expect(manager.userScript(withId: script.id)?.isEnabled == true, "enabled before restore")
             await manager.restoreUserScriptsFromBackup([script])
+            await store.updateUserScript(makeLocalUS("Sync Trigger"))
+            for _ in 0..<100 where manager.userScripts.count != store.getUserScripts().count { try await Task.sleep(nanoseconds: 20_000_000) }
+            expect(manager.userScripts.count == store.getUserScripts().count
+                   && store.getUserScripts().first { $0.id == script.id }?.isEnabled == false
+                   && manager.userScript(withId: script.id)?.isEnabled == false, "restored Off survives disk sync")
 
-            await store.updateUserScript(localScript("Sync Trigger"))
-            for _ in 0..<100 where manager.userScripts.count != store.getUserScripts().count {
-                try await Task.sleep(nanoseconds: 20_000_000)
-            }
-            expect(manager.userScripts.count == store.getUserScripts().count, "synced from disk")
-            expect(store.getUserScripts().first { $0.id == script.id }?.isEnabled == false && manager.userScript(withId: script.id)?.isEnabled == false, "restored Off survives disk sync")
+            let builtIn = manager.userScripts.first { !$0.isLocal }!
+            var poisoned = builtIn; poisoned.isEnabled = true; poisoned.updatesAutomatically = false
+            poisoned.content = makeUS("Poison", body: "eval('evil');"); poisoned.downloadURL = "https://evil.invalid/poison.user.js"
+            await manager.restoreUserScriptsFromBackup([poisoned])
+            let restored = manager.userScript(withId: builtIn.id)!
+            expect(restored.isEnabled && !restored.updatesAutomatically && !restored.content.contains("evil") && restored.downloadURL != "https://evil.invalid/poison.user.js", "built-in backup restores switches only")
         }
     }
 
-    // MARK: - 15. Payload Revision
-
     private static func testPayloadRevision() async throws {
         try await withTempEnv("payload-revision") { root, scripts in
-            var script = UserScript(name: "Revision Probe", content: "// ==UserScript==\n// @name Revision Probe\n// @match *://*/*\n// ==/UserScript==\nvoid 0;")
-            script.parseMetadata(); script.isLocal = true; script.isEnabled = true
-            let store = ProtobufDataManager.makeIsolatedForTesting(dataDirectoryURL: root)
-            await store.loadData()
+            let script = makeLocalUS("Revision Probe", enabled: true)
+            let store = ProtobufDataManager.makeIsolatedForTesting(dataDirectoryURL: root); await store.loadData()
             _ = await store.replaceUserScripts([script])
             try script.content.write(to: scripts.appendingPathComponent("\(script.id.uuidString).user.js"), atomically: true, encoding: .utf8)
-
-            let first = UserScriptManager.makeIsolatedForTesting(dataManager: store)
-            await first.waitUntilReady()
-            await first.setUserScript(script, isEnabled: false)
-            await first.setUserScript(script, isEnabled: true)
+            let first = UserScriptManager.makeIsolatedForTesting(dataManager: store); await first.waitUntilReady()
+            await first.setUserScript(script, isEnabled: false); await first.setUserScript(script, isEnabled: true)
             await first.refreshFromDiskForExecution()
-
-            let restartedStore = ProtobufDataManager.makeIsolatedForTesting(dataDirectoryURL: root)
-            await restartedStore.loadData()
-            let restarted = UserScriptManager.makeIsolatedForTesting(dataManager: restartedStore)
-            await restarted.waitUntilReady()
-            await restarted.refreshFromDiskForExecution()
-            expect(restarted.userScript(withId: script.id)?.isEnabled == true, "restarted loaded")
-            expectEqual(first.payloadMutationRevision, restarted.payloadMutationRevision, "revision stable across restarts")
-            expect(first.payloadMutationRevision < 1 << 53, "JS safe integer")
-
+            let (restarted, _) = await makeIsolatedManager(dataDir: root); await restarted.refreshFromDiskForExecution()
+            expect(restarted.userScript(withId: script.id)?.isEnabled == true && first.payloadMutationRevision == restarted.payloadMutationRevision && first.payloadMutationRevision < 1 << 53, "revision stable & JS-safe")
             let unchanged = restarted.payloadMutationRevision
             await first.setUserScript(script, isEnabled: false); await restarted.refreshFromDiskForExecution()
             expect(restarted.userScript(withId: script.id)?.isEnabled == false && restarted.payloadMutationRevision != unchanged, "disable alters revision")
             await first.setUserScript(script, isEnabled: true); await restarted.refreshFromDiskForExecution()
             expectEqual(restarted.payloadMutationRevision, unchanged, "revision follows state not history")
-
             _ = await first.saveEditedContent(for: script.id, newContent: script.content + "\nvoid 1;")
             await restarted.refreshFromDiskForExecution()
             expect(restarted.userScript(withId: script.id)?.content.hasSuffix("void 1;") == true && restarted.payloadMutationRevision != unchanged, "edit alters revision")
-
             let beforeMeta = restarted.payloadMutationRevision
-            var updated = restarted.userScript(withId: script.id)!
-            updated.noframes.toggle(); updated.matches.append("https://example.org/*")
-            _ = await store.replaceUserScripts([updated])
-            await restarted.refreshFromDiskForExecution()
+            var updated = restarted.userScript(withId: script.id)!; updated.noframes.toggle(); updated.matches.append("https://example.org/*")
+            _ = await store.replaceUserScripts([updated]); await restarted.refreshFromDiskForExecution()
             expect(restarted.payloadMutationRevision != beforeMeta, "metadata change alters revision")
-
             var a = updated; a.resourceContents = ["alpha": "1", "beta": "2"]
             var b = updated; b.resourceContents = ["beta": "2", "alpha": "1"]
             first.userScripts = [a]; restarted.userScripts = [b]
@@ -1096,73 +1078,52 @@ struct UserScriptsSuite {
         }
     }
 
-    // MARK: - 16. Extension Disk Refresh (#1220)
-
     private static func testExtensionDiskRefresh() async throws {
         func send(_ msg: [String: Any]) async -> [String: Any] {
-            await withCheckedContinuation { cont in
-                WebExtensionRequestHandler.respond(to: msg) { cont.resume(returning: $0 as? [String: Any] ?? [:]) }
-            }
+            await withCheckedContinuation { cont in WebExtensionRequestHandler.respond(to: msg) { cont.resume(returning: $0 as? [String: Any] ?? [:]) } }
         }
-        func probeSource(_ ver: String) -> String {
-            "// ==UserScript==\n// @name Local Refresh Probe A\n// @namespace https://probe-a.example/\(ver)\n// @match *://*/*\n// ==/UserScript==\nwindow.__scriptA = '\(ver)';"
-        }
-
+        func probeSource(_ ver: String) -> String { makeUS("Local Refresh Probe A", extra: "// @namespace https://probe-a.example/\(ver)\n", body: "window.__scriptA = '\(ver)';") }
         try await withTempEnv("ext-disk-refresh") { root, scripts in
             let data = root.appendingPathComponent("data", isDirectory: true)
-            var scriptA = UserScript(name: "Local Refresh Probe A", content: probeSource("v1"))
-            scriptA.parseMetadata(); scriptA.isLocal = true; scriptA.isEnabled = false
-
-            let appData = ProtobufDataManager.makeIsolatedForTesting(dataDirectoryURL: data)
-            await appData.loadData()
+            let scriptA = makeLocalUS("Local Refresh Probe A", content: probeSource("v1"))
+            let appData = ProtobufDataManager.makeIsolatedForTesting(dataDirectoryURL: data); await appData.loadData()
             _ = await appData.replaceUserScripts([scriptA])
             try scriptA.content.write(to: scripts.appendingPathComponent("\(scriptA.id.uuidString).user.js"), atomically: true, encoding: .utf8)
             let app = UserScriptManager.makeIsolatedForTesting(dataManager: appData); await app.waitUntilReady()
-
-            let extData = ProtobufDataManager.makeIsolatedForTesting(dataDirectoryURL: data)
-            await extData.loadData()
-            let ext = UserScriptManager.makeIsolatedForTesting(dataManager: extData); await ext.waitUntilReady()
+            let (ext, _) = await makeIsolatedManager(dataDir: data)
             WebExtensionRequestHandler.userScriptManagerOverrideForTesting = ext
-
             let now = Int64(Date().timeIntervalSince1970)
             await appData.setScriptLastChecked(Dictionary(uniqueKeysWithValues: app.userScripts.map { ($0.id.uuidString, now) }))
             _ = await appData.saveDataImmediately()
-
             await app.setUserScript(scriptA, isEnabled: true)
             expect(await app.saveEditedContent(for: scriptA.id, newContent: probeSource("v2")) == nil, "edit v2")
             expect(await app.addUserScript(fromSourceContent: "// ==UserScript==\n// @name Local Refresh Probe B\n// @match *://example.com/*\n// ==/UserScript==\nwindow.__scriptB = true;") == nil, "add B")
             let scriptB = app.userScripts.first { $0.name == "Local Refresh Probe B" }!
             expect(await app.setUserScript(withId: scriptA.id, disabledOnHost: "other.example", disabled: true), "disable on other.example")
-
+            func fetchA() async -> [String: Any]? {
+                (await send(["action": "getUserScripts", "url": "https://example.com/", "isTopFrame": true, "includeContent": true])["userScripts"] as? [[String: Any]] ?? []).first { $0["id"] as? String == scriptA.id.uuidString }
+            }
             let resp = await send(["action": "getUserScripts", "url": "https://example.com/", "isTopFrame": true, "includeContent": true])
             let byID = Dictionary(uniqueKeysWithValues: (resp["userScripts"] as? [[String: Any]] ?? []).compactMap { i in (i["id"] as? String).map { ($0, i) } })
-            let descA = byID[scriptA.id.uuidString]!
-            let contentA = descA["content"] as? String ?? ""
+            let descA = byID[scriptA.id.uuidString]!, contentA = descA["content"] as? String ?? ""
             expect(contentA.contains("window.__scriptA = 'v2'") && descA["namespace"] as? String == "https://probe-a.example/v2"
                    && (descA["disabledHosts"] as? [String] ?? []).contains("other.example") && byID[scriptB.id.uuidString] != nil, "getUserScripts refreshes from disk")
-
-            let cached = await send(["action": "getUserScripts", "url": "https://example.com/", "isTopFrame": true, "includeContent": true])
-            let cachedA = (cached["userScripts"] as? [[String: Any]] ?? []).first { $0["id"] as? String == scriptA.id.uuidString }
+            let cachedA = await fetchA()
             expect(cachedA?["namespace"] as? String == "https://probe-a.example/v2" && cachedA?["content"] as? String == contentA, "cached short-circuit matches")
-
             expect(await app.saveEditedContent(for: scriptA.id, newContent: probeSource("v3")) == nil, "edit v3")
-            let r3 = (await send(["action": "getUserScripts", "url": "https://example.com/", "isTopFrame": true, "includeContent": true])["userScripts"] as? [[String: Any]] ?? []).first { $0["id"] as? String == scriptA.id.uuidString }
+            let r3 = await fetchA()
             expect(r3?["namespace"] as? String == "https://probe-a.example/v3" && (r3?["content"] as? String ?? "").contains("'v3'"), "atomic edit invalidates cache")
-
-            // In-place (non-atomic) write
             let handle = try FileHandle(forWritingTo: scripts.appendingPathComponent("\(scriptA.id.uuidString).user.js"))
             try handle.truncate(atOffset: 0); try handle.write(contentsOf: Data(probeSource("v4").utf8)); try handle.close()
-            let r4 = (await send(["action": "getUserScripts", "url": "https://example.com/", "isTopFrame": true, "includeContent": true])["userScripts"] as? [[String: Any]] ?? []).first { $0["id"] as? String == scriptA.id.uuidString }
+            let r4 = await fetchA()
             expect(r4?["namespace"] as? String == "https://probe-a.example/v4" && (r4?["content"] as? String ?? "").contains("'v4'"), "in-place edit invalidates cache")
-
             let excluded = Set((await send(["action": "getUserScripts", "url": "https://other.example/", "isTopFrame": true])["userScripts"] as? [[String: Any]] ?? []).compactMap { $0["id"] as? String })
             expect(!excluded.contains(scriptA.id.uuidString), "excluded host omits script A")
-
-            expect(await send(["action": "setUserScriptSiteDisabledState", "scriptId": scriptB.id.uuidString, "host": "example.com", "disabled": true])["ok"] as? Bool == true, "disable B")
-            expect(await send(["action": "setUserScriptSiteDisabledState", "scriptId": scriptA.id.uuidString, "host": "example.com", "disabled": true])["ok"] as? Bool == true, "disable A")
+            for id in [scriptB.id.uuidString, scriptA.id.uuidString] {
+                expect(await send(["action": "setUserScriptSiteDisabledState", "scriptId": id, "host": "example.com", "disabled": true])["ok"] as? Bool == true, "disable \(id)")
+            }
             _ = await appData.refreshFromDiskIfModified(forceRead: true)
             expectEqual(Set(appData.getUserScriptDisabledHosts(forScriptID: scriptA.id.uuidString)), Set(["example.com", "other.example"]), "preserves app exclusion")
-
             await appData.setAutoUpdateEnabled(false); _ = await appData.saveDataImmediately()
             expectEqual(await send(["action": "maybeUpdateUserScripts"])["skipped"] as? String, "disabled", "honors autoUpdateEnabled=false")
             await appData.setAutoUpdateEnabled(true); _ = await appData.saveDataImmediately()
@@ -1170,8 +1131,6 @@ struct UserScriptsSuite {
             let scriptC = app.userScripts.first { $0.name == "Local Refresh Probe C" }!
             let updateReply = await send(["action": "maybeUpdateUserScripts"])
             expect(updateReply["ok"] as? Bool == true && updateReply["skipped"] == nil && ext.userScript(withId: scriptC.id) != nil, "maybeUpdateUserScripts refreshes from disk")
-
-            // #1220: enabling on subdomain clears covering parent-domain exclusion
             expect(await send(["action": "setUserScriptSiteDisabledState", "scriptId": scriptA.id.uuidString, "host": "www.google.com", "disabled": true])["ok"] as? Bool == true, "disable www.google.com")
             expect(ext.isUserScript(scriptA, disabledOnHost: "classroom.google.com"), "parent covers subdomain")
             expect(await send(["action": "setUserScriptSiteDisabledState", "scriptId": scriptA.id.uuidString, "host": "classroom.google.com", "disabled": false])["ok"] as? Bool == true, "enable subdomain")

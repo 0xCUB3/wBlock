@@ -5,137 +5,123 @@
 
 import assert from "node:assert/strict";
 import vm from "node:vm";
-import {
-  createFakeTimers,
-  createSuite,
-  deferred,
-  makeFakeElement,
-  readRepo,
-  settle,
-} from "./helpers/extension-harness.mjs";
+import { createFakeTimers, createSuite, deferred, makeFakeElement, readRepo, settle } from "./helpers/extension-harness.mjs";
 
 const suite = createSuite("popup checks");
 const { check } = suite;
-
-const rawPopupSource = readRepo("wBlock Scripts (iOS)", "Resources", "pages", "popup", "popup.js");
-const instrumentedPopup = rawPopupSource.replace(
-  "const load = refreshUi();",
-  "const load = globalThis.__popupLoadPromise = refreshUi();",
-);
+const instrumentedPopup = readRepo("wBlock Scripts (iOS)", "Resources", "pages", "popup", "popup.js")
+  .replace("const load = refreshUi();", "const load = globalThis.__popupLoadPromise = refreshUi();");
 
 const POPUP_IDS = [
-  "blocking-status", "enable-toggle", "site-enabled-toggle", "userscripts-site-toggle", "error",
-  "filter-update-status", "no-autoplay-enabled-toggle", "no-autoplay-site-row", "no-autoplay-site-toggle",
-  "autoplay-override-meta", "autoplay-override-text", "autoplay-override-reset", "filter-lists-section",
-  "filter-lists-toggle", "filter-lists-panel", "filter-lists-count", "filter-lists-mode-label",
-  "filter-lists-mode", "filter-lists-list", "filter-lists-empty", "cosmetic-site-row", "cosmetic-site-toggle",
-  "cosmetic-override-meta", "cosmetic-override-text", "cosmetic-override-reset", "site-overrides-footer",
-  "site-overrides-summary", "open-site-overrides", "paused-prompt", "paused-prompt-message",
-  "paused-prompt-title", "resume-blocking", "site-host", "update-filters", "userscript-commands",
-  "userscripts-count", "userscripts-empty", "userscripts-list", "userscripts-panel", "userscripts-section",
-  "userscripts-toggle", "popup-body", "zapper-activate", "zapper-clear", "zapper-count",
-  "zapper-enabled-toggle", "zapper-rules", "zapper-rules-panel", "zapper-rules-toggle",
+  "blocking-status", "enable-toggle", "site-enabled-toggle", "userscripts-site-toggle", "error", "filter-update-status",
+  "no-autoplay-enabled-toggle", "no-autoplay-site-row", "no-autoplay-site-toggle", "autoplay-override-meta",
+  "autoplay-override-text", "autoplay-override-reset", "filter-lists-section", "filter-lists-toggle", "filter-lists-panel",
+  "filter-lists-count", "filter-lists-mode-label", "filter-lists-mode", "filter-lists-list", "filter-lists-empty",
+  "cosmetic-site-row", "cosmetic-site-toggle", "cosmetic-override-meta", "cosmetic-override-text", "cosmetic-override-reset",
+  "site-overrides-footer", "site-overrides-summary", "open-site-overrides", "paused-prompt", "paused-prompt-message",
+  "paused-prompt-title", "resume-blocking", "site-host", "update-filters", "userscript-commands", "userscripts-count",
+  "userscripts-empty", "userscripts-list", "userscripts-panel", "userscripts-section", "userscripts-toggle", "popup-body",
+  "zapper-activate", "zapper-clear", "zapper-count", "zapper-enabled-toggle", "zapper-rules", "zapper-rules-panel", "zapper-rules-toggle",
 ];
 const INPUT_IDS = new Set(["enable-toggle", "no-autoplay-enabled-toggle", "no-autoplay-site-toggle", "cosmetic-site-toggle", "userscripts-toggle", "zapper-enabled-toggle"]);
 const BUTTON_IDS = new Set(["resume-blocking", "update-filters", "zapper-activate", "zapper-clear", "zapper-rules-toggle", "filter-lists-toggle", "filter-lists-mode", "cosmetic-override-reset", "autoplay-override-reset", "open-site-overrides"]);
 const HIDDEN_IDS = new Set(["userscripts-panel", "zapper-rules-panel", "filter-lists-panel", "cosmetic-override-meta", "cosmetic-override-reset", "autoplay-override-meta", "autoplay-override-reset", "site-overrides-footer"]);
+const basePopupState = (overrides = {}) => ({
+  ok: true,
+  pauseState: { paused: false, filtersPaused: false, userScriptsPaused: false, elementZapperPaused: false, resumeAvailable: false },
+  siteState: { disabled: false, whitelisted: false, allDisabled: false },
+  siteFilterLists: { ok: true, categories: [], lists: [] },
+  zapperState: { ok: true, rules: [], disabled: false },
+  noAutoplayState: { enabled: false, siteAllowed: false, globalEnabled: false, overrideState: "none" },
+  cosmeticState: { ok: true, enabled: true, globalEnabled: true, overrideState: "none" },
+  pageUserScripts: { siteDisabled: false, userScripts: [] },
+  ...overrides,
+});
 
-async function createPopup({
-  os = "mac",
-  search = "",
-  tabsQuery,
-  tabsGet,
-  tabSendMessage,
-  runtimeSendMessage,
-  sendNativeMessage = async () => { throw new Error("Native messaging is unavailable in the popup"); },
-} = {}) {
-  const timers = createFakeTimers();
-  const elements = new Map();
-  const getEl = (id) => {
-    if (!elements.has(id)) elements.set(id, makeFakeElement("div", id));
-    return elements.get(id);
-  };
+async function createPopup({ os = "mac", search = "", tabsQuery, tabsGet, tabSendMessage, runtimeSendMessage, sendNativeMessage = async () => { throw new Error("Native messaging is unavailable in the popup"); } } = {}) {
+  const timers = createFakeTimers(), elements = new Map(), storage = new Map(), idbDatabases = new Map(), deletedDbs = [], docListeners = new Map(), tabListeners = { activated: [], updated: [] }, reloads = [];
+  const getEl = (id) => elements.get(id) || elements.set(id, makeFakeElement("div", id)).get(id);
   for (const id of POPUP_IDS) {
-    const tag = INPUT_IDS.has(id) ? "input" : BUTTON_IDS.has(id) ? "button" : "div";
-    const el = makeFakeElement(tag, id);
+    const el = makeFakeElement(INPUT_IDS.has(id) ? "input" : BUTTON_IDS.has(id) ? "button" : "div", id);
     if (HIDDEN_IDS.has(id)) el.hidden = true;
     elements.set(id, el);
   }
-  const storage = new Map();
-  const docListeners = new Map();
-  const tabListeners = { activated: [], updated: [] };
-  const reloads = [];
-
+  const indexedDB = {
+    open(name) {
+      const req = { result: null, onupgradeneeded: null, onsuccess: null, onerror: null };
+      queueMicrotask(() => {
+        const created = !idbDatabases.has(name), stores = idbDatabases.get(name) || idbDatabases.set(name, new Map()).get(name);
+        req.result = {
+          objectStoreNames: { contains: (s) => stores.has(s) },
+          createObjectStore: (s) => { if (!stores.has(s)) stores.set(s, new Map()); },
+          transaction(s) {
+            const map = stores.get(s) || stores.set(s, new Map()).get(s), tx = { oncomplete: null, onerror: null, onabort: null };
+            const done = (r = {}) => { queueMicrotask(() => tx.oncomplete?.()); return r; };
+            tx.objectStore = () => ({ get: (k) => done({ result: map.get(k) }), put: (v, k) => (map.set(k, v), done()), delete: (k) => (map.delete(k), done()) });
+            return tx;
+          },
+          close() {},
+        };
+        if (created) req.onupgradeneeded?.();
+        req.onsuccess?.();
+      });
+      return req;
+    },
+    deleteDatabase(name) {
+      deletedDbs.push(name); idbDatabases.delete(name);
+      const req = { onsuccess: null, onerror: null, onblocked: null };
+      queueMicrotask(() => req.onsuccess?.());
+      return req;
+    },
+  };
   const browser = {
     i18n: { getMessage: () => "" },
-    runtime: {
-      getPlatformInfo: async () => ({ os }),
-      sendMessage: runtimeSendMessage,
-      sendNativeMessage,
-    },
+    runtime: { getPlatformInfo: async () => ({ os }), sendMessage: runtimeSendMessage, sendNativeMessage },
     tabs: {
-      query: tabsQuery,
-      get: tabsGet,
-      sendMessage: tabSendMessage,
-      reload: async (tabId, options) => { reloads.push({ tabId, options }); },
-      update: async () => {},
+      query: tabsQuery, get: tabsGet, sendMessage: tabSendMessage,
+      reload: async (tabId, options) => { reloads.push({ tabId, options }); }, update: async () => {},
       onActivated: { addListener: (fn) => tabListeners.activated.push(fn) },
       onUpdated: { addListener: (fn) => tabListeners.updated.push(fn) },
     },
     storage: {
       local: {
-        get: async (keys) => {
-          if (keys === null || keys === undefined) return Object.fromEntries(storage.entries());
-          if (typeof keys === "string") return storage.has(keys) ? { [keys]: storage.get(keys) } : {};
-          return Object.fromEntries((Array.isArray(keys) ? keys : [keys]).map((k) => [k, storage.get(k)]));
-        },
+        get: async (keys) => keys == null ? Object.fromEntries(storage.entries())
+          : typeof keys === "string" ? (storage.has(keys) ? { [keys]: storage.get(keys) } : {})
+          : Object.fromEntries((Array.isArray(keys) ? keys : [keys]).map((k) => [k, storage.get(k)])),
         set: async (vals) => { for (const [k, v] of Object.entries(vals)) storage.set(k, v); },
         remove: async (keys) => { for (const k of Array.isArray(keys) ? keys : [keys]) storage.delete(k); },
       },
     },
   };
-
   const sandbox = {
-    browser, console, URL, URLSearchParams, Promise, Array, Boolean, Error, Map, Number, Object, RegExp, Set, String,
-    Date: timers.Date,
-    setTimeout: timers.setTimeout,
-    clearTimeout: timers.clearTimeout,
+    browser, indexedDB, console, URL, URLSearchParams, Promise, Array, Boolean, Error, Map, Number, Object, RegExp, Set, String,
+    Date: timers.Date, setTimeout: timers.setTimeout, clearTimeout: timers.clearTimeout,
     document: {
-      hidden: false, activeElement: null,
-      body: makeFakeElement("body"),
-      documentElement: makeFakeElement("html"),
-      scrollingElement: makeFakeElement("html"),
-      getElementById: getEl,
-      createElement: (tag) => makeFakeElement(tag),
+      hidden: false, activeElement: null, body: makeFakeElement("body"), documentElement: makeFakeElement("html"), scrollingElement: makeFakeElement("html"),
+      getElementById: getEl, createElement: (tag) => makeFakeElement(tag),
       querySelector: (sel) => (sel === ".popup-body" ? elements.get("popup-body") ?? null : null),
-      querySelectorAll: () => [],
-      addEventListener(type, fn) {
-        if (!docListeners.has(type)) docListeners.set(type, []);
-        docListeners.get(type).push(fn);
+      querySelectorAll: (sel) => {
+        const classes = String(sel).split(",").map((s) => s.trim().replace(/^\./, "")).filter(Boolean), found = [];
+        const walk = (n) => { if (!n) return; if (classes.some((c) => n.classList?.contains(c))) found.push(n); for (const c of n.children || []) walk(c); };
+        for (const el of elements.values()) walk(el);
+        return found;
       },
+      addEventListener: (type, fn) => { (docListeners.get(type) || docListeners.set(type, []).get(type)).push(fn); },
     },
     CSS: { supports: () => os === "ios" },
     navigator: os === "ios" ? { userAgent: "Mobile Safari", maxTouchPoints: 5 } : { userAgent: "Mac", platform: "MacIntel", maxTouchPoints: 0 },
-    innerWidth: os === "ios" ? 390 : 400,
-    innerHeight: 640,
+    innerWidth: os === "ios" ? 390 : 400, innerHeight: 640,
     matchMedia: () => ({ matches: os !== "ios", addEventListener() {}, removeEventListener() {} }),
-    getComputedStyle: () => ({ transitionDuration: "0s" }),
-    requestAnimationFrame: (fn) => fn(),
+    getComputedStyle: () => ({ transitionDuration: "0s" }), requestAnimationFrame: (fn) => fn(),
     location: { search, href: search ? `safari-web-extension://test/pages/popup/popup.html${search}` : "" },
-    close() {},
-    addEventListener() {},
+    close() {}, addEventListener() {},
   };
-  sandbox.window = sandbox;
-  sandbox.globalThis = sandbox;
+  sandbox.window = sandbox.globalThis = sandbox;
   vm.createContext(sandbox);
   vm.runInContext(`${instrumentedPopup}\nglobalThis.__refreshPopupForTest = refreshUi;`, sandbox, { filename: "popup.js" });
   for (const fn of docListeners.get("DOMContentLoaded") || []) fn();
   await sandbox.__popupLoadPromise;
-
-  const advance = async (ms = 260) => {
-    await timers.advance(ms);
-    await settle();
-  };
+  const advance = async (ms = 260) => { await timers.advance(ms); await settle(); };
   const refresh = async () => {
     let done = false;
     const p = sandbox.__refreshPopupForTest().finally(() => { done = true; });
@@ -143,48 +129,26 @@ async function createPopup({
     for (let i = 0; i < 20 && !done; i += 1) await timers.advance(100);
     return p;
   };
-  return { sandbox, elements, storage, docListeners, tabListeners, reloads, timers, advance, refresh };
+  return { sandbox, elements, storage, idbDatabases, deletedDbs, docListeners, tabListeners, reloads, timers, advance, refresh };
 }
 
-// ---------------------------------------------------------------------------
 // 1. Tab targeting across Safari profiles & Private Browsing windows (#1113)
-// ---------------------------------------------------------------------------
 {
   const runTargeting = async ({ search = "", tabsById, queryTabs, probeByTabId }) => {
     const nativeMessages = [];
     const ctx = await createPopup({
-      os: "ios", search,
-      tabsQuery: async (q) => queryTabs(q),
+      os: "ios", search, tabsQuery: async (q) => queryTabs(q),
       tabsGet: async (id) => { const t = tabsById.get(id); if (!t) throw new Error(`Tab ${id} not found`); return t; },
       tabSendMessage: async (tabId, msg) => {
-        if (msg?.type === "wblock:pageSupportProbe") {
-          const p = probeByTabId.get(tabId);
-          if (!p) throw new Error("No content script");
-          return p;
-        }
+        if (msg?.type === "wblock:pageSupportProbe") { const p = probeByTabId.get(tabId); if (!p) throw new Error("No content script"); return p; }
         return { ok: true };
       },
       runtimeSendMessage: async (msg) => {
-        if (msg?.action === "wblock:popup:nativeMessage") {
-          nativeMessages.push(msg.message);
-          if (msg.message.action === "getPopupState") {
-            return {
-              ok: true, response: {
-                ok: true,
-                pauseState: { paused: false, filtersPaused: false, userScriptsPaused: false, elementZapperPaused: false, resumeAvailable: false },
-                siteState: { disabled: false, whitelisted: false, allDisabled: false },
-                siteFilterLists: { ok: true, categories: [], lists: [] },
-                zapperState: { ok: true, rules: [], disabled: false },
-                noAutoplayState: { enabled: false, siteAllowed: false, globalEnabled: false, overrideState: "none" },
-                cosmeticState: { ok: true, enabled: true, globalEnabled: true, overrideState: "none" },
-                pageUserScripts: { siteDisabled: false, userScripts: [] },
-              },
-            };
-          }
-          if (msg.message.action === "setSiteZapperDisabled") return { ok: true, response: { ok: true, disabled: msg.message.disabled === true } };
-          return { ok: true, response: { ok: true } };
-        }
-        return { ok: true, commands: [] };
+        if (msg?.action !== "wblock:popup:nativeMessage") return { ok: true, commands: [] };
+        nativeMessages.push(msg.message);
+        if (msg.message.action === "getPopupState") return { ok: true, response: basePopupState() };
+        if (msg.message.action === "setSiteZapperDisabled") return { ok: true, response: { ok: true, disabled: msg.message.disabled === true } };
+        return { ok: true, response: { ok: true } };
       },
     });
     return { ...ctx, nativeMessages };
@@ -285,68 +249,41 @@ async function createPopup({
   let activeTab = { id: 9, url: "https://example.com/page", active: true, windowId: 1 };
 
   const makeOverrideState = (globalOn, active) => (globalOn ? (active ? "none" : "excluded") : (active ? "included" : "none"));
-  const makeBatchResponse = (overrides = {}) => ({
-    ok: true,
-    pauseState: { paused: false, filtersPaused: false, userScriptsPaused: false, elementZapperPaused: false, resumeAvailable: false },
-    siteState: { disabled: false, whitelisted: false, allDisabled: false },
-    siteFilterLists: { ok: true, categories: [], lists: [] },
-    zapperState: { ok: true, rules: [], disabled: false },
+  const makeBatchResponse = (overrides = {}) => basePopupState({
     noAutoplayState: { enabled: true, siteAllowed: false, globalEnabled: true, overrideState: "none" },
-    cosmeticState: { ok: true, enabled: true, globalEnabled: true, overrideState: "none" },
     pageUserScripts: { siteDisabled: false, userScripts: siteScripts.map((s) => ({ ...s })) },
     ...overrides,
   });
 
   const nativeHandler = async (message) => {
     nativeMessages.push(message);
+    const siteAllowed = noAutoplaySiteAllowedOverride ?? componentsDisabled;
+    const pauseObj = { paused, filtersPaused: paused, userScriptsPaused: paused, elementZapperPaused: paused, resumeAvailable: false };
+    const cosObj = { ok: true, enabled: cosmeticSiteEnabled, globalEnabled: cosmeticGlobalEnabled, overrideState: makeOverrideState(cosmeticGlobalEnabled, cosmeticSiteEnabled) };
     switch (message?.action) {
-      case "getPopupState": {
+      case "getPopupState":
         if (!supportBatchedPopupState) throw new Error("Invalid popup native request");
-        if (batchedPopupHook) return batchedPopupHook(message);
-        const siteAllowed = noAutoplaySiteAllowedOverride ?? componentsDisabled;
-        return {
-          ok: true,
-          pauseState: { paused, filtersPaused: paused, userScriptsPaused: paused, elementZapperPaused: paused, resumeAvailable: false },
-          siteState: { disabled: filterDisabled, whitelisted, allDisabled: whitelisted || componentsDisabled },
-          siteFilterLists: defaultFilterLists,
-          zapperState: { ok: true, rules: zapperRules.slice(), disabled: componentsDisabled },
+        return batchedPopupHook ? batchedPopupHook(message) : {
+          ok: true, pauseState: pauseObj, siteState: { disabled: filterDisabled, whitelisted, allDisabled: whitelisted || componentsDisabled },
+          siteFilterLists: defaultFilterLists, zapperState: { ok: true, rules: zapperRules.slice(), disabled: componentsDisabled },
           noAutoplayState: { enabled: !siteAllowed, siteAllowed, globalEnabled: noAutoplayGlobalEnabled, overrideState: makeOverrideState(noAutoplayGlobalEnabled, !siteAllowed) },
-          cosmeticState: { ok: true, enabled: cosmeticSiteEnabled, globalEnabled: cosmeticGlobalEnabled, overrideState: makeOverrideState(cosmeticGlobalEnabled, cosmeticSiteEnabled) },
-          pageUserScripts: { siteDisabled: componentsDisabled, userScripts: siteScripts.map((s) => ({ ...s })) },
+          cosmeticState: cosObj, pageUserScripts: { siteDisabled: componentsDisabled, userScripts: siteScripts.map((s) => ({ ...s })) },
         };
-      }
-      case "getBlockingPausedState":
-        return { paused, filtersPaused: paused, userScriptsPaused: paused, elementZapperPaused: paused, resumeAvailable: false };
-      case "getSiteFilterDisabledState":
-        return siteStateHook ? siteStateHook(message) : { disabled: filterDisabled, whitelisted, allDisabled: whitelisted || componentsDisabled };
-      case "getPageUserScripts":
-        return { siteDisabled: componentsDisabled, userScripts: siteScripts.map((s) => ({ ...s })) };
-      case "getZapperRules":
-        return { ok: true, rules: zapperRules.slice(), disabled: componentsDisabled };
-      case "getNoAutoplayState": {
-        const siteAllowed = noAutoplaySiteAllowedOverride ?? componentsDisabled;
-        return { enabled: !siteAllowed, siteAllowed, globalEnabled: noAutoplayGlobalEnabled };
-      }
-      case "setNoAutoplayEnabled":
-        noAutoplayGlobalEnabled = message.enabled === true;
-        return { ok: true, enabled: noAutoplayGlobalEnabled };
-      case "setNoAutoplaySiteAllowed":
-        noAutoplaySiteAllowedOverride = message.allowed === true;
-        return { ok: true, enabled: !noAutoplaySiteAllowedOverride, siteAllowed: noAutoplaySiteAllowedOverride, globalEnabled: noAutoplayGlobalEnabled };
+      case "getBlockingPausedState": return pauseObj;
+      case "getSiteFilterDisabledState": return siteStateHook ? siteStateHook(message) : { disabled: filterDisabled, whitelisted, allDisabled: whitelisted || componentsDisabled };
+      case "getPageUserScripts": return { siteDisabled: componentsDisabled, userScripts: siteScripts.map((s) => ({ ...s })) };
+      case "getZapperRules": return { ok: true, rules: zapperRules.slice(), disabled: componentsDisabled };
+      case "getNoAutoplayState": return { enabled: !siteAllowed, siteAllowed, globalEnabled: noAutoplayGlobalEnabled };
+      case "setNoAutoplayEnabled": noAutoplayGlobalEnabled = message.enabled === true; return { ok: true, enabled: noAutoplayGlobalEnabled };
+      case "setNoAutoplaySiteAllowed": noAutoplaySiteAllowedOverride = message.allowed === true; return { ok: true, enabled: !noAutoplaySiteAllowedOverride, siteAllowed: noAutoplaySiteAllowedOverride, globalEnabled: noAutoplayGlobalEnabled };
       case "setAllSiteComponentsDisabled":
         if (rejectCombined) return { ok: false, error: "Save failed" };
         componentsDisabled = filterDisabled = message.disabled;
         if (failAfterCombinedSave) throw new Error("Response lost after save");
         return { ok: true, disabled: componentsDisabled, requiresFullApply: combinedApplyWarning };
-      case "setSiteFilterDisabledState":
-        filterDisabled = message.disabled; componentsDisabled = false;
-        return { disabled: filterDisabled };
-      case "setUserScriptSiteDisabledState":
-        return { ok: true };
-      case "setSiteZapperDisabled":
-        return zapperMutationResponse;
-      case "getSiteFilterLists":
-        return defaultFilterLists;
+      case "setSiteFilterDisabledState": filterDisabled = message.disabled; componentsDisabled = false; return { disabled: filterDisabled };
+      case "setSiteZapperDisabled": return zapperMutationResponse;
+      case "getSiteFilterLists": return defaultFilterLists;
       case "setSiteFilterCategoryState":
       case "setSiteFilterListState":
         return {
@@ -360,17 +297,11 @@ async function createPopup({
             { id: "list-annoy", name: "Cookie Notices", category: "Annoyances", categoryName: "Annoyances", enabled: message.enabled === true, overridden: true },
           ],
         };
-      case "getSiteCosmeticFilteringState":
-        return { ok: true, enabled: cosmeticSiteEnabled, globalEnabled: cosmeticGlobalEnabled, overrideState: makeOverrideState(cosmeticGlobalEnabled, cosmeticSiteEnabled) };
+      case "getSiteCosmeticFilteringState": return cosObj;
       case "setSiteCosmeticFilteringState":
         cosmeticSiteEnabled = message.reset ? cosmeticGlobalEnabled : message.enabled === true;
-        return {
-          ok: true, enabled: cosmeticSiteEnabled, globalEnabled: cosmeticGlobalEnabled,
-          overrideState: message.reset ? "none" : makeOverrideState(cosmeticGlobalEnabled, cosmeticSiteEnabled),
-          changed: true, failedTargets: 0, requiresFullApply: false,
-        };
-      default:
-        return { ok: true };
+        return { ok: true, enabled: cosmeticSiteEnabled, globalEnabled: cosmeticGlobalEnabled, overrideState: message.reset ? "none" : makeOverrideState(cosmeticGlobalEnabled, cosmeticSiteEnabled), changed: true, failedTargets: 0, requiresFullApply: false };
+      default: return { ok: true };
     }
   };
 
@@ -395,7 +326,7 @@ async function createPopup({
       return nativeHandler(message);
     },
   });
-  const { sandbox, elements, storage, docListeners, tabListeners, reloads, advance, refresh } = ctx;
+  const { sandbox, elements, storage, idbDatabases, deletedDbs, docListeners, tabListeners, reloads, advance, refresh } = ctx;
 
   const rootClasses = sandbox.document.documentElement.classList;
   assert.ok(!rootClasses.contains("keyboard-used"));
@@ -425,33 +356,36 @@ async function createPopup({
       && elements.get("userscripts-list").children[1].children[1].children[0].checked === true
       && reloads.some((e) => e.tabId === 9));
 
-  // Zapper relay acknowledgment & asleep fallback
+  // Zapper relay acknowledgment & asleep fallback (stored in IndexedDB, never storage.local)
+  const getZapperRec = (h) => idbDatabases.get("wblockZapperState")?.get("sites")?.get(h);
   await vm.runInContext("setSiteZapperDisabled('example.com', true)", sandbox);
-  const savedTrue = storage.get("wblock.zapperMeta.v1:example.com")?.disabled === true;
+  const savedTrue = getZapperRec("example.com")?.meta?.disabled === true && !storage.has("wblock.zapperMeta.v1:example.com");
   zapperMutationResponse = {};
   let rejected = false;
   try { await vm.runInContext("setSiteZapperDisabled('example.com', false)", sandbox); } catch { rejected = true; }
-  const keptTrue = storage.get("wblock.zapperMeta.v1:example.com")?.disabled === true;
+  const keptTrue = getZapperRec("example.com")?.meta?.disabled === true;
   zapperMutationResponse = { ok: true, disabled: false };
   await vm.runInContext("setSiteZapperDisabled('example.com', false)", sandbox);
-  check("zapper toggle persists valid acks and rejects malformed ones",
-    savedTrue && rejected && keptTrue && storage.get("wblock.zapperMeta.v1:example.com")?.disabled === false);
+  check("zapper toggle persists valid acks in IndexedDB and rejects malformed ones",
+    savedTrue && rejected && keptTrue && getZapperRec("example.com")?.meta?.disabled === false);
 
   relayAsleep = true;
-  storage.set("wblockConfigCacheV2", { engineTimestamp: 1, entries: [] });
+  idbDatabases.set("wblockConfigCache", new Map([["cache", new Map([["topFrames", { engineTimestamp: 1, entries: [] }]])]]));
   const asleepState = await vm.runInContext("sendNativeMessage({ action: 'getBlockingPausedState' })", sandbox);
   relayAsleep = false;
-  check("asleep relay falls back to direct native and drops persisted config cache",
-    asleepState?.paused === false && !storage.has("wblockConfigCacheV2"));
+  check("asleep relay falls back to direct native and drops IndexedDB config cache",
+    asleepState?.paused === false && deletedDbs.includes("wblockConfigCache") && !idbDatabases.has("wblockConfigCache"));
 
-  // Authoritative zapper counts override stale cache
-  storage.set("wblock.zapperRules.v1:example.com", []); zapperRules = [".ad", ".banner"];
+  // Authoritative zapper counts override stale cache; ok:false responses do not wipe rules
+  const zapperSites = idbDatabases.get("wblockZapperState")?.get("sites");
+  zapperSites?.set("example.com", { rules: [], meta: {} }); zapperRules = [".ad", ".banner"];
   await refresh();
   const nonEmptyOk = elements.get("zapper-count").textContent === "2" && elements.get("zapper-clear").disabled === false;
-  storage.set("wblock.zapperRules.v1:example.com", [".stale"]); zapperRules = [];
+  const badSyncIgnored = (await vm.runInContext("normalizeNativeZapperState({ ok: false, rules: [] })", sandbox)) === null;
+  zapperSites?.set("example.com", { rules: [".stale"], meta: {} }); zapperRules = [];
   await refresh();
-  check("authoritative zapper counts override stale local cache in both directions",
-    nonEmptyOk && elements.get("zapper-count").textContent === "0" && elements.get("zapper-clear").disabled === true);
+  check("authoritative zapper counts override stale cache and ignore ok:false replies",
+    nonEmptyOk && badSyncIgnored && elements.get("zapper-count").textContent === "0" && elements.get("zapper-clear").disabled === true);
 
   // No Autoplay cache fidelity across site overrides
   noAutoplayGlobalEnabled = false; noAutoplaySiteAllowedOverride = false;
@@ -692,6 +626,20 @@ async function createPopup({
   await refresh();
   check("full pause locks autoplay+cosmetic; filters-only pause keeps autoplay usable (#1227)",
     fullPauseOk && !elements.get("no-autoplay-site-toggle").disabled && elements.get("cosmetic-site-toggle").disabled);
+
+  // lockSiteControls disables nested rows + override resets, and unsupported diagnostics omit URL/host
+  batchedPopupHook = null;
+  await refresh();
+  await vm.runInContext("renderZapperRules(['.x']); lockSiteControls();", sandbox);
+  const lockedAll = elements.get("cosmetic-override-reset").disabled
+    && elements.get("autoplay-override-reset").disabled
+    && sandbox.document.querySelectorAll(".filter-scope-toggle, .userscript-toggle, .rule-delete").every((el) => el.disabled);
+  const diagBefore = nativeMessages.length;
+  showTab("safari-web-extension://abc/secret.html", 12);
+  await refresh();
+  const diag = nativeMessages.slice(diagBefore).find((m) => m.action === "logExtensionDiagnostic" && m.fields?.event === "popup_support_fallback");
+  check("lockSiteControls disables nested controls and unsupported diagnostic omits url/host",
+    lockedAll && diag?.fields?.protocol === "safari-web-extension:" && !("url" in diag.fields) && !("host" in diag.fields));
 }
 
 suite.finish();

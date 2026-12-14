@@ -78,13 +78,26 @@ final class UserStyleCompilerExecutionHost: NSObject, WKNavigationDelegate {
             let hostTimer;
             let settled = false;
             let url;
+            const diagnostic = message => {
+                if (typeof message !== "string") return null;
+                return message.length <= 4000 ? message : message.slice(0, 1995) + "\\n…\\n" + message.slice(-1995);
+            };
+            const position = value => Number.isFinite(value) ? value : null;
+            const bounded = value => {
+                if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+                const error = value.error;
+                if (typeof error === "string") return {error: diagnostic(error), line: position(value.line), column: position(value.column)};
+                if (error && typeof error === "object") return {error: {message: diagnostic(error.message), line: position(error.line), column: position(error.column)}};
+                if (typeof value.css !== "string") return {};
+                return value.css.length > \(UserStyleCompiler.maximumOutputBytes) ? {error: "__WBLOCK_OUTPUT_LIMIT__"} : {css: value.css};
+            };
             const finish = value => {
                 if (settled) return;
                 settled = true;
                 if (hostTimer) clearTimeout(hostTimer);
                 if (worker) worker.terminate();
                 if (url) URL.revokeObjectURL(url);
-                resolve(value);
+                resolve(bounded(value));
             };
             const source = `
                 self.onmessage = async function(event) {
@@ -161,6 +174,9 @@ final class UserStyleCompilerExecutionHost: NSObject, WKNavigationDelegate {
         }
         if response["error"] as? String == "__WBLOCK_TIMEOUT__" {
             throw UserStyleCompiler.CompilationError(message: String(localized: "Userstyle compiler timed out.", comment: "Userstyle compiler timeout error"))
+        }
+        if response["error"] as? String == "__WBLOCK_OUTPUT_LIMIT__" {
+            throw UserStyleCompiler.CompilationError(message: String(localized: "Userstyle compiler output exceeds the 10 MiB limit.", comment: "Userstyle compiler output size error"))
         }
         return response
     }

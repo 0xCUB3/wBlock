@@ -5,15 +5,8 @@ import Foundation
 // packaged compiler staging, remote Less import inlining, artifact caching, and
 // compiler timeout/recovery tests.
 
-private func fail(_ message: String) -> Never {
-    fputs("FAIL: \(message)\n", stderr)
-    exit(1)
-}
-
-private func expect(_ condition: @autoclosure () -> Bool, _ message: String) {
-    if !condition() { fail(message) }
-}
-
+private func fail(_ message: String) -> Never { fputs("FAIL: \(message)\n", stderr); exit(1) }
+private func expect(_ condition: @autoclosure () -> Bool, _ message: String) { if !condition() { fail(message) } }
 private func expectEqual<T: Equatable>(_ actual: T, _ expected: T, _ message: String) {
     if actual != expected { fail("\(message)\nactual: \(actual)\nexpected: \(expected)") }
 }
@@ -23,45 +16,26 @@ struct UserStyleCompilerSuite {
     static func main() {
         runWithMainRunLoopPump(timeoutSeconds: 60) {
             testPackagedCompilersAndStaging()
-
             var overrides: [String: String] = [:]
             for (name, envVar) in [("less.min", "WBLOCK_LESS_BUNDLE"), ("stylus-jsc", "WBLOCK_STYLUS_BUNDLE")] {
-                guard let path = ProcessInfo.processInfo.environment[envVar],
-                      let bundle = try? String(contentsOfFile: path, encoding: .utf8) else {
+                guard let path = ProcessInfo.processInfo.environment[envVar], let bundle = try? String(contentsOfFile: path, encoding: .utf8) else {
                     fail("\(envVar) must point to the vendored \(name) bundle")
                 }
                 overrides[name] = bundle
             }
             UserStyleCompiler.compilerSourceOverrides = overrides
-
-            testDetectionAndMetadata()
-            testSectionParsingAndMatching()
-            testEffectiveCSSAssembly()
-            testVariableResolution()
-            testLessAndStylusCompilation()
-            testCompiledStyleCacheAndArtifactIdentity()
-            testUserScriptIntegration()
-            testStyleURLSupport()
-            testRemoteImportInlining()
+            testDetectionAndMetadata(); testSectionParsingAndMatching(); testEffectiveCSSAssembly(); testVariableResolution()
+            testLessAndStylusCompilation(); testCompiledStyleCacheAndArtifactIdentity(); testUserScriptIntegration(); testStyleURLSupport(); testRemoteImportInlining()
         }
-
-        // Timeout & recovery test manipulates compilerSourceOverrides and debugDeadlineOverride
-        // and runs on a tight deadline pump.
         testCompilerTimeoutAndRecovery()
-
         print("PASS: userstyle compiler suite")
     }
 
     private static func runWithMainRunLoopPump(timeoutSeconds: TimeInterval, _ work: @escaping @Sendable () -> Void) {
         let done = DispatchSemaphore(value: 0)
-        DispatchQueue.global().async {
-            work()
-            done.signal()
-        }
+        DispatchQueue.global().async { work(); done.signal() }
         let deadline = Date().addingTimeInterval(timeoutSeconds)
-        while done.wait(timeout: .now()) == .timedOut && Date() < deadline {
-            RunLoop.main.run(until: Date().addingTimeInterval(0.02))
-        }
+        while done.wait(timeout: .now()) == .timedOut && Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
         expect(Date() < deadline, "userstyle test exceeded \(timeoutSeconds)s wall bound")
     }
 
@@ -87,10 +61,13 @@ struct UserStyleCompilerSuite {
         }
 
         let execScript = "// ==UserScript==\n// @name Wrong\n// ==/UserScript==\nalert('no');\n"
+        let dualBlock = "/* ==UserStyle==\n@name Dual\n==/UserStyle== */\n// ==UserScript==\n// @name Exec\n// ==/UserScript==\nalert('no');\n"
         for ext in ["css", "styl"] {
-            withTempFile(ext: ext, content: execScript) { url in
-                do { _ = try UserScriptManager.stageUserScriptImport(fromLocalFile: url); fail(".\(ext) script accepted") }
-                catch UserScriptImportError.missingMetadata {}
+            for content in [execScript, dualBlock] {
+                withTempFile(ext: ext, content: content) { url in
+                    do { _ = try UserScriptManager.stageUserScriptImport(fromLocalFile: url); fail(".\(ext) script accepted") }
+                    catch UserScriptImportError.missingMetadata {}
+                }
             }
         }
         let mismatch = "/* ==UserStyle==\n@name Wrong\n@preprocessor less\n==/UserStyle== */\nbody { color: red; }\n"
@@ -102,45 +79,15 @@ struct UserStyleCompilerSuite {
         }
     }
 
-    // MARK: - 2. Parsing, Matching, Assembly, Variables, Compilation, Cache & Inlining
-
-    private static let sampleStyle = """
-    /* ==UserStyle==
-    @name           Example Dark
-    @namespace      example.com
-    @version        1.2.3
-    @description    Makes example.com dark.
-    @updateURL      https://example.com/styles/dark.user.css
-    ==/UserStyle== */
-
-    :root { color-scheme: dark; }
-
-    @-moz-document domain("example.com"), url-prefix("https://app.example.net/dash") {
-        body { background: #111 !important; }
-        @media (max-width: 600px) { body { font-size: 14px; } }
-        .brace-string::before { content: "}"; }
-        /* a comment with a sneaky } brace */
-    }
-
-    @-moz-document regexp("https://docs\\\\.example\\\\.org/.*") {
-        main { max-width: 80ch; }
-    }
-
-    @-moz-document url("https://exact.example.com/page") {
-        h1 { display: none; }
-    }
-    """
+    private static let sampleStyle = "/* ==UserStyle==\n@name           Example Dark\n@namespace      example.com\n@version        1.2.3\n@description    Makes example.com dark.\n@updateURL      https://example.com/styles/dark.user.css\n==/UserStyle== */\n\n:root { color-scheme: dark; }\n\n@-moz-document domain(\"example.com\"), url-prefix(\"https://app.example.net/dash\") {\n    body { background: #111 !important; }\n    @media (max-width: 600px) { body { font-size: 14px; } }\n    .brace-string::before { content: \"}\"; }\n    /* a comment with a sneaky } brace */\n}\n\n@-moz-document regexp(\"https://docs\\\\.example\\\\.org/.*\") {\n    main { max-width: 80ch; }\n}\n\n@-moz-document url(\"https://exact.example.com/page\") {\n    h1 { display: none; }\n}"
 
     private static func testDetectionAndMetadata() {
-        expect(UserStyleSupport.isUserStyleContent(sampleStyle), "detects userstyle")
-        expect(!UserStyleSupport.isUserStyleContent("// ==UserScript==\n// ==/UserScript=="), "script != style")
-        expect(!UserStyleSupport.isUserStyleContent("body {}"), "plain css != style")
-
+        expect(UserStyleSupport.isUserStyleContent(sampleStyle) && !UserStyleSupport.isUserStyleContent("// ==UserScript==\n// ==/UserScript==") && !UserStyleSupport.isUserStyleContent("body {}"), "detection")
         guard let parsed = UserStyleSupport.parsed(from: sampleStyle) else { fail("parse sample") }
         expect(parsed.name == "Example Dark" && parsed.version == "1.2.3" && parsed.description == "Makes example.com dark."
-               && parsed.updateURL == "https://example.com/styles/dark.user.css" && parsed.preprocessor == "default" && parsed.isPreprocessorSupported, "metadata")
-        let lessParsed = UserStyleSupport.parsed(from: "/* ==UserStyle==\n@name Less\n@preprocessor less\n==/UserStyle== */\n")
-        expect(lessParsed?.isPreprocessorSupported == true && UserStyleSupport.isPreprocessorSupported("uso"), "supported preprocessors")
+               && parsed.updateURL == "https://example.com/styles/dark.user.css" && parsed.preprocessor == "default" && parsed.isPreprocessorSupported
+               && UserStyleSupport.parsed(from: "/* ==UserStyle==\n@name Less\n@preprocessor less\n==/UserStyle== */\n")?.isPreprocessorSupported == true
+               && UserStyleSupport.isPreprocessorSupported("uso"), "metadata & supported preprocessors")
     }
 
     private static func testSectionParsingAndMatching() {
@@ -165,6 +112,13 @@ struct UserStyleCompilerSuite {
         expect(UserStyleSupport.matches(serializedConditions: serialized, url: "https://anything.invalid/"), "global matches all")
         let sectionOnly = serialized.filter { $0 != "global" }
         expect(UserStyleSupport.matches(serializedConditions: sectionOnly, url: "https://example.com/") && !UserStyleSupport.matches(serializedConditions: sectionOnly, url: "https://unrelated.invalid/"), "serialized section matching")
+
+        // Linear @-moz-document recovery & bounded regexp evaluation
+        let unclosedDoc = "/* ==UserStyle==\n@name Unclosed\n==/UserStyle== */\n" + String(repeating: "@-moz-document a(", count: 2_000)
+        expect(UserStyleSupport.parsed(from: unclosedDoc) != nil, "repeated unclosed @-moz-document stays linear")
+        let hostileRe = "/* ==UserStyle==\n@name ReDoS\n==/UserStyle== */\n@-moz-document regexp(\"(a+)+$\") { body { color: red; } }"
+        let hostileSec = UserStyleSupport.parsed(from: hostileRe)!.sections[0]
+        expect(!hostileSec.matches(url: String(repeating: "a", count: 12_000) + "!"), "hostile userstyle regexp bounded")
     }
 
     private static func testEffectiveCSSAssembly() {
@@ -191,128 +145,61 @@ struct UserStyleCompilerSuite {
     }
 
     private static func testVariableResolution() {
-        let defVars = """
-        /* ==UserStyle==
-        @name Vars
-        @var color accent "Accent color" #ff0040
-        @var checkbox compact "Compact mode" 1
-        @var text brand 'Brand' "wBlock"
-        @var range fontSize "Font size" [14, 8, 30, 1, "px"]
-        @var select theme "Theme" { "Light": "light", "Dark*": "dark" }
-        @var select flavor "Flavor" ["latte:Latte", "frappe:Frappé", "mocha:Mocha*"]
-        ==/UserStyle== */
-        body { color: var(--accent); }
-        """
+        let defVars = "/* ==UserStyle==\n@name Vars\n@var color accent \"Accent color\" #ff0040\n@var checkbox compact \"Compact mode\" 1\n@var text brand 'Brand' \"wBlock\"\n@var range fontSize \"Font size\" [14, 8, 30, 1, \"px\"]\n@var select theme \"Theme\" { \"Light\": \"light\", \"Dark*\": \"dark\" }\n@var select flavor \"Flavor\" [\"latte:Latte\", \"frappe:Frappé\", \"mocha:Mocha*\"]\n==/UserStyle== */\nbody { color: var(--accent); }"
         let css = UserStyleSupport.effectiveCSS(forContent: defVars, url: "https://x.invalid/") ?? ""
-        expect(css.hasPrefix(":root {") && css.contains("--accent: #ff0040;") && css.contains("--compact: 1;")
-               && css.contains("--brand: wBlock;") && css.contains("--fontSize: 14px;")
-               && css.contains("--theme: dark;") && css.contains("--flavor: mocha;"), "default @var resolution (#578)")
+        expect(css.hasPrefix(":root {") && css.contains("--accent: #ff0040;") && css.contains("--compact: 1;") && css.contains("--brand: wBlock;")
+               && css.contains("--fontSize: 14px;") && css.contains("--theme: dark;") && css.contains("--flavor: mocha;"), "default @var resolution (#578)")
 
-        let uso = """
-        /* ==UserStyle==
-        @name USO Vars
-        @preprocessor uso
-        @advanced dropdown layout "Layout" {
-            wide "Wide*" <<<EOT
-        main { width: 100%; } EOT;
-            narrow "Narrow" <<<EOT
-        main { width: 60ch; } EOT;
-        }
-        @advanced color bg "Background" #222222
-        @advanced image hero "Hero" { hero1 "First*" "https://example.com/hero.png" }
-        ==/UserStyle== */
-        /*[[layout]]*/
-        body { background: /*[[bg]]*/; background-image: url(/*[[hero]]*/); }
-        /*[[missing]]*/
-        """
+        let uso = "/* ==UserStyle==\n@name USO Vars\n@preprocessor uso\n@advanced dropdown layout \"Layout\" {\n    wide \"Wide*\" <<<EOT\nmain { width: 100%; } EOT;\n    narrow \"Narrow\" <<<EOT\nmain { width: 60ch; } EOT;\n}\n@advanced color bg \"Background\" #222222\n@advanced image hero \"Hero\" { hero1 \"First*\" \"https://example.com/hero.png\" }\n==/UserStyle== */\n/*[[layout]]*/\nbody { background: /*[[bg]]*/; background-image: url(/*[[hero]]*/); }\n/*[[missing]]*/"
         let usoCSS = UserStyleSupport.effectiveCSS(forContent: uso, url: "https://x.invalid/") ?? ""
-        expect(usoCSS.contains("main { width: 100%; }") && !usoCSS.contains("width: 60ch")
-               && usoCSS.contains("background: #222222;") && usoCSS.contains("url(https://example.com/hero.png)")
-               && usoCSS.contains("/*[[missing]]*/") && !usoCSS.contains(":root {"), "USO @advanced resolution")
+        expect(usoCSS.contains("main { width: 100%; }") && !usoCSS.contains("width: 60ch") && usoCSS.contains("background: #222222;")
+               && usoCSS.contains("url(https://example.com/hero.png)") && usoCSS.contains("/*[[missing]]*/") && !usoCSS.contains(":root {"), "USO @advanced resolution")
+
+        let nestedOK = "/* ==UserStyle==\n@name Nested USO\n@preprocessor uso\n@var text a \"A\" \"/*[[b]]*/\"\n@var text b \"B\" \"/*[[c]]*/\"\n@var text c \"C\" \"resolved\"\n==/UserStyle== */\nbody { content: \"/*[[a]]*/\"; }"
+        expect((UserStyleSupport.effectiveCSS(forContent: nestedOK, url: "https://x.invalid/") ?? "").contains("resolved"), "3-level nested USO resolves")
+        var bombLines = ["/* ==UserStyle==", "@name Bomb", "@preprocessor uso"]
+        for i in (1...8).reversed() { bombLines.append("@var text v\(i) \"\(i)\" \"/*[[v\(i - 1)]]*/ /*[[v\(i - 1)]]*/ /*[[v\(i - 1)]]*/ /*[[v\(i - 1)]]*/\"") }
+        bombLines.append("@var text v0 \"0\" \"" + String(repeating: "x", count: 60_000) + "\"")
+        bombLines.append(contentsOf: ["==/UserStyle== */", "body { content: \"/*[[v8]]*/\"; }"])
+        expect(UserStyleSupport.effectiveCSS(forContent: bombLines.joined(separator: "\n"), url: "https://x.invalid/") == nil, "USO expansion bomb fails closed")
+        expect(UserStyleSupport.parsed(from: "/* ==UserStyle==\n@name UnclosedVar\n@var select s \"S\" {\n" + String(repeating: "  \"k\": \"v\",\n", count: 20_000) + "==/UserStyle== */\nbody { color: red; }")?.name == "UnclosedVar", "unclosed @var block parses linearly")
+        expect(UserStyleSupport.parsed(from: "/* ==UserStyle==\n@name BrokenEOT\n@preprocessor uso\n@advanced dropdown d \"D\" {\n" + String(repeating: "  opt \"Opt\" bad\n", count: 2_000) + "}\n==/UserStyle== */\nbody { color: red; }")?.name == "BrokenEOT", "missing <<<EOT terminates linearly")
     }
 
     private static func testLessAndStylusCompilation() {
-        let less = """
-        /* ==UserStyle==
-        @name Less compilation
-        @preprocessor less
-        @var color accent "Accent" #e91e63
-        @var text label "Label" "wBlock"
-        ==/UserStyle== */
-        @outside: red;
-        .outside-mixin() { border: 1px solid blue; }
-        @-moz-document domain("example.com") {
-            .card { color: @accent; content: @label; .outside-mixin(); .child { display: block; } }
-        }
-        """
+        let less = "/* ==UserStyle==\n@name Less compilation\n@preprocessor less\n@var color accent \"Accent\" #e91e63\n@var text label \"Label\" \"wBlock\"\n==/UserStyle== */\n@outside: red;\n.outside-mixin() { border: 1px solid blue; }\n@-moz-document domain(\"example.com\") {\n    .card { color: @accent; content: @label; .outside-mixin(); .child { display: block; } }\n}"
         guard let parsed = UserStyleSupport.parsed(from: less), parsed.isCompiled else { fail("Less compile") }
-        expect(!parsed.serializedConditions.contains("global"), "Less decls not global")
         let css = UserStyleSupport.effectiveCSS(forContent: less, url: "https://example.com/page") ?? ""
-        expect(css.contains("color: #e91e63") && css.contains("wBlock") && css.contains("border: 1px solid blue") && css.contains(".card .child"), "Less output")
-        expect(UserStyleSupport.effectiveCSS(forContent: less, url: "https://unrelated.invalid/") == nil, "scoped Less")
-
-        let importedCSS = try! UserStyleCompiler.compile("@import url(\"https://example.com/theme.css\"); body { color: red; }", variables: [])
-        expect(importedCSS.contains("@import url(\"https://example.com/theme.css\")"), "CSS @import kept")
+        expect(!parsed.serializedConditions.contains("global") && css.contains("color: #e91e63") && css.contains("wBlock")
+               && css.contains("border: 1px solid blue") && css.contains(".card .child")
+               && UserStyleSupport.effectiveCSS(forContent: less, url: "https://unrelated.invalid/") == nil, "Less output & scope")
+        expect((try! UserStyleCompiler.compile("@import url(\"https://example.com/theme.css\"); body { color: red; }", variables: [])).contains("@import url(\"https://example.com/theme.css\")"), "CSS @import kept")
 
         let malformed = "/* ==UserStyle==\n@name Broken\n@preprocessor less\n==/UserStyle== */\nbody { color: red;"
-        let broken = UserStyleSupport.parsed(from: malformed)!
-        let req = UserStyleSupport.compilationRequest(for: malformed, preprocessor: "less", variables: [])
+        let broken = UserStyleSupport.parsed(from: malformed)!, req = UserStyleSupport.compilationRequest(for: malformed, preprocessor: "less", variables: [])
         expect(UserStyleSupport.isUserStyleContent(malformed) && !broken.isCompiled && !req.source.contains("==UserStyle==")
-               && req.source.filter { $0 == "\n" }.count == malformed.filter { $0 == "\n" }.count
-               && (broken.compilationError ?? "").contains("line 5")
+               && req.source.filter { $0 == "\n" }.count == malformed.filter { $0 == "\n" }.count && (broken.compilationError ?? "").contains("line 5")
                && UserStyleSupport.effectiveCSS(forContent: malformed, url: "https://example.com/") == nil, "malformed Less diagnostics")
-
-        let undef = ".before { color: red; }\n/* ==UserStyle==\n@name Undef\n@preprocessor less\n==/UserStyle== */\n.after { color: @missing; }"
-        expect((UserStyleSupport.parsed(from: undef)?.compilationError ?? "").contains("line 6"), "Less globals preserve line numbers")
+        expect((UserStyleSupport.parsed(from: ".before { color: red; }\n/* ==UserStyle==\n@name Undef\n@preprocessor less\n==/UserStyle== */\n.after { color: @missing; }")?.compilationError ?? "").contains("line 6"), "Less globals preserve line numbers")
 
         let stylus = "/* ==UserStyle==\n@name Stylus\n@preprocessor stylus\n==/UserStyle== */\n.card\n  color: red\n  .child\n    display: block"
-        expect(UserStyleSupport.parsed(from: stylus)?.isCompiled == true
-               && (UserStyleSupport.effectiveCSS(forContent: stylus, url: "https://example.com/") ?? "").contains(".card .child"), "Stylus compile")
+        expect(UserStyleSupport.parsed(from: stylus)?.isCompiled == true && (UserStyleSupport.effectiveCSS(forContent: stylus, url: "https://example.com/") ?? "").contains(".card .child"), "Stylus compile")
 
-        let stylusBuiltins = """
-        /* ==UserStyle==
-        @name Stylus built-ins
-        @preprocessor stylus
-        @var color accent 'Accent' #123456
-        @var range amount 'Amount' [10, 0, 100, 1, '%']
-        @var select palette 'Palette' {'First': 'red', 'Chosen*': 'blue'}
-        @var select size 'Size' ['10px*', '20px']
-        ==/UserStyle== */
-        @-moz-document domain("example.com") {
-          .icon {
-            filter: invert(65%) sepia(95%) saturate(277%) hue-rotate(357deg) brightness(105%) contrast(80%);
-            color: lighten(accent, amount);
-            border-color: tint(#000, 50%);
-            background-color: palette;
-            width: size * 2;
-            background: url("data:image/png;base64,AA==");
-          }
-        }
-        """
+        let stylusBuiltins = "/* ==UserStyle==\n@name Stylus built-ins\n@preprocessor stylus\n@var color accent 'Accent' #123456\n@var range amount 'Amount' [10, 0, 100, 1, '%']\n@var select palette 'Palette' {'First': 'red', 'Chosen*': 'blue'}\n@var select size 'Size' ['10px*', '20px']\n==/UserStyle== */\n@-moz-document domain(\"example.com\") {\n  .icon {\n    filter: invert(65%) sepia(95%) saturate(277%) hue-rotate(357deg) brightness(105%) contrast(80%);\n    color: lighten(accent, amount);\n    border-color: tint(#000, 50%);\n    background-color: palette;\n    width: size * 2;\n    background: url(\"data:image/png;base64,AA==\");\n  }\n}"
         let builtinCSS = UserStyleSupport.effectiveCSS(forContent: stylusBuiltins, url: "https://example.com/") ?? ""
         expect(builtinCSS.contains("invert(65%) sepia(95%) saturate(277%)") && builtinCSS.contains("#194878") && builtinCSS.contains("#7f7f7f")
                && builtinCSS.contains("background-color: #00f") && builtinCSS.contains("width: 20px") && builtinCSS.contains("data:image/png;base64,AA==")
                && (UserStyleSupport.effectiveCSS(forContent: stylusBuiltins, url: "https://unrelated.invalid/") ?? "").isEmpty, "Stylus built-ins & scope")
-
-        let dupStylus = "/* ==UserStyle==\n@name Dup\n@preprocessor stylus\n@var color accent \"First\" red\n@var color accent \"Second\" blue\n==/UserStyle== */\nbody\n  color accent"
-        expect((UserStyleSupport.effectiveCSS(forContent: dupStylus, url: "https://example.com/") ?? "").contains("#00f"), "duplicate Stylus var uses last")
-        let dupLess = "/* ==UserStyle==\n@name Dup\n@preprocessor less\n@var color accent \"First\" red\n@var color accent \"Second\" blue\n==/UserStyle== */\nbody { color: @accent; }"
-        let dupLessCSS = UserStyleSupport.effectiveCSS(forContent: dupLess, url: "https://example.com/") ?? ""
+        expect((UserStyleSupport.effectiveCSS(forContent: "/* ==UserStyle==\n@name Dup\n@preprocessor stylus\n@var color accent \"First\" red\n@var color accent \"Second\" blue\n==/UserStyle== */\nbody\n  color accent", url: "https://example.com/") ?? "").contains("#00f"), "duplicate Stylus var uses last")
+        let dupLessCSS = UserStyleSupport.effectiveCSS(forContent: "/* ==UserStyle==\n@name Dup\n@preprocessor less\n@var color accent \"First\" red\n@var color accent \"Second\" blue\n==/UserStyle== */\nbody { color: @accent; }", url: "https://example.com/") ?? ""
         expect(dupLessCSS.contains("#0000ff") || dupLessCSS.contains("blue"), "duplicate Less var uses last")
-
-        expect(UserStyleSupport.parsed(from: "/* ==UserStyle==\n@name I\n@preprocessor stylus\n==/UserStyle== */\n.a { @import 'remote'; color: red; }")?.isCompiled == false, "inline import rejected")
-        expect(UserStyleSupport.parsed(from: "/* ==UserStyle==\n@name I\n@preprocessor stylus\n==/UserStyle== */\n@import 'remote'")?.isCompiled == false, "Stylus import rejected")
-
+        expect(UserStyleSupport.parsed(from: "/* ==UserStyle==\n@name I\n@preprocessor stylus\n==/UserStyle== */\n.a { @import 'remote'; color: red; }")?.isCompiled == false
+               && UserStyleSupport.parsed(from: "/* ==UserStyle==\n@name I\n@preprocessor stylus\n==/UserStyle== */\n@import 'remote'")?.isCompiled == false, "Stylus imports rejected")
         for (p, rev) in [("less", UserStylePreprocessorService.lessRevision), ("stylus", UserStylePreprocessorService.stylusRevision)] {
             expect(UserStylePreprocessorService.backend(for: p) != nil && UserStylePreprocessorService.compilerRevision(for: p) == rev, "\(p) backend/revision")
         }
-
-        do {
-            _ = try UserStyleCompiler.compile(String(repeating: "a", count: UserStyleCompiler.maximumSourceBytes + 1), variables: [])
-            fail("oversized Less should throw")
-        } catch let e as UserStyleCompiler.CompilationError {
-            expect(e.message.contains("2 MiB"), "oversized reports bound")
-        } catch { fail("wrong error for oversized Less") }
+        do { _ = try UserStyleCompiler.compile(String(repeating: "a", count: UserStyleCompiler.maximumSourceBytes + 1), variables: []); fail("oversized Less should throw") }
+        catch let e as UserStyleCompiler.CompilationError { expect(e.message.contains("2 MiB"), "oversized reports bound") } catch { fail("wrong error for oversized Less") }
     }
 
     private static func testCompiledStyleCacheAndArtifactIdentity() {
@@ -386,46 +273,32 @@ struct UserStyleCompilerSuite {
     }
 
     private static func testRemoteImportInlining() {
-        let style = """
-        /* ==UserStyle==
-        @name Remote import
-        @preprocessor less
-        ==/UserStyle== */
-        @import (less) "https://example.com/lib/palette.less";
-        @-moz-document domain("example.com") { body { color: @accent-from-lib; .lib-border(); } }
-        """
-        expect(UserStyleRemoteImportInliner.containsRemoteLessImports(in: style), "detects remote less import")
-        expect(UserStyleRemoteImportInliner.containsRemoteLessImports(in: style.replacingOccurrences(of: "@preprocessor less", with: "@preprocessor Less")), "case-insensitive preprocessor")
-        expect(!UserStyleRemoteImportInliner.containsRemoteLessImports(in: style.replacingOccurrences(of: "@preprocessor less", with: "@preprocessor uso")), "non-Less skipped")
+        let style = "/* ==UserStyle==\n@name Remote import\n@preprocessor less\n==/UserStyle== */\n@import (less) \"https://example.com/lib/palette.less\";\n@-moz-document domain(\"example.com\") { body { color: @accent-from-lib; .lib-border(); } }"
+        expect(UserStyleRemoteImportInliner.containsRemoteLessImports(in: style)
+               && UserStyleRemoteImportInliner.containsRemoteLessImports(in: style.replacingOccurrences(of: "@preprocessor less", with: "@preprocessor Less"))
+               && !UserStyleRemoteImportInliner.containsRemoteLessImports(in: style.replacingOccurrences(of: "@preprocessor less", with: "@preprocessor uso")), "remote less detection")
         expectEqual(UserStyleRemoteImportInliner.inlineableImports(in: style).map(\.url), ["https://example.com/lib/palette.less"], "extracts import URL")
 
-        let skipped = """
-        @import "local/thing.less";
-        @import "https://example.com/screen.less" print;
-        @import (css) "https://example.com/forced-css.less";
-        @import "https://example.com/plain.css";
-        @import (reference) "https://example.com/ref.less";
-        /* @import (less) "https://example.com/comment.less"; */
-        // @import (less) "https://example.com/line-comment.less";
-        .rule { content: "@import (less) 'https://example.com/string.less';"; }
-        """
-        expect(UserStyleRemoteImportInliner.inlineableImports(in: skipped).isEmpty, "disqualified imports skipped")
-        expect(!UserStyleRemoteImportInliner.inlineableImports(in: "@import url( 'https://example.com/via-url.less' );").isEmpty, "url() form qualifies")
+        let skipped = "@import \"local/thing.less\";\n@import \"https://example.com/screen.less\" print;\n@import (css) \"https://example.com/forced-css.less\";\n@import \"https://example.com/plain.css\";\n@import (reference) \"https://example.com/ref.less\";\n/* @import (less) \"https://example.com/comment.less\"; */\n// @import (less) \"https://example.com/line-comment.less\";\n.rule { content: \"@import (less) 'https://example.com/string.less';\"; }"
+        expect(UserStyleRemoteImportInliner.inlineableImports(in: skipped).isEmpty && !UserStyleRemoteImportInliner.inlineableImports(in: "@import url( 'https://example.com/via-url.less' );").isEmpty
+               && UserStyleRemoteImportInliner.inlineableImports(in: String(repeating: "@import(", count: 4_000)).isEmpty, "import scanner rules")
+        expectEqual(UserStyleRemoteImportInliner.inlineableImports(in: "a { background: url(//cdn.example/a.png); }\n@import (less) \"https://example.com/after-url.less\";").map(\.url), ["https://example.com/after-url.less"], "url(//...) does not start line comment")
 
-        let done = DispatchSemaphore(value: 0)
-        var ok = false
+        let done = DispatchSemaphore(value: 0); var ok = false
         Task {
             defer { done.signal() }
+            func expectInlineError(_ src: String, _ label: String, fetch: @escaping @Sendable (URL) async throws -> String) async {
+                do { _ = try await UserStyleRemoteImportInliner.inliningRemoteImports(in: src, fetch: fetch); fail(label) }
+                catch is UserStyleRemoteImportInliner.InlineError {} catch { fail("wrong error for \(label)") }
+            }
             var fetches = 0
             let inlined = try! await UserStyleRemoteImportInliner.inliningRemoteImports(in: style) { url in
-                fetches += 1
-                expectEqual(url.absoluteString, "https://example.com/lib/palette.less", "fetch URL")
+                fetches += 1; expectEqual(url.absoluteString, "https://example.com/lib/palette.less", "fetch URL")
                 return "@accent-from-lib: #abcdef;\n.lib-border() { border-width: 2px; }\n"
             }
-            expect(fetches == 1 && UserStyleRemoteImportInliner.inlineableImports(in: inlined).isEmpty && inlined.contains("@accent-from-lib: #abcdef;"), "inlined once")
-            expect(UserStyleSupport.parsed(from: inlined)?.isCompiled == true, "inlined compiles")
             let css = UserStyleSupport.effectiveCSS(forContent: inlined, url: "https://example.com/page") ?? ""
-            expect(css.contains("#abcdef") && css.contains("border-width: 2px"), "library symbols resolve (#578)")
+            expect(fetches == 1 && UserStyleRemoteImportInliner.inlineableImports(in: inlined).isEmpty && inlined.contains("@accent-from-lib: #abcdef;")
+                   && UserStyleSupport.parsed(from: inlined)?.isCompiled == true && css.contains("#abcdef") && css.contains("border-width: 2px"), "inlined compiles & resolves")
 
             let nested = "/* ==UserStyle==\n@name Nested\n@preprocessor less\n==/UserStyle== */\n@import (less) \"https://example.com/a.less\";\n@import (less) \"https://example.com/a.less\";"
             var seen: [String] = []
@@ -434,57 +307,45 @@ struct UserStyleCompilerSuite {
                 return url.absoluteString.hasSuffix("a.less") ? "@import (less) \"https://example.com/b.less\";\n.from-a() {}" : ".from-b() {}"
             }
             expect(seen == ["https://example.com/a.less", "https://example.com/b.less"] && nestedOut.contains(".from-a") && nestedOut.contains(".from-b"), "recursive import-once")
-
-            do {
-                var n = 0
-                _ = try await UserStyleRemoteImportInliner.inliningRemoteImports(in: nested) { _ in n += 1; return "@import (less) \"https://example.com/deep-\(n).less\";" }
-                fail("over-deep chain must fail")
-            } catch is UserStyleRemoteImportInliner.InlineError {} catch { fail("wrong depth error") }
-
+            var depth = 0
+            await expectInlineError(nested, "over-deep chain") { _ in depth += 1; return "@import (less) \"https://example.com/deep-\(depth).less\";" }
             struct StubError: Error {}
-            do {
-                _ = try await UserStyleRemoteImportInliner.inliningRemoteImports(in: style) { _ in throw StubError() }
-                fail("fetch failure must throw")
-            } catch let e as UserStyleRemoteImportInliner.InlineError { expect(e.message.contains("palette.less"), "names URL") }
-            catch { fail("wrong fetch error") }
-
+            do { _ = try await UserStyleRemoteImportInliner.inliningRemoteImports(in: style) { _ in throw StubError() }; fail("fetch failure must throw") }
+            catch let e as UserStyleRemoteImportInliner.InlineError { expect(e.message.contains("palette.less"), "names URL") } catch { fail("wrong fetch error") }
             let plain = "/* ==UserStyle==\n@name Plain\n==/UserStyle== */\n@import \"https://example.com/x.less\";\nbody { color: red; }"
-            let untouched = try! await UserStyleRemoteImportInliner.inliningRemoteImports(in: plain) { _ in fail("plain CSS must not fetch") }
-            expectEqual(untouched, plain, "plain CSS untouched")
+            expectEqual(try! await UserStyleRemoteImportInliner.inliningRemoteImports(in: plain) { _ in fail("plain CSS must not fetch") }, plain, "plain CSS untouched")
+
+            for badURL in ["http://127.0.0.1/a.less", "https://localhost/a.less", "http://example.com/a.less"] {
+                await expectInlineError("/* ==UserStyle==\n@name Bad\n@preprocessor less\n==/UserStyle== */\n@import (less) \"\(badURL)\";", "disallowed \(badURL)") { _ in fail("disallowed URL \(badURL) must not fetch") }
+            }
+            let twoImports = "/* ==UserStyle==\n@name Big\n@preprocessor less\n==/UserStyle== */\n@import (less) \"https://example.com/1.less\";\n@import (less) \"https://example.com/2.less\";"
+            var bigFetches = 0
+            await expectInlineError(twoImports, "oversized import") { _ in bigFetches += 1; return String(repeating: "a", count: UserStylePreprocessorService.maximumSourceBytes + 1) }
+            expectEqual(bigFetches, 1, "stops before second fetch")
+            let manyImports = "/* ==UserStyle==\n@name Many\n@preprocessor less\n==/UserStyle== */\n" + (0..<35).map { "@import (less) \"https://example.com/\($0).less\";" }.joined(separator: "\n")
+            await expectInlineError(manyImports, ">32 imports") { _ in "/* ok */" }
+            await expectInlineError(style, "smuggled UserScript header") { _ in "// ==UserScript==\n// @name Smuggled\n// ==/UserScript==\nalert(1);" }
             ok = true
         }
-        done.wait()
-        expect(ok, "remote import inlining completed")
+        done.wait(); expect(ok, "remote import inlining completed")
     }
 
-    // MARK: - 3. Compiler Timeout & Sandbox Recovery (#511)
-
     private static func testCompilerTimeoutAndRecovery() {
-        defer {
-            UserStyleCompiler.debugDeadlineOverride = nil
-            UserStyleCompiler.compilerSourceOverrides = [:]
+        defer { UserStyleCompiler.debugDeadlineOverride = nil; UserStyleCompiler.compilerSourceOverrides = [:] }
+        func runCompile(_ script: String, deadline: TimeInterval) -> Result<String, Error> {
+            UserStyleCompiler.debugDeadlineOverride = deadline; UserStyleCompiler.compilerSourceOverrides = ["less.min": script]
+            nonisolated(unsafe) var res: Result<String, Error>!
+            runWithMainRunLoopPump(timeoutSeconds: 5) { res = Result { try UserStyleCompiler.compile("body { color: red; }", variables: []) } }
+            return res
         }
-        UserStyleCompiler.debugDeadlineOverride = 0.25
-        UserStyleCompiler.compilerSourceOverrides = ["less.min": "while (true) {}"]
-        nonisolated(unsafe) var timeoutError: Error?
-        runWithMainRunLoopPump(timeoutSeconds: 5) {
-            do { _ = try UserStyleCompiler.compile("body { color: red; }", variables: []) }
-            catch { timeoutError = error }
-        }
-        expect(timeoutError?.localizedDescription.contains("timed out") == true, "localized timeout error")
-
-        UserStyleCompiler.compilerSourceOverrides = ["less.min":
-            "if (typeof fetch !== 'undefined' || typeof XMLHttpRequest !== 'undefined' || " +
-            "typeof WebSocket !== 'undefined' || typeof importScripts !== 'undefined' || " +
-            "typeof navigator !== 'undefined' || typeof crypto !== 'undefined' || " +
-            "typeof BroadcastChannel !== 'undefined' || typeof webkit !== 'undefined') " +
-            "{ throw new Error('worker capability leak'); } " +
-            "self.less={render:function(source, options, callback){callback(null,{css:source});}}"
-        ]
-        nonisolated(unsafe) var recoveredCSS: String?
-        runWithMainRunLoopPump(timeoutSeconds: 5) {
-            recoveredCSS = try? UserStyleCompiler.compile("body { color: red; }", variables: [])
-        }
-        expect(recoveredCSS?.contains("color: red") == true, "recovers after timeout without worker capability leaks")
+        if case .failure(let e) = runCompile("while (true) {}", deadline: 0.25) { expect(e.localizedDescription.contains("timed out"), "localized timeout error") } else { fail("expected timeout") }
+        let capCheck = "if (typeof fetch !== 'undefined' || typeof XMLHttpRequest !== 'undefined' || typeof WebSocket !== 'undefined' || typeof importScripts !== 'undefined' || typeof navigator !== 'undefined' || typeof crypto !== 'undefined' || typeof BroadcastChannel !== 'undefined' || typeof webkit !== 'undefined') { throw new Error('worker capability leak'); } self.less={render:function(source, options, callback){callback(null,{css:source});}}"
+        expect((try? runCompile(capCheck, deadline: 0.25).get())?.contains("color: red") == true, "recovers after timeout without worker capability leaks")
+        if case .failure(let e as UserStyleCompiler.CompilationError) = runCompile("self.less={render:function(s,o,cb){cb(null,{css:'a'.repeat(\(UserStyleCompiler.maximumOutputBytes + 64))});}}", deadline: 5) {
+            expect(e.message.contains("10 MiB"), "oversized CSS rejected page-side")
+        } else { fail("expected oversized CSS error") }
+        if case .failure(let e as UserStyleCompiler.CompilationError) = runCompile("self.less={render:function(s,o,cb){cb({message:'HEAD_MARKER ' + 'x'.repeat(20000) + ' TAIL_MARKER', line: 1});}}", deadline: 5) {
+            expect(e.message.count <= 4200 && e.message.contains("HEAD_MARKER") && e.message.contains("TAIL_MARKER"), "oversized diagnostic bounded keeping head & tail")
+        } else { fail("expected oversized diagnostic error") }
     }
 }

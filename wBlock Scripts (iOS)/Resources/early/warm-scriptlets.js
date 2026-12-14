@@ -16,6 +16,9 @@
     if (!entry || !Array.isArray(entry.calls) || typeof entry.exp !== 'number' || Date.now() > entry.exp) {
       return null;
     }
+    if (entry.hostWide !== true && entry.url !== location.href) {
+      return null;
+    }
     var queue = globalThis.__wbeScriptletCalls || (globalThis.__wbeScriptletCalls = {});
     var keySym = Symbol.for('wbe.warmScriptletKeys');
     var ran = globalThis[keySym];

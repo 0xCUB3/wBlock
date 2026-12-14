@@ -44,6 +44,23 @@ public enum UserStyleSupport {
         }
     }
 
+    /// Reads only `@preprocessor` from the metadata block without parsing variables or sections.
+    static func declaredPreprocessor(in content: String) -> String? {
+        guard let start = content.range(of: metadataStartMarker),
+              let end = content.range(of: metadataEndMarker, range: start.upperBound..<content.endIndex)
+        else { return nil }
+        for line in content[start.upperBound..<end.lowerBound].split(whereSeparator: \.isNewline) {
+            var trimmed = line.trimmingCharacters(in: .whitespaces)
+            if trimmed.hasPrefix("*") { trimmed = String(trimmed.dropFirst()).trimmingCharacters(in: .whitespaces) }
+            guard trimmed.hasPrefix("@preprocessor") else { continue }
+            let parts = trimmed.split(maxSplits: 1, omittingEmptySubsequences: true, whereSeparator: \.isWhitespace)
+            if parts.count == 2, parts[0] == "@preprocessor" {
+                return String(parts[1]).trimmingCharacters(in: .whitespaces).lowercased()
+            }
+        }
+        return nil
+    }
+
     /// True for URL paths / filenames that look like a userstyle source.
     public static func isUserStylePath(_ path: String) -> Bool {
         let lowercased = path.lowercased()
@@ -130,11 +147,15 @@ public enum UserStyleSupport {
         }
 
         public func matches(url: String) -> Bool {
+            matches(url: url, regexBudget: UserScript.RegexMatchBudget())
+        }
+
+        func matches(url: String, regexBudget: UserScript.RegexMatchBudget) -> Bool {
             switch self {
             case .match(let pattern):
-                return UserScript.matchesMatchPattern(pattern, url: url)
+                return UserScript.matchesMatchPattern(pattern, url: url, regexBudget: regexBudget)
             case .include(let pattern):
-                return UserScript.matchesIncludePattern(pattern, url: url)
+                return UserScript.matchesIncludePattern(pattern, url: url, regexBudget: regexBudget)
             case .url(let value):
                 return url == value
             case .urlPrefix(let value):
@@ -144,13 +165,20 @@ public enum UserStyleSupport {
                 let target = value.lowercased()
                 return host == target || host.hasSuffix(".\(target)")
             case .regexp(let pattern):
-                guard let regex = Self.cachedRegex(for: pattern) else { return false }
-                let range = NSRange(location: 0, length: url.utf16.count)
-                guard let match = regex.firstMatch(in: url, options: [.anchored], range: range) else {
+                guard pattern.utf8.count <= 4_096, url.utf8.count <= 16_384, !regexBudget.isExhausted else {
                     return false
                 }
-                // @-moz-document regexp() must match the entire URL.
-                return match.range == range
+                return regexBudget.run { deadline in
+                    guard let regex = Self.cachedRegex(for: pattern) else { return false }
+                    let range = NSRange(location: 0, length: url.utf16.count)
+                    guard case .matched(let match) = UserScript.boundedFirstMatch(
+                        regex, in: url, options: [.anchored], range: range, deadline: deadline
+                    ) else {
+                        return false
+                    }
+                    // @-moz-document regexp() must match the entire URL.
+                    return match.range == range
+                }
             }
         }
 
@@ -174,7 +202,11 @@ public enum UserStyleSupport {
         public let css: String
 
         public func matches(url: String) -> Bool {
-            conditions.contains { $0.matches(url: url) }
+            matches(url: url, regexBudget: UserScript.RegexMatchBudget())
+        }
+
+        func matches(url: String, regexBudget: UserScript.RegexMatchBudget) -> Bool {
+            conditions.contains { $0.matches(url: url, regexBudget: regexBudget) }
         }
     }
 
@@ -233,9 +265,15 @@ public enum UserStyleSupport {
 
     /// Matches a URL against conditions previously persisted via `serializedConditions`.
     public static func matches(serializedConditions: [String], url: String) -> Bool {
+        matches(serializedConditions: serializedConditions, url: url, regexBudget: UserScript.RegexMatchBudget())
+    }
+
+    static func matches(
+        serializedConditions: [String], url: String, regexBudget: UserScript.RegexMatchBudget
+    ) -> Bool {
         for raw in serializedConditions {
             if raw == globalConditionToken { return true }
-            if let condition = Condition(serialized: raw), condition.matches(url: url) {
+            if let condition = Condition(serialized: raw), condition.matches(url: url, regexBudget: regexBudget) {
                 return true
             }
         }
@@ -266,16 +304,13 @@ public enum UserStyleSupport {
     /// turn a cache miss into a compiler-host compilation.
     static func parsed(from content: String, compiledBody: String?, compileSource: Bool) -> ParsedStyle? {
         guard isUserStyleContent(content) else { return nil }
-        let revision = UserStylePreprocessorService.compilerRevision(
-            for: parseMetadata(from: content).preprocessor ?? "default"
-        ) ?? "native"
-        let compilerIdentity: String
+        let mode: String
         if let compiledBody {
-            compilerIdentity = "precompiled:\(revision):\(UserStylePreprocessorService.digest(compiledBody))"
+            mode = "precompiled:\(UserStylePreprocessorService.digest(compiledBody))"
         } else {
-            compilerIdentity = compileSource ? "compile:\(revision)" : "metadata-only:\(revision)"
+            mode = compileSource ? "compile" : "metadata-only"
         }
-        let key = cacheKey(for: content + "\\0" + compilerIdentity)
+        let key = cacheKey(for: content + "\0" + mode)
         if let cached = parseCache.object(forKey: key) { return cached.value }
         let parsed = parse(content, compiledBody: compiledBody, compileSource: compileSource)
         parseCache.setObject(ParsedStyleBox(parsed), forKey: key)
@@ -307,7 +342,8 @@ public enum UserStyleSupport {
 
     /// Assembles the CSS a page at `url` should receive: global CSS plus every
     /// matching `@-moz-document` section, with variables applied per preprocessor.
-    /// Returns nil when nothing applies.
+    /// Returns nil when nothing applies or when `uso` variable substitution would
+    /// exceed `UserStylePreprocessorService.maximumOutputBytes`.
     public static func effectiveCSS(forContent content: String, url: String) -> String? {
         guard let parsed = parsed(from: content) else { return nil }
         return effectiveCSS(forParsed: parsed, url: url)
@@ -323,12 +359,14 @@ public enum UserStyleSupport {
 
     private static func effectiveCSS(forParsed parsed: ParsedStyle, url: String) -> String? {
         guard parsed.isPreprocessorSupported && parsed.isCompiled else { return nil }
-        if !parsed.urlConditions.isEmpty, !parsed.urlConditions.contains(where: { $0.matches(url: url) }) {
+        let regexBudget = UserScript.RegexMatchBudget()
+        if !parsed.urlConditions.isEmpty,
+           !parsed.urlConditions.contains(where: { $0.matches(url: url, regexBudget: regexBudget) }) {
             return nil
         }
 
         var sectionPieces: [String] = []
-        for section in parsed.sections where section.matches(url: url) {
+        for section in parsed.sections where section.matches(url: url, regexBudget: regexBudget) {
             let css = section.css.trimmingCharacters(in: .whitespacesAndNewlines)
             if !css.isEmpty {
                 sectionPieces.append(css)
@@ -437,7 +475,7 @@ public enum UserStyleSupport {
         _ variables: [Variable],
         preprocessor: String,
         to css: String
-    ) -> String {
+    ) -> String? {
         guard !variables.isEmpty else { return css }
 
         let normalized = preprocessor.trimmingCharacters(in: .whitespaces).lowercased()
@@ -446,14 +484,31 @@ public enum UserStyleSupport {
             return css
         }
         if normalized == "uso" {
-            // USO styles reference variables via /*[[name]]*/ placeholders. Unresolved
-            // placeholders stay behind as harmless CSS comments.
+            // USO styles reference variables via /*[[name]]*/ placeholders. Pre-check
+            // output growth before each round so nested variable chains cannot exhaust memory.
+            let maxBytes = UserStylePreprocessorService.maximumOutputBytes
+            let maxScannedBytes = maxBytes * 8
             var substituted = css
+            var totalScanned = 0
             for variable in variables {
-                substituted = substituted.replacingOccurrences(
-                    of: "/*[[\(variable.name)]]*/",
-                    with: variable.value
-                )
+                let currentBytes = substituted.utf8.count
+                totalScanned += currentBytes
+                guard totalScanned <= maxScannedBytes else { return nil }
+
+                let placeholder = "/*[[\(variable.name)]]*/"
+                var uses = 0
+                var cursor = substituted.startIndex
+                while let match = substituted.range(of: placeholder, options: .literal, range: cursor..<substituted.endIndex) {
+                    uses += 1
+                    cursor = match.upperBound
+                }
+                guard uses > 0 else { continue }
+                let delta = variable.value.utf8.count - placeholder.utf8.count
+                if delta > 0 {
+                    let headroom = maxBytes - currentBytes
+                    guard headroom >= 0, uses <= headroom / delta else { return nil }
+                }
+                substituted = substituted.replacingOccurrences(of: placeholder, with: variable.value)
             }
             return substituted
         }
@@ -598,11 +653,11 @@ public enum UserStyleSupport {
             case "@exclude":
                 if !value.isEmpty { accumulator.excludes.append(value) }
             case "@var":
-                if let variable = parseVarDirective(value, lines: lines, index: &index) {
+                if let variable = parseVariableDirective(value, isAdvanced: false, lines: lines, index: &index) {
                     accumulator.variables.append(variable)
                 }
             case "@advanced":
-                if let variable = parseAdvancedDirective(value, lines: lines, index: &index) {
+                if let variable = parseVariableDirective(value, isAdvanced: true, lines: lines, index: &index) {
                     accumulator.variables.append(variable)
                 }
             default:
@@ -613,8 +668,10 @@ public enum UserStyleSupport {
         return accumulator
     }
 
-    /// `@var <type> <name> <label> <default>` — label is a quoted string or bare token.
-    private static func parseVarDirective(_ value: String, lines: [String], index: inout Int) -> Variable? {
+    /// Parses `@var` / `@advanced <type> <name> <label> <default-or-block>`.
+    private static func parseVariableDirective(
+        _ value: String, isAdvanced: Bool, lines: [String], index: inout Int
+    ) -> Variable? {
         var scanner = TokenScanner(value)
         guard let type = scanner.scanBareToken()?.lowercased(),
               let name = scanner.scanBareToken(),
@@ -630,40 +687,15 @@ public enum UserStyleSupport {
         switch type {
         case "color":
             return Variable(name: name, value: remainder)
-        case "checkbox":
+        case "checkbox" where !isAdvanced:
             return Variable(name: name, value: remainder.hasPrefix("1") ? "1" : "0")
         case "text":
             return Variable(name: name, value: unquoted(remainder))
-        case "number", "range":
+        case "number" where !isAdvanced, "range" where !isAdvanced:
             return resolvedNumericVariable(name: name, from: remainder)
-        case "select", "dropdown", "image":
-            return resolvedOptionVariable(name: name, type: type, from: remainder)
-        default:
-            // Unknown variable type: keep the raw default so placeholders still resolve.
-            return Variable(name: name, value: unquoted(remainder))
-        }
-    }
-
-    /// `@advanced <type> <name> <label> <default-or-block>` (USO archive convention).
-    private static func parseAdvancedDirective(_ value: String, lines: [String], index: inout Int) -> Variable? {
-        var scanner = TokenScanner(value)
-        guard let type = scanner.scanBareToken()?.lowercased(),
-              let name = scanner.scanBareToken(),
-              scanner.scanLabel() != nil
-        else { return nil }
-
-        var remainder = scanner.remainder()
-        if needsBlockContinuation(remainder) {
-            remainder = consumeBalancedBlock(startingWith: remainder, lines: lines, index: &index)
-        }
-        guard !remainder.isEmpty else { return nil }
-
-        switch type {
-        case "color":
-            return Variable(name: name, value: remainder)
-        case "text":
-            return Variable(name: name, value: unquoted(remainder))
         case "dropdown", "image":
+            return resolvedOptionVariable(name: name, type: type, from: remainder)
+        case "select" where !isAdvanced:
             return resolvedOptionVariable(name: name, type: type, from: remainder)
         default:
             return Variable(name: name, value: unquoted(remainder))
@@ -677,51 +709,66 @@ public enum UserStyleSupport {
     }
 
     private static func isBalancedBlock(_ text: String) -> Bool {
-        var depth = 0
-        var inString: Character? = nil
-        var inEOT = false
-        var rest = Substring(text)
+        var scanner = BlockScanner()
+        return scanner.scan(text)
+    }
 
-        while let char = rest.first {
-            if inEOT {
-                if rest.hasPrefix("EOT;") {
-                    inEOT = false
-                    rest = rest.dropFirst(4)
+    /// Incremental bracket scanner so multi-line `@var`/`@advanced` blocks scan in O(n) total.
+    private struct BlockScanner {
+        private var depth = 0
+        private var inString: Character? = nil
+        private var inEOT = false
+        private var escaped = false
+
+        mutating func scan(_ text: String) -> Bool {
+            var rest = Substring(text)
+            while let char = rest.first {
+                if escaped {
+                    escaped = false
+                    rest = rest.dropFirst()
                     continue
                 }
-                rest = rest.dropFirst()
-                continue
-            }
-            if let quote = inString {
-                if char == "\\" {
-                    rest = rest.dropFirst(2)
+                if inEOT {
+                    if rest.hasPrefix("EOT;") {
+                        inEOT = false
+                        rest = rest.dropFirst(4)
+                        continue
+                    }
+                    rest = rest.dropFirst()
                     continue
                 }
-                if char == quote { inString = nil }
+                if let quote = inString {
+                    if char == "\\" { escaped = true }
+                    else if char == quote { inString = nil }
+                    rest = rest.dropFirst()
+                    continue
+                }
+                if rest.hasPrefix("<<<EOT") {
+                    inEOT = true
+                    rest = rest.dropFirst(6)
+                    continue
+                }
+                switch char {
+                case "\"", "'": inString = char
+                case "{", "[": depth += 1
+                case "}", "]": depth -= 1
+                default: break
+                }
                 rest = rest.dropFirst()
-                continue
+                if depth == 0 { return true }
             }
-            if rest.hasPrefix("<<<EOT") {
-                inEOT = true
-                rest = rest.dropFirst(6)
-                continue
-            }
-            switch char {
-            case "\"", "'": inString = char
-            case "{", "[": depth += 1
-            case "}", "]": depth -= 1
-            default: break
-            }
-            rest = rest.dropFirst()
-            if depth == 0 { return true }
+            return depth <= 0
         }
-        return depth <= 0
     }
 
     private static func consumeBalancedBlock(startingWith first: String, lines: [String], index: inout Int) -> String {
         var block = first
-        while !isBalancedBlock(block), index < lines.count {
-            block += "\n" + lines[index]
+        var scanner = BlockScanner()
+        var balanced = scanner.scan(first)
+        while !balanced, index < lines.count {
+            let line = "\n" + lines[index]
+            block += line
+            balanced = scanner.scan(line)
             index += 1
         }
         return block
@@ -792,7 +839,8 @@ public enum UserStyleSupport {
             let label = String(rest[afterLabelStart..<labelEnd])
             rest = rest[rest.index(after: labelEnd)...]
 
-            guard let eotStart = rest.range(of: "<<<EOT") else { continue }
+            // No marker in what is left means no later label can have a value either.
+            guard let eotStart = rest.range(of: "<<<EOT") else { break }
             guard let eotEnd = rest.range(of: "EOT;", range: eotStart.upperBound..<rest.endIndex) else { break }
             let value = String(rest[eotStart.upperBound..<eotEnd.lowerBound])
                 .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1050,7 +1098,10 @@ public enum UserStyleSupport {
                         argumentBytes.append(argByte)
                         argumentCursor += 1
                     }
-                    guard argumentClosed else { break parseConditions }
+                    guard argumentClosed else {
+                        cursor = argumentCursor
+                        break parseConditions
+                    }
 
                     let rawArgument = String(decoding: argumentBytes, as: UTF8.self)
                         .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1067,8 +1118,8 @@ public enum UserStyleSupport {
                 }
 
                 guard cursor < count, bytes[cursor] == UInt8(ascii: "{") else {
-                    // No block found; treat the @-moz-document text as global CSS.
-                    index = sectionStart + mozDocumentKeyword.count
+                    // No block found; advance past scanned bytes so malformed input stays O(n).
+                    index = cursor
                     continue
                 }
 

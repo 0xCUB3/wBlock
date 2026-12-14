@@ -152,10 +152,7 @@ struct BasicExtrasView: View {
                     metadataOnly: selection.action == .editInfo
                 )
             }
-            .alert("Enable Beta Feature?", isPresented: Binding(
-                get: { pendingBetaScript != nil },
-                set: { if !$0 { pendingBetaScript = nil } }
-            ), presenting: pendingBetaScript) { script in
+            .alert("Enable Beta Feature?", isPresented: Binding(isPresented: $pendingBetaScript), presenting: pendingBetaScript) { script in
                 Button("Cancel", role: .cancel) { pendingBetaScript = nil }
                 Button("Enable") {
                     pendingBetaScript = nil
@@ -165,12 +162,8 @@ struct BasicExtrasView: View {
             } message: { _ in
                 Text("Beta features may not work on every site. Turn them off anytime.")
             }
-            .onAppear {
-                syncRememberedAlsoOnScriptIDs()
-            }
-            .onChangeCompat(of: userScriptManager.userScripts) { _, _ in
-                syncRememberedAlsoOnScriptIDs()
-            }
+            .onAppear { syncRememberedAlsoOnScriptIDs() }
+            .onChangeCompat(of: userScriptManager.userScripts) { _, _ in syncRememberedAlsoOnScriptIDs() }
     }
 
     @ViewBuilder
@@ -401,53 +394,14 @@ struct BasicExtrasView: View {
         }
     }
 
-    @ViewBuilder
     private func inlineSettingsControls(for script: UserScript) -> some View {
-        if userScriptManager.isDarkReader(script) {
-            DarkReaderAppearancePicker(
-                followsSystemAppearance: Binding(
-                    get: { userScriptManager.darkReaderFollowsSystemAppearance },
-                    set: { userScriptManager.setDarkReaderFollowsSystemAppearance($0) }
-                ),
-                pureBlack: Binding(
-                    get: { userScriptManager.darkReaderPureBlack },
-                    set: { userScriptManager.setDarkReaderPureBlack($0) }
-                )
-            )
-        } else if userScriptManager.isTubeCleaner(script) {
-            if #available(iOS 16.0, macOS 13.0, *) {
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 6) { tubeCleanerControls(script) }
-                    VStack(alignment: .leading, spacing: 4) { tubeCleanerControls(script) }
-                }
-            } else {
-                VStack(alignment: .leading, spacing: 4) { tubeCleanerControls(script) }
-            }
-        } else if userScriptManager.isPlayerCleaner(script) {
-            PlayerCleanerFeaturesPicker(
-                features: Binding(
-                    get: { userScriptManager.playerCleanerFeatures },
-                    set: { userScriptManager.setPlayerCleanerFeatures($0) }
-                )
-            )
-        } else if userScriptManager.isDeArrow(script) {
-            DeArrowSettingsPicker(
-                settings: Binding(
-                    get: { userScriptManager.tubeCleanerDeArrow },
-                    set: { userScriptManager.setTubeCleanerDeArrow($0) }
-                )
-            )
-        }
-    }
-
-    @ViewBuilder
-    private func tubeCleanerControls(_ script: UserScript) -> some View {
-        SponsorBlockTransferButton(scriptID: script.id)
-        TubeCleanerFeaturesPicker(
-            features: Binding(
-                get: { userScriptManager.tubeCleanerFeatures },
-                set: { userScriptManager.setTubeCleanerFeatures($0) }
-            )
+        UserScriptInlineControls(
+            scriptID: script.id,
+            isDarkReader: userScriptManager.isDarkReader(script),
+            isTubeCleaner: userScriptManager.isTubeCleaner(script),
+            isPlayerCleaner: userScriptManager.isPlayerCleaner(script),
+            isDeArrow: userScriptManager.isDeArrow(script),
+            userScriptManager: userScriptManager
         )
     }
 
@@ -460,87 +414,58 @@ struct BasicExtrasView: View {
     }
 
     private func setScriptEnabled(_ script: UserScript, enabled: Bool) {
-        let needsDownload = enabled && !userScriptManager.hasDownloadedContent(for: script) && !script.isLocal && script.url != nil
-        if needsDownload {
+        if enabled && !userScriptManager.hasDownloadedContent(for: script) && !script.isLocal && script.url != nil {
             downloadingScriptIDs.insert(script.id)
         }
-
-        // Pairing Bypass Paywalls Clean with its filter list (same as OnboardingView.swift:936).
         if userScriptManager.isBypassPaywallsClean(script) {
             togglePairedBypassPaywallsFilter(enabled: enabled)
         }
-
         Task {
             await userScriptManager.setUserScript(script, isEnabled: enabled)
-            await MainActor.run {
-                _ = downloadingScriptIDs.remove(script.id)
-            }
+            await MainActor.run { _ = downloadingScriptIDs.remove(script.id) }
         }
     }
 
     private func togglePairedBypassPaywallsFilter(enabled: Bool) {
-        guard let filter = filterManager.filterLists.first(where: BasicBundle.isPairedBypassPaywallsFilter) else { return }
-        if filterManager.setFilterListSelection(id: filter.id, selected: enabled) {
-            filterManager.flushPendingSave()
-            filterManager.scheduleBasicAutoApply()
-        }
+        guard let filter = filterManager.filterLists.first(where: BasicBundle.isPairedBypassPaywallsFilter),
+              filterManager.setFilterListSelection(id: filter.id, selected: enabled) else { return }
+        filterManager.flushPendingSave()
+        filterManager.scheduleBasicAutoApply()
     }
 
+    private static let badgeSymbolRules: [(needle: String, symbol: String)] = [
+        ("return youtube dislike", "hand.thumbsdown.fill"),
+        ("twitch", "tv.fill"),
+        ("disable amp", "bolt.slash.fill"),
+        ("tinyshield", "hand.raised.fill"),
+        ("popup blocker", "macwindow.badge.plus"),
+        ("redirect protection", "arrow.uturn.backward.circle.fill"),
+        ("adguard extra", "sparkles"),
+    ]
+
     static func badgeStyle(for script: UserScript, userScriptManager: UserScriptManager) -> (symbol: String, tint: Color) {
-        if userScriptManager.isTubeCleaner(script) {
-            return ("play.rectangle.fill", .accentColor)
+        let symbol: String
+        if userScriptManager.isTubeCleaner(script) { symbol = "play.rectangle.fill" }
+        else if userScriptManager.isPlayerCleaner(script) { symbol = "pip.enter" }
+        else if userScriptManager.isDeArrow(script) { symbol = "text.badge.checkmark" }
+        else if userScriptManager.isBypassPaywallsClean(script) { symbol = "newspaper.fill" }
+        else if let match = badgeSymbolRules.first(where: { script.name.localizedCaseInsensitiveContains($0.needle) }) {
+            symbol = match.symbol
+        } else {
+            symbol = "puzzlepiece.extension.fill"
         }
-        if userScriptManager.isPlayerCleaner(script) {
-            return ("pip.enter", .accentColor)
-        }
-        if userScriptManager.isDeArrow(script) {
-            return ("text.badge.checkmark", .accentColor)
-        }
-        if script.name.localizedCaseInsensitiveContains("return youtube dislike") {
-            return ("hand.thumbsdown.fill", .accentColor)
-        }
-        if script.name.localizedCaseInsensitiveContains("twitch") {
-            return ("tv.fill", .accentColor)
-        }
-        if script.name.localizedCaseInsensitiveContains("disable amp") {
-            return ("bolt.slash.fill", .accentColor)
-        }
-        if userScriptManager.isBypassPaywallsClean(script) {
-            return ("newspaper.fill", .accentColor)
-        }
-        if script.name.localizedCaseInsensitiveContains("tinyshield") {
-            return ("hand.raised.fill", .accentColor)
-        }
-        if script.name.localizedCaseInsensitiveContains("popup blocker") {
-            return ("macwindow.badge.plus", .accentColor)
-        }
-        if script.name.localizedCaseInsensitiveContains("redirect protection") {
-            return ("arrow.uturn.backward.circle.fill", .accentColor)
-        }
-        if script.name.localizedCaseInsensitiveContains("adguard extra") {
-            return ("sparkles", .accentColor)
-        }
-        return ("puzzlepiece.extension.fill", .accentColor)
+        return (symbol, .accentColor)
     }
 
     private func plainDescription(for script: UserScript) -> String {
         let lower = script.name.lowercased()
         if lower.contains("return youtube dislike") {
-            return NSLocalizedString(
-                "Shows dislike counts on YouTube again, using data from the Return YouTube Dislike community.",
-                comment: "Default userscript description"
-            )
+            return NSLocalizedString("Shows dislike counts on YouTube again, using data from the Return YouTube Dislike community.", comment: "Default userscript description")
         }
         if lower.contains("bypass paywalls") {
-            return NSLocalizedString(
-                "Gets past paywalls on English-language news sites, and some in other languages.",
-                comment: "Default userscript description"
-            )
+            return NSLocalizedString("Gets past paywalls on English-language news sites, and some in other languages.", comment: "Default userscript description")
         }
         let desc = script.localizedDisplayDescription.trimmingCharacters(in: .whitespacesAndNewlines)
-        if desc.lowercased() == "default userscript" {
-            return ""
-        }
-        return desc
+        return desc.lowercased() == "default userscript" ? "" : desc
     }
 }

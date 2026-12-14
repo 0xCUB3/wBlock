@@ -21,9 +21,9 @@ extension RemoveParamDNRRuleGenerator {
         for option in options where ["domain", "to", "denyallow"].contains(option.name) {
             guard let value = option.value, !value.isEmpty else { return nil }
             for part in value.split(separator: "|", omittingEmptySubsequences: false) {
-                let domain = part.hasPrefix("~") ? String(part.dropFirst()) : String(part)
-                let literal = domain.hasSuffix(".*") ? String(domain.dropLast(2)) : domain
-                guard isSupportedDomain(literal), !(option.name == "denyallow" && part.hasPrefix("~")) else { return nil }
+                let negated = part.hasPrefix("~")
+                let domain = negated ? String(part.dropFirst()) : String(part)
+                guard asciiDomainOrEntity(domain) != nil, !(option.name == "denyallow" && negated) else { return nil }
             }
         }
         var value = rule.removeParamValue ?? ""
@@ -44,7 +44,7 @@ extension RemoveParamDNRRuleGenerator {
         let key = "selector:" + value
         if let cached = expressionCache.object(forKey: key as NSString) { return cached }
         let regex = value.hasPrefix("|")
-            ? try? NSRegularExpression(pattern: "^" + value.dropFirst(), options: [.caseInsensitive])
+            ? compileRegex("^" + value.dropFirst(), options: [.caseInsensitive])
             : compiledRemoveParamRegex(value.replacingOccurrences(of: "\\,", with: ","))
         if let regex { expressionCache.setObject(regex, forKey: key as NSString) }
         return regex
@@ -53,28 +53,38 @@ extension RemoveParamDNRRuleGenerator {
     private static func urlPatternRegex(_ pattern: String, caseSensitive: Bool) -> NSRegularExpression? {
         let key = "url:\(caseSensitive):" + pattern
         if let cached = expressionCache.object(forKey: key as NSString) { return cached }
+        guard pattern.utf8.count <= maxRegexPatternLength else { return nil }
         var source: String
         if pattern.hasPrefix("/"), pattern.hasSuffix("/"), pattern.count > 1 {
             source = String(pattern.dropFirst().dropLast())
         } else {
             var text = pattern
             let hostAnchor = text.hasPrefix("||")
-            if hostAnchor { text.removeFirst(2) }
+            if hostAnchor {
+                text.removeFirst(2)
+                let endIdx = text.firstIndex { "^/$|?*:".contains($0) } ?? text.endIndex
+                let hostPart = String(text[..<endIdx])
+                if !hostPart.isEmpty, !hostPart.utf8.allSatisfy({ $0 < 0x80 }), let ascii = asciiDomain(hostPart) {
+                    text = ascii + text[endIdx...]
+                }
+            }
             let start = !hostAnchor && text.hasPrefix("|")
             if start { text.removeFirst() }
             let end = text.hasSuffix("|")
             if end { text.removeLast() }
-            source = hostAnchor ? "^https?://(?:[^/?#@]*\\.)?" : (start ? "^" : "")
+            // Atomic groups take each `*`-delimited segment at its earliest match so plain patterns stay linear.
+            source = hostAnchor ? "^(?>https?://(?:[^/?#@]*?\\.)??" : (start ? "^(?>" : "^(?>.*?")
             for char in text {
                 switch char {
-                case "*": source += ".*"
+                case "*": source += ")(?>.*?"
                 case "^": source += "(?:[^A-Za-z0-9_.%-]|$)"
                 default: source += NSRegularExpression.escapedPattern(for: String(char))
                 }
+                if source.utf8.count > maxRegexPatternLength { return nil }
             }
-            if end { source += "$" }
+            source += end ? "$)" : ")"
         }
-        let regex = try? NSRegularExpression(pattern: source.isEmpty ? ".*" : source, options: caseSensitive ? [] : [.caseInsensitive])
+        let regex = compileRegex(source.isEmpty ? ".*" : source, options: caseSensitive ? [] : [.caseInsensitive])
         if let regex { expressionCache.setObject(regex, forKey: key as NSString) }
         return regex
     }
@@ -124,20 +134,34 @@ extension RemoveParamDNRRuleGenerator {
     }
 
     static func prepare(_ rules: [PageRule]) -> [PreparedPageRule] {
-        rules.compactMap { page in
+        func normalizeOptionList(_ value: String) -> [String]? {
+            let parts = value.split(separator: "|", omittingEmptySubsequences: false)
+            var out: [String] = []
+            out.reserveCapacity(parts.count)
+            for part in parts {
+                let negated = part.hasPrefix("~")
+                let body = negated ? String(part.dropFirst()) : String(part)
+                guard let ascii = asciiDomainOrEntity(body) else { return nil }
+                out.append(negated ? "~" + ascii : ascii)
+            }
+            return out
+        }
+        return rules.compactMap { page in
             let pairs = page.rule.options.map(optionNameAndValue)
             if let types = resourceTypes(from: pairs), !types.contains("main_frame") { return nil }
             if pairs.contains(where: { $0.name == "third-party" }) { return nil }
             let caseSensitive = page.rule.options.contains("match-case")
-            let lists = { (names: [String]) in
-                pairs.filter { names.contains($0.name) }.map { ($0.value ?? "").split(separator: "|").map { $0.lowercased() } }
+            var scopes: [[String]] = [], denyallow: [[String]] = []
+            for pair in pairs where pair.name == "domain" || pair.name == "to" || pair.name == "denyallow" {
+                guard let value = pair.value, !value.isEmpty, let list = normalizeOptionList(value) else { return nil }
+                if pair.name == "denyallow" { denyallow.append(list) } else { scopes.append(list) }
             }
             return PreparedPageRule(
                 rule: page.rule,
-                excludedSites: page.excludedSites.map { $0.lowercased() },
-                includedSites: page.includedSites?.map { $0.lowercased() },
-                scopes: lists(["domain", "to"]),
-                denyallow: lists(["denyallow"]),
+                excludedSites: page.excludedSites.compactMap { asciiDomainOrEntity($0) },
+                includedSites: page.includedSites?.compactMap { asciiDomainOrEntity($0) },
+                scopes: scopes,
+                denyallow: denyallow,
                 caseSensitive: caseSensitive,
                 literal: requiredLiteral(page.rule.pattern, caseSensitive: caseSensitive)
             )
@@ -161,32 +185,48 @@ extension RemoveParamDNRRuleGenerator {
         cleanPageURL(original, prepared: prepare(rules))
     }
 
+    private static let maxPageURLLength = 16_384
+
     /// A page has itself as its document origin, as in uBO's main_frame context.
     /// This never guesses the initiator of an XHR or rewrites subresources after load.
     static func cleanPageURL(_ original: String, prepared rules: [PreparedPageRule]) -> String {
-        guard let url = URL(string: original), ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
-              let hostName = url.host?.lowercased(), let queryStart = original.firstIndex(of: "?") else { return original }
+        guard original.utf8.count <= maxPageURLLength,
+              let url = URL(string: original), ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
+              let rawHost = url.host?.lowercased(),
+              let queryStart = original.firstIndex(of: "?") else { return original }
+        let hostName = asciiDomain(rawHost) ?? rawHost
         let fragmentStart = original.firstIndex(of: "#") ?? original.endIndex
         guard queryStart < fragmentStart else { return original }
         let requestURL = String(original[..<fragmentStart])
         let range = NSRange(requestURL.startIndex..., in: requestURL)
         var host = PageHost(hostName)
-        // A pattern's literal text is in every URL it matches. On ASCII text,
-        // case-insensitive matching is ASCII lowercasing; other text skips the test.
         let ascii = requestURL.utf8.allSatisfy { $0 < 0x80 }
         let (exact, lowered) = (Array(requestURL.utf8), Array(requestURL.lowercased().utf8))
         func contains(_ text: [UInt8], _ literal: [UInt8]) -> Bool {
             text.withUnsafeBytes { t in literal.withUnsafeBytes { memmem(t.baseAddress, t.count, $0.baseAddress, $0.count) != nil } }
         }
+        // One deadline covers every regex on this URL; an undecided match leaves the URL untouched.
+        let deadline = ProcessInfo.processInfo.systemUptime + pageRegexMatchBudget
+        var undecided = false
+        func found(_ regex: NSRegularExpression, in text: String, range: NSRange) -> Bool {
+            guard !undecided, let matched = boundedRegexMatch(regex, in: text, range: range, deadline: deadline) else {
+                undecided = true
+                return false
+            }
+            return matched
+        }
         let matching = rules.filter { page in
+            if undecided { return false }
             if page.excludedSites.contains(where: { host.matches($0) }) { return false }
             if let sites = page.includedSites, !sites.contains(where: { host.matches($0) }) { return false }
             if page.scopes.contains(where: { !host.inScope($0) }) { return false }
             if page.denyallow.contains(where: { $0.contains { host.matches($0) } }) { return false }
             if page.rule.pattern.isEmpty { return true }
             if ascii, !page.literal.isEmpty, !contains(page.caseSensitive ? exact : lowered, page.literal) { return false }
-            return urlPatternRegex(page.rule.pattern, caseSensitive: page.caseSensitive)?.firstMatch(in: requestURL, range: range) != nil
+            guard let regex = urlPatternRegex(page.rule.pattern, caseSensitive: page.caseSensitive) else { return false }
+            return found(regex, in: requestURL, range: range)
         }.map(\.rule)
+        guard !undecided else { return original }
         let exceptions = Set(matching.filter(\.isException).map { $0.removeParamValue ?? "" })
         let directives = matching.filter { rule in
             !rule.isException && (rule.options.contains("important") ||
@@ -194,26 +234,36 @@ extension RemoveParamDNRRuleGenerator {
         }
         guard !directives.isEmpty else { return original }
         // Keep untouched query bytes, duplicate names, bare keys and fragments.
-        // URLComponents/URLSearchParams would normalize signatures and '+' here.
         let query = original[original.index(after: queryStart)..<fragmentStart]
         let parts = query.split(separator: "&", omittingEmptySubsequences: false)
-        let selectors = directives.map { rule -> (String, Bool, NSRegularExpression?) in
-            var value = rule.removeParamValue ?? ""
+        // Group distinct selectors once per page so literal names cost one set lookup per parameter.
+        var names = Set<String>(), exempt = Set<String>(), everything = false
+        var regexes: [(NSRegularExpression, Bool)] = []
+        for selector in Set(directives.map { $0.removeParamValue ?? "" }) {
+            var value = selector
             let inverted = value.hasPrefix("~")
             if inverted { value.removeFirst() }
-            return (value, inverted, (isRegexRemoveValue(value) || value.hasPrefix("|")) ? selectorRegex(value) : nil)
-        }
-        let kept = parts.filter { part in
-            let pair = part.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
-            let key = String(pair.first ?? ""), raw = pair.count > 1 ? String(pair[1]) : ""
-            let input = key + "=" + (raw.removingPercentEncoding ?? raw)
-            return !selectors.contains { value, inverted, regex in
-                let matches = regex.map { $0.firstMatch(in: input, range: NSRange(input.startIndex..., in: input)) != nil }
-                    ?? (value.isEmpty || key == value)
-                return matches != inverted
+            if isRegexRemoveValue(value) || value.hasPrefix("|"), let regex = selectorRegex(value) {
+                regexes.append((regex, inverted))
+            } else if !inverted {
+                if value.isEmpty { everything = true } else { names.insert(value) }
+            } else if !value.isEmpty {
+                exempt.insert(value)
             }
         }
-        guard kept.count != parts.count else { return original }
+        if everything || exempt.count > 1 { return String(original[..<queryStart]) + original[fragmentStart...] }
+        let kept = parts.filter { part in
+            if undecided { return true }
+            let pair = part.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
+            let key = String(pair.first ?? ""), raw = pair.count > 1 ? String(pair[1]) : ""
+            if names.contains(key) || exempt.contains(where: { $0 != key }) { return false }
+            guard !regexes.isEmpty else { return true }
+            let input = key + "=" + (raw.removingPercentEncoding ?? raw)
+            return !regexes.contains { regex, inverted in
+                found(regex, in: input, range: NSRange(input.startIndex..., in: input)) != inverted
+            }
+        }
+        guard !undecided, kept.count != parts.count else { return original }
         return String(original[..<queryStart]) + (kept.isEmpty ? "" : "?" + kept.joined(separator: "&")) + original[fragmentStart...]
     }
 
@@ -221,21 +271,23 @@ extension RemoveParamDNRRuleGenerator {
     nonisolated(unsafe) private static var pageCache: (identity: [UInt64], rules: [PreparedPageRule])?
 
     static func cleanSavedPageURL(_ original: String, containerURL: URL) -> String {
-        guard original.utf8.contains(UInt8(ascii: "?")) else { return original }
-        // Writes replace the file by rename, so its file number and time
-        // identify its contents; it is read and decoded only when they change.
+        guard original.utf8.count <= maxPageURLLength, original.utf8.contains(UInt8(ascii: "?")) else { return original }
         let file = containerURL.appendingPathComponent(pageRulesFilename)
         var info = stat()
         guard stat(file.path, &info) == 0 else { return original }
         let identity = [UInt64(info.st_ino), UInt64(bitPattern: Int64(info.st_mtimespec.tv_sec)),
                         UInt64(bitPattern: Int64(info.st_mtimespec.tv_nsec)), UInt64(bitPattern: Int64(info.st_size))]
         pageCacheLock.lock()
-        defer { pageCacheLock.unlock() }
         if pageCache?.identity != identity {
             guard let data = try? Data(contentsOf: file),
-                  let rules = try? JSONDecoder().decode([PageRule].self, from: data) else { return original }
+                  let rules = try? JSONDecoder().decode([PageRule].self, from: data) else {
+                pageCacheLock.unlock()
+                return original
+            }
             pageCache = (identity, prepare(rules))
         }
-        return cleanPageURL(original, prepared: pageCache?.rules ?? [])
+        let prepared = pageCache?.rules ?? []
+        pageCacheLock.unlock()
+        return cleanPageURL(original, prepared: prepared)
     }
 }

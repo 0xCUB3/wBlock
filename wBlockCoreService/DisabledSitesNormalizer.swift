@@ -20,6 +20,13 @@ public enum DisabledSitesNormalizer {
         if let portStart = candidate.firstIndex(of: ":") {
             candidate = String(candidate[..<portStart])
         }
+        // Strip a single trailing ASCII DNS root dot on hostnames ("example.com." -> "example.com").
+        if candidate.hasSuffix(".") {
+            let withoutDot = String(candidate.dropLast())
+            if !isIPv4Address(withoutDot) {
+                candidate = withoutDot
+            }
+        }
         // Every site entry already covers its subdomains, so "*.example.com"
         // means the same as "example.com" (#870).
         if candidate.hasPrefix("*.") {

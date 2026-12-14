@@ -9,42 +9,31 @@ extension AppFilterManager {
             await updater.updateMissingVersionsAndCounts(filterLists: initiallyLoadedLists)
         }.value
 
+        // Merge only the two fields the refresh computes, and only where the live list
+        // still holds the snapshot value, so concurrent edits and syncs survive.
         var newFilterLists = self.filterLists
-        for updatedListFromServer in updatedListsFromServer {
-            if let index = newFilterLists.firstIndex(where: { $0.id == updatedListFromServer.id }) {
-                let current = newFilterLists[index]
-                var merged = updatedListFromServer
-                // Metadata refreshes must not overwrite selection or other live
-                // configuration changes made while the request was in flight.
-                merged.name = current.name
-                merged.url = current.url
-                merged.category = current.category
-                merged.isCustom = current.isCustom
-                merged.isSelected = current.isSelected
-                merged.updatesAutomatically = current.updatesAutomatically
-                merged.autoUpdateOptIn = current.updatesAutomatically && current.autoUpdateOptIn
-                merged.hasUserProvidedName = current.hasUserProvidedName
-                merged.description = current.description
-                merged.hasUserProvidedDescription = current.hasUserProvidedDescription
-                merged.excludedSites = current.excludedSites
-                merged.selectedSites = current.selectedSites
-                newFilterLists[index] = merged
+        var changed = false
+        for (snapshot, updated) in zip(initiallyLoadedLists, updatedListsFromServer) {
+            guard snapshot.id == updated.id,
+                  let index = newFilterLists.firstIndex(where: { $0.id == snapshot.id })
+            else { continue }
+            if updated.version != snapshot.version, newFilterLists[index].version == snapshot.version {
+                newFilterLists[index].version = updated.version
+                changed = true
+            }
+            if updated.sourceRuleCount != snapshot.sourceRuleCount,
+               newFilterLists[index].sourceRuleCount == snapshot.sourceRuleCount {
+                newFilterLists[index].sourceRuleCount = updated.sourceRuleCount
+                changed = true
             }
         }
+        guard changed else { return }
         self.filterLists = newFilterLists
         saveFilterListsCoalesced()
     }
 
-    enum UpdateCheckScope {
-        case filters
-        case scripts
-        case all
-    }
-
-    enum UpdateCheckPresentation {
-        case blocking
-        case refresh
-    }
+    enum UpdateCheckScope { case filters, scripts, all }
+    enum UpdateCheckPresentation { case blocking, refresh }
 
     func checkForUpdates(
         scope: UpdateCheckScope = .all,
@@ -139,22 +128,26 @@ extension AppFilterManager {
         }
     }
 
+    private func makeCheckProgressHandler(
+        status: @escaping @Sendable (FilterListUpdater.FilterRefreshProgress) -> String
+    ) -> @Sendable (FilterListUpdater.FilterRefreshProgress) async -> Void {
+        { checkProgress in
+            await MainActor.run {
+                self.updateCheckProgress = checkProgress
+                self.progress = checkProgress.fraction
+                self.statusDescription = status(checkProgress)
+            }
+        }
+    }
+
     private func checkEnabledFilterUpdates() async {
         await updateVersionsAndCounts()
-        let enabledFilters = filterLists.filter { $0.isSelected }
         availableUpdates = await filterUpdater.checkForUpdates(
-            filterLists: enabledFilters,
-            progressCallback: { checkProgress in
-                await MainActor.run {
-                    self.updateCheckProgress = checkProgress
-                    self.progress = checkProgress.fraction
-                    self.statusDescription = Self.checkingStatus(for: checkProgress)
-                }
-            }
+            filterLists: filterLists.filter(\.isSelected),
+            progressCallback: makeCheckProgressHandler(status: Self.checkingStatus(for:))
         )
     }
 
-    /// Counts are rendered by the progress view rather than embedded in the title.
     static func checkingStatus(for checkProgress: FilterListUpdater.FilterRefreshProgress) -> String {
         LocalizedStrings.text("Checking for updates...", comment: "Update check status")
     }
@@ -162,22 +155,13 @@ extension AppFilterManager {
     private func checkUserScriptUpdates() async {
         let userScriptManager = filterUpdater.userScriptManager ?? UserScriptManager.shared
         await userScriptManager.waitUntilReady()
-        if filterUpdater.userScriptManager == nil {
-            setUserScriptManager(userScriptManager)
-        }
+        if filterUpdater.userScriptManager == nil { setUserScriptManager(userScriptManager) }
         availableScriptUpdates = await filterUpdater.checkForScriptUpdates(
             scripts: userScriptManager.userScripts,
-            progressCallback: { checkProgress in
-                await MainActor.run {
-                    self.updateCheckProgress = checkProgress
-                    self.progress = checkProgress.fraction
-                    self.statusDescription = Self.checkingScriptsStatus(for: checkProgress)
-                }
-            }
+            progressCallback: makeCheckProgressHandler(status: Self.checkingScriptsStatus(for:))
         )
     }
 
-    /// Script checks use the same progress view with a separate title.
     static func checkingScriptsStatus(for checkProgress: FilterListUpdater.FilterRefreshProgress) -> String {
         LocalizedStrings.text("Checking for script updates...", comment: "Script update check status")
     }

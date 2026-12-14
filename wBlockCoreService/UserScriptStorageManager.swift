@@ -19,6 +19,10 @@ actor UserScriptStorageManager {
     private let maximumKeysPerScript = 1024
     private let maximumStorageBytesPerScript = 5 * 1024 * 1024
     private let maximumStorageFileBytes = 25 * 1024 * 1024
+    // The same limits popupBlockerHosts in userscript-injector.js applies when it reads a host list.
+    private let maximumHostListLength = 65536
+    private let maximumHostListEntries = 2000
+    private let hostListCharacters = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyz0123456789.-")
 
     private var cachedStorage: [String: [String: String]] = [:]
     private var lastLoadedModificationDate: Date?
@@ -34,12 +38,13 @@ actor UserScriptStorageManager {
     }
 
     func snapshot(for scriptID: String) async -> [String: String] {
+        guard let canonicalID = UUID(uuidString: scriptID)?.uuidString else { return [:] }
         await refreshFromDiskIfModified()
-        return cachedStorage[scriptID] ?? [:]
+        return cachedStorage[canonicalID] ?? [:]
     }
 
     func setSerializedValue(_ rawValue: String, forKey key: String, scriptID: String) async -> (ok: Bool, error: String?) {
-        guard UUID(uuidString: scriptID) != nil else {
+        guard let scriptID = UUID(uuidString: scriptID)?.uuidString else {
             return (false, "Invalid userscript ID")
         }
         guard !key.isEmpty else { return (false, "Userscript storage key is empty") }
@@ -52,16 +57,38 @@ actor UserScriptStorageManager {
 
         do {
             try mutateStorageAtomically { storage in
-                var values = storage[scriptID] ?? [:]
-                values[key] = rawValue
-                guard values.count <= maximumKeysPerScript else {
-                    throw storageLimitError("Userscript storage has too many keys")
+                try store(rawValue, forKey: key, scriptID: scriptID, in: &storage)
+            }
+            return (true, nil)
+        } catch {
+            return (false, error.localizedDescription)
+        }
+    }
+
+    /// Lists or unlists a single host in a value that holds a JSON string of
+    /// comma-separated hosts, mutating the stored list atomically so stale tabs
+    /// cannot undo edits made elsewhere or grow the list past reader limits.
+    func setHost(_ host: String, listed: Bool, inListForKey key: String, scriptID: String) async -> (ok: Bool, error: String?) {
+        guard let scriptID = UUID(uuidString: scriptID)?.uuidString else {
+            return (false, "Invalid userscript ID")
+        }
+        guard isHostListEntry(host) else { return (false, "Invalid host") }
+
+        do {
+            try mutateStorageAtomically { storage in
+                var hosts = hostList(fromSerializedValue: storage[scriptID]?[key])
+                guard hosts.contains(host) != listed else { return }
+                if listed {
+                    hosts.append(host)
+                } else {
+                    hosts.removeAll { $0 == host }
                 }
-                let perScriptBytes = try encodedByteCount(values)
-                guard perScriptBytes <= maximumStorageBytesPerScript else {
-                    throw storageLimitError("Userscript storage for this script is too large")
+                let list = hosts.joined(separator: ",")
+                guard hosts.count <= maximumHostListEntries, list.utf16.count <= maximumHostListLength else {
+                    throw storageLimitError("Userscript host list is full")
                 }
-                storage[scriptID] = values
+                let rawValue = try String(decoding: encoder.encode(list), as: UTF8.self)
+                try store(rawValue, forKey: key, scriptID: scriptID, in: &storage)
             }
             return (true, nil)
         } catch {
@@ -70,7 +97,7 @@ actor UserScriptStorageManager {
     }
 
     func deleteValue(forKey key: String, scriptID: String) async -> (ok: Bool, error: String?) {
-        guard UUID(uuidString: scriptID) != nil else {
+        guard let scriptID = UUID(uuidString: scriptID)?.uuidString else {
             return (false, "Invalid userscript ID")
         }
         guard !key.isEmpty else { return (false, "Userscript storage key is empty") }
@@ -94,10 +121,31 @@ actor UserScriptStorageManager {
         }
     }
 
+    /// Removes all GM storage entries belonging to deleted scripts so they do not
+    /// stay on disk or consume the shared storage cap.
+    @discardableResult
+    func removeValues(forScriptIDs scriptIDs: Set<UUID>) async -> (ok: Bool, error: String?) {
+        guard !scriptIDs.isEmpty, fileExists(at: storageFileURL) else { return (true, nil) }
+        do {
+            try mutateStorageAtomically(allowOversizedExisting: true) { storage in
+                storage = storage.filter { entry in
+                    guard let scriptID = UUID(uuidString: entry.key) else { return true }
+                    return !scriptIDs.contains(scriptID)
+                }
+            }
+            return (true, nil)
+        } catch {
+            logger.error("Failed to drop storage left by removed userscripts: \(error.localizedDescription)")
+            return (false, error.localizedDescription)
+        }
+    }
+
     func reset() async -> (ok: Bool, error: String?) {
         do {
-            try removeItemIfExists(at: storageFileURL)
-            try removeItemIfExists(at: versionFileURL)
+            try withExclusiveFileLock(for: storageFileURL) {
+                try removeItemIfExists(at: storageFileURL)
+                try removeItemIfExists(at: versionFileURL)
+            }
             cachedStorage = [:]
             lastLoadedModificationDate = nil
             lastLoadedVersion = 0
@@ -175,7 +223,9 @@ actor UserScriptStorageManager {
 
     private func decodeStorage(from data: Data?) throws -> [String: [String: String]] {
         guard let data, !data.isEmpty else { return [:] }
+        // Drop non-canonical UUID spellings so case variants cannot reclaim extra quota.
         return try decoder.decode([String: [String: String]].self, from: data)
+            .filter { UUID(uuidString: $0.key)?.uuidString == $0.key }
     }
 
     private func removeItemIfExists(at url: URL) throws {
@@ -229,18 +279,53 @@ actor UserScriptStorageManager {
         try encoder.encode(value).count
     }
 
-    private func mutateStorageAtomically(_ mutate: (inout [String: [String: String]]) throws -> Void) throws {
+    private func store(_ rawValue: String, forKey key: String, scriptID: String, in storage: inout [String: [String: String]]) throws {
+        var values = storage[scriptID] ?? [:]
+        values[key] = rawValue
+        guard values.count <= maximumKeysPerScript else {
+            throw storageLimitError("Userscript storage has too many keys")
+        }
+        let perScriptBytes = try encodedByteCount(values)
+        guard perScriptBytes <= maximumStorageBytesPerScript else {
+            throw storageLimitError("Userscript storage for this script is too large")
+        }
+        storage[scriptID] = values
+    }
+
+    private func isHostListEntry(_ host: String) -> Bool {
+        (1...253).contains(host.utf8.count) && host.unicodeScalars.allSatisfy { hostListCharacters.contains($0) }
+    }
+
+    /// Parses a stored list the way the extension does: a value that is missing, is
+    /// not a JSON string, or is too long counts as an empty list.
+    private func hostList(fromSerializedValue rawValue: String?) -> [String] {
+        guard let rawValue,
+              let value = try? decoder.decode(String.self, from: Data(rawValue.utf8)),
+              value.utf16.count <= maximumHostListLength else { return [] }
+        var seen = Set<String>()
+        let hosts = value.lowercased().utf8.split(separator: UInt8(ascii: ","))
+            .map { String(decoding: $0, as: UTF8.self) }
+            .filter { isHostListEntry($0) && seen.insert($0).inserted }
+        return Array(hosts.prefix(maximumHostListEntries))
+    }
+
+    private func mutateStorageAtomically(
+        allowOversizedExisting: Bool = false,
+        _ mutate: (inout [String: [String: String]]) throws -> Void
+    ) throws {
         try withExclusiveFileLock(for: storageFileURL) {
             let persistedRawData = try? Data(contentsOf: storageFileURL)
-            if let persistedRawData, persistedRawData.count > maximumStorageFileBytes {
+            if !allowOversizedExisting, let persistedRawData, persistedRawData.count > maximumStorageFileBytes {
                 throw storageLimitError("Total userscript storage is too large")
             }
             var storage = try decodeStorage(from: persistedRawData)
             try mutate(&storage)
 
             let updatedRawData = try encoder.encode(storage)
-            guard updatedRawData.count <= maximumStorageFileBytes else {
-                throw storageLimitError("Total userscript storage is too large")
+            if !allowOversizedExisting || updatedRawData.count >= (persistedRawData?.count ?? 0) {
+                guard updatedRawData.count <= maximumStorageFileBytes else {
+                    throw storageLimitError("Total userscript storage is too large")
+                }
             }
             let currentVersion = dataVersion(for: versionFileURL)
 

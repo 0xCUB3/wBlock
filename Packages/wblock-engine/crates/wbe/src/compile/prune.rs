@@ -24,6 +24,7 @@
 
 use crate::webkit::{WkLoadContext, WkLoadType, WkResourceType, WkTrigger};
 use rustc_hash::{FxHashMap, FxHashSet};
+use std::collections::HashMap;
 
 use super::regex::{EXACT_START, HOST_START};
 /// What may follow a host for the filter to end the host there.
@@ -45,6 +46,15 @@ pub(crate) enum Page {
     If(Box<[Host]>),
     /// Every page except some on these hosts (a subset of the excluded ones).
     Unless(Box<[Host]>),
+}
+
+impl Page {
+    fn hosts(&self) -> u64 {
+        match self {
+            Page::Any => 0,
+            Page::If(hosts) | Page::Unless(hosts) => hosts.len() as u64,
+        }
+    }
 }
 
 /// What `prune` needs of one rule.
@@ -174,6 +184,21 @@ fn labels(host: &str) -> impl Iterator<Item = &str> {
     std::iter::once(host).chain(host.match_indices('.').map(|(i, _)| &host[i + 1..]))
 }
 
+/// Maximum number of labels indexed in `Seen::below`.
+pub(crate) const PARENT_LABELS: usize = 8;
+
+/// `host` if it has at most `PARENT_LABELS` labels, else its `PARENT_LABELS`-label suffix.
+pub(crate) fn parent_key(host: &str) -> &str {
+    host.rmatch_indices('.')
+        .nth(PARENT_LABELS - 1)
+        .map_or(host, |(i, _)| &host[i + 1..])
+}
+
+/// Parents of `host` with at most `PARENT_LABELS` labels (longest to shortest).
+pub(crate) fn parents(host: &str) -> impl Iterator<Item = &str> {
+    labels(parent_key(host)).filter(move |parent| parent.len() < host.len())
+}
+
 /// Whether one URL host can match both anchors.
 fn hosts_meet(a: &Host, b: &Host) -> bool {
     let under = |x: &Host, y: &Host| {
@@ -202,6 +227,10 @@ fn pages_meet(a: &Page, b: &Page) -> bool {
     }
 }
 
+const MAX_MEETS: usize = 1 << 20;
+const MAX_WORK: u64 = 1 << 28;
+const PAIR_WORK: u64 = 16;
+
 const ANY_PAGE: u32 = u32::MAX;
 
 /// A rule without its url, with its page interned in `Pages`.
@@ -223,9 +252,10 @@ fn insert_sig(set: &mut FxHashSet<Sig>, sig: Sig) -> bool {
 /// Interned page conditions and which pairs of them meet.
 #[derive(Default)]
 struct Pages {
-    ids: FxHashMap<Page, u32>,
+    ids: HashMap<Page, u32>,
     list: Vec<Page>,
     meets: FxHashMap<(u32, u32), bool>,
+    work: u64,
 }
 
 impl Pages {
@@ -245,7 +275,15 @@ impl Pages {
         Sig { types: shape.types, load: shape.load, context: shape.context, page }
     }
 
+    fn spent(&self) -> bool {
+        self.work >= MAX_WORK
+    }
+
     fn meet(&mut self, a: Sig, b: Sig) -> bool {
+        if self.spent() {
+            return true;
+        }
+        self.work += 1;
         if a.types & b.types == 0 || a.load & b.load == 0 || a.context & b.context == 0 {
             return false;
         }
@@ -260,7 +298,22 @@ impl Pages {
         if matches!((&list[lo as usize], &list[hi as usize]), (Page::Unless(_), Page::Unless(_))) {
             return true;
         }
-        *self.meets.entry((lo, hi)).or_insert_with(|| pages_meet(&list[lo as usize], &list[hi as usize]))
+        if let Some(&met) = self.meets.get(&(lo, hi)) {
+            return met;
+        }
+        let (pa, pb) = (&list[lo as usize], &list[hi as usize]);
+        self.work = self
+            .work
+            .saturating_add(pa.hosts().saturating_mul(pb.hosts()))
+            .saturating_add(PAIR_WORK);
+        if self.spent() {
+            return true;
+        }
+        let met = pages_meet(pa, pb);
+        if self.meets.len() < MAX_MEETS {
+            self.meets.insert((lo, hi), met);
+        }
+        met
     }
 }
 
@@ -275,9 +328,9 @@ pub(crate) struct Seen {
     /// Cosmetic hides, which only the page exceptions meant for them cancel.
     hides: FxHashSet<Sig>,
     /// Host -> (subdomains too, signature) of the rules anchored there.
-    hosts: FxHashMap<Box<str>, FxHashSet<(bool, Sig)>>,
-    /// Host -> signatures of the rules anchored strictly below it.
-    below: FxHashMap<Box<str>, FxHashSet<Sig>>,
+    hosts: HashMap<Box<str>, FxHashSet<(bool, Sig)>>,
+    /// Host -> signatures of the rules anchored strictly below it (<= PARENT_LABELS labels).
+    below: HashMap<Box<str>, FxHashSet<Sig>>,
 }
 
 impl Seen {
@@ -298,7 +351,7 @@ impl Seen {
                 } else {
                     self.hosts.insert(host.name.clone(), FxHashSet::from_iter([(host.star, sig)]));
                 }
-                for parent in labels(&host.name).skip(1) {
+                for parent in parents(&host.name) {
                     if let Some(set) = self.below.get_mut(parent) {
                         if !insert_sig(set, sig) {
                             break;
@@ -325,6 +378,9 @@ impl Seen {
     /// `$document` exceptions.
     pub(crate) fn overlaps(&mut self, ignore: &Shape, hides: bool) -> bool {
         let Seen { pages, all, floating, hosts, below, hides: hidden } = self;
+        if pages.spent() {
+            return true;
+        }
         let sig = pages.sig(ignore);
         if hides && hidden.iter().any(|&s| pages.meet(sig, s)) {
             return true;
@@ -338,10 +394,15 @@ impl Seen {
         // Rules at the host, or at a parent of it when they take subdomains.
         let at = labels(&host.name).any(|name| {
             let exact = name.len() == host.name.len();
-            hosts.get(name).is_some_and(|set| set.iter().any(|&(star, s)| (exact || star) && pages.meet(sig, s)))
+            hosts
+                .get(name)
+                .is_some_and(|set| set.iter().any(|&(star, s)| pages.meet(sig, s) && (exact || star)))
         });
         // Rules at a subdomain, when the ignore takes subdomains.
-        at || host.star && below.get(&*host.name).is_some_and(|set| set.iter().any(|&s| pages.meet(sig, s)))
+        at || host.star
+            && below
+                .get(parent_key(&host.name))
+                .is_some_and(|set| set.iter().any(|&s| pages.meet(sig, s)))
     }
 }
 
@@ -472,5 +533,9 @@ mod tests {
         assert!(!seen.overlaps(&ignore, false));
         seen.add(&url(&format!("{HS}com/x")));
         assert!(seen.overlaps(&ignore, false));
+        // D3LHF2Y5: deeply nested host indexes at most PARENT_LABELS parents.
+        let mut deep = Seen::default();
+        deep.add(&url(&format!("{HS}{}com/", "a\\.".repeat(200))));
+        assert_eq!(deep.below.len(), PARENT_LABELS);
     }
 }

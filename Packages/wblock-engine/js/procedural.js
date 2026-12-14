@@ -22,12 +22,17 @@
   const now = () => (typeof performance !== 'undefined' && typeof performance.now === 'function' ? performance.now() : Date.now());
   const SHADOW_POLL_MIN_MS = 1000;
   const SHADOW_POLL_MAX_MS = 8000;
-  const THROTTLE_MAX_MS = 500;
+  const THROTTLE_MAX_MS = 60000;
+  const FILTER_BUDGET_MS = 200;
+  const PROPERTY_WALK_LIMIT = 50000;
+  const cooldownFor = (cost) => Math.min(cost * 9, THROTTLE_MAX_MS);
 
   const state = {
     filters: [],
     marks: new Map(), // element -> attribute names set by the last pass
     styles: new Map(), // style text -> generated attribute name
+    css: '',
+    cssDirty: false,
     styleEl: null,
     observe: true,
     queued: false,
@@ -42,9 +47,13 @@
     shadowWatch: false,
     shadowPollTimer: null,
     shadowPollDelay: SHADOW_POLL_MIN_MS,
+    shadowPollCost: 0,
     observed: false,
     observedRoots: new Set(),
     deps: null,
+    epoch: 0,
+    deadline: Infinity,
+    walks: null,
   };
 
   // What the filters can depend on besides tree shape: attribute names, class
@@ -55,11 +64,13 @@
   const trackCss = (sel) => {
     const { deps } = state;
     if (/[\\|]/.test(sel)) return void (deps.any = true);
-    const rest = sel.replace(/\[\s*([^\s~|^$*=\]]+)[^\]]*\]/g, (_, name) => {
-      deps.attrs.add(name).add(name.toLowerCase());
+    const unquoted = sel.replace(/"[^"]*"|'[^']*'/g, '""');
+    const rest = unquoted.replace(/\[([^[\]]*)\]/g, (_, inner) => {
+      const m = /^\s*([^\s~|^$*=\]]+)/.exec(inner);
+      if (m) deps.attrs.add(m[1]).add(m[1].toLowerCase());
       return ' ';
     });
-    for (const [, kind, name] of rest.matchAll(/([.#]|:+)([^\s.#[\]:>+~,()*|='"]+)/g)) {
+    for (const [, kind, name] of rest.matchAll(/([.#]|::?)([^\s.#[\]:>+~,()*|='"]+)/g)) {
       if (kind === '.') deps.classes.add(fold(name));
       else if (kind === '#') deps.ids.add(fold(name));
       else if (!STRUCTURAL.test(name)) deps.any = true;
@@ -162,14 +173,99 @@
     return [...out];
   };
 
+  const checkBudget = () => {
+    if (state.deadline !== Infinity && now() > state.deadline) throw new Error('filter budget exceeded');
+  };
+
+  const epochCache = () => {
+    let ep = -1, map;
+    return () => (ep !== state.epoch ? (ep = state.epoch, map = new Map()) : map);
+  };
+
+  const scanTopLevel = (str, onChar, escapes = true) => {
+    let depth = 0, quote = '';
+    for (let i = 0; i < str.length; i++) {
+      const c = str[i];
+      if (escapes && c === '\\') { i++; continue; }
+      if (quote) { if (c === quote) quote = ''; continue; }
+      if (c === '"' || c === "'") quote = c;
+      else if (c === '(' || c === '[') depth++;
+      else if (c === ')' || c === ']') depth = Math.max(0, depth - 1);
+      else if (depth === 0 && onChar(c, i) === false) return false;
+    }
+    return true;
+  };
+
+  const isRootXpath = (expr) => {
+    const t = expr.trimStart();
+    return t.startsWith('/') && scanTopLevel(t, (c) => c !== '|', false);
+  };
+
   const xpathNodes = (expr, ctx) => {
+    checkBudget();
     const snap = document.evaluate(expr, ctx, null, XPathResult.ORDERED_NODE_SNAPSHOT_TYPE, null);
     const out = [];
     for (let i = 0; i < snap.snapshotLength; i++) {
+      if ((i & 255) === 0) checkBudget();
       const node = snap.snapshotItem(i);
       if (node.nodeType === 1) out.push(node);
     }
     return out;
+  };
+
+  const xpathOp = (raw) => {
+    const expr = unquote(raw), rootOnly = isRootXpath(expr), getCache = epochCache();
+    const run = (ctx) => {
+      if (!rootOnly) return xpathNodes(expr, ctx);
+      const rootNode = ctx.getRootNode ? ctx.getRootNode() : document;
+      const cache = getCache();
+      let hit = cache.get(rootNode);
+      if (!hit) { hit = xpathNodes(expr, rootNode); cache.set(rootNode, hit); }
+      return hit;
+    };
+    const fn = expand(run);
+    fn.runRoot = run;
+    return fn;
+  };
+
+  const splitTopLevel = (sel) => {
+    const parts = [];
+    let start = 0;
+    scanTopLevel(sel, (c, i) => { if (c === ',') { parts.push(sel.slice(start, i)); start = i + 1; } });
+    parts.push(sel.slice(start));
+    return parts;
+  };
+
+  const splitLeadingCompound = (sel) => {
+    let at = sel.length;
+    scanTopLevel(sel, (c, i) => {
+      if (' \t\n\r>+~'.includes(c)) { at = i; return false; }
+    });
+    return [sel.slice(0, at), sel.slice(at)];
+  };
+
+  const siblingBranch = (comb, rest) => {
+    const [head, tail] = splitLeadingCompound(rest.trimStart());
+    const nextOp = tail.trim() ? cssOp(tail) : null;
+    return (els) => {
+      const out = new Set();
+      if (comb === '+') {
+        for (const el of els) {
+          const s = el.nextElementSibling;
+          if (s && (!head || s.matches(head))) out.add(s);
+        }
+      } else {
+        const visited = new Set();
+        for (const el of els) {
+          for (let s = el.nextElementSibling; s && !visited.has(s); s = s.nextElementSibling) {
+            visited.add(s);
+            if (!head || s.matches(head)) out.add(s);
+          }
+        }
+      }
+      const list = [...out];
+      return nextOp && list.length ? nextOp(list) : list;
+    };
   };
 
   // Mirrors uBO's spath handling: a leading >, + or ~ is relative to each element,
@@ -179,13 +275,17 @@
     const comb = t[0];
     if (comb === '>') return expand(el => Array.from(el.querySelectorAll(':scope ' + t)));
     if (comb === '+' || comb === '~') {
-      // querySelectorAll on the parent preserves the whole relative chain.
-      return expand(el => {
-        const parent = el.parentElement;
-        if (!parent) return [];
-        const index = Array.from(parent.children).indexOf(el) + 1;
-        return Array.from(parent.querySelectorAll(`:scope > :nth-child(${index}) ${t}`));
+      const branches = splitTopLevel(t).map((raw) => {
+        const b = raw.trimStart();
+        if (b[0] === '+' || b[0] === '~') return siblingBranch(b[0], b.slice(1));
+        return cssOp(raw);
       });
+      if (branches.length === 1) return branches[0];
+      return (els) => {
+        const out = new Set();
+        for (const b of branches) for (const x of b(els)) out.add(x);
+        return [...out];
+      };
     }
     if (arg !== t) return expand((el) => Array.from(el.querySelectorAll(':scope ' + t)));
     return filter((el) => el.matches(arg));
@@ -268,32 +368,63 @@
     // Regex path components may contain dots; split only outside /regex/.
     const parts = path.match(/\/(?:\\.|[^/])+\/|[^.]+/g).map(part =>
       part.startsWith('/') ? toRegex(part, true) : part);
-    const matches = (object, index) => {
-      if (index === parts.length) return object !== undefined && (!value || value.test(String(object)));
-      if (object == null) return false;
-      const part = parts[index];
-      const keys = typeof part === 'string' ? [part] : Object.getOwnPropertyNames(object).filter(key => part.test(key));
-      return keys.some(key => {
-        try { return matches(object[key], index + 1); } catch { return false; }
-      });
-    };
-    return filter(el => matches(el, 0));
+    const walkKey = Symbol();
+    return filter(el => {
+      let memo = state.walks?.get(walkKey);
+      if (!memo) {
+        memo = { map: new Map(), steps: 0 };
+        state.walks?.set(walkKey, memo);
+      }
+      const matches = (object, index) => {
+        if (index === parts.length) return object !== undefined && (!value || value.test(String(object)));
+        if (object == null) return false;
+        const isObj = typeof object === 'object' || typeof object === 'function';
+        let byIdx;
+        if (isObj) {
+          byIdx = memo.map.get(object);
+          if (byIdx && byIdx.has(index)) return byIdx.get(index);
+          if (!byIdx) memo.map.set(object, (byIdx = new Map()));
+          // Mark in-progress false to prevent cycles from looping.
+          byIdx.set(index, false);
+        }
+        if (++memo.steps > PROPERTY_WALK_LIMIT) return false;
+        const part = parts[index];
+        const keys = typeof part === 'string' ? [part] : Object.getOwnPropertyNames(object).filter(key => part.test(key));
+        const ok = keys.some(key => {
+          try { return matches(object[key], index + 1); } catch { return false; }
+        });
+        if (byIdx) byIdx.set(index, ok);
+        return ok;
+      };
+      return matches(el, 0);
+    });
   };
 
   const others = () => (els) => {
-    const targets = els.filter(el => !els.some(parent => parent !== el && parent.contains(el)));
+    const matched = new Set(els);
+    const targets = [];
+    for (const el of els) {
+      let covered = false;
+      for (let p = el.parentElement; p; p = p.parentElement) {
+        if (matched.has(p)) { covered = true; break; }
+      }
+      if (!covered) targets.push(el);
+    }
     const keep = new Set(targets);
-    const discard = new Set();
+    const parents = new Set();
     for (let el of targets) {
       for (; el && el !== document.body && el !== document.head; el = el.parentElement) {
         keep.add(el);
-        discard.delete(el);
-        for (const sibling of el.parentElement?.children || []) {
-          if (!keep.has(sibling) && !/^(head|link|meta|script|style)$/.test(sibling.localName)) discard.add(sibling);
-        }
+        if (el.parentElement) parents.add(el.parentElement);
       }
     }
-    return [...discard];
+    const discard = [];
+    for (const parent of parents) {
+      for (const sibling of parent.children) {
+        if (!keep.has(sibling) && !/^(head|link|meta|script|style)$/.test(sibling.localName)) discard.push(sibling);
+      }
+    }
+    return discard;
   };
 
   const clearShadowPoll = () => {
@@ -304,37 +435,47 @@
   };
 
   const shadowRootsNeedPass = () => {
-    for (const root of state.shadowRoots) {
-      if (!root.host.isConnected) return true;
-    }
-    for (const probe of state.shadowProbes) {
-      try {
-        for (const el of probe()) {
-          const root = el.shadowRoot;
-          if (root && !state.shadowRoots.has(root)) return true;
-        }
-      } catch {
-        // Ignore transient probe errors; pass() handles dead filters.
+    state.epoch++;
+    state.walks = new Map();
+    try {
+      for (const root of state.shadowRoots) {
+        if (!root.host.isConnected) return true;
       }
+      for (const probe of state.shadowProbes) {
+        try {
+          for (const el of probe()) {
+            const root = el.shadowRoot;
+            if (root && !state.shadowRoots.has(root)) return true;
+          }
+        } catch {
+          // Ignore transient probe errors; pass() handles dead filters.
+        }
+      }
+      return false;
+    } finally {
+      state.walks = null;
     }
-    return false;
   };
 
   const scheduleShadowPoll = () => {
     if (!state.shadowWatch || !state.observe || state.shadowPollTimer !== null) return;
     if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+    const delay = Math.max(state.shadowPollDelay, cooldownFor(state.shadowPollCost));
     state.shadowPollTimer = setTimeout(() => {
       state.shadowPollTimer = null;
       if (!state.shadowWatch || !state.observe) return;
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
-      if (shadowRootsNeedPass()) {
+      const started = now();
+      const needed = shadowRootsNeedPass();
+      state.shadowPollCost = Math.max(0, now() - started);
+      if (needed) {
         state.shadowPollDelay = SHADOW_POLL_MIN_MS;
         schedule();
       } else {
         state.shadowPollDelay = Math.min(state.shadowPollDelay * 2, SHADOW_POLL_MAX_MS);
       }
       scheduleShadowPoll();
-    }, state.shadowPollDelay);
+    }, delay);
   };
 
   const startShadowWatch = () => {
@@ -368,10 +509,16 @@
   };
 
   const nested = (arg, type) => {
-    const run = compileSelector(arg);
+    const run = compileSelector(arg), getCache = epochCache();
     const self = type === 'not' || type === 'is' || type === 'where';
     const negate = type === 'not' || type === 'if-not';
-    return filter(el => (run(el, self).length !== 0) !== negate);
+    return filter(el => {
+      checkBudget();
+      const cache = getCache();
+      let hit = cache.get(el);
+      if (hit === undefined) { hit = (run(el, self).length !== 0) !== negate; cache.set(el, hit); }
+      return hit;
+    });
   };
 
   // Document-level guards that do not depend on candidate elements; checking them
@@ -398,24 +545,31 @@
     ['matches-css-before', (a) => matchesCss(`before, ${a}`)],
     ['min-text-length', minTextLength],
     ['upward', upward],
-    ['xpath', (a) => expand((el) => xpathNodes(unquote(a), el))],
+    ['xpath', xpathOp],
   ]);
 
-  // Generated attribute per style text; one rule per style in a single <style> element.
+  // Generated attribute per style text; rules are queued and written once per pass.
   const styleAttr = (css, pseudo = '') => {
     let attr = state.styles.get(pseudo + css);
     if (attr) return attr;
     attr = token();
     state.styles.set(pseudo + css, attr);
+    state.css += `[${attr}]${pseudo}{${css}}\n`;
+    state.cssDirty = true;
+    return attr;
+  };
+
+  const writeStyles = () => {
+    if (!state.cssDirty) return;
     if (!state.styleEl) {
       const parent = document.head || document.documentElement;
-      if (!parent) return attr;
+      if (!parent) return;
       state.styleEl = document.createElement('style');
       parent.append(state.styleEl);
     }
-    state.styleEl.textContent += `[${attr}]${pseudo}{${css}}\n`;
-    for (const sheet of state.shadowStyles.values()) sheet.textContent = state.styleEl.textContent;
-    return attr;
+    state.styleEl.textContent = state.css;
+    for (const sheet of state.shadowStyles.values()) sheet.textContent = state.css;
+    state.cssDirty = false;
   };
 
   // Returns (el, mark) => void. Hide and style record a mark; the rest act immediately.
@@ -476,7 +630,29 @@
     const head = rest[0];
     const headCss = head?.type === 'css-selector' ? head.arg.trim() : null;
     const headCssRelative = headCss !== null && (/^[>+~]/.test(headCss) || head.arg !== head.arg.trimStart());
-    const headXpath = head?.type === 'xpath' ? unquote(head.arg) : null;
+    const headXpath = head?.type === 'xpath' ? ops[0] : null;
+    const isConditionStep = (s) => /^(?:has|if|if-not|not|is|where|has-text|min-text-length|matches-attr|matches-css|matches-prop|matches-property|watch-attr)$/.test(s.type);
+    const wrappedOps = ops.map((op, i) => {
+      if (i === 0 || !isConditionStep(rest[i])) return op;
+      const getCache = epochCache();
+      return (els) => {
+        const cache = getCache(), out = [], miss = [];
+        for (const el of els) {
+          const hit = cache.get(el);
+          if (hit === undefined) miss.push(el);
+          else if (hit) out.push(el);
+        }
+        if (miss.length) {
+          const kept = new Set(op(miss));
+          for (const el of miss) {
+            const ok = kept.has(el);
+            cache.set(el, ok);
+            if (ok) out.push(el);
+          }
+        }
+        return out;
+      };
+    });
     return (root = document, self = false) => {
       for (let i = 0; i < gates.length; i++) if (!gates[i]()) return [];
       let els;
@@ -486,12 +662,12 @@
         else els = /^[>+~]/.test(headCss) ? ops[0]([root]) : Array.from(root.querySelectorAll(headCss));
         skip = 1;
       } else if (headXpath !== null) {
-        els = xpathNodes(headXpath, root);
+        els = headXpath.runRoot(root);
         skip = 1;
       } else {
         els = root === document ? Array.from(document.querySelectorAll('*')).filter(el => el !== state.styleEl) : [root];
       }
-      for (let i = skip; i < ops.length && els.length; i++) els = ops[i](els);
+      for (let i = skip; i < wrappedOps.length && els.length; i++) els = wrappedOps[i](els);
       return els;
     };
   };
@@ -529,6 +705,8 @@
   };
 
   const pass = () => {
+    state.epoch++;
+    state.walks = new Map();
     if (state.styleEl && !state.styleEl.isConnected) {
       const parent = document.head || document.documentElement;
       if (parent) parent.append(state.styleEl);
@@ -538,7 +716,7 @@
       const root = el.getRootNode();
       if (root.host && !state.shadowStyles.has(root)) {
         const sheet = document.createElement('style');
-        sheet.textContent = state.styleEl.textContent;
+        sheet.textContent = state.css;
         root.append(sheet);
         state.shadowStyles.set(root, sheet);
       }
@@ -548,13 +726,17 @@
     };
     for (const f of state.filters) {
       if (f.dead) continue;
+      state.deadline = now() + FILTER_BUDGET_MS;
       try {
         for (const el of f.run()) f.act(el, mark);
       } catch {
-        // A filter that fails on this page (bad selector, regex or xpath) cannot start working later.
+        // A filter that fails or exceeds its time budget on this page is retired.
         f.dead = true;
+      } finally {
+        state.deadline = Infinity;
       }
     }
+    writeStyles();
     for (const [el, attrs] of state.marks) {
       const cur = next.get(el);
       for (const a of attrs) if (!cur || !cur.has(a)) el.removeAttribute(a);
@@ -629,6 +811,8 @@
     } catch {
       // Keep the page usable; the next mutation retries.
     } finally {
+      state.walks = null;
+      state.deadline = Infinity;
       observer.takeRecords();
       ensureObserved(forceReobserve);
       state.lastPassCost = Math.max(0, now() - started);
@@ -658,7 +842,7 @@
       clearScheduledPass();
       sync(false);
     };
-    const cooldown = Math.min(state.lastPassCost * 9, THROTTLE_MAX_MS);
+    const cooldown = cooldownFor(state.lastPassCost);
     const wait = state.lastPassAt > 0 ? Math.max(0, state.lastPassAt + cooldown - now()) : 0;
     if (wait > 0) {
       state.timer = setTimeout(go, Math.ceil(wait));
@@ -674,6 +858,7 @@
     state.cleanups = [];
     state.shadowWatch = false;
     state.shadowPollDelay = SHADOW_POLL_MIN_MS;
+    state.shadowPollCost = 0;
     state.shadowProbes = [];
     state.shadowRoots.clear();
     state.filters = [];

@@ -36,5 +36,10 @@ public enum FilterListCategory: String, CaseIterable, Identifiable, Codable, Sen
         ].contains(self)
     }
 
+    /// This category if a user's filter list may be in it, `.custom` otherwise.
+    public var userListCategory: FilterListCategory {
+        self != .all && self != .scripts && !isUserScriptOnly ? self : .custom
+    }
+
     public var id: String { self.rawValue }
 }

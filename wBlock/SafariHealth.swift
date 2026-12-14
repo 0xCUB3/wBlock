@@ -11,23 +11,15 @@ import AppKit
 enum SafariExtensionCapability {
     static var isScriptsStateKnowable: Bool {
         #if os(macOS)
-        return true
+        true
         #elseif os(iOS)
-        if #available(iOS 26.2, *) {
-            return true
-        }
-        return false
+        if #available(iOS 26.2, *) { true } else { false }
         #else
-        return false
+        false
         #endif
     }
 }
 
-/// Anti-flicker hysteresis for the extension ring weld state.
-///
-/// Welds immediately when all knowable extensions read on. Once welded,
-/// un-welds only after two consecutive off reads so a single transient
-/// Safari XPC hiccup never flashes the degraded UI.
 struct SafariExtensionHysteresis: Equatable, Sendable {
     private(set) var hasReadOnce = false
     private(set) var isWelded = false
@@ -35,46 +27,28 @@ struct SafariExtensionHysteresis: Equatable, Sendable {
     private(set) var lastKnownBlockerStates: [Bool] = []
     private(set) var lastKnownScriptsEnabled: Bool?
 
-    mutating func record(
-        blockerStates: [Bool],
-        rawScriptsEnabled: Bool?,
-        isScriptsStateKnowable: Bool
-    ) {
+    mutating func record(blockerStates: [Bool], rawScriptsEnabled: Bool?, isScriptsStateKnowable: Bool) {
         hasReadOnce = true
         lastKnownBlockerStates = blockerStates
         if isScriptsStateKnowable {
-            // Transient `nil` keeps the last known scripts state.
-            if let rawScriptsEnabled {
-                lastKnownScriptsEnabled = rawScriptsEnabled
-            }
+            if let rawScriptsEnabled { lastKnownScriptsEnabled = rawScriptsEnabled }
         } else {
             lastKnownScriptsEnabled = nil
         }
 
-        let blockersAllOn = !blockerStates.isEmpty && blockerStates.allSatisfy { $0 }
-        let scriptsSatisfied = !isScriptsStateKnowable || (lastKnownScriptsEnabled == true)
-        let allKnowableOn = blockersAllOn && scriptsSatisfied
-
+        let allKnowableOn = !blockerStates.isEmpty && blockerStates.allSatisfy { $0 }
+            && (!isScriptsStateKnowable || lastKnownScriptsEnabled == true)
         if allKnowableOn {
             consecutiveOffReads = 0
             isWelded = true
         } else {
             consecutiveOffReads += 1
-            if isWelded, consecutiveOffReads >= 2 {
-                isWelded = false
-            }
+            if isWelded, consecutiveOffReads >= 2 { isWelded = false }
         }
     }
 
-    var effectiveScriptsEnabled: Bool? {
-        lastKnownScriptsEnabled
-    }
-
-    /// True after a single off read while still welded, awaiting a second read
-    /// to confirm whether the extension is genuinely disabled.
-    var isAwaitingOffConfirmation: Bool {
-        hasReadOnce && isWelded && consecutiveOffReads == 1
-    }
+    var effectiveScriptsEnabled: Bool? { lastKnownScriptsEnabled }
+    var isAwaitingOffConfirmation: Bool { hasReadOnce && isWelded && consecutiveOffReads == 1 }
 }
 
 /// Pure input snapshot for `SafariHealthResolver`.
@@ -105,86 +79,46 @@ enum PauseBlockingCopy {
 
     static func componentNames(for components: BlockingPauseComponents) -> [String] {
         var names: [String] = []
-        if components.contains(.filters) {
-            names.append(NSLocalizedString("Content Filtering", comment: "Paused blocking component"))
-        }
-        if components.contains(.userScripts) {
-            names.append(NSLocalizedString("Userscripts & Userstyles", comment: "Paused blocking component"))
-        }
-        if components.contains(.elementZapper) {
-            names.append(NSLocalizedString("Element Zapper", comment: "Paused blocking component"))
-        }
+        if components.contains(.filters) { names.append(NSLocalizedString("Content Filtering", comment: "Paused blocking component")) }
+        if components.contains(.userScripts) { names.append(NSLocalizedString("Userscripts & Userstyles", comment: "Paused blocking component")) }
+        if components.contains(.elementZapper) { names.append(NSLocalizedString("Element Zapper", comment: "Paused blocking component")) }
         return names
     }
 
     static func pausedSummary(for components: BlockingPauseComponents) -> String {
         let normalized = components.intersection(.all)
         if normalized == .all {
-            return NSLocalizedString(
-                "All blocking features are paused.",
-                comment: "Pause blocking status when every component is paused"
-            )
+            return NSLocalizedString("All blocking features are paused.", comment: "Pause blocking status when every component is paused")
         }
         let names = componentNames(for: normalized)
         let joined = ListFormatter.localizedString(byJoining: names)
-        let isPlural = names.count > 1 || normalized == .userScripts
-        let format = isPlural
-            ? NSLocalizedString(
-                "%@ are paused.",
-                comment: "Pause blocking status listing plural paused components"
-            )
-            : NSLocalizedString(
-                "%@ is paused.",
-                comment: "Pause blocking status listing a singular paused component"
-            )
+        let format = (names.count > 1 || normalized == .userScripts)
+            ? NSLocalizedString("%@ are paused.", comment: "Pause blocking status listing plural paused components")
+            : NSLocalizedString("%@ is paused.", comment: "Pause blocking status listing a singular paused component")
         return String.localizedStringWithFormat(format, joined)
     }
 
     static func componentPickerHint(appMode: AppMode, isMacOS: Bool = defaultIsMacOS) -> String {
-        NSLocalizedString(
-            "Adjust individual components in Settings.",
-            comment: "Hint pointing users to Settings > Protection for individual component toggles"
-        )
+        NSLocalizedString("Adjust individual components in Settings.", comment: "Hint pointing users to Settings > Protection for individual component toggles")
     }
 
-    static func message(
-        for components: BlockingPauseComponents,
-        appMode: AppMode,
-        isMacOS: Bool = defaultIsMacOS
-    ) -> String {
+    static func message(for components: BlockingPauseComponents, appMode: AppMode, isMacOS: Bool = defaultIsMacOS) -> String {
         let summary = pausedSummary(for: components)
-        guard components.intersection(.all) == .all else { return summary }
-        return "\(summary) \(componentPickerHint(appMode: appMode, isMacOS: isMacOS))"
+        return components.intersection(.all) == .all ? "\(summary) \(componentPickerHint(appMode: appMode, isMacOS: isMacOS))" : summary
     }
 }
 
-/// Priority-ordered protection health status shown by the Hero, compact
-/// Advanced banner, Settings top row, and iOS bottom accessory.
 enum SafariHealthStatus: Equatable, Sendable {
-    case allBlockersOff
-    case someBlockersOff
-    case scriptsExtensionOff
+    case allBlockersOff, someBlockersOff, scriptsExtensionOff
     case paused(components: BlockingPauseComponents)
-    case ruleLimitHit
-    case applying
-    case checkingForUpdates
+    case ruleLimitHit, applying, checkingForUpdates
     case failed(isUpdate: Bool)
     case protected(lastUpdated: Date?)
 
-    enum Action: Equatable, Sendable {
-        case openSafariSettings
-        case resume
-        case reviewRuleLimit
-        case tryAgain
-    }
+    enum Action: Equatable, Sendable { case openSafariSettings, resume, reviewRuleLimit, tryAgain }
 
     enum Tone: Equatable, Sendable {
-        case red
-        case orange
-        case gray
-        case accent
-        case green
-
+        case red, orange, gray, accent, green
         var color: Color {
             switch self {
             case .red: .red
@@ -196,23 +130,10 @@ enum SafariHealthStatus: Equatable, Sendable {
         }
     }
 
-    var isProtected: Bool {
-        if case .protected = self { return true }
-        return false
-    }
-
-    var isPaused: Bool {
-        if case .paused = self { return true }
-        return false
-    }
-
+    var isProtected: Bool { if case .protected = self { true } else { false } }
+    var isPaused: Bool { if case .paused = self { true } else { false } }
     var isExtensionDegraded: Bool {
-        switch self {
-        case .allBlockersOff, .someBlockersOff, .scriptsExtensionOff:
-            return true
-        default:
-            return false
-        }
+        switch self { case .allBlockersOff, .someBlockersOff, .scriptsExtensionOff: true; default: false }
     }
 
     var tone: Tone {
@@ -226,145 +147,90 @@ enum SafariHealthStatus: Equatable, Sendable {
 
     var symbolName: String {
         switch self {
-        case .allBlockersOff, .someBlockersOff, .scriptsExtensionOff, .ruleLimitHit, .failed:
-            "exclamationmark.shield.fill"
-        case .paused:
-            "shield.slash.fill"
-        case .applying:
-            "shield.fill"
-        case .checkingForUpdates, .protected:
-            "checkmark.shield.fill"
+        case .allBlockersOff, .someBlockersOff, .scriptsExtensionOff, .ruleLimitHit, .failed: "exclamationmark.shield.fill"
+        case .paused: "shield.slash.fill"
+        case .applying: "shield.fill"
+        case .checkingForUpdates, .protected: "checkmark.shield.fill"
         }
     }
 
     var title: String {
         switch self {
-        case .allBlockersOff:
-            NSLocalizedString("Turn on wBlock in Safari", comment: "Hero status title: all blockers off")
-        case .someBlockersOff:
-            NSLocalizedString("Finish turning on wBlock", comment: "Hero status title: some blockers off")
-        case .scriptsExtensionOff:
-            NSLocalizedString("Allow wBlock Scripts", comment: "Hero status title: scripts extension off")
-        case .paused:
-            NSLocalizedString("Protection Paused", comment: "Hero status title: paused")
-        case .ruleLimitHit:
-            NSLocalizedString("Too many filters on", comment: "Hero status title: rule limit hit")
-        case .applying:
-            NSLocalizedString("Applying Filters…", comment: "Hero status title: applying")
-        case .checkingForUpdates:
-            NSLocalizedString("Checking for updates…", comment: "Hero status title: checking for updates")
+        case .allBlockersOff: NSLocalizedString("Turn on wBlock in Safari", comment: "Hero status title: all blockers off")
+        case .someBlockersOff: NSLocalizedString("Finish turning on wBlock", comment: "Hero status title: some blockers off")
+        case .scriptsExtensionOff: NSLocalizedString("Allow wBlock Scripts", comment: "Hero status title: scripts extension off")
+        case .paused: NSLocalizedString("Protection Paused", comment: "Hero status title: paused")
+        case .ruleLimitHit: NSLocalizedString("Too many filters on", comment: "Hero status title: rule limit hit")
+        case .applying: NSLocalizedString("Applying Filters…", comment: "Hero status title: applying")
+        case .checkingForUpdates: NSLocalizedString("Checking for updates…", comment: "Hero status title: checking for updates")
         case .failed(let isUpdate):
             isUpdate
                 ? NSLocalizedString("Couldn't update filters", comment: "Hero status title: update failed")
                 : NSLocalizedString("Couldn't apply your changes", comment: "Hero status title: apply failed")
-        case .protected:
-            NSLocalizedString("Protected", comment: "Hero status title: protected")
+        case .protected: NSLocalizedString("Protected", comment: "Hero status title: protected")
         }
     }
 
     private static let relativeDateTimeFormatter: RelativeDateTimeFormatter = {
-        let formatter = RelativeDateTimeFormatter()
-        formatter.unitsStyle = .full
-        return formatter
+        let f = RelativeDateTimeFormatter(); f.unitsStyle = .full; return f
     }()
 
     func subtitle(now: Date = Date(), appMode: AppMode = .basic) -> String {
         switch self {
-        case .allBlockersOff:
-            return NSLocalizedString("wBlock can't block anything until turned on in Safari's Extensions menu.", comment: "Hero status subtitle: all blockers off")
-        case .someBlockersOff:
-            return NSLocalizedString("One or more blockers are off; ads might get through.", comment: "Hero status subtitle: some blockers off")
-        case .scriptsExtensionOff:
-            return NSLocalizedString("Extras and some ad blocking need the wBlock Scripts extension enabled.", comment: "Hero status subtitle: scripts extension off")
-        case .paused(let components):
-            return PauseBlockingCopy.message(for: components, appMode: appMode)
-        case .ruleLimitHit:
-            return NSLocalizedString("Safari has reached its rule limit so some rules won't be loaded; try turning off a category.", comment: "Hero status subtitle: rule limit hit")
-        case .applying:
-            return NSLocalizedString("Applying your changes to Safari; this can take a few seconds.", comment: "Hero status subtitle: applying")
-        case .checkingForUpdates:
-            return NSLocalizedString("Looking for newer filter lists and extras.", comment: "Hero status subtitle: checking for updates")
-        case .failed:
-            return NSLocalizedString("Something went wrong; try again to refresh Safari's blockers.", comment: "Hero status subtitle: failed")
+        case .allBlockersOff: return NSLocalizedString("wBlock can't block anything until turned on in Safari's Extensions menu.", comment: "Hero status subtitle: all blockers off")
+        case .someBlockersOff: return NSLocalizedString("One or more blockers are off; ads might get through.", comment: "Hero status subtitle: some blockers off")
+        case .scriptsExtensionOff: return NSLocalizedString("Extras and some ad blocking need the wBlock Scripts extension enabled.", comment: "Hero status subtitle: scripts extension off")
+        case .paused(let components): return PauseBlockingCopy.message(for: components, appMode: appMode)
+        case .ruleLimitHit: return NSLocalizedString("Safari has reached its rule limit so some rules won't be loaded; try turning off a category.", comment: "Hero status subtitle: rule limit hit")
+        case .applying: return NSLocalizedString("Applying your changes to Safari; this can take a few seconds.", comment: "Hero status subtitle: applying")
+        case .checkingForUpdates: return NSLocalizedString("Looking for newer filter lists and extras.", comment: "Hero status subtitle: checking for updates")
+        case .failed: return NSLocalizedString("Something went wrong; try again to refresh Safari's blockers.", comment: "Hero status subtitle: failed")
         case .protected(let lastUpdated):
             guard let lastUpdated else {
                 return NSLocalizedString("Blocking is on in Safari.", comment: "Hero status subtitle: protected without timestamp")
             }
-            let relative: String
-            if abs(now.timeIntervalSince(lastUpdated)) < 60 {
-                relative = NSLocalizedString("just now", comment: "Hero relative update time")
-            } else {
-                relative = Self.relativeDateTimeFormatter.localizedString(for: lastUpdated, relativeTo: now)
-            }
-            return String(
-                format: NSLocalizedString("Lists updated %@", comment: "Hero status subtitle: protected with relative time"),
-                relative
-            )
+            let relative = abs(now.timeIntervalSince(lastUpdated)) < 60
+                ? NSLocalizedString("just now", comment: "Hero relative update time")
+                : Self.relativeDateTimeFormatter.localizedString(for: lastUpdated, relativeTo: now)
+            return String(format: NSLocalizedString("Lists updated %@", comment: "Hero status subtitle: protected with relative time"), relative)
         }
     }
 
     var ctaTitle: String? {
         switch action {
-        case .openSafariSettings:
-            NSLocalizedString("Open Safari Settings", comment: "Hero CTA")
-        case .resume:
-            NSLocalizedString("Resume", comment: "Hero CTA")
-        case .reviewRuleLimit:
-            NSLocalizedString("Review", comment: "Hero CTA")
-        case .tryAgain:
-            NSLocalizedString("Try Again", comment: "Hero CTA")
-        case nil:
-            nil
+        case .openSafariSettings: NSLocalizedString("Open Safari Settings", comment: "Hero CTA")
+        case .resume: NSLocalizedString("Resume", comment: "Hero CTA")
+        case .reviewRuleLimit: NSLocalizedString("Review", comment: "Hero CTA")
+        case .tryAgain: NSLocalizedString("Try Again", comment: "Hero CTA")
+        case nil: nil
         }
     }
 
     var action: Action? {
         switch self {
-        case .allBlockersOff, .someBlockersOff, .scriptsExtensionOff:
-            .openSafariSettings
-        case .paused:
-            .resume
-        case .ruleLimitHit:
-            .reviewRuleLimit
-        case .failed:
-            .tryAgain
-        case .applying, .checkingForUpdates, .protected:
-            nil
+        case .allBlockersOff, .someBlockersOff, .scriptsExtensionOff: .openSafariSettings
+        case .paused: .resume
+        case .ruleLimitHit: .reviewRuleLimit
+        case .failed: .tryAgain
+        case .applying, .checkingForUpdates, .protected: nil
         }
     }
 }
 
-/// Pure, priority-ordered resolver matching the 8-tier health hierarchy.
 enum SafariHealthResolver {
     static func resolve(_ input: SafariHealthInput) -> SafariHealthStatus {
         if input.hasReadExtensions && !input.isWelded {
             if !input.blockerStates.isEmpty {
-                if input.blockerStates.allSatisfy({ !$0 }) {
-                    return .allBlockersOff
-                }
-                if input.blockerStates.contains(false) {
-                    return .someBlockersOff
-                }
+                if input.blockerStates.allSatisfy({ !$0 }) { return .allBlockersOff }
+                if input.blockerStates.contains(false) { return .someBlockersOff }
             }
-            if input.isScriptsStateKnowable && input.scriptsEnabled == false {
-                return .scriptsExtensionOff
-            }
+            if input.isScriptsStateKnowable && input.scriptsEnabled == false { return .scriptsExtensionOff }
         }
-        if !input.pausedComponents.isEmpty {
-            return .paused(components: input.pausedComponents.intersection(.all))
-        }
-        if input.hasHitRuleLimit {
-            return .ruleLimitHit
-        }
-        if input.isApplying {
-            return .applying
-        }
-        if input.isCheckingForUpdates {
-            return .checkingForUpdates
-        }
-        if input.hasFailed {
-            return .failed(isUpdate: input.failedDuringUpdate)
-        }
+        if !input.pausedComponents.isEmpty { return .paused(components: input.pausedComponents.intersection(.all)) }
+        if input.hasHitRuleLimit { return .ruleLimitHit }
+        if input.isApplying { return .applying }
+        if input.isCheckingForUpdates { return .checkingForUpdates }
+        if input.hasFailed { return .failed(isUpdate: input.failedDuringUpdate) }
         return .protected(lastUpdated: input.lastUpdatedDate)
     }
 }

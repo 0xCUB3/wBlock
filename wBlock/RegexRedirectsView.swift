@@ -3,16 +3,22 @@ import wBlockCoreService
 
 private extension View {
     func redirectWarning<Value>(_ pending: Binding<Value?>, confirm: @escaping (Value) -> Void) -> some View {
-        alert("Same Match Pattern", isPresented: Binding(
-            get: { pending.wrappedValue != nil },
-            set: { if !$0 { pending.wrappedValue = nil } }
-        ), presenting: pending.wrappedValue) { value in
+        alert("Same Match Pattern", isPresented: Binding(isPresented: pending), presenting: pending.wrappedValue) { value in
             Button("Cancel", role: .cancel) {}
             Button("Continue") { confirm(value) }
         } message: { _ in
             Text("These redirects use the same match pattern. Only one can redirect a matching URL.")
         }
     }
+}
+
+private func monospacedRedirectField(
+    _ title: LocalizedStringKey, text: Binding<String>, prompt: LocalizedStringKey
+) -> some View {
+    TextField(title, text: text, prompt: Text(prompt))
+        .labelsHidden()
+        .font(.system(.body, design: .monospaced))
+        .siteEntryField()
 }
 
 /// Manages user-defined regex URL redirects backed by Safari DNR `regexSubstitution` (#1176, #1191).
@@ -176,6 +182,30 @@ struct RegexRedirectsView: View {
         redoStack = []
     }
 
+    private func ruleSubline(icon: String, text: String) -> some View {
+        HStack(spacing: 4) {
+            Image(systemName: icon).font(.caption2).foregroundStyle(.tertiary)
+            Text(verbatim: text)
+                .font(.system(.caption, design: .monospaced))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+        }
+    }
+
+    private func ruleIconButton(_ symbol: String, label: LocalizedStringKey, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .foregroundStyle(.secondary)
+                .scaledSystemFont(size: 18)
+                .frame(minWidth: 28, minHeight: 28)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .noFocusRingCompat()
+        .accessibilityLabel(label)
+    }
+
     private func ruleRow(_ rule: RegexRedirectPreference.Rule) -> some View {
         HStack(spacing: 10) {
             VStack(alignment: .leading, spacing: 3) {
@@ -184,60 +214,16 @@ struct RegexRedirectsView: View {
                     .foregroundStyle(rule.isEnabled ? .primary : .secondary)
                     .lineLimit(1)
                     .truncationMode(.middle)
-                HStack(spacing: 4) {
-                    Image(systemName: "arrow.turn.down.right")
-                        .font(.caption2)
-                        .foregroundStyle(.tertiary)
-                    Text(verbatim: rule.replacement)
-                        .font(.system(.caption, design: .monospaced))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                }
+                ruleSubline(icon: "arrow.turn.down.right", text: rule.replacement)
                 if let exclude = rule.normalizedExcludePattern {
-                    HStack(spacing: 4) {
-                        Image(systemName: "nosign")
-                            .font(.caption2)
-                            .foregroundStyle(.tertiary)
-                        Text(verbatim: exclude)
-                            .font(.system(.caption, design: .monospaced))
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                    }
+                    ruleSubline(icon: "nosign", text: exclude)
                 }
             }
-
             Spacer(minLength: 8)
-
             HStack(spacing: 4) {
-                Button {
-                    editingRule = rule
-                } label: {
-                    Image(systemName: "pencil.circle.fill")
-                        .foregroundStyle(.secondary)
-                        .scaledSystemFont(size: 18)
-                        .frame(minWidth: 28, minHeight: 28)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .noFocusRingCompat()
-                .accessibilityLabel("Edit")
-
-                Button {
-                    commit(rules.filter { $0.id != rule.id })
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .foregroundStyle(.secondary)
-                        .scaledSystemFont(size: 18)
-                        .frame(minWidth: 28, minHeight: 28)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .noFocusRingCompat()
-                .accessibilityLabel("Delete")
+                ruleIconButton("pencil.circle.fill", label: "Edit") { editingRule = rule }
+                ruleIconButton("xmark.circle.fill", label: "Delete") { commit(rules.filter { $0.id != rule.id }) }
             }
-
             Toggle("", isOn: Binding(
                 get: { rule.isEnabled },
                 set: { enabled in
@@ -475,35 +461,10 @@ private struct AddRegexRedirectSheet: View {
     @ViewBuilder
     private var customForm: some View {
         Section {
-            TextField(
-                "Match pattern",
-                text: $patternInput,
-                prompt: Text("Match pattern")
-            )
-            .labelsHidden()
-            .font(.system(.body, design: .monospaced))
-            .siteEntryField()
-
-            TextField(
-                "Redirect to",
-                text: $replacementInput,
-                prompt: Text("Redirect to")
-            )
-            .labelsHidden()
-            .font(.system(.body, design: .monospaced))
-            .siteEntryField()
-
-            TextField(
-                "Exclude pattern",
-                text: $excludePatternInput,
-                prompt: Text("Exclude pattern (optional)")
-            )
-            .labelsHidden()
-            .font(.system(.body, design: .monospaced))
-            .siteEntryField()
-            .onSubmit {
-                if canSubmitCustom { submit() }
-            }
+            monospacedRedirectField("Match pattern", text: $patternInput, prompt: "Match pattern")
+            monospacedRedirectField("Redirect to", text: $replacementInput, prompt: "Redirect to")
+            monospacedRedirectField("Exclude pattern", text: $excludePatternInput, prompt: "Exclude pattern (optional)")
+                .onSubmit { if canSubmitCustom { submit() } }
         } header: {
             Text("Pattern")
         } footer: {
@@ -734,36 +695,12 @@ private struct RegexRedirectRuleEditorSheet: View {
         ) {
             SettingsPage {
                 SettingsGroup(header: "Redirect Rule") {
-                    TextField(
-                        "Match pattern",
-                        text: $pattern,
-                        prompt: Text("Match pattern")
-                    )
-                    .labelsHidden()
-                    .font(.system(.body, design: .monospaced))
-                    .siteEntryField()
-                    TextField(
-                        "Redirect to",
-                        text: $replacement,
-                        prompt: Text("Redirect to")
-                    )
-                    .labelsHidden()
-                    .font(.system(.body, design: .monospaced))
-                    .siteEntryField()
-                    TextField(
-                        "Exclude pattern",
-                        text: $excludePattern,
-                        prompt: Text("Exclude pattern (optional)")
-                    )
-                    .labelsHidden()
-                    .font(.system(.body, design: .monospaced))
-                    .siteEntryField()
-                    Toggle("Pages only", isOn: $isDocumentOnly)
-                        .settingsSwitch()
+                    monospacedRedirectField("Match pattern", text: $pattern, prompt: "Match pattern")
+                    monospacedRedirectField("Redirect to", text: $replacement, prompt: "Redirect to")
+                    monospacedRedirectField("Exclude pattern", text: $excludePattern, prompt: "Exclude pattern (optional)")
+                    Toggle("Pages only", isOn: $isDocumentOnly).settingsSwitch()
                     if let error {
-                        Text(error)
-                            .font(.caption)
-                            .foregroundStyle(.red)
+                        Text(error).font(.caption).foregroundStyle(.red)
                     }
                 }
             }

@@ -56,6 +56,12 @@ enum BuiltInUserScripts {
     static let popupBlockerName = "AdGuard Popup Blocker"
     static let popupBlockerStableURL =
         "https://userscripts.adtidy.org/release/popup-blocker/2.5/popupblocker.user.js"
+    /// Release and beta builds, which the extension runs in the page itself. Keep in
+    /// step with POPUP_BLOCKER_URLS in userscript-injector.js.
+    static let popupBlockerURLs: Set<String> = [
+        popupBlockerStableURL,
+        "https://userscripts.adtidy.org/beta/popup-blocker/2.5/popupblocker.user.js"
+    ]
     static let adGuardExtraURL =
         "https://userscripts.adtidy.org/release/adguard-extra/1.0/adguard-extra.user.js"
     static let adGuardExtraHostManifestURL =

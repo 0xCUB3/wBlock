@@ -48,20 +48,11 @@ final class CodeMirrorEditorController: ObservableObject {
 
     func undo() { bridge?.undo() }
     func redo() { bridge?.redo() }
-
-    func openSearch() {
-        bridge?.openSearch()
-    }
-
-    func focus() {
-        bridge?.focus()
-    }
+    func openSearch() { bridge?.openSearch() }
+    func focus() { bridge?.focus() }
 
     private static let maxClassifiedCharacters = 400_000
-
-    deinit {
-        classifyTask?.cancel()
-    }
+    deinit { classifyTask?.cancel() }
 
     func updateLineKinds(_ lineKinds: [Int: String]) {
         self.lineKinds = lineKinds
@@ -122,14 +113,8 @@ final class CodeMirrorEditorController: ObservableObject {
         }
     }
 
-    fileprivate func bind(_ bridge: any CodeMirrorEditorBridge) {
-        self.bridge = bridge
-    }
-
-    fileprivate func updateDirtyState(_ isDirty: Bool) {
-        guard self.isDirty != isDirty else { return }
-        self.isDirty = isDirty
-    }
+    fileprivate func bind(_ bridge: any CodeMirrorEditorBridge) { self.bridge = bridge }
+    fileprivate func updateDirtyState(_ isDirty: Bool) { if self.isDirty != isDirty { self.isDirty = isDirty } }
 
     fileprivate func noteDocumentChanged() {
         documentRevision &+= 1
@@ -142,8 +127,7 @@ final class CodeMirrorEditorController: ObservableObject {
     }
 
     fileprivate func updateAnalysis(_ analysis: CodeMirrorDocumentAnalysis) {
-        guard self.analysis != analysis else { return }
-        self.analysis = analysis
+        if self.analysis != analysis { self.analysis = analysis }
     }
 }
 
@@ -222,17 +206,9 @@ struct CodeMirrorTextEditor: NSViewRepresentable {
     var isEditable: Bool
     var isLineWrappingEnabled: Bool
 
-    func makeCoordinator() -> Coordinator {
-        Coordinator(controller: controller)
-    }
-
-    func makeNSView(context: Context) -> WKWebView {
-        makeWebView(with: context.coordinator)
-    }
-
-    func updateNSView(_ webView: WKWebView, context: Context) {
-        update(webView, coordinator: context.coordinator)
-    }
+    func makeCoordinator() -> Coordinator { Coordinator(controller: controller) }
+    func makeNSView(context: Context) -> WKWebView { makeWebView(with: context.coordinator) }
+    func updateNSView(_ webView: WKWebView, context: Context) { update(webView, coordinator: context.coordinator) }
 }
 #elseif os(iOS)
 struct CodeMirrorTextEditor: UIViewRepresentable {
@@ -240,17 +216,9 @@ struct CodeMirrorTextEditor: UIViewRepresentable {
     var isEditable: Bool
     var isLineWrappingEnabled: Bool
 
-    func makeCoordinator() -> Coordinator {
-        Coordinator(controller: controller)
-    }
-
-    func makeUIView(context: Context) -> WKWebView {
-        makeWebView(with: context.coordinator)
-    }
-
-    func updateUIView(_ webView: WKWebView, context: Context) {
-        update(webView, coordinator: context.coordinator)
-    }
+    func makeCoordinator() -> Coordinator { Coordinator(controller: controller) }
+    func makeUIView(context: Context) -> WKWebView { makeWebView(with: context.coordinator) }
+    func updateUIView(_ webView: WKWebView, context: Context) { update(webView, coordinator: context.coordinator) }
 }
 #endif
 
@@ -377,25 +345,10 @@ extension CodeMirrorTextEditor {
             #endif
         }
 
-        func undo() {
-            guard hasBootedEditor else { return }
-            runScript("window.wblockEditor.undo()")
-        }
-
-        func redo() {
-            guard hasBootedEditor else { return }
-            runScript("window.wblockEditor.redo()")
-        }
-
-        func openSearch() {
-            guard hasBootedEditor else { return }
-            runScript("window.wblockEditor.openSearch()")
-        }
-
-        func focus() {
-            guard hasBootedEditor else { return }
-            runScript("window.wblockEditor.focus()")
-        }
+        func undo() { if hasBootedEditor { runScript("window.wblockEditor.undo()") } }
+        func redo() { if hasBootedEditor { runScript("window.wblockEditor.redo()") } }
+        func openSearch() { if hasBootedEditor { runScript("window.wblockEditor.openSearch()") } }
+        func focus() { if hasBootedEditor { runScript("window.wblockEditor.focus()") } }
 
         func resetDocument(to text: String, lineKinds: [Int: String], markClean: Bool) {
             controller.documentText = text
@@ -434,13 +387,8 @@ extension CodeMirrorTextEditor {
             bootEditorIfNeeded()
         }
 
-        func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
-            revealWebView()
-        }
-
-        func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
-            revealWebView()
-        }
+        func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { revealWebView() }
+        func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { revealWebView() }
 
         func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
             guard message.name == CodeMirrorResources.handlerName else { return }
@@ -498,25 +446,18 @@ extension CodeMirrorTextEditor {
             """
         }
 
-        private func runScript(_ script: String) {
-            webView?.evaluateJavaScript(script, completionHandler: nil)
-        }
+        private func runScript(_ script: String) { webView?.evaluateJavaScript(script, completionHandler: nil) }
 
         private static func encodedJSON<T: Encodable>(_ value: T) -> String? {
-            let encoder = JSONEncoder()
-            guard let data = try? encoder.encode(value) else { return nil }
+            guard let data = try? JSONEncoder().encode(value) else { return nil }
             return String(data: data, encoding: .utf8)
         }
 
-        private static func encodedJSONString(_ value: String) -> String? {
-            encodedJSON(value)
-        }
+        private static func encodedJSONString(_ value: String) -> String? { encodedJSON(value) }
 
         private static func lineWrappingScript(enabled: Bool) -> String {
-            """
-            window.wblockEditor.setLineWrapping(\(enabled ? "true" : "false"));
-            document.body.classList.toggle("cm-wrap-lines", \(enabled ? "true" : "false"));
-            """
+            let flag = enabled ? "true" : "false"
+            return "window.wblockEditor.setLineWrapping(\(flag));\ndocument.body.classList.toggle(\"cm-wrap-lines\", \(flag));"
         }
 
         private static func analysis(from payload: [String: Any]) -> CodeMirrorDocumentAnalysis? {
@@ -524,17 +465,10 @@ extension CodeMirrorTextEditor {
                   let hasLongLine = payload["hasLongLine"] as? Bool,
                   let longestLine = payload["longestLine"] as? Int,
                   let lineWrapping = payload["lineWrapping"] as? Bool,
-                  let syntaxHighlightingEnabled = payload["syntaxHighlightingEnabled"] as? Bool
-            else {
-                return nil
-            }
-
+                  let syntaxHighlightingEnabled = payload["syntaxHighlightingEnabled"] as? Bool else { return nil }
             return CodeMirrorDocumentAnalysis(
-                isLargeDocument: isLargeDocument,
-                hasLongLine: hasLongLine,
-                longestLine: longestLine,
-                lineWrapping: lineWrapping,
-                syntaxHighlightingEnabled: syntaxHighlightingEnabled
+                isLargeDocument: isLargeDocument, hasLongLine: hasLongLine, longestLine: longestLine,
+                lineWrapping: lineWrapping, syntaxHighlightingEnabled: syntaxHighlightingEnabled
             )
         }
     }

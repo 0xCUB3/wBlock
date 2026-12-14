@@ -34,11 +34,7 @@ extension Color {
 /// Reduce Motion, and `spin` disables when `reduceMotion` is active.
 enum Motion {
     enum Token {
-        case micro
-        case fade
-        case layout
-        case accent
-        case spin
+        case micro, fade, layout, accent, spin
 
         var animation: Animation {
             switch self {
@@ -52,11 +48,7 @@ enum Motion {
 
         func resolved(reduceMotion: Bool) -> Animation? {
             guard reduceMotion else { return animation }
-            switch self {
-            case .micro, .fade: return Motion.fade
-            case .layout, .accent: return Motion.fade
-            case .spin: return nil
-            }
+            return self == .spin ? nil : Motion.fade
         }
     }
 
@@ -68,11 +60,7 @@ enum Motion {
 }
 
 @discardableResult
-func withMotion<Result>(
-    _ token: Motion.Token,
-    reduceMotion: Bool = false,
-    _ body: () throws -> Result
-) rethrows -> Result {
+func withMotion<Result>(_ token: Motion.Token, reduceMotion: Bool = false, _ body: () throws -> Result) rethrows -> Result {
     try withAnimation(token.resolved(reduceMotion: reduceMotion), body)
 }
 
@@ -88,38 +76,23 @@ private struct MotionAnimationModifier<V: Equatable>: ViewModifier {
 
 /// Platform-coherent continuous corner radius tokens enforcing `R_outer = R_inner + inset`.
 enum DesignRadius {
-    static var card: CGFloat {
-        #if os(iOS)
-        20
-        #else
-        14
-        #endif
-    }
-
-    static var tile: CGFloat {
-        #if os(iOS)
-        20
-        #else
-        18
-        #endif
-    }
-
-    static var control: CGFloat { 8 }
+    #if os(iOS)
+    static let card: CGFloat = 20
+    static let tile: CGFloat = 20
+    #else
+    static let card: CGFloat = 14
+    static let tile: CGFloat = 18
+    #endif
+    static let control: CGFloat = 8
 }
 
 /// Unified section header typography across Basic, Advanced, and Settings.
 struct SectionHeaderText: View {
     let title: LocalizedStringKey
-
-    init(_ title: LocalizedStringKey) {
-        self.title = title
-    }
+    init(_ title: LocalizedStringKey) { self.title = title }
 
     var body: some View {
-        Text(title)
-            .font(.headline)
-            .foregroundStyle(.primary)
-            .textCase(nil)
+        Text(title).font(.headline).foregroundStyle(.primary).textCase(nil)
     }
 }
 
@@ -128,19 +101,17 @@ extension View {
         modifier(MotionAnimationModifier(token: token, value: value))
     }
 
-    /// Cancels macOS grouped-Form section header padding so header cards align
-    /// flush with the grouped cards below them.
+    /// Cancels macOS grouped-Form section header padding so header cards align flush.
     @ViewBuilder
     func formHeaderBleed() -> some View {
         #if os(macOS)
-        self.padding(.horizontal, -10)
+        padding(.horizontal, -10)
         #else
         self
         #endif
     }
 
-    /// Caps content width on regular-width iPadOS displays so rows stay comfortably
-    /// scannable instead of spanning 880+ pt edge-to-edge.
+    /// Caps content width on regular-width iPadOS displays.
     @ViewBuilder
     func readableIPadContentWidth(maxWidth: CGFloat = 720) -> some View {
         #if os(iOS)
@@ -149,52 +120,22 @@ extension View {
         self
         #endif
     }
-}
 
-#if os(iOS)
-private struct ReadableIPadContentWidthModifier: ViewModifier {
-    let maxWidth: CGFloat
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
-    @State private var containerWidth: CGFloat = 0
-
-    func body(content: Content) -> some View {
-        if #available(iOS 17.0, *), horizontalSizeClass == .regular {
-            let margin = containerWidth > maxWidth + 40
-                ? ((containerWidth - maxWidth) / 2).rounded(.down)
-                : 20
-            content
-                .contentMargins(.horizontal, margin, for: .scrollContent)
-                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { containerWidth = $0 }
-        } else {
-            content
-        }
-    }
-}
-#endif
-
-extension View {
     @ViewBuilder
-    func liquidGlassCompat(
-        cornerRadius: CGFloat = DesignRadius.card,
-        material: Material = .regularMaterial
-    ) -> some View {
+    func liquidGlassCompat(cornerRadius: CGFloat = DesignRadius.card, material: Material = .regularMaterial) -> some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         #if os(iOS)
         if #available(iOS 26.0, *) {
-            self.glassEffect(.regular, in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+            glassEffect(.regular, in: shape)
         } else {
-            self.background(material, in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-                .overlay {
-                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                        .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
-                }
+            background(material, in: shape)
+                .overlay { shape.strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5) }
         }
         #else
-        self.background(Color.groupFill, in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+        background(Color.groupFill, in: shape)
         #endif
     }
-}
 
-extension View {
     /// Liquid Glass buttons on iOS 26; the bordered styles elsewhere.
     @ViewBuilder
     func glassButtonStyleCompat(prominent: Bool = false) -> some View {
@@ -211,6 +152,25 @@ extension View {
         #endif
     }
 }
+
+#if os(iOS)
+private struct ReadableIPadContentWidthModifier: ViewModifier {
+    let maxWidth: CGFloat
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @State private var containerWidth: CGFloat = 0
+
+    func body(content: Content) -> some View {
+        if #available(iOS 17.0, *), horizontalSizeClass == .regular {
+            let margin = containerWidth > maxWidth + 40 ? ((containerWidth - maxWidth) / 2).rounded(.down) : 20
+            content
+                .contentMargins(.horizontal, margin, for: .scrollContent)
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { containerWidth = $0 }
+        } else {
+            content
+        }
+    }
+}
+#endif
 
 /// On macOS, Search leads the actions (see `InlineGlassSearchField`), then
 /// Show Enabled and Add as system toolbar items with the system's own sizing.
@@ -737,38 +697,31 @@ struct ToolbarSearchField: View {
 
     @ViewBuilder
     var body: some View {
-        if #available(macOS 13.0, *) {
-            ViewThatFits(in: .horizontal) {
-                searchField
-                    .onAppear { usesCompactLayout = false }
-                Button {
-                    isExpanded = true
-                } label: {
-                    Image(systemName: "magnifyingglass")
-                        .frame(width: 36, height: fieldHeight)
-                        .contentShape(Rectangle())
+        Group {
+            if #available(macOS 13.0, *) {
+                ViewThatFits(in: .horizontal) {
+                    searchField.onAppear { usesCompactLayout = false }
+                    Button { isExpanded = true } label: {
+                        Image(systemName: "magnifyingglass")
+                            .frame(width: 36, height: fieldHeight)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(prompt)
+                    .help(prompt)
+                    .onAppear { usesCompactLayout = true }
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel(prompt)
-                .help(prompt)
-                .onAppear { usesCompactLayout = true }
-            }
-            .modifier(ToolbarSearchFieldChrome())
-            .popover(isPresented: $isPopoverPresented, arrowEdge: .bottom) {
-                searchField
-                    .padding(8)
-            }
-            .onAppear { if isExpanded { requestFocus() } }
-            .onChangeCompat(of: isExpanded) { _, wantsFocus in
-                if wantsFocus { requestFocus() }
-            }
-        } else {
-            searchField
-                .modifier(ToolbarSearchFieldChrome())
-                .onAppear { if isExpanded { requestFocus() } }
-                .onChangeCompat(of: isExpanded) { _, wantsFocus in
-                    if wantsFocus { requestFocus() }
+                .popover(isPresented: $isPopoverPresented, arrowEdge: .bottom) {
+                    searchField.padding(8)
                 }
+            } else {
+                searchField
+            }
+        }
+        .modifier(ToolbarSearchFieldChrome())
+        .onAppear { if isExpanded { requestFocus() } }
+        .onChangeCompat(of: isExpanded) { _, wantsFocus in
+            if wantsFocus { requestFocus() }
         }
     }
 

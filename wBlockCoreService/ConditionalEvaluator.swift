@@ -61,54 +61,57 @@ public enum ConditionalEvaluator {
         return result
     }
 
-    /// Strips the `!#if ` prefix and delegates to `evaluateExpression(_:)`.
+    private static let maxConditionLength = 4096
+    private static let maxExpressionDepth = 64
+
+    /// Strips the `!#if ` prefix and delegates to `evaluateExpression(_:depth:)`.
     private static func evaluateCondition(_ ifLine: String) -> Bool {
         let prefix = "!#if "
         guard ifLine.hasPrefix(prefix) else { return false }
         let expression = String(ifLine.dropFirst(prefix.count))
             .trimmingCharacters(in: .whitespaces)
-        guard !expression.isEmpty else { return false }
-        return evaluateExpression(expression)
+        guard !expression.isEmpty, expression.utf8.count <= maxConditionLength else { return false }
+        return evaluateExpression(expression, depth: 0)
     }
 
     /// Recursively evaluates a boolean expression.
     ///
     /// Precedence (lowest to highest): `||`, `&&`, `!`, parentheses.
     /// Parentheses are resolved first by substituting the innermost group, then recursing.
-    private static func evaluateExpression(_ raw: String) -> Bool {
+    private static func evaluateExpression(_ raw: String, depth: Int) -> Bool {
         let expr = raw.trimmingCharacters(in: .whitespaces)
-        guard !expr.isEmpty else { return false }
+        guard !expr.isEmpty, depth < maxExpressionDepth else { return false }
 
         // Step 1: Resolve innermost parenthesized group first (highest precedence)
         if let openIdx = expr.lastIndex(of: "("),
            let afterOpen = expr.index(openIdx, offsetBy: 1, limitedBy: expr.endIndex),
            let closeIdx = expr[afterOpen...].firstIndex(of: ")") {
             let inner = String(expr[afterOpen..<closeIdx])
-            let innerResult = evaluateExpression(inner)
+            let innerResult = evaluateExpression(inner, depth: depth + 1)
             let before = expr[..<openIdx]
             let after = expr[expr.index(after: closeIdx)...]
             let rebuilt = before + (innerResult ? "true" : "false") + after
-            return evaluateExpression(String(rebuilt))
+            return evaluateExpression(String(rebuilt), depth: depth + 1)
         }
 
         // Step 2: OR has lowest precedence — split on first occurrence
         if let orRange = expr.range(of: "||") {
             let left = String(expr[..<orRange.lowerBound]).trimmingCharacters(in: .whitespaces)
             let right = String(expr[orRange.upperBound...]).trimmingCharacters(in: .whitespaces)
-            return evaluateExpression(left) || evaluateExpression(right)
+            return evaluateExpression(left, depth: depth + 1) || evaluateExpression(right, depth: depth + 1)
         }
 
         // Step 3: AND
         if let andRange = expr.range(of: "&&") {
             let left = String(expr[..<andRange.lowerBound]).trimmingCharacters(in: .whitespaces)
             let right = String(expr[andRange.upperBound...]).trimmingCharacters(in: .whitespaces)
-            return evaluateExpression(left) && evaluateExpression(right)
+            return evaluateExpression(left, depth: depth + 1) && evaluateExpression(right, depth: depth + 1)
         }
 
         // Step 4: NOT — only recognised at position 0
         if expr.hasPrefix("!") {
             let operand = String(expr.dropFirst()).trimmingCharacters(in: .whitespaces)
-            return !evaluateExpression(operand)
+            return !evaluateExpression(operand, depth: depth + 1)
         }
 
         // wbe supports both AdGuard and uBO syntax. Unknown flags are false.

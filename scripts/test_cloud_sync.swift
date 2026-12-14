@@ -6,18 +6,8 @@ import SwiftProtobuf
 // local/remote userscript reconciliation & policies, status policy, regex
 // redirect policy/merge/notifications, and duplicate userscript resolution & repair.
 
-private func expect(_ condition: Bool, _ message: String) {
-    if !condition { fputs("FAIL: \(message)\n", stderr); exit(1) }
-}
-
-private func makeRedirectRule(
-    id: UUID = UUID(),
-    pattern: String,
-    replacement: String,
-    excludePattern: String? = nil,
-    isEnabled: Bool = true,
-    isDocumentOnly: Bool = true
-) -> RegexRedirectPreference.Rule {
+private func expect(_ condition: Bool, _ message: String) { if !condition { fputs("FAIL: \(message)\n", stderr); exit(1) } }
+private func makeRedirectRule(id: UUID = UUID(), pattern: String, replacement: String, excludePattern: String? = nil, isEnabled: Bool = true, isDocumentOnly: Bool = true) -> RegexRedirectPreference.Rule {
     .init(id: id, pattern: pattern, replacement: replacement, excludePattern: excludePattern, isEnabled: isEnabled, isDocumentOnly: isDocumentOnly)
 }
 
@@ -76,6 +66,31 @@ struct CloudSyncSuite {
             canonicalize: { $0 == reg118 ? ep4 : $0 }, olderVersionsReconcile: { _ in false }, adoptLegacyAddresses: true
         )
         expect(adopted.selected == [ep4] && adopted.known == [ep4], "fresh 4.0 adopts moved 3.x lists")
+
+        // Mirror copies of built-in lists are refused by isImportable (ANT-2026-KYGS1H2N).
+        let uBlockAds = "https://ublockorigin.github.io/uAssetsCDN/filters/filters.min.txt"
+        let uBlockAdsMirror = "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/filters.txt"
+        for copy in [uBlockAds, uBlockAdsMirror, uBlockAdsMirror + "/#copy"] {
+            expect(!CloudSyncCustomFilterReconciler.isImportable(copy, builtInURLs: [uBlockAds], canonicalize: { $0 }), "mirror copy rejected: \(copy)")
+        }
+        expect(CloudSyncCustomFilterReconciler.isImportable(uBlockAdsMirror, builtInURLs: [], canonicalize: { $0 }), "mirror importable without built-in")
+        expect(CloudSyncCustomFilterReconciler.isImportable("https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/other.txt", builtInURLs: [uBlockAds], canonicalize: { $0 }), "sibling on mirror host importable")
+
+        // Custom list folded into built-in enters baseline so remote deselection holds (ANT-2026-0CJ80U89).
+        let folded = CloudSyncCustomFilterReconciler.foldedBuiltInBaselineURLs(
+            baselineSelectedCustomURLs: [uBlockAdsMirror], currentCustomURLs: [], currentDeletedURLs: [],
+            remoteSelectedCustomURLs: [], builtInURLs: [URL(string: uBlockAds)!], canonicalize: { $0 }
+        )
+        expect(folded == [uBlockAds], "folded custom list included in built-in baseline")
+        let afterFoldDeselect = CloudSyncCustomFilterReconciler.remoteBuiltInSelection(
+            local: [uBlockAds], baseline: folded, remote: [], remoteKnown: [uBlockAds], remoteCustomURLs: [],
+            canonicalize: { $0 }, olderVersionsReconcile: { _ in false }
+        )
+        expect(afterFoldDeselect.selected.isEmpty, "folded built-in honors remote deselection")
+        expect(CloudSyncCustomFilterReconciler.foldedBuiltInBaselineURLs(
+            baselineSelectedCustomURLs: [uBlockAdsMirror], currentCustomURLs: [], currentDeletedURLs: [uBlockAdsMirror],
+            remoteSelectedCustomURLs: [], builtInURLs: [URL(string: uBlockAds)!], canonicalize: { $0 }
+        ).isEmpty, "locally deleted custom copy excluded from folded baseline")
     }
 
     // MARK: - 2. Local UserScripts
@@ -111,6 +126,11 @@ struct CloudSyncSuite {
         expect(CloudSyncLocalUserScriptReconciler.localScriptsNeverSyncedToUpload(localScripts: [a, b], remoteScripts: [b], deletedNames: [], deletedIdentities: [], lastSyncedNames: [], lastSyncedIdentities: []) == [a], "never synced upload")
         expect(CloudSyncLocalUserScriptReconciler.localScriptsToDeleteDuringRemoteApply(localScripts: [a, b], remoteScripts: [b], deletedNames: ["duplicate"], lastSyncedNames: ["duplicate"]).isEmpty, "identity protects from name tombstone")
 
+        // Identity tombstone blocks matching legacy identity-less remote by content hash or deletedIdentityNames (ANT-2026-2JH0VFDU).
+        let contentHashID = UserScriptImportIdentity.forContent(named.content)
+        expect(CloudSyncLocalUserScriptReconciler.remoteScriptsAllowedAfterTombstones([named], deletedNames: [], deletedIdentities: [contentHashID]).isEmpty, "content identity tombstone blocks legacy remote")
+        expect(CloudSyncLocalUserScriptReconciler.remoteScriptsAllowedAfterTombstones([named], deletedNames: [], deletedIdentities: ["file:/old.js"], deletedIdentityNames: ["legacy name"]).isEmpty, "deleted identity name blocks legacy remote")
+
         let suite = "CloudSyncSuite.LocalUserScript.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
@@ -127,6 +147,11 @@ struct CloudSyncSuite {
             shared["k"] = !initial
             expect(CloudSyncUserScriptEnabledStatePolicy.projectedState(localValue: initial, key: "k", sharedValues: &shared) == !initial, "projected follows shared")
         }
+        // Gaining an import identity inherits frozen local-name state instead of leaking local value (ANT-2026-STV0LFV8).
+        var migratedShared = ["local-name:page helper": false]
+        expect(!CloudSyncUserScriptEnabledStatePolicy.projectedState(
+            localValue: true, key: "local-identity:content:abc", fallbackKey: "local-name:page helper", sharedValues: &migratedShared
+        ) && migratedShared["local-identity:content:abc"] == false, "fallback key migrates frozen state on identity gain")
         expect(CloudSyncUserScriptEnabledStatePolicy.localKey(identity: " stable-id ", name: "Renamed") == "local-identity:stable-id", "local identity key")
         expect(CloudSyncUserScriptEnabledStatePolicy.localKey(identity: nil, name: " Legacy Name ") == "local-name:legacy name", "local legacy name key")
         expect(CloudSyncUserScriptEnabledStatePolicy.remoteKey("https://bundled.wblock.invalid/tube-cleaner.user.js") == "remote:https://raw.githubusercontent.com/0xCUB3/wBlock-userscripts/main/packages/tube-cleaner/dist/tube-cleaner.user.js", "remote canonical key")
@@ -162,6 +187,19 @@ struct CloudSyncSuite {
         ] {
             expect(CloudSyncRemoteUserScriptReconciler.normalizedURL(" \(live) ") == live && CloudSyncRemoteUserScriptReconciler.canonicalURL(live)?.absoluteString == live, "live remote \(live)")
         }
+        // Non-http(s) URLs must never be accepted as synced remote userscript sources (ANT-2026-M193PXA3).
+        for unsafe in ["file:///etc/hosts", "FILE:///etc/hosts", "data:text/javascript,void%200", "ftp://example.com/live.user.js", "example.com/live.user.js"] {
+            expect(CloudSyncRemoteUserScriptReconciler.canonicalURL(unsafe) == nil, "reject non-web URL: \(unsafe)")
+        }
+        expect(CloudSyncRemoteUserScriptReconciler.canonicalURL("HTTP://example.com/live.user.js")?.host == "example.com", "accept uppercase HTTP")
+
+        // Pending additions older than a remote deletion do not override the deletion (ANT-2026-2QRGMSOE).
+        let u = "https://example.com/tracker.user.js"
+        let oldAdd = [u: CloudSyncRemoteUserScriptReconciler.makePendingAdditionToken(at: 100)]
+        let newAdd = [u: CloudSyncRemoteUserScriptReconciler.makePendingAdditionToken(at: 300)]
+        expect(CloudSyncRemoteUserScriptReconciler.activeLocallyAddedURLs(pendingAdditions: oldAdd, remoteDeletedTimes: [u: 200], remoteUpdatedAt: 200, hasSyncBase: false).isEmpty, "older offline add yields to newer remote delete")
+        expect(CloudSyncRemoteUserScriptReconciler.activeLocallyAddedURLs(pendingAdditions: newAdd, remoteDeletedTimes: [u: 200], remoteUpdatedAt: 200, hasSyncBase: true) == [u], "newer re-add beats older remote delete")
+        expect(CloudSyncRemoteUserScriptReconciler.activeLocallyAddedURLs(pendingAdditions: oldAdd, remoteDeletedTimes: nil, remoteUpdatedAt: 200, hasSyncBase: false).isEmpty, "no-base older add yields to remoteUpdatedAt")
         for name in ["tube-cleaner", "player-cleaner", "dark-reader"] {
             let old = "https://bundled.wblock.invalid/\(name).user.js"
             let canonical = "https://raw.githubusercontent.com/0xCUB3/wBlock-userscripts/main/packages/\(name)/dist/\(name).user.js"
@@ -173,84 +211,61 @@ struct CloudSyncSuite {
     // MARK: - 4. Sync Status Policy & Regex Redirects
 
     private static func testStatusAndRegexRedirects() {
-        var state = CloudSyncStatusState()
-        state.refreshFromDefaults(isCloudKitAvailable: true, isEnabled: true)
-        expect(state.status == .on && !state.isSyncing, "idle .on")
-
-        expect(state.beginSync(phase: .uploading) && state.isSyncing && state.status == .uploading, "begin upload")
-        state.refreshFromDefaults(isCloudKitAvailable: true, isEnabled: true)
-        state.finishSyncCycle()
+        var state = CloudSyncStatusState(); state.refreshFromDefaults(isCloudKitAvailable: true, isEnabled: true)
+        expect(state.status == .on && !state.isSyncing && state.beginSync(phase: .uploading) && state.isSyncing && state.status == .uploading, "idle & upload")
+        state.refreshFromDefaults(isCloudKitAvailable: true, isEnabled: true); state.finishSyncCycle()
         expect(!state.isSyncing && !state.status.isInFlight && state.status == .on, "unmarked cycle settles to .on")
-
         expect(state.beginSync(phase: .uploading), "second upload"); state.markUpToDate(); state.finishSyncCycle()
         expect(!state.isSyncing && state.status == .upToDate, "marked upToDate stays")
-
-        expect(state.beginSync(phase: .checking), "checking"); state.finishSyncCycle()
-        expect(!state.isSyncing && state.status == .on, "early checking exit -> .on")
-
-        expect(state.beginSync(phase: .checking), "two-way"); state.setPhase(.downloading)
-        expect(state.status == .downloading, "downloading"); state.finishSyncCycle()
+        expect(state.beginSync(phase: .checking), "checking"); state.finishSyncCycle(); expect(!state.isSyncing && state.status == .on, "early checking exit -> .on")
+        expect(state.beginSync(phase: .checking), "two-way"); state.setPhase(.downloading); expect(state.status == .downloading, "downloading"); state.finishSyncCycle()
         expect(!state.isSyncing && state.status == .on, "diverged download -> .on")
-
         expect(state.beginSync(phase: .uploading), "failing upload"); state.markError(); state.finishSyncCycle()
         expect(!state.isSyncing && state.status == .error, "error stays while enabled")
-
-        expect(state.beginSync(phase: .downloading), "download then disable")
-        state.refreshFromDefaults(isCloudKitAvailable: true, isEnabled: false)
-        expect(state.status == .off, "disabled mid-sync -> .off")
-        state.markError(); expect(state.status == .off, "error while off stays .off")
+        expect(state.beginSync(phase: .downloading), "download then disable"); state.refreshFromDefaults(isCloudKitAvailable: true, isEnabled: false)
+        expect(state.status == .off, "disabled mid-sync -> .off"); state.markError(); expect(state.status == .off, "error while off stays .off")
         state.finishSyncCycle(); expect(!state.isSyncing && state.status == .off, "finish while off stays .off")
 
-        // Regex redirect policy
-        let suite = "CloudSyncSuite.RegexRedirect.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
+        let suite = "CloudSyncSuite.RegexRedirect.\(UUID().uuidString)", defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         expect(CloudSyncRegexRedirectPolicy.syncEnabled(in: defaults), "redirect sync defaults on")
-        CloudSyncRegexRedirectPolicy.setSyncEnabled(false, in: defaults)
-        expect(!CloudSyncRegexRedirectPolicy.syncEnabled(in: defaults), "persists false")
-        CloudSyncRegexRedirectPolicy.setSyncEnabled(true, in: defaults)
-        expect(CloudSyncRegexRedirectPolicy.syncEnabled(in: defaults), "persists true")
+        CloudSyncRegexRedirectPolicy.setSyncEnabled(false, in: defaults); expect(!CloudSyncRegexRedirectPolicy.syncEnabled(in: defaults), "persists false")
+        CloudSyncRegexRedirectPolicy.setSyncEnabled(true, in: defaults); expect(CloudSyncRegexRedirectPolicy.syncEnabled(in: defaults), "persists true")
 
         let local = [makeRedirectRule(pattern: "^https://a\\.example/(.*)$", replacement: "https://b.example/$1")]
         let shared = [makeRedirectRule(pattern: "^https://c\\.example/(.*)$", replacement: "https://d.example/$1")]
-        expect(CloudSyncRegexRedirectPolicy.projectedRules(syncEnabled: true, local: local, shared: shared) == local, "enabled projects local")
-        expect(CloudSyncRegexRedirectPolicy.projectedRules(syncEnabled: false, local: local, shared: shared) == shared, "disabled projects shared")
-        expect(CloudSyncRegexRedirectPolicy.projectedRules(syncEnabled: false, local: local, shared: nil) == nil, "disabled without shared projects nil")
+        expect(CloudSyncRegexRedirectPolicy.projectedRules(syncEnabled: true, local: local, shared: shared) == local
+               && CloudSyncRegexRedirectPolicy.projectedRules(syncEnabled: false, local: local, shared: shared) == shared
+               && CloudSyncRegexRedirectPolicy.projectedRules(syncEnabled: false, local: local, shared: nil) == nil, "projectedRules")
 
-        // 3-way merge
         let rA = makeRedirectRule(pattern: "^https://a\\.example/(.*)$", replacement: "https://a2.example/$1")
         let rB = makeRedirectRule(pattern: "^https://b\\.example/(.*)$", replacement: "https://b2.example/$1")
         let rC = makeRedirectRule(pattern: "^https://c\\.example/(.*)$", replacement: "https://c2.example/$1")
-        // Either device may be the first to publish after an upgrade.
         for (phone, tablet) in [([rA], []), ([], [rA])] {
-            let merged = CloudSyncRegexRedirectReconciler.merge(local: phone, baseline: nil, remote: tablet)
-            expect(merged == [rA], "an empty first sync cannot erase the other device’s rules")
+            expect(CloudSyncRegexRedirectReconciler.merge(local: phone, baseline: nil, remote: tablet) == [rA], "empty first sync keeps other device rules")
         }
-        expect(CloudSyncRegexRedirectReconciler.merge(local: [rA], baseline: nil, remote: [rB]) == [rB, rA], "first sync keeps both sets")
-        expect(CloudSyncRegexRedirectReconciler.merge(local: [rA], baseline: [rA], remote: nil) == [rA], "omitted rules are not a deletion")
-        expect(CloudSyncRegexRedirectReconciler.merge(local: [], baseline: [rA], remote: [rA]).isEmpty, "intentional local deletion")
-        expect(CloudSyncPrivacyPolicy.mergeGPC(local: true, baseline: nil, remote: false), "first download keeps GPC")
-        expect(CloudSyncPrivacyPolicy.mergeGPC(local: false, baseline: nil, remote: true), "first upload adopts GPC")
-        expect(!CloudSyncPrivacyPolicy.mergeGPC(local: true, baseline: true, remote: false), "explicit GPC disable propagates")
-        expect(CloudSyncRegexRedirectReconciler.merge(local: [rA, rB], baseline: [rA, rB], remote: [rA]) == [rA], "remote delete")
-        expect(CloudSyncRegexRedirectReconciler.merge(local: [rA], baseline: [rA], remote: []).isEmpty, "delete last")
-        var rAEdit = rA; rAEdit.isEnabled = false
-        var rBEdit = rB; rBEdit.excludePattern = "^https://b\\.example/login"
-        expect(CloudSyncRegexRedirectReconciler.merge(local: [rAEdit, rB], baseline: [rA, rB], remote: [rA, rBEdit]) == [rAEdit, rBEdit], "concurrent distinct edits")
-        expect(CloudSyncRegexRedirectReconciler.merge(local: [rA, rB], baseline: [rA], remote: [rA, rC]) == [rA, rC, rB], "concurrent additions")
-
+        var rAEdit = rA; rAEdit.isEnabled = false; var rBEdit = rB; rBEdit.excludePattern = "^https://b\\.example/login"
         let p0 = RegexRedirectPreference.presets[0].rule
         let presetRemote = makeRedirectRule(pattern: p0.pattern, replacement: p0.replacement, excludePattern: p0.excludePattern)
         let presetLocal = makeRedirectRule(pattern: p0.pattern, replacement: p0.replacement, excludePattern: p0.excludePattern)
-        expect(CloudSyncRegexRedirectReconciler.merge(local: [presetLocal, rB], baseline: [], remote: [presetRemote, rC]) == [presetRemote, rC, rB], "dedup presets on empty baseline")
-        expect(CloudSyncRegexRedirectReconciler.merge(local: [rAEdit], baseline: [rA], remote: []) == [rAEdit], "local edit beats remote delete")
-        expect(CloudSyncRegexRedirectReconciler.merge(local: [], baseline: [rB], remote: [rBEdit]) == [rBEdit], "remote edit beats local delete")
+        let rejoinBase = CloudSyncRegexRedirectPolicy.rejoinBaseline(savedBaseline: [rA, rB], local: [rA, rB, rC])
+        expect(CloudSyncRegexRedirectReconciler.merge(local: [rA], baseline: nil, remote: [rB]) == [rB, rA]
+               && CloudSyncRegexRedirectReconciler.merge(local: [rA], baseline: [rA], remote: nil) == [rA]
+               && CloudSyncRegexRedirectReconciler.merge(local: [], baseline: [rA], remote: [rA]).isEmpty
+               && CloudSyncPrivacyPolicy.mergeGPC(local: true, baseline: nil, remote: false)
+               && CloudSyncPrivacyPolicy.mergeGPC(local: false, baseline: nil, remote: true)
+               && !CloudSyncPrivacyPolicy.mergeGPC(local: true, baseline: true, remote: false)
+               && CloudSyncRegexRedirectReconciler.merge(local: [rA, rB], baseline: [rA, rB], remote: [rA]) == [rA]
+               && CloudSyncRegexRedirectReconciler.merge(local: [rA], baseline: [rA], remote: []).isEmpty
+               && CloudSyncRegexRedirectReconciler.merge(local: [rAEdit, rB], baseline: [rA, rB], remote: [rA, rBEdit]) == [rAEdit, rBEdit]
+               && CloudSyncRegexRedirectReconciler.merge(local: [rA, rB], baseline: [rA], remote: [rA, rC]) == [rA, rC, rB]
+               && CloudSyncRegexRedirectReconciler.merge(local: [presetLocal, rB], baseline: [], remote: [presetRemote, rC]) == [presetRemote, rC, rB]
+               && CloudSyncRegexRedirectReconciler.merge(local: [rAEdit], baseline: [rA], remote: []) == [rAEdit]
+               && CloudSyncRegexRedirectReconciler.merge(local: [], baseline: [rB], remote: [rBEdit]) == [rBEdit]
+               && CloudSyncRegexRedirectReconciler.merge(local: [rA, rB, rC], baseline: rejoinBase, remote: [rBEdit]) == [rBEdit, rC], "3-way redirect & GPC merge")
 
-        // Notification & persistence
         var notified: [String] = []
-        let obs = NotificationCenter.default.addObserver(forName: .regexRedirectRulesDidChange, object: nil, queue: nil) {
-            if let g = $0.object as? String { notified.append(g) }
-        }
+        let obs = NotificationCenter.default.addObserver(forName: .regexRedirectRulesDidChange, object: nil, queue: nil) { if let g = $0.object as? String { notified.append(g) } }
         defer { NotificationCenter.default.removeObserver(obs) }
         RegexRedirectPreference.setRules([rA], groupIdentifier: suite)
         expect(notified == [suite] && RegexRedirectPreference.rules(groupIdentifier: suite) == [rA], "notification + round-trip")

@@ -181,13 +181,17 @@ pub(crate) fn is_comment(line: &str) -> bool {
 /// sees the scope a rule was narrowed to.
 pub(crate) fn with_domains(raw: &str, domains: &DomainList) -> String {
     let at = find_marker(raw).map_or(0, |(at, _)| at);
-    format!("{}{}", domain_texts(domains).join(","), &raw[at..])
+    // A regex from `[$domain=/regex/]` can contain `/,`, where `take_entry` closes `/regex/`.
+    let domains: Vec<String> = domain_texts(domains).iter().map(|d| d.replace("/,", "/\\,")).collect();
+    format!("{}{}", domains.join(","), &raw[at..])
 }
 
-/// Each domain of `domains` as filter text, includes first, excludes with `~`.
+/// Each domain of `domains` as filter text: includes, excludes with `~`,
+/// and user-excluded sites with `~~`.
 pub(crate) fn domain_texts(domains: &DomainList) -> Vec<String> {
     let mut parts: Vec<String> = domains.include.iter().map(DomainMatcher::text).collect();
     parts.extend(domains.exclude.iter().map(|m| format!("~{}", m.text())));
+    parts.extend(domains.skip.iter().map(|m| format!("~~{}", m.text())));
     parts
 }
 
@@ -219,6 +223,7 @@ pub(crate) fn find_marker(line: &str) -> Option<(usize, &'static str)> {
 /// Same as `find_marker`, starting the search at byte offset `pos`.
 pub(crate) fn find_marker_from(line: &str, mut pos: usize) -> Option<(usize, &'static str)> {
     let bytes = line.as_bytes();
+    let mut domain_prefix = true;
     while let Some(offset) = memchr::memchr2(b'#', b'$', &bytes[pos..]) {
         let i = pos + offset;
         let rest = &bytes[i..];
@@ -226,7 +231,7 @@ pub(crate) fn find_marker_from(line: &str, mut pos: usize) -> Option<(usize, &'s
             if let Some(m) = match_hash_marker(rest) {
                 return Some((i, m));
             }
-        } else {
+        } else if domain_prefix {
             let html = match rest {
                 [b'$', b'$', _, ..] => Some("$$"),
                 [b'$', b'@', b'$', _, ..] => Some("$@$"),
@@ -236,6 +241,7 @@ pub(crate) fn find_marker_from(line: &str, mut pos: usize) -> Option<(usize, &'s
                 if !bytes[..i].iter().any(|&b| matches!(b, b'/' | b'|' | b'^' | b' ' | b'\t')) {
                     return Some((i, m));
                 }
+                domain_prefix = false;
             }
         }
         pos = i + 1;
@@ -267,8 +273,11 @@ pub(super) fn parse(line: &str, source: SourceRef) -> Option<ParsedLine> {
         "#%#" | "#@%#" => return Some(adguard_script(body, exception, domains, source, line)),
         "#$#" | "#@$#" if body.contains('{') && body.trim_end().ends_with('}') => {
             let decls = &body[body.find('{').unwrap_or_default()..];
-            if let Err(reason) = check_style(decls) {
+            if let Err(reason) = check_style(decls).and_then(|()| check_style_rule(body)) {
                 return Some(invalid(reason));
+            }
+            if !crate::compile::cosmetic::valid_prelude(body) {
+                return Some(invalid("malformed CSS prelude"));
             }
             return Some(ParsedLine::Rule(Rule::Cosmetic(CosmeticRule {
                 source, raw: line.to_string(), exception, domains, matches_path: None,
@@ -534,6 +543,15 @@ fn adguard_script(
             if token.is_empty() {
                 return invalid("scriptlet without a name");
             }
+            if !exception && strip_adg_base(&token) == "inject-css-in-shadow-dom" {
+                let css = args.first().map(String::as_str).unwrap_or("");
+                if let Err(reason) = check_style(css) {
+                    return invalid(reason);
+                }
+                if css.to_ascii_lowercase().contains("@import") {
+                    return invalid("forbidden @import in style");
+                }
+            }
             (format!("adg:{token}"), args)
         }
         None if body.trim().is_empty() => return invalid("empty AdGuard JavaScript rule"),
@@ -552,10 +570,24 @@ fn adguard_script(
 /// The call name for a raw AdGuard `#%#` script.
 pub(crate) const ADGUARD_JS: &str = "adg:js";
 
+fn strip_adg_base(mut s: &str) -> &str {
+    s = s.strip_prefix("ubo-").unwrap_or(s);
+    while let Some(rest) = s.strip_suffix(".js") {
+        s = rest;
+    }
+    s
+}
+
 /// Calls only trusted lists may make: uBO's `trusted-*` scriptlets, AdGuard's,
-/// and raw JavaScript, which AdGuard also runs only from its own filters.
+/// raw JavaScript, and AdGuard's unchecked `set-attr` / `prevent-innerHTML`.
 pub(crate) fn is_trusted_only(name: &str) -> bool {
-    name.starts_with("trusted-") || name.starts_with("adg:trusted-") || name == ADGUARD_JS
+    if name.starts_with("trusted-") || name == ADGUARD_JS {
+        return true;
+    }
+    name.strip_prefix("adg:").is_some_and(|rest| {
+        let base = strip_adg_base(rest);
+        base.starts_with("trusted-") || matches!(base, "set-attr" | "prevent-innerHTML")
+    })
 }
 
 /// uBO's `ArglistParser`, reading one argument from `s` at `beg`. Arguments
@@ -734,6 +766,13 @@ fn parse_domains(list: &str, ancestors: bool) -> Result<DomainList, Reject> {
         let (entry, next) = take_entry(rest);
         if entry == "*" {
             universal = true;
+        } else if let Some(site) = entry.strip_prefix("~~") {
+            match parse_domain(site, false) {
+                Ok((false, m @ (DomainMatcher::Hostname(_) | DomainMatcher::Entity(_)))) => {
+                    out.skip.push(m);
+                }
+                _ => return Err(Reject::Invalid(format!("bad domain '{entry}'"))),
+            }
         } else {
             match parse_domain(entry, ancestors) {
                 Ok((true, matcher)) => out.exclude.push(matcher),
@@ -796,7 +835,11 @@ fn parse_domain(entry: &str, ancestors: bool) -> Result<(bool, DomainMatcher), R
     if let Some(re) = p
         .strip_prefix("[$domain=/")
         .and_then(|r| r.strip_suffix("/]"))
+        .filter(|re| scan_separator(re.as_bytes(), 0, b'/').0 == re.len())
     {
+        if has_more_modifiers(re) {
+            return Err(Reject::Invalid(format!("bad domain '{p}'")));
+        }
         return Ok((negated, DomainMatcher::Regex(re.to_string())));
     }
     if p.starts_with('/') {
@@ -837,6 +880,22 @@ fn parse_domain(entry: &str, ancestors: bool) -> Result<(bool, DomainMatcher), R
         Some(h) => Ok((negated, DomainMatcher::Hostname(h))),
         None => Err(Reject::Invalid(format!("bad domain '{p}'"))),
     }
+}
+
+fn has_more_modifiers(mods: &str) -> bool {
+    let bytes = mods.as_bytes();
+    let (mut i, mut brace) = (0usize, 0usize);
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\\' => i += 1,
+            b'{' => brace += 1,
+            b'}' => brace = brace.saturating_sub(1),
+            b',' if brace == 0 => return true,
+            _ => {}
+        }
+        i += 1;
+    }
+    false
 }
 
 /// Lowercase, punycode-encoded hostname, or `None` when uBO would reject it.
@@ -999,7 +1058,7 @@ fn classify(sel: &str) -> Result<Kind, String> {
                     i = close + 1;
                 } else {
                     // CSS forbids nesting `:has()`, so uBO runs it procedurally.
-                    if name == "has" && b.get(end) == Some(&b'(') {
+                    if !proc_op && name == "has" && b.get(end) == Some(&b'(') {
                         let close = find_close(b, end)?;
                         if sel[end + 1..close].contains(":has(") {
                             kind = Kind::Procedural;
@@ -1122,50 +1181,350 @@ fn check_style(style: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Ensures a `#$#`/`#@$#` body is a single closed CSS rule with no `@import`.
+fn check_style_rule(body: &str) -> Result<(), String> {
+    use cssparser::Token;
+    let not_one = || "style is not a single rule".to_string();
+    if body.to_ascii_lowercase().contains("@import") {
+        return Err("@import in style".into());
+    }
+    let text = format!("{body};");
+    let mut input = cssparser::ParserInput::new(&text);
+    let mut parser = cssparser::Parser::new(&mut input);
+    loop {
+        match parser.next() {
+            Ok(Token::CurlyBracketBlock) => break,
+            Ok(Token::AtKeyword(name)) if name.eq_ignore_ascii_case("import") => return Err("@import in style".into()),
+            Ok(Token::Semicolon | Token::CloseParenthesis | Token::CloseSquareBracket | Token::CloseCurlyBracket) | Err(_) => return Err(not_one()),
+            Ok(_) => {}
+        }
+    }
+    parser.expect_semicolon().and_then(|()| parser.expect_exhausted()).map_err(|_| not_one())
+}
+
+/// Rejects untrusted cosmetic rules with pathological `:xpath()` or backtracking JS regexes.
+pub(crate) fn untrusted_cosmetic_unsafe(rule: &CosmeticRule) -> Option<&'static str> {
+    if rule.matches_path.as_deref().and_then(|mp| js_regex_source(mp.trim())).is_some_and(is_unsafe_js_regex) {
+        return Some("untrusted backtracking regex");
+    }
+    let CosmeticBody::Procedural(sel) = &rule.body else { return None };
+    let (b, mut i) = (sel.as_bytes(), 0);
+    while i < b.len() {
+        match b[i] {
+            b'\\' => i += 2,
+            b'[' => i = skip_bracket(b, i).ok()?,
+            b':' => {
+                let start = i + 1;
+                let end = start + b[start..].iter().take_while(|c| c.is_ascii_alphanumeric() || **c == b'-').count();
+                let name = &sel[start..end];
+                if b.get(end) == Some(&b'(') {
+                    if let Ok(close) = find_close(b, end) {
+                        let arg = sel[end + 1..close].trim();
+                        if name == "xpath" {
+                            if is_unsafe_xpath(arg) { return Some("untrusted complex xpath"); }
+                            i = close + 1;
+                            continue;
+                        }
+                        if matches!(name, "has-text" | "matches-attr" | "matches-css" | "matches-css-before"
+                            | "matches-css-after" | "matches-prop" | "matches-property" | "matches-path")
+                        {
+                            if has_unsafe_regex_arg(arg) { return Some("untrusted backtracking regex"); }
+                            i = close + 1;
+                            continue;
+                        }
+                    }
+                }
+                i = end.max(i + 1);
+            }
+            _ => i += 1,
+        }
+    }
+    None
+}
+
+/// Rejects untrusted scriptlet rules carrying catastrophic-backtracking JS `/regex/` args.
+pub(crate) fn untrusted_scriptlet_unsafe(rule: &ScriptletRule) -> Option<&'static str> {
+    rule.args.iter().any(|a| has_unsafe_regex_arg(a.trim())).then_some("untrusted backtracking regex")
+}
+
+fn has_unsafe_regex_arg(arg: &str) -> bool {
+    let trimmed = arg.trim().trim_matches('"').trim_matches('\'');
+    if let Some(re) = js_regex_source(trimmed) {
+        return is_unsafe_js_regex(re);
+    }
+    // `:matches-attr(/k/=/v/)`, `:matches-css(prop: /v/)`, `:matches-prop(a=/v/)`.
+    ['=', ':'].into_iter().filter_map(|sep| trimmed.split_once(sep)).any(|(l, r)| {
+        js_regex_source(l.trim()).is_some_and(is_unsafe_js_regex)
+            || js_regex_source(r.trim()).is_some_and(is_unsafe_js_regex)
+    })
+}
+
+/// Extracts the pattern source from a JS regex literal `/pattern/flags`.
+fn js_regex_source(s: &str) -> Option<&str> {
+    let rest = s.strip_prefix('/')?;
+    let last = rest.rfind('/').filter(|&n| n > 0)?;
+    rest[last + 1..].bytes().all(|c| b"dgimsuvy".contains(&c)).then_some(&rest[..last])
+}
+
+/// Structural bound on untrusted `:xpath(...)` to stop O(N^2)/O(N^3) DOM scans.
+fn is_unsafe_xpath(expr: &str) -> bool {
+    if expr.len() > 512 { return true; }
+    let (b, mut i, mut depth, mut pred_depth) = (expr.as_bytes(), 0usize, 0usize, 0usize);
+    let (mut pred_scans, mut prev_non_ws) = ([0u8; 9], 0u8);
+    while i < b.len() {
+        match b[i] {
+            q @ (b'"' | b'\'') => {
+                i += 1;
+                while i < b.len() && b[i] != q { i += 1; }
+                i += 1;
+                prev_non_ws = q;
+            }
+            b'[' => {
+                depth += 1;
+                pred_depth += 1;
+                if depth > 8 || pred_depth >= pred_scans.len() { return true; }
+                pred_scans[pred_depth] = 0;
+                prev_non_ws = b'[';
+                i += 1;
+            }
+            b']' => { depth = depth.saturating_sub(1); pred_depth = pred_depth.saturating_sub(1); prev_non_ws = b']'; i += 1; }
+            b'(' => { depth += 1; if depth > 8 { return true; } prev_non_ws = b'('; i += 1; }
+            b')' => { depth = depth.saturating_sub(1); prev_non_ws = b')'; i += 1; }
+            b'/' => {
+                let is_double = b.get(i + 1) == Some(&b'/');
+                let root_anchored = !matches!(prev_non_ws, b'.' | b')' | b']' | b'*' | b'_') && !prev_non_ws.is_ascii_alphanumeric();
+                if (pred_depth >= 1 && root_anchored) || (is_double && pred_depth >= 2) { return true; }
+                if is_double && pred_depth == 1 {
+                    pred_scans[1] += 1;
+                    if pred_scans[1] >= 2 { return true; }
+                }
+                prev_non_ws = b'/';
+                i += 1 + usize::from(is_double);
+            }
+            c if c.is_ascii_alphabetic() => {
+                let start = i;
+                while i < b.len() && (b[i].is_ascii_alphanumeric() || matches!(b[i], b'-' | b'_')) { i += 1; }
+                let word = &expr[start..i];
+                if word.eq_ignore_ascii_case("translate") && expr[i..].trim_start().starts_with('(') {
+                    if let Some(open) = expr[i..].find('(').map(|o| i + o) {
+                        if find_close(b, open).map_or(true, |close| close - open > 128) { return true; }
+                    }
+                }
+                if pred_depth >= 1 && expr[i..].starts_with("::")
+                    && matches!(word, "following" | "preceding" | "following-sibling" | "preceding-sibling"
+                        | "ancestor" | "ancestor-or-self" | "descendant" | "descendant-or-self")
+                {
+                    if pred_depth >= 2 || matches!(word, "following" | "preceding" | "ancestor" | "ancestor-or-self") {
+                        return true;
+                    }
+                    pred_scans[1] += 1;
+                    if pred_scans[1] >= 2 { return true; }
+                }
+                prev_non_ws = b[i - 1];
+            }
+            c if c.is_ascii_whitespace() => i += 1,
+            c => { prev_non_ws = c; i += 1; }
+        }
+    }
+    false
+}
+
+/// Structural ReDoS guard for untrusted JS RegExp patterns.
+fn is_unsafe_js_regex(src: &str) -> bool {
+    if src.len() > 2048 { return true; }
+    #[derive(Clone, Copy, Default)]
+    struct Frame {
+        has_var_repeat: bool,
+        has_alt: bool,
+        alt_ambiguous: bool,
+        branch_start: bool,
+        seen_lits: u128,
+        wide_wildcards: u8,
+        last_wide: bool,
+        last_atom_var: bool,
+        last_atom_wide: bool,
+        last_atom_wildcard: bool,
+    }
+    impl Frame {
+        fn start_ambig(&mut self) {
+            if self.branch_start { self.branch_start = false; self.alt_ambiguous = true; }
+        }
+        fn set_atom(&mut self, var: bool, wide: bool, wildcard: bool) {
+            self.last_atom_var = var;
+            self.last_atom_wide = wide;
+            self.last_atom_wildcard = wildcard;
+            self.last_wide = false;
+        }
+    }
+    let b = src.as_bytes();
+    let mut stack = vec![Frame { branch_start: true, ..Default::default() }];
+    let mut i = 0;
+    while i < b.len() {
+        let top = stack.last_mut().unwrap();
+        match b[i] {
+            b'\\' => {
+                let Some(&next) = b.get(i + 1) else { return true };
+                if (next.is_ascii_digit() && next != b'0') || next == b'k' { return true; }
+                top.start_ambig();
+                top.set_atom(false, matches!(next, b'w' | b'W' | b'd' | b'D' | b's' | b'S'), false);
+                i += 2;
+            }
+            b'[' => {
+                i += 1;
+                let mut wide = b.get(i) == Some(&b'^');
+                i += usize::from(wide);
+                while i < b.len() && b[i] != b']' {
+                    if b[i] == b'\\' {
+                        wide |= matches!(b.get(i + 1), Some(b's' | b'S' | b'w' | b'W' | b'd' | b'D'));
+                        i += 2;
+                    } else {
+                        i += 1;
+                    }
+                }
+                i += usize::from(i < b.len());
+                top.start_ambig();
+                top.set_atom(false, true, wide);
+            }
+            b'(' => {
+                top.start_ambig();
+                if stack.len() >= 16 { return true; }
+                i += 1;
+                if b.get(i) == Some(&b'?') {
+                    i += 1;
+                    match b.get(i) {
+                        Some(b':' | b'=' | b'!') => i += 1,
+                        Some(b'<') => {
+                            i += 1;
+                            if matches!(b.get(i), Some(b'=' | b'!')) {
+                                i += 1;
+                            } else {
+                                while i < b.len() && b[i] != b'>' { i += 1; }
+                                i += usize::from(i < b.len());
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                stack.push(Frame { branch_start: true, ..Default::default() });
+            }
+            b')' => {
+                i += 1;
+                if stack.len() <= 1 { continue; }
+                let child = stack.pop().unwrap();
+                let parent = stack.last_mut().unwrap();
+                parent.has_var_repeat |= child.has_var_repeat;
+                parent.set_atom(child.has_var_repeat || (child.has_alt && child.alt_ambiguous), child.has_var_repeat || child.has_alt, false);
+            }
+            b'|' => {
+                top.has_alt = true;
+                top.alt_ambiguous |= top.branch_start;
+                top.branch_start = true;
+                top.wide_wildcards = 0;
+                top.set_atom(false, false, false);
+                i += 1;
+            }
+            b'*' | b'+' | b'?' | b'{' => {
+                let (min, max, next_i) = match b[i] {
+                    b'*' => (0usize, None, i + 1),
+                    b'+' => (1, None, i + 1),
+                    b'?' => (0, Some(1), i + 1),
+                    _ => parse_brace_quant(b, i),
+                };
+                if next_i == i {
+                    top.start_ambig();
+                    top.set_atom(false, false, false);
+                    i += 1;
+                    continue;
+                }
+                i = next_i + usize::from(b.get(next_i) == Some(&b'?'));
+                let var_len = max != Some(min);
+                if max.map_or(true, |m| m > 1) && top.last_atom_var { return true; }
+                top.has_var_repeat |= var_len;
+                if max.is_none() && top.last_atom_wide {
+                    if top.last_wide { return true; }
+                    top.last_wide = true;
+                    if top.last_atom_wildcard {
+                        top.wide_wildcards += 1;
+                        if top.wide_wildcards >= 3 { return true; }
+                    }
+                } else if !var_len {
+                    top.last_wide = false;
+                }
+                top.last_atom_var = var_len;
+            }
+            c => {
+                if top.branch_start {
+                    top.branch_start = false;
+                    if c < 128 && !matches!(c, b'.' | b'^' | b'$') {
+                        let bit = 1u128 << c;
+                        top.alt_ambiguous |= top.seen_lits & bit != 0;
+                        top.seen_lits |= bit;
+                    } else {
+                        top.alt_ambiguous = true;
+                    }
+                }
+                let is_dot = c == b'.';
+                top.last_atom_var = false;
+                top.last_atom_wide = is_dot;
+                top.last_atom_wildcard = is_dot;
+                if !is_dot { top.last_wide = false; }
+                i += 1;
+            }
+        }
+    }
+    false
+}
+
+fn parse_brace_quant(b: &[u8], start: usize) -> (usize, Option<usize>, usize) {
+    let digits = |mut p: usize| {
+        let from = p;
+        while p < b.len() && b[p].is_ascii_digit() { p += 1; }
+        (from, p)
+    };
+    let parse_u = |s: &[u8]| std::str::from_utf8(s).ok().and_then(|t| t.parse().ok());
+    let (d1, mut i) = digits(start + 1);
+    if i == d1 { return (0, Some(0), start); }
+    let min = parse_u(&b[d1..i]).unwrap_or(0);
+    if b.get(i) == Some(&b'}') { return (min, Some(min), i + 1); }
+    if b.get(i) != Some(&b',') { return (0, Some(0), start); }
+    let (d2, end) = digits(i + 1);
+    i = end;
+    if b.get(i) != Some(&b'}') { return (0, Some(0), start); }
+    (min, if i == d2 { None } else { parse_u(&b[d2..i]) }, i + 1)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::ast::Rule;
     use crate::normalize::adguard_to_ubo;
 
+    fn fmt_domains(d: &DomainList) -> String {
+        let mut dom: Vec<String> = d.include.iter().map(matcher).collect();
+        dom.extend(d.exclude.iter().map(|m| format!("~{}", matcher(m))));
+        dom.extend(d.skip.iter().map(|m| format!("~~{}", matcher(m))));
+        if dom.is_empty() { String::new() } else { format!("[{}] ", dom.join(",")) }
+    }
+
     /// One-line summary of a parse result, for compact table tests.
     fn show(line: &str) -> String {
-        let source = SourceRef::default();
-        match parse(line, source) {
+        match parse(line, SourceRef::default()) {
             None => "network".into(),
             Some(ParsedLine::Ignored) => "ignored".into(),
             Some(ParsedLine::Unsupported { reason }) => format!("unsupported: {reason}"),
             Some(ParsedLine::Invalid { reason }) => format!("invalid: {reason}"),
             Some(ParsedLine::Rule(Rule::Cosmetic(c))) => {
-                let mut dom: Vec<String> = c.domains.include.iter().map(matcher).collect();
-                dom.extend(c.domains.exclude.iter().map(|m| format!("~{}", matcher(m))));
                 let exc = if c.exception { "@" } else { "" };
-                let dom = if dom.is_empty() {
-                    String::new()
-                } else {
-                    format!("[{}] ", dom.join(","))
-                };
-                let mp = c
-                    .matches_path
-                    .map(|p| format!(" mp={p}"))
-                    .unwrap_or_default();
+                let mp = c.matches_path.map(|p| format!(" mp={p}")).unwrap_or_default();
                 let body = match c.body {
                     CosmeticBody::Hide(s) => format!("hide {s}"),
                     CosmeticBody::Procedural(s) => format!("proc {s}"),
                     CosmeticBody::Style(s) => format!("style {s}"),
                 };
-                format!("{exc}{dom}{body}{mp}")
+                format!("{exc}{}{body}{mp}", fmt_domains(&c.domains))
             }
             Some(ParsedLine::Rule(Rule::Scriptlet(s))) => {
-                let exc = if s.exception { "@" } else { "" };
-                let mut dom: Vec<String> = s.domains.include.iter().map(matcher).collect();
-                dom.extend(s.domains.exclude.iter().map(|m| format!("~{}", matcher(m))));
-                let dom = if dom.is_empty() {
-                    String::new()
-                } else {
-                    format!("[{}] ", dom.join(","))
-                };
-                format!("{exc}{dom}js {}[{}]", s.name, s.args.join(" | "))
+                format!("{}{}js {}[{}]", if s.exception { "@" } else { "" }, fmt_domains(&s.domains), s.name, s.args.join(" | "))
             }
             Some(ParsedLine::Rule(Rule::Network(_))) => unreachable!(),
         }
@@ -1180,21 +1539,12 @@ mod tests {
         }
     }
 
-    /// Runs every case and reports all mismatches at once.
     fn check(cases: &[(&str, &str)]) {
-        let bad: Vec<String> = cases
-            .iter()
-            .filter_map(|(line, want)| {
-                let got = show(line);
-                (got != *want).then(|| format!("{line:?}\n   want {want}\n   got  {got}"))
-            })
-            .collect();
-        assert!(
-            bad.is_empty(),
-            "{} mismatches:\n{}",
-            bad.len(),
-            bad.join("\n")
-        );
+        let bad: Vec<String> = cases.iter().filter_map(|(line, want)| {
+            let got = show(line);
+            (got != *want).then(|| format!("{line:?}\n   want {want}\n   got  {got}"))
+        }).collect();
+        assert!(bad.is_empty(), "{} mismatches:\n{}", bad.len(), bad.join("\n"));
     }
 
     #[test]
@@ -1203,10 +1553,7 @@ mod tests {
             ("##.ad-banner", "hide .ad-banner"),
             ("## .ad", "hide .ad"),
             ("example.com##.ad", "[h:example.com] hide .ad"),
-            (
-                "example.com,~sub.example.com##div.x",
-                "[h:example.com,~h:sub.example.com] hide div.x",
-            ),
+            ("example.com,~sub.example.com##div.x", "[h:example.com,~h:sub.example.com] hide div.x"),
             ("~example.com##.ad", "[~h:example.com] hide .ad"),
             ("#@#.ad", "@hide .ad"),
             ("example.com#@#.ad", "@[h:example.com] hide .ad"),
@@ -1215,46 +1562,16 @@ mod tests {
             ("/a,b/,example.com##.x", "[r:a,b,h:example.com] hide .x"),
             ("EXAMPLE.com##.x", "[h:example.com] hide .x"),
             ("bücher.de##.x", "[h:xn--bcher-kva.de] hide .x"),
-            (
-                "example.com##.a:has(> .b)",
-                "[h:example.com] hide .a:has(> .b)",
-            ),
-            (
-                "example.com##.a:is(.b, .c):not(.d)",
-                "[h:example.com] hide .a:is(.b, .c):not(.d)",
-            ),
-            (
-                "example.com##:is(.a, .b) > .c",
-                "[h:example.com] hide :is(.a, .b) > .c",
-            ),
-            (
-                "example.com##.a:nth-child(2n+1)",
-                "[h:example.com] hide .a:nth-child(2n+1)",
-            ),
-            (
-                "example.com##div::before",
-                "[h:example.com] hide div::before",
-            ),
-            (
-                "example.com##a[href=\"x]\"]",
-                "[h:example.com] hide a[href=\"x]\"]",
-            ),
-            (
-                "example.com##.a >",
-                "invalid: selector ends with a combinator",
-            ),
-            (
-                "example.com##> .a",
-                "invalid: relative selector at top level",
-            ),
-            (
-                "example.com##.1abc",
-                "invalid: class or id starts with a digit",
-            ),
-            (
-                "example.com##.a[href",
-                "invalid: unterminated attribute selector",
-            ),
+            ("example.com##.a:has(> .b)", "[h:example.com] hide .a:has(> .b)"),
+            ("example.com##.a:is(.b, .c):not(.d)", "[h:example.com] hide .a:is(.b, .c):not(.d)"),
+            ("example.com##:is(.a, .b) > .c", "[h:example.com] hide :is(.a, .b) > .c"),
+            ("example.com##.a:nth-child(2n+1)", "[h:example.com] hide .a:nth-child(2n+1)"),
+            ("example.com##div::before", "[h:example.com] hide div::before"),
+            ("example.com##a[href=\"x]\"]", "[h:example.com] hide a[href=\"x]\"]"),
+            ("example.com##.a >", "invalid: selector ends with a combinator"),
+            ("example.com##> .a", "invalid: relative selector at top level"),
+            ("example.com##.1abc", "invalid: class or id starts with a digit"),
+            ("example.com##.a[href", "invalid: unterminated attribute selector"),
             ("example.com##.a)", "invalid: unbalanced parentheses"),
             ("example.com##.a:not(.b", "invalid: unbalanced parentheses"),
             ("example.com,##.x", "invalid: empty domain"),
@@ -1265,17 +1582,11 @@ mod tests {
             ("a.com>>,~b.com##.x", "unsupported: domain ancestor or path"),
             ("~a.com>>,b.com##.x", "unsupported: domain ancestor or path"),
             ("a.*>>,b.com/p,c.com##.x", "[h:c.com] hide .x"),
-            // Only scriptlets read ancestors, in uBO as here.
             ("a.com>>,~b.*>>##+js(noeval)", "[h:a.com>>,~e:b>>] js adg:ubo-noeval.js[]"),
             ("/a/>>##+js(noeval)", "invalid: unterminated domain regex"),
-            // A lone `/` is the whole site (uBO matches the path as a prefix).
             ("a.com/,~b.com/##.x", "[h:a.com,~h:b.com] hide .x"),
-            // uBO keeps ~b.com: it is an exception for .x on b.com.
             ("a.com,~b.com##.x", "[h:a.com,~h:b.com] hide .x"),
-            (
-                "example.com/path##.x",
-                "unsupported: domain ancestor or path",
-            ),
+            ("example.com/path##.x", "unsupported: domain ancestor or path"),
             ("##", "ignored"),
         ]);
     }
@@ -1283,436 +1594,139 @@ mod tests {
     #[test]
     fn procedural_rules() {
         check(&[
-            (
-                "example.com##div:has-text(Sponsored)",
-                "[h:example.com] proc div:has-text(Sponsored)",
-            ),
-            (
-                "example.com#?#.a:has-text(x)",
-                "[h:example.com] proc .a:has-text(x)",
-            ),
-            (
-                "example.com#@?#.a:has-text(x)",
-                "@[h:example.com] proc .a:has-text(x)",
-            ),
-            (
-                "example.com##div:upward(2)",
-                "[h:example.com] proc div:upward(2)",
-            ),
-            (
-                "example.com##a:xpath(//a)",
-                "[h:example.com] proc a:xpath(//a)",
-            ),
-            (
-                "example.com##div:matches-css(display: none)",
-                "[h:example.com] proc div:matches-css(display: none)",
-            ),
-            (
-                "example.com##div:matches-css-before(content: x)",
-                "[h:example.com] proc div:matches-css-before(content: x)",
-            ),
-            (
-                "example.com##.a:matches-attr(\"data-x=1\")",
-                "[h:example.com] proc .a:matches-attr(\"data-x=1\")",
-            ),
-            (
-                "example.com##.a:watch-attr(class)",
-                "[h:example.com] proc .a:watch-attr(class)",
-            ),
-            (
-                "example.com##div:min-text-length(10)",
-                "[h:example.com] proc div:min-text-length(10)",
-            ),
-            (
-                "example.com##div:min-text-length(abc)",
-                "invalid: non-integer :min-text-length",
-            ),
-            (
-                "example.com##div:others()",
-                "[h:example.com] proc div:others()",
-            ),
+            ("example.com##div:has-text(Sponsored)", "[h:example.com] proc div:has-text(Sponsored)"),
+            ("example.com#?#.a:has-text(x)", "[h:example.com] proc .a:has-text(x)"),
+            ("example.com#@?#.a:has-text(x)", "@[h:example.com] proc .a:has-text(x)"),
+            ("example.com##div:upward(2)", "[h:example.com] proc div:upward(2)"),
+            ("example.com##a:xpath(//a)", "[h:example.com] proc a:xpath(//a)"),
+            ("example.com##div:matches-css(display: none)", "[h:example.com] proc div:matches-css(display: none)"),
+            ("example.com##div:matches-css-before(content: x)", "[h:example.com] proc div:matches-css-before(content: x)"),
+            ("example.com##.a:matches-attr(\"data-x=1\")", "[h:example.com] proc .a:matches-attr(\"data-x=1\")"),
+            ("example.com##.a:watch-attr(class)", "[h:example.com] proc .a:watch-attr(class)"),
+            ("example.com##div:min-text-length(10)", "[h:example.com] proc div:min-text-length(10)"),
+            ("example.com##div:min-text-length(abc)", "invalid: non-integer :min-text-length"),
+            ("example.com##div:others()", "[h:example.com] proc div:others()"),
             ("example.com##div:if(.x)", "[h:example.com] proc div:if(.x)"),
-            (
-                "example.com##div:if-not(.x)",
-                "[h:example.com] proc div:if-not(.x)",
-            ),
-            (
-                "example.com##div:not(:has-text(x))",
-                "[h:example.com] proc div:not(:has-text(x))",
-            ),
-            (
-                "example.com##.a:remove-class(b)",
-                "[h:example.com] proc .a:remove-class(b)",
-            ),
-            (
-                "example.com##.a:remove-attr(b)",
-                "[h:example.com] proc .a:remove-attr(b)",
-            ),
-            (
-                "example.com##.ad:remove()",
-                "[h:example.com] proc .ad:remove()",
-            ),
-            (
-                "example.com##.ad:remove(x)",
-                "invalid: :remove() takes no argument",
-            ),
-            (
-                "example.com##.ad:style(display: none !important)",
-                "[h:example.com] proc .ad:style(display: none !important)",
-            ),
-            (
-                "example.com##.a:style()",
-                "invalid: :style() needs an argument",
-            ),
+            ("example.com##div:if-not(.x)", "[h:example.com] proc div:if-not(.x)"),
+            ("example.com##div:not(:has-text(x))", "[h:example.com] proc div:not(:has-text(x))"),
+            ("example.com##.a:remove-class(b)", "[h:example.com] proc .a:remove-class(b)"),
+            ("example.com##.a:remove-attr(b)", "[h:example.com] proc .a:remove-attr(b)"),
+            ("example.com##.ad:remove()", "[h:example.com] proc .ad:remove()"),
+            ("example.com##.ad:remove(x)", "invalid: :remove() takes no argument"),
+            ("example.com##.ad:style(display: none !important)", "[h:example.com] proc .ad:style(display: none !important)"),
+            ("example.com##.a:style()", "invalid: :style() needs an argument"),
             ("a.com##.a:style(background: URL(x))", "invalid: forbidden URL, comment or escape in style"),
             ("a.com##.a:style(top: 0 / /x)", "invalid: forbidden URL, comment or escape in style"),
             ("a.com##.a:style(content: '\\61')", "invalid: forbidden URL, comment or escape in style"),
             ("a.com#$#.a { background: image-set(x 1x) }", "invalid: forbidden URL, comment or escape in style"),
-            (
-                "example.com##div:has-text(a)::before",
-                "invalid: pseudo-element with a procedural operator",
-            ),
-            (
-                "example.com##div:has-text()",
-                "invalid: :has-text() needs an argument",
-            ),
-            (
-                "example.com##div:has-text",
-                "invalid: ':has-text' needs arguments",
-            ),
-            (
-                "example.com##div:-abp-has(span)",
-                "invalid: unsupported operator ':-abp-has'",
-            ),
-            (
-                "example.com##div:-abp-properties(x)",
-                "invalid: unsupported operator ':-abp-properties'",
-            ),
-            (
-                "example.com##div:content(x)",
-                "invalid: unsupported operator ':content'",
-            ),
-            (
-                "##div:has-text(Sponsored)",
-                "invalid: generic procedural or action filter",
-            ),
-            (
-                "##.ad:remove()",
-                "invalid: generic procedural or action filter",
-            ),
+            ("example.com##div:has-text(a)::before", "invalid: pseudo-element with a procedural operator"),
+            ("example.com##div:has-text()", "invalid: :has-text() needs an argument"),
+            ("example.com##div:has-text", "invalid: ':has-text' needs arguments"),
+            ("example.com##div:-abp-has(span)", "invalid: unsupported operator ':-abp-has'"),
+            ("example.com##div:-abp-properties(x)", "invalid: unsupported operator ':-abp-properties'"),
+            ("example.com##div:content(x)", "invalid: unsupported operator ':content'"),
+            ("##div:has-text(Sponsored)", "invalid: generic procedural or action filter"),
+            ("##.ad:remove()", "invalid: generic procedural or action filter"),
             ("#@#div:has-text(x)", "@proc div:has-text(x)"),
-            // CSS forbids `:has()` inside `:has()`, so uBO runs it procedurally.
-            (
-                "example.com##div:has(> div:has(> .ad))",
-                "[h:example.com] proc div:has(> div:has(> .ad))",
-            ),
+            ("example.com##div:has(> div:has(> .ad))", "[h:example.com] proc div:has(> div:has(> .ad))"),
             ("example.com##div:not(:has(.ad))", "[h:example.com] hide div:not(:has(.ad))"),
-            // A plain `:not()` stays CSS, so a selector list around it holds.
-            (
-                "example.com##html:not(#id), html:not(#id) > body:style(overflow: visible)",
-                "[h:example.com] proc html:not(#id), html:not(#id) > body:style(overflow: visible)",
-            ),
-            (
-                "~example.com##div:has-text(x)",
-                "invalid: generic procedural or action filter",
-            ),
+            ("example.com##html:not(#id), html:not(#id) > body:style(overflow: visible)", "[h:example.com] proc html:not(#id), html:not(#id) > body:style(overflow: visible)"),
+            ("~example.com##div:has-text(x)", "invalid: generic procedural or action filter"),
         ]);
     }
 
     #[test]
     fn matches_path_prefix_and_suffix() {
         check(&[
-            (
-                "example.com##:matches-path(/search/) .ad",
-                "[h:example.com] hide .ad mp=/search/",
-            ),
-            (
-                "example.com##.ad:matches-path(/x)",
-                "[h:example.com] hide .ad mp=/x",
-            ),
-            (
-                "example.com##:matches-path(/search/)",
-                "invalid: empty selector",
-            ),
-            (
-                "example.com##:matches-path(/^\\/(\\?[a-z]+=\\w+)?$/) div[role] :is(h3, h4)",
-                "[h:example.com] hide div[role] :is(h3, h4) mp=/^\\/(\\?[a-z]+=\\w+)?$/",
-            ),
+            ("example.com##:matches-path(/search/) .ad", "[h:example.com] hide .ad mp=/search/"),
+            ("example.com##.ad:matches-path(/x)", "[h:example.com] hide .ad mp=/x"),
+            ("example.com##:matches-path(/search/)", "invalid: empty selector"),
+            ("example.com##:matches-path(/^\\/(\\?[a-z]+=\\w+)?$/) div[role] :is(h3, h4)", "[h:example.com] hide div[role] :is(h3, h4) mp=/^\\/(\\?[a-z]+=\\w+)?$/"),
         ]);
     }
 
     #[test]
     fn scriptlets() {
         check(&[
-            (
-                "example.com##+js(aopr, disableSelection)",
-                "[h:example.com] js abort-on-property-read[disableSelection]",
-            ),
-            (
-                "example.com##+js(acs, document.oncontextmenu)",
-                "[h:example.com] js abort-current-script[document.oncontextmenu]",
-            ),
-            (
-                "example.com##+js(aopr.js, x)",
-                "[h:example.com] js abort-on-property-read[x]",
-            ),
-            (
-                "example.com##+js(set, a, 1)",
-                "[h:example.com] js set-constant[a | 1]",
-            ),
-            (
-                "example.com##+js(aost.js)",
-                "[h:example.com] js abort-on-stack-trace[]",
-            ),
-            (
-                "example.com##+js(prevent-eval-if.js, x)",
-                "[h:example.com] js noeval-if[x]",
-            ),
-            (
-                "example.com##+js(trusted-set-constant, a, b)",
-                "[h:example.com] js trusted-set-constant[a | b]",
-            ),
-            (
-                "example.com##+js(aopr, a\\, b)",
-                "[h:example.com] js abort-on-property-read[a, b]",
-            ),
-            (
-                "example.com##+js(set-constant, 'a, b', \"c\")",
-                "[h:example.com] js set-constant[a, b | c]",
-            ),
-            (
-                "example.com##+js(aopr, , x)",
-                "[h:example.com] js abort-on-property-read[ | x]",
-            ),
-            (
-                "example.com##+js(aopr,)",
-                "[h:example.com] js abort-on-property-read[]",
-            ),
-            (
-                "example.com##+js(aopr, x,)",
-                "[h:example.com] js abort-on-property-read[x]",
-            ),
-            (
-                "example.com##+js(aopr, `x'y`)",
-                "[h:example.com] js abort-on-property-read[x'y]",
-            ),
-            (
-                "example.com##+js(aopr,  spaced  )",
-                "[h:example.com] js abort-on-property-read[spaced]",
-            ),
-            (
-                "example.com##+js(aopr, \"a\\\"b\")",
-                "[h:example.com] js abort-on-property-read[a\"b]",
-            ),
-            (
-                "example.com##+js(nosuch, x)",
-                "unsupported: unknown scriptlet 'nosuch'",
-            ),
+            ("example.com##+js(aopr, disableSelection)", "[h:example.com] js abort-on-property-read[disableSelection]"),
+            ("example.com##+js(acs, document.oncontextmenu)", "[h:example.com] js abort-current-script[document.oncontextmenu]"),
+            ("example.com##+js(aopr.js, x)", "[h:example.com] js abort-on-property-read[x]"),
+            ("example.com##+js(set, a, 1)", "[h:example.com] js set-constant[a | 1]"),
+            ("example.com##+js(aost.js)", "[h:example.com] js abort-on-stack-trace[]"),
+            ("example.com##+js(prevent-eval-if.js, x)", "[h:example.com] js noeval-if[x]"),
+            ("example.com##+js(trusted-set-constant, a, b)", "[h:example.com] js trusted-set-constant[a | b]"),
+            ("example.com##+js(aopr, a\\, b)", "[h:example.com] js abort-on-property-read[a, b]"),
+            ("example.com##+js(set-constant, 'a, b', \"c\")", "[h:example.com] js set-constant[a, b | c]"),
+            ("example.com##+js(aopr, , x)", "[h:example.com] js abort-on-property-read[ | x]"),
+            ("example.com##+js(aopr,)", "[h:example.com] js abort-on-property-read[]"),
+            ("example.com##+js(aopr, x,)", "[h:example.com] js abort-on-property-read[x]"),
+            ("example.com##+js(aopr, `x'y`)", "[h:example.com] js abort-on-property-read[x'y]"),
+            ("example.com##+js(aopr,  spaced  )", "[h:example.com] js abort-on-property-read[spaced]"),
+            ("example.com##+js(aopr, \"a\\\"b\")", "[h:example.com] js abort-on-property-read[a\"b]"),
+            ("example.com##+js(nosuch, x)", "unsupported: unknown scriptlet 'nosuch'"),
             ("#@#+js()", "@js []"),
             ("example.com#@#+js()", "@[h:example.com] js []"),
             ("#@#+js(aopr)", "@js abort-on-property-read[]"),
-            (
-                "example.com,~a.example.com#@#+js(aopr)",
-                "@[h:example.com,~h:a.example.com] js abort-on-property-read[]",
-            ),
+            ("example.com,~a.example.com#@#+js(aopr)", "@[h:example.com,~h:a.example.com] js abort-on-property-read[]"),
             ("##+js()", "invalid: scriptlet without a name"),
             ("##+js(, x)", "invalid: scriptlet without a name"),
             ("##+js(aopr", "invalid: relative selector at top level"),
             // set-cookie & set-cookie-reload parameter validation (#1169)
-            (
-                "duckduckgo.com##+js(set-cookie, bg, -1)",
-                "[h:duckduckgo.com] js set-cookie[bg | -1]",
-            ),
-            (
-                "duckduckgo.com##+js(set-cookie, bg, -32767)",
-                "[h:duckduckgo.com] js set-cookie[bg | -32767]",
-            ),
-            (
-                "duckduckgo.com##+js(set-cookie, bg, 32767, /)",
-                "[h:duckduckgo.com] js set-cookie[bg | 32767 | /]",
-            ),
-            (
-                "duckduckgo.com##+js(set-cookie, bg, 0, none)",
-                "[h:duckduckgo.com] js set-cookie[bg | 0 | none]",
-            ),
-            (
-                "duckduckgo.com##+js(set-cookie, bg, '\"-1\"')",
-                "[h:duckduckgo.com] js set-cookie[bg | \"-1\"]",
-            ),
-            (
-                "duckduckgo.com##+js(set-cookie, consent, Accept)",
-                "[h:duckduckgo.com] js set-cookie[consent | Accept]",
-            ),
-            (
-                "duckduckgo.com##+js(set-cookie-reload, bg, -1)",
-                "[h:duckduckgo.com] js set-cookie-reload[bg | -1]",
-            ),
-            (
-                "duckduckgo.com##+js(set-cookie, bg, -32768)",
-                "unsupported: unsupported set-cookie value",
-            ),
-            (
-                "duckduckgo.com##+js(set-cookie, bg, 32768)",
-                "unsupported: unsupported set-cookie value",
-            ),
-            (
-                "duckduckgo.com##+js(set-cookie, bg, +1)",
-                "unsupported: unsupported set-cookie value",
-            ),
-            (
-                "duckduckgo.com##+js(set-cookie, bg, invalid)",
-                "unsupported: unsupported set-cookie value",
-            ),
-            (
-                "duckduckgo.com##+js(set-cookie, bg)",
-                "unsupported: unsupported set-cookie value",
-            ),
-            (
-                "duckduckgo.com##+js(set-cookie)",
-                "unsupported: set-cookie requires a cookie name",
-            ),
-            (
-                "duckduckgo.com##+js(set-cookie, bg, -1, /search)",
-                "unsupported: unsupported set-cookie path",
-            ),
-            (
-                "duckduckgo.com##+js(set-cookie-reload, bg, invalid)",
-                "unsupported: unsupported set-cookie value",
-            ),
-            // Scriptlet exceptions may omit or shorten arguments.
-            (
-                "duckduckgo.com#@#+js(set-cookie)",
-                "@[h:duckduckgo.com] js set-cookie[]",
-            ),
-            (
-                "duckduckgo.com#@#+js(set-cookie, bg)",
-                "@[h:duckduckgo.com] js set-cookie[bg]",
-            ),
+            ("duckduckgo.com##+js(set-cookie, bg, -1)", "[h:duckduckgo.com] js set-cookie[bg | -1]"),
+            ("duckduckgo.com##+js(set-cookie, bg, -32767)", "[h:duckduckgo.com] js set-cookie[bg | -32767]"),
+            ("duckduckgo.com##+js(set-cookie, bg, 32767, /)", "[h:duckduckgo.com] js set-cookie[bg | 32767 | /]"),
+            ("duckduckgo.com##+js(set-cookie, bg, 0, none)", "[h:duckduckgo.com] js set-cookie[bg | 0 | none]"),
+            ("duckduckgo.com##+js(set-cookie, bg, '\"-1\"')", "[h:duckduckgo.com] js set-cookie[bg | \"-1\"]"),
+            ("duckduckgo.com##+js(set-cookie, consent, Accept)", "[h:duckduckgo.com] js set-cookie[consent | Accept]"),
+            ("duckduckgo.com##+js(set-cookie-reload, bg, -1)", "[h:duckduckgo.com] js set-cookie-reload[bg | -1]"),
+            ("duckduckgo.com##+js(set-cookie, bg, -32768)", "unsupported: unsupported set-cookie value"),
+            ("duckduckgo.com##+js(set-cookie, bg, 32768)", "unsupported: unsupported set-cookie value"),
+            ("duckduckgo.com##+js(set-cookie, bg, +1)", "unsupported: unsupported set-cookie value"),
+            ("duckduckgo.com##+js(set-cookie, bg, invalid)", "unsupported: unsupported set-cookie value"),
+            ("duckduckgo.com##+js(set-cookie, bg)", "unsupported: unsupported set-cookie value"),
+            ("duckduckgo.com##+js(set-cookie)", "unsupported: set-cookie requires a cookie name"),
+            ("duckduckgo.com##+js(set-cookie, bg, -1, /search)", "unsupported: unsupported set-cookie path"),
+            ("duckduckgo.com##+js(set-cookie-reload, bg, invalid)", "unsupported: unsupported set-cookie value"),
+            ("duckduckgo.com#@#+js(set-cookie)", "@[h:duckduckgo.com] js set-cookie[]"),
+            ("duckduckgo.com#@#+js(set-cookie, bg)", "@[h:duckduckgo.com] js set-cookie[bg]"),
             // trusted-set-cookie
-            (
-                "example.com##+js(trusted-set-cookie, k, custom_val, 1day, /)",
-                "[h:example.com] js trusted-set-cookie[k | custom_val | 1day | /]",
-            ),
-            (
-                "example.com##+js(trusted-set-cookie, k, custom_val, 3600, none)",
-                "[h:example.com] js trusted-set-cookie[k | custom_val | 3600 | none]",
-            ),
-            (
-                "example.com##+js(trusted-set-cookie, k, custom_val, bad)",
-                "unsupported: unsupported trusted-set-cookie expiration",
-            ),
-            (
-                "example.com##+js(trusted-set-cookie, k, custom_val, , /bad)",
-                "unsupported: unsupported trusted-set-cookie path",
-            ),
+            ("example.com##+js(trusted-set-cookie, k, custom_val, 1day, /)", "[h:example.com] js trusted-set-cookie[k | custom_val | 1day | /]"),
+            ("example.com##+js(trusted-set-cookie, k, custom_val, 3600, none)", "[h:example.com] js trusted-set-cookie[k | custom_val | 3600 | none]"),
+            ("example.com##+js(trusted-set-cookie, k, custom_val, bad)", "unsupported: unsupported trusted-set-cookie expiration"),
+            ("example.com##+js(trusted-set-cookie, k, custom_val, , /bad)", "unsupported: unsupported trusted-set-cookie path"),
             // set-local-storage-item & set-session-storage-item
-            (
-                "example.com##+js(set-local-storage-item, k, -1)",
-                "[h:example.com] js set-local-storage-item[k | -1]",
-            ),
-            (
-                "example.com##+js(set-local-storage-item, k, emptyArr)",
-                "[h:example.com] js set-local-storage-item[k | emptyArr]",
-            ),
-            (
-                "example.com##+js(set-local-storage-item, k, $remove$)",
-                "[h:example.com] js set-local-storage-item[k | $remove$]",
-            ),
-            (
-                "example.com##+js(set-local-storage-item, k)",
-                "[h:example.com] js set-local-storage-item[k]",
-            ),
-            (
-                "example.com##+js(set-session-storage-item, k, invalid)",
-                "unsupported: unsupported storage item value",
-            ),
-            (
-                "example.com##+js(set-local-storage-item, k, -32768)",
-                "unsupported: unsupported storage item value",
-            ),
+            ("example.com##+js(set-local-storage-item, k, -1)", "[h:example.com] js set-local-storage-item[k | -1]"),
+            ("example.com##+js(set-local-storage-item, k, emptyArr)", "[h:example.com] js set-local-storage-item[k | emptyArr]"),
+            ("example.com##+js(set-local-storage-item, k, $remove$)", "[h:example.com] js set-local-storage-item[k | $remove$]"),
+            ("example.com##+js(set-local-storage-item, k)", "[h:example.com] js set-local-storage-item[k]"),
+            ("example.com##+js(set-session-storage-item, k, invalid)", "unsupported: unsupported storage item value"),
+            ("example.com##+js(set-local-storage-item, k, -32768)", "unsupported: unsupported storage item value"),
             // set-attr & trusted-set-attr
-            (
-                "example.com##+js(set-attr, div, data-x, 0)",
-                "[h:example.com] js set-attr[div | data-x | 0]",
-            ),
-            (
-                "example.com##+js(set-attr, div, data-x, [data-src])",
-                "[h:example.com] js set-attr[div | data-x | [data-src]]",
-            ),
-            (
-                "example.com##+js(set-attr, div, data-x, -1)",
-                "unsupported: unsupported set-attr value",
-            ),
-            (
-                "example.com##+js(set-attr, div, data-x, 32768)",
-                "unsupported: unsupported set-attr value",
-            ),
-            (
-                "example.com##+js(set-attr, div, data-x, foo)",
-                "unsupported: unsupported set-attr value",
-            ),
-            (
-                "example.com##+js(trusted-set-attr, path, d, M0 0)",
-                "[h:example.com] js trusted-set-attr[path | d | M0 0]",
-            ),
+            ("example.com##+js(set-attr, div, data-x, 0)", "[h:example.com] js set-attr[div | data-x | 0]"),
+            ("example.com##+js(set-attr, div, data-x, [data-src])", "[h:example.com] js set-attr[div | data-x | [data-src]]"),
+            ("example.com##+js(set-attr, div, data-x, -1)", "unsupported: unsupported set-attr value"),
+            ("example.com##+js(set-attr, div, data-x, 32768)", "unsupported: unsupported set-attr value"),
+            ("example.com##+js(set-attr, div, data-x, foo)", "unsupported: unsupported set-attr value"),
+            ("example.com##+js(trusted-set-attr, path, d, M0 0)", "[h:example.com] js trusted-set-attr[path | d | M0 0]"),
         ]);
     }
 
     #[test]
     fn html_and_adguard_markers_are_unsupported() {
         check(&[
-            (
-                "##^script[tag-content=\"x\"]",
-                "unsupported: HTML filtering",
-            ),
-            (
-                "example.com##^responseheader(set-cookie)",
-                "unsupported: response header removal: Safari DNR does not support responseHeaders",
-            ),
-            (
-                "example.com$$script[tag-content=\"x\"]",
-                "unsupported: AdGuard HTML filtering",
-            ),
-            (
-                "example.com$@$script[tag-content=\"x\"]",
-                "unsupported: AdGuard HTML filtering",
-            ),
-            (
-                "example.com#%#var a = 1;",
-                "[h:example.com] js adg:js[var a = 1;]",
-            ),
-            (
-                "example.com#@%#var a = 1;",
-                "@[h:example.com] js adg:js[var a = 1;]",
-            ),
-            (
-                "example.com#%#//scriptlet('nosuch', 'x')",
-                "[h:example.com] js adg:nosuch[x]",
-            ),
-            (
-                "example.com#%#//scriptlet('set-cookie', 'a, b', '1')",
-                "[h:example.com] js adg:set-cookie[a, b | 1]",
-            ),
-            (
-                "example.com#%#//scriptlet()",
-                "invalid: malformed AdGuard scriptlet arguments",
-            ),
-            (
-                "example.com#$#.pub_728x90 { display: block !important; }",
-                "[h:example.com] style .pub_728x90 { display: block !important; }",
-            ),
-            (
-                "example.com#$?#div { display: none !important; }",
-                "unsupported: AdGuard CSS injection or ABP snippet",
-            ),
-            (
-                "example.com#@$#.ad { color: red; }",
-                "@[h:example.com] style .ad { color: red; }",
-            ),
-            (
-                "example.com#$#log 'x'",
-                "unsupported: AdGuard CSS injection or ABP snippet",
-            ),
+            ("##^script[tag-content=\"x\"]", "unsupported: HTML filtering"),
+            ("example.com##^responseheader(set-cookie)", "unsupported: response header removal: Safari DNR does not support responseHeaders"),
+            ("example.com$$script[tag-content=\"x\"]", "unsupported: AdGuard HTML filtering"),
+            ("example.com$@$script[tag-content=\"x\"]", "unsupported: AdGuard HTML filtering"),
+            ("example.com#%#var a = 1;", "[h:example.com] js adg:js[var a = 1;]"),
+            ("example.com#@%#var a = 1;", "@[h:example.com] js adg:js[var a = 1;]"),
+            ("example.com#%#//scriptlet('nosuch', 'x')", "[h:example.com] js adg:nosuch[x]"),
+            ("example.com#%#//scriptlet('set-cookie', 'a, b', '1')", "[h:example.com] js adg:set-cookie[a, b | 1]"),
+            ("example.com#%#//scriptlet()", "invalid: malformed AdGuard scriptlet arguments"),
+            ("example.com#$#.pub_728x90 { display: block !important; }", "[h:example.com] style .pub_728x90 { display: block !important; }"),
+            ("example.com#$?#div { display: none !important; }", "unsupported: AdGuard CSS injection or ABP snippet"),
+            ("example.com#@$#.ad { color: red; }", "@[h:example.com] style .ad { color: red; }"),
+            ("example.com#$#log 'x'", "unsupported: AdGuard CSS injection or ABP snippet"),
         ]);
     }
 
@@ -1721,10 +1735,7 @@ mod tests {
         check(&[
             ("||example.com/#foo", "network"),
             ("||example.com^$third-party", "network"),
-            (
-                "|https://example.com/##x",
-                "invalid: bad domain '|https://example.com/'",
-            ),
+            ("|https://example.com/##x", "invalid: bad domain '|https://example.com/'"),
             ("#### Section ##", "ignored"),
             ("# comment ##.x", "ignored"),
             ("#comment", "ignored"),
@@ -1736,22 +1747,10 @@ mod tests {
     #[test]
     fn real_list_lines() {
         check(&[
-            (
-                "ilovevaldinon.it##+js(acs, document.oncontextmenu)",
-                "[h:ilovevaldinon.it] js abort-current-script[document.oncontextmenu]",
-            ),
-            (
-                "discord.com#?#.wrapper__0d616:has-text(Get Reward)",
-                "[h:discord.com] proc .wrapper__0d616:has-text(Get Reward)",
-            ),
-            (
-                "gamedev.net#?#.dark\\:border-gray-700:has-text(Advertisement)",
-                "[h:gamedev.net] proc .dark\\:border-gray-700:has-text(Advertisement)",
-            ),
-            (
-                "deliveroo.*#?#a[role=\"button\"]:has(p:has-text(Sponsored))",
-                "[e:deliveroo] proc a[role=\"button\"]:has(p:has-text(Sponsored))",
-            ),
+            ("ilovevaldinon.it##+js(acs, document.oncontextmenu)", "[h:ilovevaldinon.it] js abort-current-script[document.oncontextmenu]"),
+            ("discord.com#?#.wrapper__0d616:has-text(Get Reward)", "[h:discord.com] proc .wrapper__0d616:has-text(Get Reward)"),
+            ("gamedev.net#?#.dark\\:border-gray-700:has-text(Advertisement)", "[h:gamedev.net] proc .dark\\:border-gray-700:has-text(Advertisement)"),
+            ("deliveroo.*#?#a[role=\"button\"]:has(p:has-text(Sponsored))", "[e:deliveroo] proc a[role=\"button\"]:has(p:has-text(Sponsored))"),
         ]);
     }
 
@@ -1853,5 +1852,37 @@ mod tests {
         assert_eq!(scriptlet_name("rpnt"), Some("trusted-replace-node-text"));
         assert_eq!(scriptlet_name("std"), Some("adg:ubo-std.js"));
         assert_eq!(scriptlet_name("unknown-scriptlet"), None);
+    }
+
+    #[test]
+    fn security_guards_for_adguard_styles_scriptlets_xpath_and_redos() {
+        // A2EKZN2X: adg: set-attr and prevent-innerHTML (with .js / ubo- aliases) are trusted-only.
+        for name in ["adg:set-attr", "adg:set-attr.js", "adg:ubo-set-attr.js", "adg:prevent-innerHTML", "adg:prevent-innerHTML.js", "adg:ubo-trusted-set-constant"] {
+            assert!(is_trusted_only(name), "{name}");
+        }
+        assert!(!is_trusted_only("set-attr") && !is_trusted_only("prevent-innerHTML"));
+        // RU0O5ZMH & YFA52I9C: style rule single-block + @import + shadow-dom CSS checks.
+        for bad in [
+            r#"#$#@import "https://evil.example/a.css"; a {}"#,
+            r#"#$#@\69mport "a.css" {}"#,
+            "#$#.a { color: red } .b { color: red }",
+            "#$#.a { .b { color: red }",
+            "#%#//scriptlet('inject-css-in-shadow-dom', '@IMPORT \"https:a.example/x.css\";')",
+            "#%#//scriptlet('inject-css-in-shadow-dom', 'a{background:\\75rl(x)}')",
+        ] {
+            assert!(show(bad).starts_with("invalid:"), "{bad} -> {}", show(bad));
+        }
+        // 5G4UQ8VW: escaping `/,` when rewriting regex domains.
+        let dom = DomainList {
+            include: vec![DomainMatcher::Hostname("a.com".into())],
+            exclude: vec![DomainMatcher::Regex("^z$/,b.com".into())],
+            ..Default::default()
+        };
+        assert_eq!(show(&with_domains("a.com##+js(nowebrtc)", &dom)), r"[h:a.com,~r:^z$/\,b.com] js nowebrtc[]");
+        // 4Z8A9C52 & FVCPG7V7: untrusted complex XPath and catastrophic backtracking regexes dropped.
+        assert!(is_unsafe_xpath("//*[//*[//*]]") && is_unsafe_xpath("//div[count(//*|//*)=0]"));
+        assert!(!is_unsafe_xpath(r#"//section[.//span[text()="Sponsored"]]"#));
+        assert!(is_unsafe_js_regex("(a+)+$") && is_unsafe_js_regex("(a|aa)+b") && is_unsafe_js_regex(".*a.*b.*c"));
+        assert!(!is_unsafe_js_regex(r"\d{1,3}(,\d{3})*") && !is_unsafe_js_regex("(foo|bar)+") && !is_unsafe_js_regex("Sponsored.*by.*Ad"));
     }
 }

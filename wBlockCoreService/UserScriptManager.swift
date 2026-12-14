@@ -125,6 +125,24 @@ public enum UserScriptMutationOrigin: Sendable, Equatable {
     case remoteSync
 }
 
+/// Synced enable and per-site state applied to a newly added remote-sync script
+/// before it can become enabled on all sites.
+public struct UserScriptSyncedState: Sendable {
+    public let isEnabled: Bool
+    public let disabledHosts: [String]
+    public let siteAccess: UserScriptSiteAccess
+
+    public init(
+        isEnabled: Bool,
+        disabledHosts: [String] = [],
+        siteAccess: UserScriptSiteAccess = UserScriptSiteAccess()
+    ) {
+        self.isEnabled = isEnabled
+        self.disabledHosts = disabledHosts
+        self.siteAccess = siteAccess
+    }
+}
+
 public struct UserScriptToggleState: Sendable {
     public let isEnabled: Bool
     public let desired: Bool
@@ -259,6 +277,45 @@ public class UserScriptManager: ObservableObject {
     private static let maximumRequireBytesPerScript = 20 * 1024 * 1024
     private static let maximumRequiresPerScript = 32
     private static let maximumUserScriptBytes = UserScriptImportLimits.maximumSourceFileBytes
+    private static let maximumScriptOperationTimeoutSeconds: TimeInterval = 180
+    private static let maximumAutoUpdatePassSeconds: TimeInterval = 300
+    #if DEBUG
+    nonisolated(unsafe) static var scriptOperationTimeoutOverrideForTesting: TimeInterval?
+    nonisolated(unsafe) static var autoUpdatePassTimeoutOverrideForTesting: TimeInterval?
+    #endif
+
+    private static var effectiveScriptOperationTimeout: TimeInterval {
+        #if DEBUG
+        scriptOperationTimeoutOverrideForTesting ?? maximumScriptOperationTimeoutSeconds
+        #else
+        maximumScriptOperationTimeoutSeconds
+        #endif
+    }
+
+    private static var effectiveAutoUpdatePassTimeout: TimeInterval {
+        #if DEBUG
+        autoUpdatePassTimeoutOverrideForTesting ?? maximumAutoUpdatePassSeconds
+        #else
+        maximumAutoUpdatePassSeconds
+        #endif
+    }
+
+    private static func withTimeout<T: Sendable>(
+        seconds: TimeInterval,
+        operation: @escaping @MainActor @Sendable () async throws -> T
+    ) async throws -> T {
+        let clamped = max(0.05, seconds)
+        return try await withThrowingTaskGroup(of: T.self) { group in
+            group.addTask { @MainActor in try await operation() }
+            group.addTask {
+                try await Task.sleep(nanoseconds: UInt64(clamped * 1_000_000_000))
+                throw URLError(.timedOut)
+            }
+            defer { group.cancelAll() }
+            guard let first = try await group.next() else { throw URLError(.timedOut) }
+            return first
+        }
+    }
 
     nonisolated private static func resourceCacheFitsLimits(_ resources: [String: String]) -> Bool {
         guard resources.count <= maximumResourcesPerScript else { return false }
@@ -278,6 +335,18 @@ public class UserScriptManager: ObservableObject {
         config.timeoutIntervalForRequest = 30
         config.timeoutIntervalForResource = 120
         config.urlCache = URLCache(memoryCapacity: 2 * 1024 * 1024, diskCapacity: 0, diskPath: nil)  // 2MB memory, no disk cache
+        return URLSession(configuration: config)
+    }()
+
+    /// Cookie-less, cache-less ephemeral session for remote Less `@import` fetches.
+    private lazy var ephemeralImportSession: URLSession = {
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForRequest = 30
+        config.timeoutIntervalForResource = 120
+        config.httpCookieStorage = nil
+        config.httpShouldSetCookies = false
+        config.urlCredentialStorage = nil
+        config.urlCache = nil
         return URLSession(configuration: config)
     }()
 
@@ -509,9 +578,32 @@ public class UserScriptManager: ObservableObject {
         return "data:\(mimeType);base64,\(data.base64EncodedString())"
     }
 
-    private func downloadData(from url: URL, maximumBytes: Int) async throws -> (Data, URLResponse) {
-        let (downloadURL, response) = try await urlSession.download(from: url)
+    private func downloadData(
+        from url: URL,
+        maximumBytes: Int,
+        requirePublicHTTPS: Bool = false
+    ) async throws -> (Data, URLResponse) {
+        if requirePublicHTTPS {
+            guard UserScriptDownloadRedirectDelegate.isPublicHTTPS(url) else {
+                throw URLError(.unsupportedURL)
+            }
+        }
+        let delegate = UserScriptDownloadRedirectDelegate(
+            requestedURL: url,
+            requirePublicHTTPS: requirePublicHTTPS
+        )
+        let session = requirePublicHTTPS ? ephemeralImportSession : urlSession
+        let (downloadURL, response) = try await session.download(from: url, delegate: delegate)
         defer { try? FileManager.default.removeItem(at: downloadURL) }
+
+        if delegate.hasDisallowedRemoteAddress {
+            throw URLError(.resourceUnavailable)
+        }
+        if requirePublicHTTPS,
+           let finalURL = response.url,
+           !UserScriptDownloadRedirectDelegate.isPublicHTTPS(finalURL) {
+            throw URLError(.unsupportedURL)
+        }
 
         if let httpResponse = response as? HTTPURLResponse,
            !(200..<300).contains(httpResponse.statusCode) {
@@ -630,13 +722,14 @@ public class UserScriptManager: ObservableObject {
     }
 
     private func removeUserScriptResourcesFile(_ userScript: UserScript) {
-        let fileName = userScriptResourcesFileName(for: userScript)
-        [groupScriptsDirectoryURL, fallbackScriptsDirectoryURL].compactMap { $0 }.forEach { dirURL in
-            let fileURL = dirURL.appendingPathComponent(fileName)
-            if FileManager.default.fileExists(atPath: fileURL.path) {
-                try? FileManager.default.removeItem(at: fileURL)
-            }
-        }
+        try? UserScriptFileStorage.remove(
+            fileNames: [userScriptResourcesFileName(for: userScript)],
+            directories: [groupScriptsDirectoryURL, fallbackScriptsDirectoryURL].compactMap { $0 }
+        )
+    }
+
+    private var writableScriptsDirectories: [URL] {
+        [groupScriptsDirectoryURL ?? fallbackScriptsDirectoryURL].compactMap { $0 }
     }
 
     @discardableResult
@@ -650,7 +743,7 @@ public class UserScriptManager: ObservableObject {
             let data = try JSONEncoder().encode(userScript.resourceContents)
             var success = false
             let fileName = userScriptResourcesFileName(for: userScript)
-            [groupScriptsDirectoryURL, fallbackScriptsDirectoryURL].compactMap { $0 }.forEach { dirURL in
+            writableScriptsDirectories.forEach { dirURL in
                 let fileURL = dirURL.appendingPathComponent(fileName)
                 do {
                     try data.write(to: fileURL, options: .atomic)
@@ -675,6 +768,10 @@ public class UserScriptManager: ObservableObject {
         from url: URL,
         recordingModifiedFor modifiedURLs: [URL]? = nil
     ) async throws -> String {
+        // Userscript source always comes from the web; refuse file: and other schemes before any fetch.
+        guard let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme),
+              let host = url.host, !host.isEmpty
+        else { throw URLError(.unsupportedURL) }
         let downloaded = try await UserScriptDownload.fetch(from: url) { endpoint in
             try await self.downloadData(from: endpoint, maximumBytes: Self.maximumUserScriptBytes)
         }
@@ -698,7 +795,11 @@ public class UserScriptManager: ObservableObject {
     private func inlineRemoteStyleImports(in content: String) async throws -> String {
         guard UserStyleRemoteImportInliner.containsRemoteLessImports(in: content) else { return content }
         return try await UserStyleRemoteImportInliner.inliningRemoteImports(in: content) { url in
-            let (data, _) = try await self.downloadData(from: url, maximumBytes: Self.maximumUserScriptBytes)
+            let (data, _) = try await self.downloadData(
+                from: url,
+                maximumBytes: UserStylePreprocessorService.maximumSourceBytes,
+                requirePublicHTTPS: true
+            )
             guard let imported = String(data: data, encoding: .utf8), !imported.isEmpty else {
                 throw URLError(.cannotParseResponse)
             }
@@ -735,118 +836,68 @@ public class UserScriptManager: ObservableObject {
     }
 
     private let defaultUserScripts = BuiltInUserScripts.definitions
+    private static let protectedBuiltInIdentities: Set<String> = Set(
+        BuiltInUserScripts.protectedURLs.compactMap {
+            UserScriptPersistence.canonicalRemoteURLIdentity($0, isLocal: false)
+        }
+    )
 
     public func isDefaultUserScript(_ userScript: UserScript) -> Bool {
         guard let urlString = userScript.url?.absoluteString else { return false }
         return BuiltInUserScripts.protectedURLs.contains(urlString)
+            || UserScriptPersistence.canonicalRemoteURLIdentity(urlString, isLocal: false).map(Self.protectedBuiltInIdentities.contains) == true
     }
 
-    public func isEnabledByDefault(_ userScript: UserScript) -> Bool {
-        guard let urlString = userScript.url?.absoluteString else { return false }
-        return BuiltInUserScripts.isEnabledByDefaultByURL[urlString] ?? false
-    }
-
-    public func builtInLanguages(for userScript: UserScript) -> [String] {
-        guard let urlString = userScript.url?.absoluteString else { return [] }
-        return BuiltInUserScripts.languagesByURL[urlString] ?? []
-    }
-
-    public func isBeta(for userScript: UserScript) -> Bool {
-        guard let urlString = userScript.url?.absoluteString else { return false }
-        return BuiltInUserScripts.isBetaByURL[urlString] ?? false
-    }
-
-    public func builtInTier(for userScript: UserScript) -> BuiltInUserScriptTier? {
-        guard let urlString = userScript.url?.absoluteString else { return nil }
-        return BuiltInUserScripts.tierByURL[urlString]
-    }
-
-    public func builtInBasicGroup(for userScript: UserScript) -> BuiltInUserScriptBasicGroup? {
-        guard let urlString = userScript.url?.absoluteString else { return nil }
-        return BuiltInUserScripts.basicGroupByURL[urlString]
-    }
-
-    public func isBypassPaywallsClean(_ userScript: UserScript) -> Bool {
-        userScript.url?.absoluteString == BuiltInUserScripts.bypassPaywallsCleanURL
-    }
-
-    public func isDarkReader(_ userScript: UserScript) -> Bool {
-        DarkReaderAppearancePreference.matches(scriptURL: userScript.url)
-    }
-
-    public func isTubeCleaner(_ userScript: UserScript) -> Bool {
-        TubeCleanerDeArrowPreference.matches(scriptURL: userScript.url)
-    }
-
-    public func isDeArrow(_ userScript: UserScript) -> Bool {
-        DeArrowPreference.matches(scriptURL: userScript.url)
-    }
-
-    public func isPlayerCleaner(_ userScript: UserScript) -> Bool {
-        PlayerCleanerPreference.matches(scriptURL: userScript.url)
-    }
+    public func isEnabledByDefault(_ userScript: UserScript) -> Bool { userScript.url.flatMap { BuiltInUserScripts.isEnabledByDefaultByURL[$0.absoluteString] } ?? false }
+    public func builtInLanguages(for userScript: UserScript) -> [String] { userScript.url.flatMap { BuiltInUserScripts.languagesByURL[$0.absoluteString] } ?? [] }
+    public func isBeta(for userScript: UserScript) -> Bool { userScript.url.flatMap { BuiltInUserScripts.isBetaByURL[$0.absoluteString] } ?? false }
+    public func builtInTier(for userScript: UserScript) -> BuiltInUserScriptTier? { userScript.url.flatMap { BuiltInUserScripts.tierByURL[$0.absoluteString] } }
+    public func builtInBasicGroup(for userScript: UserScript) -> BuiltInUserScriptBasicGroup? { userScript.url.flatMap { BuiltInUserScripts.basicGroupByURL[$0.absoluteString] } }
+    public func isBypassPaywallsClean(_ userScript: UserScript) -> Bool { userScript.url?.absoluteString == BuiltInUserScripts.bypassPaywallsCleanURL }
+    public func isDarkReader(_ userScript: UserScript) -> Bool { DarkReaderAppearancePreference.matches(scriptURL: userScript.url) }
+    public func isTubeCleaner(_ userScript: UserScript) -> Bool { TubeCleanerDeArrowPreference.matches(scriptURL: userScript.url) }
+    public func isDeArrow(_ userScript: UserScript) -> Bool { DeArrowPreference.matches(scriptURL: userScript.url) }
+    public func isPlayerCleaner(_ userScript: UserScript) -> Bool { PlayerCleanerPreference.matches(scriptURL: userScript.url) }
 
     public func setPlayerCleanerFeatures(_ features: PlayerCleanerPreference.Features) {
         guard playerCleanerFeatures != features else { return }
-        PlayerCleanerPreference.setFeatures(features)
-        playerCleanerFeatures = features
+        PlayerCleanerPreference.setFeatures(features); playerCleanerFeatures = features
         Self.invalidateDocumentStartExecutionCache()
     }
 
     public func setTubeCleanerDeArrow(_ settings: TubeCleanerDeArrowPreference.Settings) {
         guard tubeCleanerDeArrow != settings else { return }
-        TubeCleanerDeArrowPreference.setSettings(settings)
-        tubeCleanerDeArrow = settings
+        TubeCleanerDeArrowPreference.setSettings(settings); tubeCleanerDeArrow = settings
         Self.invalidateDocumentStartExecutionCache()
     }
 
     public func setTubeCleanerFeatures(_ features: TubeCleanerDeArrowPreference.Features) {
         guard tubeCleanerFeatures != features else { return }
-        TubeCleanerDeArrowPreference.setFeatures(features)
-        tubeCleanerFeatures = features
+        TubeCleanerDeArrowPreference.setFeatures(features); tubeCleanerFeatures = features
         Self.invalidateDocumentStartExecutionCache()
         Task { await refreshOutdatedTubeCleanerContentIfNeeded() }
     }
 
     public func setDarkReaderPureBlack(_ pureBlack: Bool) {
         guard darkReaderPureBlack != pureBlack else { return }
-        DarkReaderAppearancePreference.setPureBlack(pureBlack)
-        darkReaderPureBlack = pureBlack
+        DarkReaderAppearancePreference.setPureBlack(pureBlack); darkReaderPureBlack = pureBlack
         Self.invalidateDocumentStartExecutionCache()
         Task { await refreshOutdatedDarkReaderContentIfNeeded() }
     }
 
     public func setDarkReaderFollowsSystemAppearance(_ followsSystemAppearance: Bool) {
         guard darkReaderFollowsSystemAppearance != followsSystemAppearance else { return }
-        DarkReaderAppearancePreference.setFollowsSystemAppearance(followsSystemAppearance)
-        darkReaderFollowsSystemAppearance = followsSystemAppearance
+        DarkReaderAppearancePreference.setFollowsSystemAppearance(followsSystemAppearance); darkReaderFollowsSystemAppearance = followsSystemAppearance
         Self.invalidateDocumentStartExecutionCache()
         Task { await refreshOutdatedDarkReaderContentIfNeeded() }
     }
 
-    /// Older installs persist a Dark Reader adapter that misbehaves in ways a
-    /// user cannot fix through settings. Legacy migration intentionally keeps
-    /// persisted content, and auto-update is throttled (and effectively manual
-    /// on iOS), so refresh such content directly whenever we notice it:
-    /// - Content without the prepended preference constant predates the
-    ///   appearance preference and cannot honor it (the first build themed
-    ///   pages unconditionally; later pre-preference builds always followed
-    ///   the system).
-    /// - Content without the built-in dark theme detector re-processes pages
-    ///   that already render dark, washing out their native dark themes.
-    /// - Content without the pure-black flag cannot honor the OLED preference.
     private func refreshOutdatedBuiltInScriptIfNeeded(
-        matching: (UserScript) -> Bool,
-        requireEnabled: Bool = false,
-        isOutdated: (String) -> Bool,
-        logMessage: String,
-        onRefreshed: (() -> Void)? = nil
+        matching: (UserScript) -> Bool, requireEnabled: Bool = false,
+        isOutdated: (String) -> Bool, logMessage: String, onRefreshed: (() -> Void)? = nil
     ) async {
-        guard let script = userScripts.first(where: matching),
-              (!requireEnabled || script.isEnabled),
-              !script.content.isEmpty,
-              isOutdated(script.content)
-        else { return }
+        guard let script = userScripts.first(where: matching), !requireEnabled || script.isEnabled,
+              !script.content.isEmpty, isOutdated(script.content) else { return }
         logger.info("\(logMessage)")
         do {
             if try await updateSingleScript(script, checkRemoteVersion: false) {
@@ -854,16 +905,15 @@ public class UserScriptManager: ObservableObject {
                 onRefreshed?()
             }
         } catch {
-            logger.warning("⚠️ Failed to refresh outdated script \(script.name): \(error.localizedDescription)")
+            logger.warning("Failed to refresh outdated script \(script.name): \(error.localizedDescription)")
         }
     }
 
     private func refreshOutdatedTubeCleanerContentIfNeeded() async {
         await refreshOutdatedBuiltInScriptIfNeeded(
-            matching: { TubeCleanerDeArrowPreference.matches(scriptURL: $0.url) },
-            requireEnabled: true,
+            matching: { TubeCleanerDeArrowPreference.matches(scriptURL: $0.url) }, requireEnabled: true,
             isOutdated: { !$0.contains("disableAmbientMode") },
-            logMessage: "🔄 Tube Cleaner content predates 4.0 playback/ambient toggles; refreshing"
+            logMessage: "Tube Cleaner content predates 4.0 playback/ambient toggles; refreshing"
         )
     }
 
@@ -875,66 +925,34 @@ public class UserScriptManager: ObservableObject {
                     || !$0.contains(DarkReaderAppearancePreference.darkThemeDetectionMarkerName)
                     || !$0.contains(DarkReaderAppearancePreference.pureBlackFlagName)
             },
-            logMessage: "🔄 Dark Reader content predates appearance settings or dark theme detection; refreshing",
+            logMessage: "Dark Reader content predates appearance settings or dark theme detection; refreshing",
             onRefreshed: { Self.invalidateDocumentStartExecutionCache() }
         )
     }
 
     private init(dataManager: ProtobufDataManager = .shared) {
         self.dataManager = dataManager
-        logger.info("🔧 UserScriptManager initializing...")
-
-        // Using ProtobufDataManager for data persistence
-        logger.info("✅ Using ProtobufDataManager for userscript persistence")
-
-        // Initialize userscripts after data manager finishes loading saved data
         var task: Task<Void, Never>?
         task = Task { @MainActor [weak self] in
-            defer {
-                if let self, let task, self.initialLoadTask == task {
-                    self.initialLoadTask = nil
-                }
-            }
+            defer { if let self, let task, self.initialLoadTask == task { self.initialLoadTask = nil } }
             guard let self else { return }
             await dataManager.waitUntilLoaded()
-            // Load existing scripts
             self.userScripts = dataManager.getUserScripts(includePersistedContent: true)
-            logger.info("🔧 Loaded \(self.userScripts.count) userscripts from ProtobufDataManager")
-
-            // Initial setup (folders, defaults, downloads)
             await self.setup()
-
-            // Observe dataManager for userscript changes only (not all appData changes)
-            dataManager.$appData
-                .map { $0.userScripts }
-                .removeDuplicates()
-                .sink { [weak self] _ in
-                    self?.scheduleSyncFromDataManager()
-                }
-            .store(in: &cancellables)
-            logger.info("✅ UserScriptManager data sync observer setup complete")
+            dataManager.$appData.map(\.userScripts).removeDuplicates()
+                .sink { [weak self] _ in self?.scheduleSyncFromDataManager() }
+                .store(in: &cancellables)
             self.isReady = true
             self.startDeferredStartupMaintenance()
         }
         initialLoadTask = task
     }
 
-    /// Returns true when the given built-in userscript URL is supported on this
-    /// OS version (or is not an OS-gated built-in).
-    public func isSupportedOnCurrentOS(url: URL?) -> Bool {
-        BuiltInUserScripts.isSupportedOnCurrentOS(url: url)
-    }
+    public func isSupportedOnCurrentOS(url: URL?) -> Bool { BuiltInUserScripts.isSupportedOnCurrentOS(url: url) }
 
-    /// Waits until the manager has finished loading and initial setup has run.
     public func waitUntilReady() async {
-        if let initialLoadTask {
-            await initialLoadTask.value
-            return
-        }
-
-        while !isReady {
-            await Task.yield()
-        }
+        if let initialLoadTask { await initialLoadTask.value; return }
+        while !isReady { await Task.yield() }
     }
 
     private struct ExecutionRefreshState {
@@ -944,219 +962,103 @@ public class UserScriptManager: ObservableObject {
         let stamps: [FileStamp?]
 
         func matches(dataRevision: UInt64, directoryPaths: [String]) -> Bool {
-            guard self.dataRevision == dataRevision,
-                  self.directoryPaths == directoryPaths
-            else { return false }
-            for index in stampedPaths.indices {
-                if stamps[index] != FileStamp.capture(atPath: stampedPaths[index]) {
-                    return false
-                }
-            }
-            return true
+            guard self.dataRevision == dataRevision, self.directoryPaths == directoryPaths else { return false }
+            return stampedPaths.indices.allSatisfy { stamps[$0] == FileStamp.capture(atPath: stampedPaths[$0]) }
         }
     }
 
-    private static func captureExecutionRefreshState(
-        dataRevision: UInt64,
-        directoryPaths: [String],
-        scripts: [UserScript]
-    ) -> ExecutionRefreshState {
+    private static func captureExecutionRefreshState(dataRevision: UInt64, directoryPaths: [String], scripts: [UserScript]) -> ExecutionRefreshState {
         var stampedPaths = directoryPaths
         var stamps = directoryPaths.map(FileStamp.capture(atPath:))
         stampedPaths.reserveCapacity(directoryPaths.count + scripts.count * 2)
         stamps.reserveCapacity(directoryPaths.count + scripts.count * 2)
-
-        func trackFirstPresentFile(fileName: String) {
+        func trackFirstPresentFile(_ fileName: String) {
             for directory in directoryPaths {
                 let path = "\(directory)/\(fileName)"
                 let stamp = FileStamp.capture(atPath: path)
-                stampedPaths.append(path)
-                stamps.append(stamp)
-                // Primary directory wins over fallbacks during hydration, so once the file
-                // is present in an earlier directory we don't need to stat later fallbacks.
+                stampedPaths.append(path); stamps.append(stamp)
                 if stamp != nil { break }
             }
         }
-
         for script in scripts where script.isEnabled {
             let id = script.id.uuidString
-            trackFirstPresentFile(fileName: "\(id).user.js")
-            if !script.resource.isEmpty {
-                trackFirstPresentFile(fileName: "\(id).resources.json")
-            }
+            trackFirstPresentFile("\(id).user.js")
+            if !script.resource.isEmpty { trackFirstPresentFile("\(id).resources.json") }
             if script.isUserStyle || UserScript.detectsUserStyle(in: script.content) {
-                trackFirstPresentFile(fileName: "\(id)\(compiledStyleSidecarSuffix)")
+                trackFirstPresentFile("\(id)\(compiledStyleSidecarSuffix)")
             }
         }
-        return ExecutionRefreshState(
-            dataRevision: dataRevision,
-            directoryPaths: directoryPaths,
-            stampedPaths: stampedPaths,
-            stamps: stamps
-        )
+        return ExecutionRefreshState(dataRevision: dataRevision, directoryPaths: directoryPaths, stampedPaths: stampedPaths, stamps: stamps)
     }
 
-    /// Reloads the authoritative userscript records after another process may have
-    /// changed the shared container. Execution authorization must use this boundary,
-    /// rather than relying on this process's cached array or revision counter.
-    public func refreshFromDiskForExecution(
-        alreadyRefreshedDataManager: ProtobufDataManager? = nil
-    ) async {
+    public func refreshFromDiskForExecution(alreadyRefreshedDataManager: ProtobufDataManager? = nil) async {
         await waitUntilReady()
-        let didRefreshData: Bool
-        if let fresh = alreadyRefreshedDataManager, fresh === dataManager {
-            didRefreshData = false
-        } else {
-            didRefreshData = await dataManager.refreshFromDiskIfModified()
-        }
+        let didRefreshData = (alreadyRefreshedDataManager === dataManager) ? false : await dataManager.refreshFromDiskIfModified()
         let dataRevision = dataManager.appDataRevision
         let directoryPaths = Self.scriptsDirectoryPaths()
-        if !didRefreshData,
-           let lastExecutionRefreshState,
-           lastExecutionRefreshState.matches(dataRevision: dataRevision, directoryPaths: directoryPaths) {
+        if !didRefreshData, let lastExecutionRefreshState, lastExecutionRefreshState.matches(dataRevision: dataRevision, directoryPaths: directoryPaths) {
             return
         }
         lastExecutionRefreshState = nil
         let generationBeforeHydrate = userScriptsChangeGeneration
         let diskScripts = dataManager.getUserScripts(includePersistedContent: true)
-        let refreshState = Self.captureExecutionRefreshState(
-            dataRevision: dataRevision,
-            directoryPaths: directoryPaths,
-            scripts: diskScripts
-        )
-        let hydratedScripts = await hydrateUserScriptsFromDisk(
-            diskScripts,
-            includeResources: true,
-            hydrateDisabled: false
-        )
+        let refreshState = Self.captureExecutionRefreshState(dataRevision: dataRevision, directoryPaths: directoryPaths, scripts: diskScripts)
+        let hydratedScripts = await hydrateUserScriptsFromDisk(diskScripts, includeResources: true, hydrateDisabled: false)
         let generationAfterAwait = userScriptsChangeGeneration
-        if areUserScriptsEqual(userScripts, hydratedScripts) == false {
-            userScripts = hydratedScripts
-        }
-        if generationAfterAwait == generationBeforeHydrate,
-           dataManager.appDataRevision == refreshState.dataRevision {
+        if !areUserScriptsEqual(userScripts, hydratedScripts) { userScripts = hydratedScripts }
+        if generationAfterAwait == generationBeforeHydrate, dataManager.appDataRevision == refreshState.dataRevision {
             lastExecutionRefreshState = refreshState
         }
     }
 
     private func scheduleSyncFromDataManager() {
-        guard activePersistCount == 0 else {
-            needsSyncAfterPersist = true
-            return
-        }
+        guard activePersistCount == 0 else { needsSyncAfterPersist = true; return }
         needsSyncAfterPersist = false
         dataManagerSyncTask?.cancel()
         dataManagerSyncGeneration &+= 1
         let generation = dataManagerSyncGeneration
-        dataManagerSyncTask = Task { @MainActor [weak self] in
-            await self?.syncFromDataManager(expectedGeneration: generation)
-        }
+        dataManagerSyncTask = Task { @MainActor [weak self] in await self?.syncFromDataManager(expectedGeneration: generation) }
     }
 
     private func withActivePersist<T>(_ operation: () async -> T) async -> T {
-        if dataManagerSyncTask != nil {
-            needsSyncAfterPersist = true
-        }
-        dataManagerSyncTask?.cancel()
-        dataManagerSyncTask = nil
+        if dataManagerSyncTask != nil { needsSyncAfterPersist = true }
+        dataManagerSyncTask?.cancel(); dataManagerSyncTask = nil
         dataManagerSyncGeneration &+= 1
         activePersistCount += 1
-        if isPersistInFlight {
-            await withCheckedContinuation { continuation in
-                persistWaiters.append(continuation)
-            }
-        }
+        if isPersistInFlight { await withCheckedContinuation { persistWaiters.append($0) } }
         isPersistInFlight = true
         defer {
-            if persistWaiters.isEmpty {
-                isPersistInFlight = false
-            } else {
-                let next = persistWaiters.removeFirst()
-                next.resume()
-            }
+            if persistWaiters.isEmpty { isPersistInFlight = false } else { persistWaiters.removeFirst().resume() }
             activePersistCount -= 1
-            if activePersistCount == 0 && needsSyncAfterPersist {
-                scheduleSyncFromDataManager()
-            }
+            if activePersistCount == 0 && needsSyncAfterPersist { scheduleSyncFromDataManager() }
         }
         return await operation()
     }
 
     private func syncFromDataManager(expectedGeneration generation: UInt64) async {
-        guard !Task.isCancelled,
-              generation == dataManagerSyncGeneration,
-              activePersistCount == 0
-        else {
-            logger.info("🔄 Ignoring stale userscript sync generation \(generation)")
-            return
-        }
+        guard !Task.isCancelled, generation == dataManagerSyncGeneration, activePersistCount == 0 else { return }
         let newUserScripts = dataManager.getUserScripts()
-        logger.info("🔄 Syncing userscripts from data manager: \(newUserScripts.count) scripts")
-
-        // If data manager has no scripts but we have defaults, don't sync from empty data manager
-        if newUserScripts.isEmpty && !userScripts.isEmpty {
-            logger.info(
-                "🔄 Data manager is empty but we have userscripts - skipping sync to preserve defaults"
-            )
-            return
-        }
-
-        // Update content from stored files (do file I/O off main thread)
-        var updatedScripts = await hydrateUserScriptsFromDisk(
-            newUserScripts,
-            includeResources: true,
-            hydrateDisabled: false
-        )
-        guard !Task.isCancelled,
-              generation == dataManagerSyncGeneration,
-              activePersistCount == 0
-        else {
-            logger.info("🔄 Ignoring stale userscript sync generation \(generation)")
-            return
-        }
+        if newUserScripts.isEmpty && !userScripts.isEmpty { return }
+        var updatedScripts = await hydrateUserScriptsFromDisk(newUserScripts, includeResources: true, hydrateDisabled: false)
+        guard !Task.isCancelled, generation == dataManagerSyncGeneration, activePersistCount == 0 else { return }
         applyLatestUserScriptIntents(to: &updatedScripts)
-
-        // Only update if the scripts have actually changed to avoid unnecessary UI updates
-        if !areUserScriptsEqual(userScripts, updatedScripts) {
-            userScripts = updatedScripts
-            logger.info("✅ Updated userscripts from data manager")
-        }
+        if !areUserScriptsEqual(userScripts, updatedScripts) { userScripts = updatedScripts }
     }
 
-    private func hydrateUserScriptsFromDisk(
-        _ userScripts: [UserScript],
-        includeResources: Bool,
-        hydrateDisabled: Bool = true
-    ) async -> [UserScript] {
-        await Task.detached {
-            Self.hydrateUserScriptsFromDiskOffMain(
-                userScripts,
-                includeResources: includeResources,
-                hydrateDisabled: hydrateDisabled
-            )
-        }.value
+    private func hydrateUserScriptsFromDisk(_ userScripts: [UserScript], includeResources: Bool, hydrateDisabled: Bool = true) async -> [UserScript] {
+        await Task.detached { Self.hydrateUserScriptsFromDiskOffMain(userScripts, includeResources: includeResources, hydrateDisabled: hydrateDisabled) }.value
     }
 
-    nonisolated private static func hydrateUserScriptsFromDiskOffMain(
-        _ userScripts: [UserScript],
-        includeResources: Bool,
-        hydrateDisabled: Bool
-    ) -> [UserScript] {
+    nonisolated private static func hydrateUserScriptsFromDiskOffMain(_ userScripts: [UserScript], includeResources: Bool, hydrateDisabled: Bool) -> [UserScript] {
         var scripts = userScripts
-        var activeIDs: Set<UUID> = []
-        activeIDs.reserveCapacity(scripts.count)
+        var activeIDs = Set<UUID>(minimumCapacity: scripts.count)
         for i in scripts.indices {
             if !hydrateDisabled && !scripts[i].isEnabled {
-                scripts[i].content = ""
-                scripts[i].resourceContents = [:]
-                continue
+                scripts[i].content = ""; scripts[i].resourceContents = [:]; continue
             }
-
             activeIDs.insert(scripts[i].id)
             scripts[i] = hydrateUserScriptFromDisk(scripts[i])
-
-            guard includeResources else { continue }
-            if let resources = readUserScriptResourcesOffMain(scripts[i]) {
+            if includeResources, let resources = readUserScriptResourcesOffMain(scripts[i]) {
                 scripts[i].resourceContents = resources
             }
         }
@@ -1164,68 +1066,44 @@ public class UserScriptManager: ObservableObject {
         return scripts
     }
 
-    /// Hydration output is a pure function of the persisted record and the source
-    /// text. Parsing tinyShield's 31k-line header costs over 100 ms, and the
-    /// extension process rehydrates every enabled script on each page request,
-    /// so the last result per script is memoized against a fingerprint of both
-    /// inputs. Any edit to the file or the record changes the fingerprint.
     private struct HydrationFingerprint: Hashable {
-        let record: UserScript
-        let contentByteCount: Int
-        let contentDigest: Data
+        let record: UserScript; let contentByteCount: Int; let contentDigest: Data
     }
 
     nonisolated private static let hydrationCacheLock = NSLock()
     nonisolated(unsafe) private static var hydrationCache: [UUID: (fingerprint: HydrationFingerprint, hydrated: UserScript)] = [:]
 
     nonisolated private static func pruneHydrationCache(retaining activeIDs: Set<UUID>) {
-        hydrationCacheLock.lock()
-        defer { hydrationCacheLock.unlock() }
-        guard !hydrationCache.isEmpty else { return }
-        hydrationCache = hydrationCache.filter { activeIDs.contains($0.key) }
+        hydrationCacheLock.lock(); defer { hydrationCacheLock.unlock() }
+        if !hydrationCache.isEmpty { hydrationCache = hydrationCache.filter { activeIDs.contains($0.key) } }
     }
 
     nonisolated private static func hydrationFingerprint(for script: UserScript, content: String) -> HydrationFingerprint {
-        var record = script
-        record.content = ""
-        record.resourceContents = [:]
+        var record = script; record.content = ""; record.resourceContents = [:]
         let utf8 = Data(content.utf8)
-        let digest = Data(SHA256.hash(data: utf8))
-        return HydrationFingerprint(record: record, contentByteCount: utf8.count, contentDigest: digest)
+        return HydrationFingerprint(record: record, contentByteCount: utf8.count, contentDigest: Data(SHA256.hash(data: utf8)))
     }
 
-    /// Hydrates source content without discarding custom display metadata.
     nonisolated private static func hydrateUserScriptFromDisk(_ script: UserScript) -> UserScript {
         guard let content = readUserScriptContentOffMain(script) else { return script }
-
         let fingerprint = hydrationFingerprint(for: script, content: content)
         hydrationCacheLock.lock()
         let cached = hydrationCache[script.id]
         hydrationCacheLock.unlock()
-        if let cached, cached.fingerprint == fingerprint {
-            return cached.hydrated
-        }
-
+        if let cached, cached.fingerprint == fingerprint { return cached.hydrated }
         let hydrated = hydrateUserScript(script, content: content)
-        hydrationCacheLock.lock()
-        hydrationCache[script.id] = (fingerprint, hydrated)
-        hydrationCacheLock.unlock()
+        hydrationCacheLock.lock(); hydrationCache[script.id] = (fingerprint, hydrated); hydrationCacheLock.unlock()
         return hydrated
     }
 
     nonisolated private static func hydrateUserScript(_ script: UserScript, content: String) -> UserScript {
         var hydratedScript = script
-
-        // Source is authoritative. The derived artifact is loaded or rebuilt off-main;
-        // neither protobuf hydration nor runtime injection ever compiles on @MainActor.
         if UserScript.detectsUserStyle(in: content),
            let metadata = UserStyleSupport.parsed(from: content, compiledBody: nil, compileSource: false) {
             let artifact = validatedCompiledStyleArtifact(for: content, metadata: metadata, scriptID: script.id)
             hydratedScript.replaceContentAndParseMetadata(content, compiledBody: artifact?.body)
             if artifact == nil, UserStylePreprocessorService.requiresCompilation(metadata.preprocessor) {
-                let request = UserStyleSupport.compilationRequest(
-                    for: content, preprocessor: metadata.preprocessor,
-                    variables: metadata.variables)
+                let request = UserStyleSupport.compilationRequest(for: content, preprocessor: metadata.preprocessor, variables: metadata.variables)
                 if let rebuilt = try? UserStylePreprocessorService.compile(request) {
                     hydratedScript.replaceContentAndParseMetadata(content, compiledBody: rebuilt.body)
                     writeCompiledStyleArtifact(rebuilt, scriptID: script.id)
@@ -1235,38 +1113,22 @@ public class UserScriptManager: ObservableObject {
             }
         } else {
             hydratedScript.replaceContentAndParseMetadata(content)
-            if script.isUserStyle {
-                removeCompiledStyleArtifact(scriptID: script.id)
-            }
+            if script.isUserStyle { removeCompiledStyleArtifact(scriptID: script.id) }
         }
-
-        // Parsing large scripts can allocate tens of thousands of metadata strings
-        // that are identical to the persisted protobuf values. Reuse the persisted
-        // array storage after validating it against the source-derived metadata.
-        let persistedArrayFields: [WritableKeyPath<UserScript, [String]>] = [
-            \.matches, \.excludeMatches, \.includes, \.excludes, \.grant,
-        ]
-        for keyPath in persistedArrayFields
+        for keyPath: WritableKeyPath<UserScript, [String]> in [\.matches, \.excludeMatches, \.includes, \.excludes, \.grant]
         where hydratedScript[keyPath: keyPath] == script[keyPath: keyPath] {
             hydratedScript[keyPath: keyPath] = script[keyPath: keyPath]
         }
-
         hydratedScript.restoreDisplayMetadata(from: script)
         return hydratedScript
     }
 
     nonisolated private static let compiledStyleSidecarSuffix = ".user.css.compiled.v1.json"
 
-    nonisolated private static let defaultScriptsDirectoryURLs: [URL] = {
-        var urls: [URL] = []
-        if let group = GroupIdentifier.shared.sharedContainerURL?.appendingPathComponent("userscripts") {
-            urls.append(group)
-        }
-        if let fallback = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?.appendingPathComponent("wBlock").appendingPathComponent("userscripts") {
-            urls.append(fallback)
-        }
-        return urls
-    }()
+    nonisolated private static let defaultScriptsDirectoryURLs: [URL] = [
+        GroupIdentifier.shared.sharedContainerURL?.appendingPathComponent("userscripts"),
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?.appendingPathComponent("wBlock").appendingPathComponent("userscripts")
+    ].compactMap { $0 }
 
     nonisolated private static let defaultScriptsDirectoryPaths: [String] = defaultScriptsDirectoryURLs.map(\.path)
 
@@ -1288,16 +1150,13 @@ public class UserScriptManager: ObservableObject {
         directory.appendingPathComponent("\(scriptID.uuidString)\(compiledStyleSidecarSuffix)")
     }
 
-    nonisolated private static func validatedCompiledStyleArtifact(
-        for source: String, metadata: UserStyleSupport.ParsedStyle, scriptID: UUID
-    ) -> UserStyleCompiledArtifact? {
+    nonisolated private static func validatedCompiledStyleArtifact(for source: String, metadata: UserStyleSupport.ParsedStyle, scriptID: UUID) -> UserStyleCompiledArtifact? {
         guard UserStylePreprocessorService.requiresCompilation(metadata.preprocessor) else { return nil }
-        let request = UserStyleSupport.compilationRequest(
-            for: source, preprocessor: metadata.preprocessor, variables: metadata.variables)
+        let request = UserStyleSupport.compilationRequest(for: source, preprocessor: metadata.preprocessor, variables: metadata.variables)
         for directory in scriptsDirectoryURLs() {
             let url = compiledStyleURL(scriptID: scriptID, directory: directory)
-            guard let data = try? Data(contentsOf: url), let artifact = try? JSONDecoder().decode(UserStyleCompiledArtifact.self, from: data) else { continue }
-            if UserStylePreprocessorService.validate(artifact, for: request) {
+            if let data = try? Data(contentsOf: url), let artifact = try? JSONDecoder().decode(UserStyleCompiledArtifact.self, from: data),
+               UserStylePreprocessorService.validate(artifact, for: request) {
                 return artifact
             }
         }
@@ -1315,64 +1174,43 @@ public class UserScriptManager: ObservableObject {
                 try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
                 var url = compiledStyleURL(scriptID: scriptID, directory: directory)
                 try data.write(to: url, options: .atomic)
-                var values = URLResourceValues()
-                values.isExcludedFromBackup = true
+                var values = URLResourceValues(); values.isExcludedFromBackup = true
                 try url.setResourceValues(values)
-            } catch {
-                success = false
-            }
+            } catch { success = false }
         }
         return success
     }
 
     nonisolated private static func removeCompiledStyleArtifact(scriptID: UUID) {
-        let fileManager = FileManager.default
+        let fm = FileManager.default
         for directory in scriptsDirectoryURLs() {
             let url = compiledStyleURL(scriptID: scriptID, directory: directory)
-            if fileManager.fileExists(atPath: url.path) {
-                try? fileManager.removeItem(at: url)
-            }
+            if fm.fileExists(atPath: url.path) { try? fm.removeItem(at: url) }
         }
     }
 
-    /// Shared source is authoritative; private files are legacy fallbacks only.
     nonisolated private static func readUserScriptContentOffMain(_ userScript: UserScript) -> String? {
-        UserScriptFileStorage.read(
-            fileName: "\(userScript.id.uuidString).user.js",
-            directories: scriptsDirectoryURLs()
-        ) { String(data: $0, encoding: .utf8) }
+        UserScriptFileStorage.read(fileName: "\(userScript.id.uuidString).user.js", directories: scriptsDirectoryURLs()) { String(data: $0, encoding: .utf8) }
     }
 
-    /// Resources must follow the same shared-first ordering as their script.
-    nonisolated private static func readUserScriptResourcesOffMain(
-        _ userScript: UserScript
-    ) -> [String: String]? {
+    nonisolated private static func readUserScriptResourcesOffMain(_ userScript: UserScript) -> [String: String]? {
         guard !userScript.resource.isEmpty else { return nil }
-        return UserScriptFileStorage.read(
-            fileName: "\(userScript.id.uuidString).resources.json",
-            directories: scriptsDirectoryURLs()
-        ) { try? JSONDecoder().decode([String: String].self, from: $0) }
+        return UserScriptFileStorage.read(fileName: "\(userScript.id.uuidString).resources.json", directories: scriptsDirectoryURLs()) {
+            try? JSONDecoder().decode([String: String].self, from: $0)
+        }
     }
 
     private func areUserScriptsEqual(_ scripts1: [UserScript], _ scripts2: [UserScript]) -> Bool {
-        guard scripts1.count == scripts2.count else { return false }
-        return zip(scripts1, scripts2).allSatisfy { $0.hasSameAuthoritativeState(as: $1) }
+        scripts1.count == scripts2.count && zip(scripts1, scripts2).allSatisfy { $0.hasSameAuthoritativeState(as: $1) }
     }
 
     private func detectDuplicateUserScripts() -> [(older: UserScript, newer: UserScript)] {
-        UserScriptDuplicateResolver.removalPairs(
-            in: userScripts,
-            protectedIDs: Set(userScripts.filter { isDefaultUserScript($0) }.map(\.id))
-        )
+        UserScriptDuplicateResolver.removalPairs(in: userScripts, protectedIDs: Set(userScripts.filter { isDefaultUserScript($0) }.map(\.id)))
     }
 
     private func removeDuplicateUserScripts(_ requested: [UserScript]) async -> Int? {
-        // The alert may have been open while an import, update, or sync changed
-        // the collection. Only remove still-redundant IDs the user approved.
         let requestedIDs = Set(requested.map(\.id))
-        let duplicates = detectDuplicateUserScripts().map(\.older).filter {
-            requestedIDs.contains($0.id)
-        }
+        let duplicates = detectDuplicateUserScripts().map(\.older).filter { requestedIDs.contains($0.id) }
         let ids = Set(duplicates.map(\.id))
         guard !ids.isEmpty else { return 0 }
 
@@ -1381,64 +1219,31 @@ public class UserScriptManager: ObservableObject {
         guard await withActivePersist({ await self.dataManager.removeDuplicateUserScripts(withIDs: ids) }) else {
             userScripts = dataManager.getUserScripts(includePersistedContent: true)
             hasError = true
-            errorMessage = dataManager.lastError?.localizedDescription
-                ?? CocoaError(.fileWriteUnknown).localizedDescription
+            errorMessage = dataManager.lastError?.localizedDescription ?? CocoaError(.fileWriteUnknown).localizedDescription
             return nil
         }
 
         for script in duplicates {
-            if script.isLocal {
-                NotificationCenter.default.post(
-                    name: .userScriptManagerDidRemoveLocalUserScript,
-                    object: self,
-                    userInfo: UserScriptManagerNotificationKey.userInfo(for: script, origin: .local)
-                )
-            }
-            NotificationCenter.default.post(
-                name: .userScriptManagerDidRemoveUserScript,
-                object: self,
-                userInfo: UserScriptManagerNotificationKey.userInfo(for: script, origin: .local)
-            )
+            let info = UserScriptManagerNotificationKey.userInfo(for: script, origin: .local)
+            if script.isLocal { NotificationCenter.default.post(name: .userScriptManagerDidRemoveLocalUserScript, object: self, userInfo: info) }
+            NotificationCenter.default.post(name: .userScriptManagerDidRemoveUserScript, object: self, userInfo: info)
             removeUserScriptFile(script)
         }
+        await UserScriptStorageManager.shared.removeValues(forScriptIDs: ids)
         return duplicates.count
     }
 
-    /// Checks for duplicates and presents confirmation dialog to user
     private func checkForDuplicatesAndAskForConfirmation() {
         let duplicatePairs = detectDuplicateUserScripts()
-
-        if !duplicatePairs.isEmpty {
-            let duplicatesToRemove = duplicatePairs.map { $0.older }
-            let pendingDuplicateIDs = Set(pendingDuplicatesToRemove.map(\.id))
-            let duplicateIDs = Set(duplicatesToRemove.map(\.id))
-
-            if showingDuplicatesAlert && pendingDuplicateIDs == duplicateIDs {
-                logger.info("📋 Duplicate removal dialog already showing for current duplicates")
-                return
-            }
-
-            pendingDuplicatesToRemove = duplicatesToRemove
-
-            let duplicateNames = duplicatePairs.map { pair in
-                "• '\(pair.older.name)' (keeping '\(pair.newer.name)')"
-            }.joined(separator: "\n")
-
-            duplicatesMessage =
-                "Found \(duplicatePairs.count) duplicate userscript(s):\n\n\(duplicateNames)\n\nWould you like to remove the older versions?"
-
-            // Use a small delay to ensure UI is ready to show the alert
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
-                guard let self, !self.pendingDuplicatesToRemove.isEmpty else { return }
-                self.showingDuplicatesAlert = true
-                self.logger.info("📋 Showing duplicate removal confirmation dialog")
-            }
-
-            logger.info(
-                "📋 Asking user to confirm removal of \(duplicatesToRemove.count) duplicate userscripts"
-            )
-        } else {
-            logger.info("✅ No duplicate userscripts found")
+        guard !duplicatePairs.isEmpty else { return }
+        let duplicatesToRemove = duplicatePairs.map(\.older)
+        if showingDuplicatesAlert && Set(pendingDuplicatesToRemove.map(\.id)) == Set(duplicatesToRemove.map(\.id)) { return }
+        pendingDuplicatesToRemove = duplicatesToRemove
+        let duplicateNames = duplicatePairs.map { "• '\($0.older.name)' (keeping '\($0.newer.name)')" }.joined(separator: "\n")
+        duplicatesMessage = "Found \(duplicatePairs.count) duplicate userscript(s):\n\n\(duplicateNames)\n\nWould you like to remove the older versions?"
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
+            guard let self, !self.pendingDuplicatesToRemove.isEmpty else { return }
+            self.showingDuplicatesAlert = true
         }
     }
 
@@ -1647,6 +1452,7 @@ public class UserScriptManager: ObservableObject {
             return replacementsByID[script.id] ?? script
         }
         await persistUserScriptsNow(authoritative: true)
+        await UserScriptStorageManager.shared.removeValues(forScriptIDs: Set(losersByID.keys))
         logger.info("Repaired \(losersByID.count) duplicate built-in userscript record(s)")
     }
 
@@ -1658,183 +1464,101 @@ public class UserScriptManager: ObservableObject {
         // Only a store that was read cleanly (never after a default fallback) is a complete list of scripts to keep.
         if dataManager.lastError == nil && !dataManager.didRecoverToDefaultData && !userScripts.isEmpty {
             let ids = Set(userScripts.map(\.id)), directories = Self.scriptsDirectoryURLs()
-            Task.detached(priority: .utility) { UserScriptFileStorage.removeOrphans(keeping: ids, directories: directories) }
+            let sharedDir = groupScriptsDirectoryURL, fallbackDir = fallbackScriptsDirectoryURL
+            let disabledRemoteIDs = Set(userScripts.filter { !$0.isEnabled && !$0.isLocal }.map(\.id))
+            Task.detached(priority: .utility) {
+                UserScriptFileStorage.removeOrphans(keeping: ids, directories: directories)
+                if let sharedDir, let fallbackDir {
+                    UserScriptFileStorage.pruneLegacyPrivateCopies(
+                        in: fallbackDir, sharedDirectory: sharedDir, disabledRemoteIDs: disabledRemoteIDs
+                    )
+                }
+            }
+            UserScriptModifiedStore.prune(keeping: userScripts)
         }
 
         let embeddedMigration = migrateEmbeddedProtobufContentToFilesIfNeeded()
         if embeddedMigration.embeddedCount > 0 {
             if embeddedMigration.failedCount == 0 {
-                let cleared = await dataManager.clearEmbeddedUserScriptContentIfPresent()
-                if cleared {
-                    logger.info(
-                        "🧹 Cleared embedded userscript content from protobuf after file migration (\(embeddedMigration.embeddedCount) scripts)")
-                }
+                _ = await dataManager.clearEmbeddedUserScriptContentIfPresent()
             } else {
-                logger.error(
-                    "⚠️ Kept embedded userscript content in protobuf for safety. Failed to migrate \(embeddedMigration.failedCount) scripts to file storage.")
+                logger.error("Kept embedded userscript content in protobuf: failed to migrate \(embeddedMigration.failedCount) scripts.")
             }
         }
 
-        // Each migration step persists on its own when it changes something. During
-        // startup they are coalesced into a single write after the whole chain so a
-        // launch that trips several one-shot migrations does not serialize the
-        // protobuf store once per step.
         startupPersistDeferral = StartupPersistDeferral()
         await repairDuplicateBuiltInUserScriptsIfNeeded()
         await removeRetiredYouTubeAdBlockIfNeeded()
-
-        // Always check for missing default scripts first
         await checkAndAddMissingDefaultScripts()
         await refreshDefaultUserScriptDescriptionsIfNeeded()
         await flushStartupPersistDeferral()
-
-        // Always check for duplicates - simplified approach
         checkForDuplicatesAndAskForConfirmation()
 
         if userScripts.isEmpty {
-            logger.info("📖 No userscripts found after default check, loading defaults")
             await loadDefaultUserScripts()
         } else {
-            let hydratedScripts = await hydrateUserScriptsFromDisk(
-                userScripts,
-                includeResources: true,
-                hydrateDisabled: false
-            )
-
-            for script in hydratedScripts {
-                logger.info("📖 Loading content for script: \(script.name) (ID: \(script.id))")
-                logger.info("📖 Script enabled: \(script.isEnabled), matches: \(script.matches.count)")
-
-                if script.content.isEmpty {
-                    if script.isEnabled {
-                        logger.warning("⚠️ Failed to load content for \(script.name)")
-                    } else {
-                        logger.info("📖 Skipped content for disabled script \(script.name)")
-                    }
-                } else {
-                    logger.info(
-                        "✅ Loaded content for \(script.name) (\(script.content.count) characters)")
-                }
-
-                if !script.resourceContents.isEmpty {
-                    logger.info(
-                        "✅ Loaded \(script.resourceContents.count) cached resources for \(script.name)")
-                }
-            }
-
-            userScripts = hydratedScripts
+            userScripts = await hydrateUserScriptsFromDisk(userScripts, includeResources: true, hydrateDisabled: false)
         }
 
         await shrinkOversizedPersistedPatternsIfNeeded()
     }
 
-    /// Startup maintenance that needs the network. It must not gate
-    /// `waitUntilReady()`: extension processes call `getUserScripts` while a page
-    /// is loading, and a slow or unreachable download server here used to stall
-    /// every userscript injection behind the injector's retry ladder until the
-    /// native request timed out (the "Dark Reader applies after ~15 seconds"
-    /// reports). Run it after readiness so cold starts answer from disk.
     private func startDeferredStartupMaintenance() {
         guard Self.startsDownloadsAtLaunch else { return }
         Task { @MainActor [weak self] in
             guard let self else { return }
-            // Only download scripts that are enabled but missing content (e.g., from migration).
             await self.downloadMissingDefaultScripts()
-            // Heal Dark Reader installs whose persisted adapter cannot honor the
-            // appearance preference (pre-preference builds themed pages unconditionally).
             await self.refreshOutdatedDarkReaderContentIfNeeded()
-            // Heal Tube Cleaner installs whose persisted script predates 4.0 toggles.
             await self.refreshOutdatedTubeCleanerContentIfNeeded()
-            // Fetch the version-pinned host list for AdGuard Extra when enabled (#1139).
             await self.refreshAdGuardExtraHostManifestIfNeeded()
         }
     }
 
-    private func migrateEmbeddedProtobufContentToFilesIfNeeded() -> (
-        embeddedCount: Int, failedCount: Int
-    ) {
-        var embeddedCount = 0
-        var failedCount = 0
-
-        for script in userScripts {
-            guard !script.content.isEmpty else { continue }
+    private func migrateEmbeddedProtobufContentToFilesIfNeeded() -> (embeddedCount: Int, failedCount: Int) {
+        var embeddedCount = 0, failedCount = 0
+        for script in userScripts where !script.content.isEmpty {
             embeddedCount += 1
-
-            if userScriptFileExists(script) {
-                continue
-            }
-
-            if !writeUserScriptContent(script) {
+            if !userScriptFileExists(script), !writeUserScriptContent(script) {
                 failedCount += 1
-                logger.error(
-                    "❌ Failed migrating embedded userscript content to file for \(script.name)")
+                logger.error("Failed migrating embedded userscript content for \(script.name)")
             }
         }
+        return (embeddedCount, failedCount)
+    }
 
-        if embeddedCount > 0 {
-            logger.info(
-                "📦 Detected \(embeddedCount) userscripts with embedded protobuf content; migrated \(embeddedCount - failedCount) to file-backed storage.")
+    private func makeDefaultUserScript(from definition: BuiltInUserScriptDefinition, isEnabled: Bool) -> UserScript? {
+        guard let url = URL(string: definition.url) else {
+            logger.error("Invalid URL for default script: \(definition.url)")
+            return nil
         }
-
-        return (embeddedCount: embeddedCount, failedCount: failedCount)
+        var script = UserScript(name: definition.name, url: url, content: "")
+        script.isEnabled = isEnabled
+        script.isLocal = false
+        script.description = definition.description
+        script.version = ""
+        return script
     }
 
     private func checkAndAddMissingDefaultScripts() async {
-        logger.info("🔍 Checking for missing default userscripts...")
-        logger.info("🔍 Current userscripts count: \(self.userScripts.count)")
-
         var hasAddedNew = false
-
-        for defaultScript in defaultUserScripts {
-            logger.info("🔍 Checking default script: '\(defaultScript.name)'")
-
-            // Simple check - does this URL already exist?
-            let existsByURL = userScripts.contains { script in
-                script.url?.absoluteString == defaultScript.url
-            }
-
-            if !existsByURL {
-                logger.info("➕ Adding missing default script: \(defaultScript.name)")
-                guard let url = URL(string: defaultScript.url) else {
-                    logger.error("❌ Invalid URL for default script: \(defaultScript.url)")
-                    continue
-                }
-
-                var newUserScript = UserScript(name: defaultScript.name, url: url, content: "")
-                let migrateDeArrow = defaultScript.url == DeArrowPreference.scriptURL
-                    && tubeCleanerDeArrow.enabled
-                    && userScripts.contains { isTubeCleaner($0) && $0.isEnabled }
-                newUserScript.isEnabled = defaultScript.isEnabledByDefault || migrateDeArrow
-                newUserScript.isLocal = false
-                newUserScript.description = defaultScript.description
-                newUserScript.version = ""
-
-                userScripts.append(newUserScript)
+        for defaultScript in defaultUserScripts where !userScripts.contains(where: { $0.url?.absoluteString == defaultScript.url }) {
+            let migrateDeArrow = defaultScript.url == DeArrowPreference.scriptURL
+                && tubeCleanerDeArrow.enabled
+                && userScripts.contains { isTubeCleaner($0) && $0.isEnabled }
+            if let script = makeDefaultUserScript(from: defaultScript, isEnabled: defaultScript.isEnabledByDefault || migrateDeArrow) {
+                userScripts.append(script)
                 hasAddedNew = true
-                logger.info("✅ Added default script: \(defaultScript.name)")
-            } else {
-                logger.info("✅ Default script already exists: \(defaultScript.name)")
             }
         }
-
-        if hasAddedNew {
-            logger.info("💾 Saving \(self.userScripts.count) userscripts after adding defaults")
-            await persistUserScriptsNow()
-        } else {
-            logger.info("ℹ️ No missing default scripts to add")
-        }
+        if hasAddedNew { await persistUserScriptsNow() }
     }
 
     private func refreshDefaultUserScriptDescriptionsIfNeeded() async {
         var didUpdate = false
-
         var scripts = userScripts
-        for index in scripts.indices {
-            if BuiltInUserScripts.applyDisplayMetadata(to: &scripts[index]) {
-                didUpdate = true
-            }
+        for index in scripts.indices where BuiltInUserScripts.applyDisplayMetadata(to: &scripts[index]) {
+            didUpdate = true
         }
-
         if didUpdate {
             userScripts = scripts
             await persistUserScriptsNow()
@@ -1842,80 +1566,36 @@ public class UserScriptManager: ObservableObject {
     }
 
     private func shouldReplaceDefaultUserScriptDescription(_ description: String) -> Bool {
-        let normalizedDescription = description
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-            .lowercased()
-
-        return normalizedDescription.isEmpty
-            || normalizedDescription == "default userscript"
-            || normalizedDescription == "default userscript - downloading..."
-            || normalizedDescription == "ready to enable"
-            || normalizedDescription == "tinyshield helps block ads reinserted by ad-shield on matching sites."
+        let normalized = description.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return normalized.isEmpty
+            || normalized == "default userscript"
+            || normalized == "default userscript - downloading..."
+            || normalized == "ready to enable"
+            || normalized == "tinyshield helps block ads reinserted by ad-shield on matching sites."
     }
 
     private func downloadMissingDefaultScripts() async {
-        logger.info("📥 Checking and downloading enabled userscripts that are missing content...")
-
-        // Keep stable IDs across awaits. The array can be replaced while a download is
-        // suspended (for example by a sync or restore), so an index captured before an
-        // await must never be reused afterward.
-        let candidateIDs = userScripts.map(\.id)
-        for scriptID in candidateIDs {
+        for scriptID in userScripts.map(\.id) {
             guard let index = indexOfUserScript(withId: scriptID) else { continue }
             let script = userScripts[index]
-
-            // Check if this is a default script that needs downloading
-            let isDefaultScript = script.url.map { BuiltInUserScripts.protectedURLs.contains($0.absoluteString) } ?? false
-
-            guard isDefaultScript else { continue }
-            guard script.isEnabled else { continue }
-            guard !script.isLocal else { continue }
-
-            // Prefer local disk content if available (avoid unnecessary network requests on launch).
+            guard script.isEnabled, !script.isLocal,
+                  let url = script.url, BuiltInUserScripts.protectedURLs.contains(url.absoluteString) else { continue }
             if script.content.isEmpty, let diskContent = readUserScriptContent(script), !diskContent.isEmpty {
                 userScripts[index].replaceContentAndParseMetadata(diskContent)
-                if let resources = readUserScriptResources(script) {
-                    userScripts[index].resourceContents = resources
-                }
+                if let resources = readUserScriptResources(script) { userScripts[index].resourceContents = resources }
                 continue
             }
-
-            if script.content.isEmpty, let url = script.url {
-                await downloadUserScriptInBackground(for: scriptID, from: url)
-            }
-        }
-
-        await MainActor.run {
-            logger.info("✅ Finished checking enabled userscripts")
+            if script.content.isEmpty { await downloadUserScriptInBackground(for: scriptID, from: url) }
         }
     }
 
     private func loadDefaultUserScripts() async {
-        logger.info("🎯 Loading default userscripts for first-time setup...")
-
         for defaultScript in defaultUserScripts {
-            guard let url = URL(string: defaultScript.url) else {
-                logger.error("❌ Invalid URL for default userscript: \(defaultScript.url)")
-                continue
+            if let script = makeDefaultUserScript(from: defaultScript, isEnabled: defaultScript.isEnabledByDefault) {
+                userScripts.append(script)
             }
-
-            var newUserScript = UserScript(name: defaultScript.name, url: url, content: "")
-            newUserScript.isEnabled = defaultScript.isEnabledByDefault
-            newUserScript.isLocal = false  // Mark as remote
-
-            // Add placeholder metadata so they show up in the list
-            newUserScript.description = defaultScript.description
-            newUserScript.version = ""
-
-            userScripts.append(newUserScript)
-            logger.info("✅ Added default userscript placeholder: \(defaultScript.name)")
         }
-
-        if !userScripts.isEmpty {
-            logger.info("💾 About to save \(self.userScripts.count) default userscript placeholders")
-            await persistUserScriptsNow()
-            logger.info("💾 Saved \(self.userScripts.count) default userscript placeholders")
-        }
+        if !userScripts.isEmpty { await persistUserScriptsNow() }
     }
 
     private func isRetiredYouTubeClassicScript(_ script: UserScript) -> Bool {
@@ -1923,20 +1603,15 @@ public class UserScriptManager: ObservableObject {
     }
 
     private func removeRetiredYouTubeAdBlockIfNeeded() async {
-        let retiredScripts = userScripts.filter { script in
-            script.url?.absoluteString == BuiltInUserScripts.retiredYouTubeAdBlockURL
-                || isRetiredYouTubeClassicScript(script)
+        let isRetired: (UserScript) -> Bool = {
+            $0.url?.absoluteString == BuiltInUserScripts.retiredYouTubeAdBlockURL || self.isRetiredYouTubeClassicScript($0)
         }
+        let retiredScripts = userScripts.filter(isRetired)
         guard !retiredScripts.isEmpty else { return }
-
-        for script in retiredScripts {
-            removeUserScriptFile(script)
-        }
-        userScripts.removeAll { script in
-            script.url?.absoluteString == BuiltInUserScripts.retiredYouTubeAdBlockURL
-                || isRetiredYouTubeClassicScript(script)
-        }
+        for script in retiredScripts { removeUserScriptFile(script) }
+        userScripts.removeAll(where: isRetired)
         await persistUserScriptsNow(authoritative: true)
+        await UserScriptStorageManager.shared.removeValues(forScriptIDs: Set(retiredScripts.map(\.id)))
     }
 
     private func shouldPrefetchMetadata(for userScript: UserScript) -> Bool {
@@ -2163,7 +1838,14 @@ public class UserScriptManager: ObservableObject {
                 )
             }
 
-            let section = "// @require \(url.absoluteString)\n\(requiredContent)\n\n"
+            // Break metadata markers in bundled dependencies so a @require'd library's
+            // header cannot override the script's own @match/@grant/@connect/@downloadURL.
+            let bundledContent = requiredContent.replacingOccurrences(
+                of: "UserScript==",
+                with: "UserScript ==",
+                options: .literal
+            )
+            let section = "// @require \(url.absoluteString)\n\(bundledContent)\n\n"
             let sectionBytes = section.utf8.count
             guard requiredBytes + sectionBytes <= Self.maximumRequireBytesPerScript else {
                 logger.error("❌ Per-script @require dependency limit reached for \(userScript.name)")
@@ -2197,6 +1879,17 @@ public class UserScriptManager: ObservableObject {
     private func processResourceDirectives(_ userScript: UserScript) async throws -> [String: String] {
         guard !userScript.resource.isEmpty else {
             return [:]
+        }
+        guard userScript.resource.count <= Self.maximumResourcesPerScript else {
+            let overflow = userScript.resource[Self.maximumResourcesPerScript]
+            throw UserScriptImportError.resourceDownloadFailed(
+                name: overflow.name,
+                url: overflow.url,
+                reason: String(
+                    localized: "Per-script @resource cache limit reached.",
+                    comment: "Per-script @resource cache limit error"
+                )
+            )
         }
 
         logger.info(
@@ -2305,53 +1998,55 @@ public class UserScriptManager: ObservableObject {
         logger.info("📥 Downloading userscript from: \(url)")
 
         do {
-            _ = try await UserScriptUpdateOperation.run(
-                downloadURL: url,
-                fetch: { url in try await self.downloadUserScriptContent(from: url) },
-                isCurrent: {
-                    guard let current = self.userScript(withId: scriptID) else { return false }
-                    return mutationRevision == self.scriptMutationRevision(scriptID)
-                        && current.url == expectedURL
-                },
-                prepare: { content in
-                    guard let current = self.userScript(withId: scriptID) else {
-                        throw CancellationError()
-                    }
-                    return try await self.preparedDownloadedUserScript(content, replacing: current)
-                },
-                commit: { prepared in
-                    guard let index = self.indexOfUserScript(withId: scriptID),
-                          mutationRevision == self.scriptMutationRevision(scriptID)
-                    else { return false }
+            _ = try await Self.withTimeout(seconds: Self.effectiveScriptOperationTimeout) {
+                try await UserScriptUpdateOperation.run(
+                    downloadURL: url,
+                    fetch: { url in try await self.downloadUserScriptContent(from: url) },
+                    isCurrent: {
+                        guard let current = self.userScript(withId: scriptID) else { return false }
+                        return mutationRevision == self.scriptMutationRevision(scriptID)
+                            && current.url == expectedURL
+                    },
+                    prepare: { content in
+                        guard let current = self.userScript(withId: scriptID) else {
+                            throw CancellationError()
+                        }
+                        return try await self.preparedDownloadedUserScript(content, replacing: current)
+                    },
+                    commit: { prepared in
+                        guard let index = self.indexOfUserScript(withId: scriptID),
+                              mutationRevision == self.scriptMutationRevision(scriptID)
+                        else { return false }
 
-                    var updated = self.updatedUserScript(
-                        self.userScripts[index],
-                        from: prepared.parsed,
-                        content: prepared.content,
-                        resources: prepared.resources,
-                        preserveDisplayMetadata: false
-                    )
-                    if updated.description == "Default userscript - downloading..." {
-                        updated.description = ""
+                        var updated = self.updatedUserScript(
+                            self.userScripts[index],
+                            from: prepared.parsed,
+                            content: prepared.content,
+                            resources: prepared.resources,
+                            preserveDisplayMetadata: false
+                        )
+                        if updated.description == "Default userscript - downloading..." {
+                            updated.description = ""
+                        }
+                        if updated.version == "Downloading..." {
+                            updated.version = updated.version.isEmpty ? "Downloaded" : updated.version
+                        }
+                        guard self.writeUserScriptFiles(updated) else {
+                            throw CocoaError(.fileWriteUnknown)
+                        }
+                        self.userScripts[index] = updated
+                        if origin == .local { self.recordScriptMutation(scriptID) }
+                        // A deferred or failed metadata save does not undo the completed download.
+                        // The persistence helper keeps it pending for retry.
+                        let saved = (try? await self.persistDownloadedUserScript(scriptID)) ?? false
+                        if saved { self.logger.info("✅ Downloaded and saved: \(updated.name)") }
+                        if self.isOfficialAdGuardExtra(updated) {
+                            await self.refreshAdGuardExtraHostManifestIfNeeded(for: updated)
+                        }
+                        return saved
                     }
-                    if updated.version == "Downloading..." {
-                        updated.version = updated.version.isEmpty ? "Downloaded" : updated.version
-                    }
-                    guard self.writeUserScriptFiles(updated) else {
-                        throw CocoaError(.fileWriteUnknown)
-                    }
-                    self.userScripts[index] = updated
-                    if origin == .local { self.recordScriptMutation(scriptID) }
-                    // A deferred or failed metadata save does not undo the completed download.
-                    // The persistence helper keeps it pending for retry.
-                    let saved = (try? await self.persistDownloadedUserScript(scriptID)) ?? false
-                    if saved { self.logger.info("✅ Downloaded and saved: \(updated.name)") }
-                    if self.isOfficialAdGuardExtra(updated) {
-                        await self.refreshAdGuardExtraHostManifestIfNeeded(for: updated)
-                    }
-                    return saved
-                }
-            )
+                )
+            }
         } catch is CancellationError {
             return
         } catch {
@@ -2460,7 +2155,7 @@ public class UserScriptManager: ObservableObject {
         invalidateUserScriptFileExistsCache(for: userScript.id)
         var success = false
         let fileName = "\(userScript.id.uuidString).user.js"
-        [groupScriptsDirectoryURL, fallbackScriptsDirectoryURL].compactMap { $0 }.forEach {
+        writableScriptsDirectories.forEach {
             dirURL in
             let fileURL = dirURL.appendingPathComponent(fileName)
             do {
@@ -2529,7 +2224,7 @@ public class UserScriptManager: ObservableObject {
 
         if let sourceURL = existing.url,
            UserStyleSupport.expectedPreprocessor(for: sourceURL) != nil,
-           !UserStyleSupport.isUserStyleContent(content) {
+           !downloaded.isUserStyle {
             throw UserScriptImportError.missingMetadata
         }
 
@@ -2693,7 +2388,21 @@ public class UserScriptManager: ObservableObject {
         await waitUntilReady()
         guard !restoredScripts.isEmpty else { return }
 
+        // Compile non-built-in Less/Stylus sources off the main actor ahead of the snapshot
+        // so writeUserScriptFiles can emit the required compiled sidecar in a fresh process.
+        let styleSources = Set(
+            restoredScripts
+                .filter { $0.isUserStyle && !isDefaultUserScript($0) && !$0.content.isEmpty }
+                .map(\.content)
+        )
+        let compiledStyleBodies: [String: String] = styleSources.isEmpty ? [:] : await Task.detached(priority: .userInitiated) {
+            styleSources.reduce(into: [String: String]()) { bodies, source in
+                bodies[source] = UserStyleSupport.parsed(from: source)?.compiledArtifact?.body
+            }
+        }.value
+
         var mergedScripts = userScripts
+        var builtInNeedsSource = false
 
         for restoredScript in restoredScripts {
             guard restoredScript.url?.absoluteString != BuiltInUserScripts.retiredYouTubeAdBlockURL,
@@ -2702,12 +2411,43 @@ public class UserScriptManager: ObservableObject {
                 continue
             }
 
+            // Built-ins always take their code from the catalog, never from a backup file.
+            if isDefaultUserScript(restoredScript) {
+                let targetIdentity = restoredScript.url.flatMap {
+                    UserScriptPersistence.canonicalRemoteURLIdentity($0.absoluteString, isLocal: false)
+                }
+                guard let index = mergedScripts.firstIndex(where: { script in
+                    guard !script.isLocal else { return false }
+                    if script.url == restoredScript.url { return true }
+                    guard let targetIdentity, let url = script.url?.absoluteString else { return false }
+                    return UserScriptPersistence.canonicalRemoteURLIdentity(url, isLocal: false) == targetIdentity
+                }) else { continue }
+                if restoredScript.isEnabled && !mergedScripts[index].isDownloaded {
+                    builtInNeedsSource = true
+                }
+                mergedScripts[index].isEnabled = restoredScript.isEnabled
+                mergedScripts[index].updatesAutomatically = restoredScript.updatesAutomatically
+                mergedScripts[index].autoUpdateOptIn =
+                    restoredScript.updatesAutomatically && restoredScript.autoUpdateOptIn
+                mergedScripts[index].category = restoredScript.category
+                latestUserScriptIntentValues[mergedScripts[index].id] = restoredScript.isEnabled
+                continue
+            }
+
             let existingIndex = UserScriptRestoreMatcher.matchingIndex(
                 for: restoredScript,
                 in: mergedScripts
             )
             let targetID = existingIndex.map { mergedScripts[$0].id } ?? restoredScript.id
-            let scriptToRestore = backupCopy(of: restoredScript, id: targetID)
+            var scriptToRestore = backupCopy(of: restoredScript, id: targetID)
+            if let compiledBody = compiledStyleBodies[scriptToRestore.content] {
+                scriptToRestore.compiledStyleBody = compiledBody
+            }
+            // Disk and sidecar writes must succeed before mutating the record.
+            guard writeUserScriptFiles(scriptToRestore) else {
+                logger.error("❌ Failed to write restored script files for \(restoredScript.name)")
+                continue
+            }
             // The backup is now the latest choice; an earlier toggle in this
             // session must not be replayed over it by the next disk sync.
             latestUserScriptIntentValues[targetID] = scriptToRestore.isEnabled
@@ -2718,7 +2458,6 @@ public class UserScriptManager: ObservableObject {
                 mergedScripts.append(scriptToRestore)
             }
 
-            _ = writeUserScriptFiles(scriptToRestore)
             NotificationCenter.default.post(
                 name: .userScriptManagerDidUpsertUserScript,
                 object: self,
@@ -2739,9 +2478,24 @@ public class UserScriptManager: ObservableObject {
         // the stale pre-restore state and clobber the restore, leaving the userscript
         // section empty. (#485)
         _ = await dataManager.saveDataImmediately()
+        if builtInNeedsSource {
+            startDeferredStartupMaintenance()
+        }
     }
 
     // MARK: - Public Methods
+
+    private func applySyncedState(_ state: UserScriptSyncedState, toNewScriptWithID id: UUID) async {
+        let rawID = id.uuidString
+        if !state.disabledHosts.isEmpty {
+            guard await dataManager.setUserScriptDisabledHosts(state.disabledHosts, forScriptID: rawID) else { return }
+        }
+        if state.siteAccess.onlySelectedSites || !state.siteAccess.hosts.isEmpty {
+            guard await dataManager.setUserScriptSiteAccess(state.siteAccess, forScriptID: rawID) else { return }
+        }
+        guard state.isEnabled, let script = userScript(withId: id) else { return }
+        await setUserScript(script, isEnabled: true, origin: .remoteSync)
+    }
 
     @discardableResult
     public func addUserScript(
@@ -2749,7 +2503,8 @@ public class UserScriptManager: ObservableObject {
         nameOverride: String? = nil,
         descriptionOverride: String? = nil,
         category: FilterListCategory? = nil,
-        origin: UserScriptMutationOrigin = .local
+        origin: UserScriptMutationOrigin = .local,
+        syncedState: UserScriptSyncedState? = nil
     ) async -> Error? {
         let startingLocalMutationRevision = origin == .remoteSync ? localMutationRevision : nil
         isLoading = true
@@ -2768,46 +2523,28 @@ public class UserScriptManager: ObservableObject {
             // A .css URL must actually carry a UserStyle metadata block; otherwise the
             // content would be misclassified as a userscript and injected as JS.
             if UserStyleSupport.isUserStyleURL(url), !newUserScript.isUserStyle {
-                hasError = true
-                errorMessage = UserScriptImportError.missingMetadata.errorDescription ?? ""
-                statusDescription = "Download failed"
-                isLoading = false
-                return UserScriptImportError.missingMetadata
+                throw UserScriptImportError.missingMetadata
             }
             let downloadedStyle = await Task.detached(priority: .userInitiated) {
                 UserStyleSupport.parsed(from: newUserScript.content)
             }.value
-            if newUserScript.isUserStyle,
-               let style = downloadedStyle {
+            if newUserScript.isUserStyle, let style = downloadedStyle {
                 if let expected = UserStyleSupport.expectedPreprocessor(for: url),
                    UserStylePreprocessorService.normalize(style.preprocessor) != expected {
-                    let mismatch = UserScriptImportError.stylePreprocessorMismatch(expected: expected, declared: style.preprocessor)
-                    hasError = true
-                    errorMessage = mismatch.errorDescription ?? ""
-                    statusDescription = "Download failed"
-                    isLoading = false
-                    return mismatch
+                    throw UserScriptImportError.stylePreprocessorMismatch(expected: expected, declared: style.preprocessor)
                 }
                 newUserScript.compiledStyleBody = style.compiledArtifact?.body
-                if !style.isPreprocessorSupported {
-                    hasError = true
-                    errorMessage = UserScriptImportError.unsupportedStylePreprocessor(style.preprocessor).errorDescription ?? ""
-                    statusDescription = "Download failed"
-                    isLoading = false
-                    return UserScriptImportError.unsupportedStylePreprocessor(style.preprocessor)
+                guard style.isPreprocessorSupported else {
+                    throw UserScriptImportError.unsupportedStylePreprocessor(style.preprocessor)
                 }
-                if !style.isCompiled {
-                    hasError = true
-                    errorMessage = UserScriptImportError.styleCompilationFailed(style.compilationError ?? UserScriptImportError.fallbackCompilerError).errorDescription ?? ""
-                    statusDescription = "Download failed"
-                    isLoading = false
-                    return UserScriptImportError.styleCompilationFailed(style.compilationError ?? UserScriptImportError.fallbackCompilerError)
+                guard style.isCompiled else {
+                    throw UserScriptImportError.styleCompilationFailed(style.compilationError ?? UserScriptImportError.fallbackCompilerError)
                 }
             }
             if let name = nameOverride?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty { newUserScript.name = name }
             if let descriptionOverride { newUserScript.description = descriptionOverride.trimmingCharacters(in: .whitespacesAndNewlines) }
             if let category { newUserScript.category = category }
-            newUserScript.isEnabled = true
+            newUserScript.isEnabled = origin != .remoteSync
             newUserScript.isLocal = false
             newUserScript.lastUpdated = Date()
 
@@ -2827,6 +2564,7 @@ public class UserScriptManager: ObservableObject {
             // Check if script already exists
             let existingIndex = userScripts.firstIndex(where: { $0.url == url })
             if let existingIndex {
+                newUserScript.isEnabled = userScripts[existingIndex].isEnabled
                 newUserScript.updatesAutomatically = userScripts[existingIndex].updatesAutomatically
                 newUserScript.autoUpdateOptIn = userScripts[existingIndex].updatesAutomatically && userScripts[existingIndex].autoUpdateOptIn
                 userScripts[existingIndex] = newUserScript
@@ -2851,7 +2589,10 @@ public class UserScriptManager: ObservableObject {
             // Check for duplicates after adding a script
             checkForDuplicatesAndAskForConfirmation()
 
-            await persistUserScriptsNow()
+            let persisted = await persistUserScriptsNow()
+            if existingIndex == nil, persisted, let syncedState {
+                await applySyncedState(syncedState, toNewScriptWithID: newUserScript.id)
+            }
             isLoading = false
             return nil
         } catch {
@@ -2896,9 +2637,8 @@ public class UserScriptManager: ObservableObject {
         var staged = UserScript(name: Self.baseName(for: fileURL), content: content)
         staged.parseMetadata()
         let expectedPreprocessor = UserStyleSupport.expectedPreprocessor(forPath: filename)
-        guard !UserStyleSupport.isUserStylePath(filename)
-                || UserStyleSupport.isUserStyleContent(content)
-        else {
+        // Check the resolved classification, not just UserStyle presence: a userscript block wins.
+        guard !UserStyleSupport.isUserStylePath(filename) || staged.isUserStyle else {
             throw UserScriptImportError.missingMetadata
         }
         if let expectedPreprocessor {
@@ -3023,7 +2763,8 @@ public class UserScriptManager: ObservableObject {
         category: FilterListCategory? = nil,
         localImportIdentity: String? = nil,
         legacyLocalImportMatching: Bool = false,
-        origin: UserScriptMutationOrigin = .local
+        origin: UserScriptMutationOrigin = .local,
+        syncedState: UserScriptSyncedState? = nil
     ) async -> Error? {
         let startingLocalMutationRevision = origin == .remoteSync ? localMutationRevision : nil
         return await performLocalImport(status: "Adding userscript...") {
@@ -3038,7 +2779,8 @@ public class UserScriptManager: ObservableObject {
                 localImportIdentity: localImportIdentity ?? UserScriptImportIdentity.forContent(content),
                 legacyLocalImportMatching: legacyLocalImportMatching,
                 origin: origin,
-                startingLocalMutationRevision: startingLocalMutationRevision
+                startingLocalMutationRevision: startingLocalMutationRevision,
+                syncedState: syncedState
             )
         }
     }
@@ -3055,7 +2797,8 @@ public class UserScriptManager: ObservableObject {
         localImportIdentity: String? = nil,
         legacyLocalImportMatching: Bool = false,
         origin: UserScriptMutationOrigin = .local,
-        startingLocalMutationRevision: UInt64? = nil
+        startingLocalMutationRevision: UInt64? = nil,
+        syncedState: UserScriptSyncedState? = nil
     ) async throws -> UserScript {
         let trimmedContent = rawContent.trimmingCharacters(in: .whitespacesAndNewlines)
 
@@ -3067,10 +2810,15 @@ public class UserScriptManager: ObservableObject {
             throw UserScriptImportError.missingMetadata
         }
 
+        let sourceIsUserStyle = UserScript.detectsUserStyle(in: rawContent)
         let rawContent = try await inlineRemoteStyleImports(in: rawContent)
 
         var tempScript = UserScript(name: "", content: rawContent)
         tempScript.parseMetadata()
+        // A userstyle must remain one after remote Less imports are spliced in.
+        guard !sourceIsUserStyle || tempScript.isUserStyle else {
+            throw UserScriptImportError.missingMetadata
+        }
 
         let importedStyle = await Task.detached(priority: .userInitiated) {
             UserStyleSupport.parsed(from: rawContent)
@@ -3094,20 +2842,19 @@ public class UserScriptManager: ObservableObject {
 
         let stableIdentity = UserScriptImportIdentity.normalized(localImportIdentity)
             ?? UserScriptImportIdentity.forContent(rawContent)
-        let existingIndex = userScripts.firstIndex {
+        let matchExisting: (UserScript) -> Bool = {
             UserScript.matchesLocalImport(
                 existing: $0,
-                // A legacy CloudSync entry deliberately has no identity, so it
-                // retains the old name-based replacement behavior. Normal local
-                // imports pass an explicit file/content identity.
                 stableIdentity: legacyLocalImportMatching ? nil : stableIdentity,
                 canonicalName: canonicalName
             )
         }
+        let existingIndex = userScripts.firstIndex(where: matchExisting)
+        let matchedExisting = existingIndex != nil
 
         let scriptID = existingIndex.flatMap { userScripts[$0].id } ?? UUID()
         var newUserScript = UserScript(id: scriptID, name: canonicalName, url: nil, content: rawContent)
-        newUserScript.isEnabled = existingIndex.map { userScripts[$0].isEnabled } ?? true
+        newUserScript.isEnabled = existingIndex.map { userScripts[$0].isEnabled } ?? (origin != .remoteSync)
         newUserScript.updatesAutomatically = existingIndex.map { userScripts[$0].updatesAutomatically } ?? true
         newUserScript.autoUpdateOptIn = existingIndex.map { userScripts[$0].updatesAutomatically && userScripts[$0].autoUpdateOptIn } ?? false
         newUserScript.isLocal = true
@@ -3148,6 +2895,10 @@ public class UserScriptManager: ObservableObject {
         let processedContent = dependencies.content
         let resourceContents = dependencies.resources
         newUserScript.replaceContentAndParseMetadata(processedContent, compiledBody: tempScript.compiledStyleBody)
+        if !overrideName.isEmpty { newUserScript.name = overrideName }
+        if let descriptionOverride { newUserScript.description = descriptionOverride }
+        newUserScript.updateURL = nil
+        newUserScript.downloadURL = nil
         newUserScript.resourceContents = resourceContents
 
         if let startingLocalMutationRevision,
@@ -3155,12 +2906,48 @@ public class UserScriptManager: ObservableObject {
             throw CancellationError()
         }
 
+        // The script list can change while dependencies download; re-resolve by ID afterward.
+        let currentIndex: Int?
+        if matchedExisting {
+            guard let resolved = indexOfUserScript(withId: scriptID) else { throw CancellationError() }
+            let current = userScripts[resolved]
+            newUserScript.isEnabled = current.isEnabled
+            newUserScript.updatesAutomatically = current.updatesAutomatically
+            newUserScript.autoUpdateOptIn = current.updatesAutomatically && current.autoUpdateOptIn
+            newUserScript.category = categoryOverride ?? current.category
+            currentIndex = resolved
+        } else if let concurrent = userScripts.firstIndex(where: matchExisting) {
+            let current = userScripts[concurrent]
+            var adopted = UserScript(id: current.id, name: newUserScript.name, url: nil, content: processedContent)
+            adopted.isLocal = true
+            adopted.replaceContentAndParseMetadata(processedContent, compiledBody: tempScript.compiledStyleBody)
+            if !overrideName.isEmpty { adopted.name = overrideName }
+            if let descriptionOverride { adopted.description = descriptionOverride }
+            adopted.updateURL = nil
+            adopted.downloadURL = nil
+            adopted.resourceContents = resourceContents
+            adopted.isEnabled = current.isEnabled
+            adopted.updatesAutomatically = current.updatesAutomatically
+            adopted.autoUpdateOptIn = current.updatesAutomatically && current.autoUpdateOptIn
+            adopted.localImportIdentity = UserScript.localImportIdentityForUpdate(
+                existing: current,
+                requestedIdentity: stableIdentity,
+                preserveExistingIdentity: legacyLocalImportMatching
+            ) ?? UserScriptImportIdentity.normalized(stableIdentity)
+            adopted.category = categoryOverride ?? current.category
+            adopted.lastUpdated = Date()
+            newUserScript = adopted
+            currentIndex = concurrent
+        } else {
+            currentIndex = nil
+        }
+
         // Disk and sidecar writes must succeed before any observable mutation.
         guard writeUserScriptFiles(newUserScript) else {
             throw CocoaError(.fileWriteUnknown)
         }
-        if let existingIndex {
-            userScripts[existingIndex] = newUserScript
+        if let currentIndex {
+            userScripts[currentIndex] = newUserScript
             if origin == .local { recordScriptMutation(newUserScript.id) }
             statusDescription = "\(replacedStatusVerb) \(newUserScript.isUserStyle ? "userstyle" : "userscript"): \(newUserScript.name)"
         } else {
@@ -3169,23 +2956,27 @@ public class UserScriptManager: ObservableObject {
             statusDescription = "\(importedStatusVerb) \(newUserScript.isUserStyle ? "userstyle" : "userscript"): \(newUserScript.name)"
         }
 
+        let isNewAddition = currentIndex == nil
         NotificationCenter.default.post(
             name: .userScriptManagerDidImportLocalUserScript,
             object: self,
             userInfo: UserScriptManagerNotificationKey.userInfo(
-                for: newUserScript, origin: origin, isNewAddition: existingIndex == nil
+                for: newUserScript, origin: origin, isNewAddition: isNewAddition
             )
         )
         NotificationCenter.default.post(
             name: .userScriptManagerDidUpsertUserScript,
             object: self,
             userInfo: UserScriptManagerNotificationKey.userInfo(
-                for: newUserScript, origin: origin, isNewAddition: existingIndex == nil
+                for: newUserScript, origin: origin, isNewAddition: isNewAddition
             )
         )
 
         checkForDuplicatesAndAskForConfirmation()
-        await persistUserScriptsNow()
+        let persisted = await persistUserScriptsNow()
+        if isNewAddition, persisted, let syncedState {
+            await applySyncedState(syncedState, toNewScriptWithID: newUserScript.id)
+        }
         return newUserScript
     }
 
@@ -3543,6 +3334,8 @@ public class UserScriptManager: ObservableObject {
                 await self.dataManager.removeUserScript(withId: removedScript.id)
             }
             removeUserScriptFile(removedScript)
+            UserScriptModifiedStore.prune(keeping: userScripts)
+            await UserScriptStorageManager.shared.removeValues(forScriptIDs: [removedScript.id])
 
             statusDescription = "Removed \(removedScript.name)"
 
@@ -3651,40 +3444,77 @@ public class UserScriptManager: ObservableObject {
         } catch {
             return (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
         }
-        // The script list can change while the imports download; resolve by ID afterward.
-        guard let existing = indexOfUserScript(withId: scriptId).map({ userScripts[$0] }) else { return nil }
-        var candidate = existing
-        candidate.replaceContentAndParseMetadata(newContent)
-        if existing.isUserStyle && !candidate.isUserStyle {
+        // Validate and compile/download before reading the live record to commit,
+        // so concurrent iCloud or UI metadata edits are never overwritten by a stale copy.
+        guard let existingSnapshot = indexOfUserScript(withId: scriptId).map({ userScripts[$0] }) else { return nil }
+        var parsed = existingSnapshot
+        parsed.replaceContentAndParseMetadata(newContent)
+        if existingSnapshot.isUserStyle && !parsed.isUserStyle {
             return UserScriptImportError.missingMetadata.errorDescription
         }
-        if candidate.isUserStyle,
+        if parsed.isUserStyle,
            let metadata = UserStyleSupport.parsed(
                from: newContent, compiledBody: nil, compileSource: false
            ),
-           let expected = Self.expectedPreprocessor(for: existing),
+           let expected = Self.expectedPreprocessor(for: existingSnapshot),
            UserStylePreprocessorService.normalize(metadata.preprocessor) != expected
         {
             return UserScriptImportError.stylePreprocessorMismatch(
                 expected: expected, declared: metadata.preprocessor
             ).errorDescription
         }
-        let editedStyle = await Task.detached(priority: .userInitiated) {
-            UserStyleSupport.parsed(from: newContent)
-        }.value
-        if candidate.isUserStyle,
-           let style = editedStyle
-        {
-            if !style.isPreprocessorSupported {
-                return UserScriptImportError.unsupportedStylePreprocessor(style.preprocessor).errorDescription
+        var compiledBody: String?
+        if parsed.isUserStyle {
+            let editedStyle = await Task.detached(priority: .userInitiated) {
+                UserStyleSupport.parsed(from: newContent)
+            }.value
+            if let style = editedStyle {
+                if !style.isPreprocessorSupported {
+                    return UserScriptImportError.unsupportedStylePreprocessor(style.preprocessor).errorDescription
+                }
+                if !style.isCompiled {
+                    return UserScriptImportError.styleCompilationFailed(style.compilationError ?? UserScriptImportError.fallbackCompilerError).errorDescription
+                }
+                compiledBody = style.compiledArtifact?.body
             }
-            if !style.isCompiled {
-                return UserScriptImportError.styleCompilationFailed(style.compilationError ?? UserScriptImportError.fallbackCompilerError).errorDescription
-            }
-            candidate.compiledStyleBody = style.compiledArtifact?.body
         }
-        candidate.lastUpdated = Date()
+        // Hydrate prior @resource declarations and cache from disk when the script was off at launch,
+        // so body-only edits stay offline while changed @resource URLs re-download fresh bytes.
+        var previousResources = existingSnapshot.resource
+        var previousResourceContents = existingSnapshot.resourceContents
+        if !parsed.isUserStyle && (existingSnapshot.content.isEmpty || (!parsed.resource.isEmpty && previousResourceContents.isEmpty)) {
+            let (hydratedResources, diskContents) = await Task.detached {
+                let hydrated = existingSnapshot.content.isEmpty ? Self.hydrateUserScriptFromDisk(existingSnapshot) : existingSnapshot
+                return (hydrated.resource, Self.readUserScriptResourcesOffMain(hydrated))
+            }.value
+            previousResources = hydratedResources
+            if previousResourceContents.isEmpty, let diskContents {
+                previousResourceContents = diskContents
+            }
+        }
+        let finalResources: [String: String]
+        if parsed.isUserStyle || parsed.resource.isEmpty {
+            finalResources = [:]
+        } else if parsed.resource != previousResources {
+            do {
+                finalResources = try await Self.withTimeout(seconds: Self.effectiveScriptOperationTimeout) {
+                    try await self.processResourceDirectives(parsed)
+                }
+            } catch {
+                return (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+            }
+        } else {
+            finalResources = previousResourceContents
+        }
+
         guard let index = indexOfUserScript(withId: scriptId) else { return nil }
+        var candidate = userScripts[index]
+        candidate.replaceContentAndParseMetadata(newContent, compiledBody: compiledBody)
+        if userScripts[index].isUserStyle && !candidate.isUserStyle {
+            return UserScriptImportError.missingMetadata.errorDescription
+        }
+        candidate.resourceContents = finalResources
+        candidate.lastUpdated = Date()
         guard writeUserScriptFiles(candidate) else {
             return String(localized: "Couldn't save the edited source.", comment: "Userstyle editor save error")
         }
@@ -3797,15 +3627,19 @@ public class UserScriptManager: ObservableObject {
         return BackgroundUpdateSchedule.intervalHours(dataManager.autoUpdateIntervalHours) * 3600
     }
 
-    /// Evicts downloaded copies at a successful checkpoint, never local imports or the record.
+    /// Evicts downloaded copies at a successful checkpoint, never local imports, the record,
+    /// or scripts whose automatic updates are paused/disabled (re-enabling would pull a newer version).
     @discardableResult
     public func removeDisabledRemoteScriptDownloads(disabledScriptIDs: Set<UUID>) async -> Bool {
-        // Another process may have enabled a script since this one loaded (#1041).
+        // Another process may have enabled a script or frozen its version since this one loaded (#1041).
         _ = await dataManager.refreshFromDiskIfModified(forceRead: true)
-        let persistedDisabledIDs = Set(dataManager.getUserScripts().filter { !$0.isEnabled }.map(\.id))
+        let categoryEnabled = dataManager.autoUpdateUserScriptsEnabled
+        let persistedEvictableIDs = Set(dataManager.getUserScripts().filter {
+            !$0.isEnabled && $0.effectivelyUpdatesAutomatically(categoryEnabled: categoryEnabled)
+        }.map(\.id))
         let eligibleIDs = Set(userScripts.filter {
-            !$0.isEnabled && !$0.isLocal && $0.resolvedDownloadURL != nil
-                && disabledScriptIDs.contains($0.id) && persistedDisabledIDs.contains($0.id)
+            !$0.isEnabled && $0.effectivelyUpdatesAutomatically(categoryEnabled: categoryEnabled)
+                && disabledScriptIDs.contains($0.id) && persistedEvictableIDs.contains($0.id)
         }.map(\.id))
         var clearedIDs = userScriptsPendingPersistence.intersection(eligibleIDs)
         var succeeded = true
@@ -3882,12 +3716,24 @@ public class UserScriptManager: ObservableObject {
         var updatedScriptIDs = Set<UUID>()
         let now = Int64(Date().timeIntervalSince1970)
 
+        let passDeadline = ProcessInfo.processInfo.systemUptime + Self.effectiveAutoUpdatePassTimeout
         for candidate in candidates {
             await progressCallback?(
                 AutoUpdateProgress(completed: completed, total: total, currentScriptName: candidate.name)
             )
+            let remaining = passDeadline - ProcessInfo.processInfo.systemUptime
+            guard remaining > 0 else {
+                failedCount += 1
+                errors.append(candidate.name + ": " + URLError(.timedOut).localizedDescription)
+                logger.error("❌ Auto-update pass deadline reached before \(candidate.name)")
+                completed += 1
+                continue
+            }
             do {
-                let updated = try await updateSingleScript(candidate)
+                let scriptBudget = min(Self.effectiveScriptOperationTimeout, remaining)
+                let updated = try await Self.withTimeout(seconds: scriptBudget) {
+                    try await self.updateSingleScript(candidate)
+                }
                 verifiedTimes[candidate.id.uuidString] = now
                 if updated {
                     updatedCount += 1
@@ -4016,6 +3862,9 @@ public class UserScriptManager: ObservableObject {
                     throw CocoaError(.fileWriteUnknown)
                 }
                 self.userScripts[index] = updated
+                if updated.resolvedDownloadURL != downloadURL {
+                    UserScriptModifiedStore.prune(keeping: self.userScripts)
+                }
                 if recordMutation {
                     self.recordScriptMutation(candidate.id)
                 }
@@ -4038,13 +3887,12 @@ public class UserScriptManager: ObservableObject {
 
         #if DEBUG
         let enabledScripts = userScripts.filter { $0.isEnabled }
-        let matchingScripts = enabledScripts.filter { $0.matches(target: target) }
-        let runnableScripts = matchingScripts.filter {
-            !isUserScript($0, disabledOnHost: host)
-                && !isSuppressedOrOutsideScopedHosts($0, host: host)
+        let eligibleForSite = enabledScripts.filter {
+            !isUserScript($0, disabledOnHost: host) && !isSuppressedOrOutsideScopedHosts($0, host: host)
         }
+        let runnableScripts = eligibleForSite.filter { $0.matches(target: target) }
         logger.debug(
-            "🎯 Userscript match summary for URL \(url, privacy: .public): enabled=\(enabledScripts.count), matched=\(matchingScripts.count), runnable=\(runnableScripts.count)"
+            "🎯 Userscript match summary for URL \(url, privacy: .public): enabled=\(enabledScripts.count), runnable=\(runnableScripts.count)"
         )
         return runnableScripts
         #else
@@ -4058,15 +3906,11 @@ public class UserScriptManager: ObservableObject {
     }
 
     public func pageUserScripts(for url: String) -> [(script: UserScript, disabledForSite: Bool)] {
-        guard !BlockingPauseStore.isPaused(.userScripts) else { return [] }
-        guard let target = UserScript.MatchTarget(url: url) else { return [] }
+        guard !BlockingPauseStore.isPaused(.userScripts), let target = UserScript.MatchTarget(url: url) else { return [] }
         let host = target.parsedURL.host
         return userScripts
-            .filter { $0.isEnabled && $0.matches(target: target) }
-            .filter { !isSuppressedOrOutsideScopedHosts($0, host: host) }
-            .map { script in
-                (script: script, disabledForSite: isUserScript(script, disabledOnHost: host))
-            }
+            .filter { $0.isEnabled && $0.matches(target: target) && !isSuppressedOrOutsideScopedHosts($0, host: host) }
+            .map { ($0, isUserScript($0, disabledOnHost: host)) }
     }
 
     private func isOfficialAdGuardExtra(_ script: UserScript) -> Bool {
@@ -4074,11 +3918,8 @@ public class UserScriptManager: ObservableObject {
     }
 
     private func isStandaloneTinyShield(_ script: UserScript) -> Bool {
-        guard !script.isLocal else { return false }
-        if script.url?.absoluteString == BuiltInUserScripts.tinyShieldURL {
-            return true
-        }
-        return script.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "tinyshield"
+        !script.isLocal && (script.url?.absoluteString == BuiltInUserScripts.tinyShieldURL
+            || script.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "tinyshield")
     }
 
     private var isStandaloneTinyShieldEnabled: Bool {
@@ -4086,33 +3927,22 @@ public class UserScriptManager: ObservableObject {
     }
 
     private func activeAdGuardExtraManifest(for script: UserScript) -> AdGuardExtraHostManifest? {
-        guard isOfficialAdGuardExtra(script), !script.version.isEmpty else { return nil }
-        guard let manifest = AdGuardExtraHostManifest.loadCached(directories: Self.scriptsDirectoryURLs()),
-              manifest.matchesVersion(script.version)
-        else { return nil }
+        guard isOfficialAdGuardExtra(script), !script.version.isEmpty,
+              let manifest = AdGuardExtraHostManifest.loadCached(directories: Self.scriptsDirectoryURLs()),
+              manifest.matchesVersion(script.version) else { return nil }
         return manifest
     }
 
     private func currentAdGuardExtraManifestRevisionToken() -> String? {
-        guard let adGuardExtra = userScripts.first(where: { isOfficialAdGuardExtra($0) && $0.isEnabled }),
-              let manifest = activeAdGuardExtraManifest(for: adGuardExtra)
-        else { return nil }
-        return manifest.revisionToken
+        userScripts.first(where: { isOfficialAdGuardExtra($0) && $0.isEnabled })
+            .flatMap { activeAdGuardExtraManifest(for: $0)?.revisionToken }
     }
 
     private func isSuppressedOrOutsideScopedHosts(_ script: UserScript, host: String) -> Bool {
-        if isTwitchAdGuardExtraSuppressed(script, host: host) {
-            return true
+        if isTwitchAdGuardExtraSuppressed(script, host: host) { return true }
+        if isOfficialAdGuardExtra(script), let manifest = activeAdGuardExtraManifest(for: script) {
+            return !manifest.allowsAdGuardExtra(onHost: host, standaloneTinyShieldActive: isStandaloneTinyShieldEnabled)
         }
-
-        if isOfficialAdGuardExtra(script),
-           let manifest = activeAdGuardExtraManifest(for: script) {
-            return !manifest.allowsAdGuardExtra(
-                onHost: host,
-                standaloneTinyShieldActive: isStandaloneTinyShieldEnabled
-            )
-        }
-
         if isStandaloneTinyShield(script),
            let adGuardExtra = userScripts.first(where: { isOfficialAdGuardExtra($0) && $0.isEnabled && $0.isDownloaded }),
            let manifest = activeAdGuardExtraManifest(for: adGuardExtra),
@@ -4122,95 +3952,55 @@ public class UserScriptManager: ObservableObject {
            manifest.shouldSuppressStandaloneTinyShield(onHost: host, adGuardExtraRunningOnHost: true) {
             return true
         }
-
         return false
     }
 
     private func isTwitchAdGuardExtraSuppressed(_ script: UserScript, host: String) -> Bool {
         let normalizedHost = host.lowercased()
-        let isTwitchHost = normalizedHost == "twitch.tv" || normalizedHost.hasSuffix(".twitch.tv")
-        guard isTwitchHost else { return false }
-        let name = script.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let isAdGuardExtra = name == "adguard extra"
-        guard isAdGuardExtra else { return false }
-        return userScripts.contains { candidate in
-            candidate.isEnabled
-                && candidate.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-                    == "twitchadsolutions (vaft)"
-        }
+        guard normalizedHost == "twitch.tv" || normalizedHost.hasSuffix(".twitch.tv"),
+              script.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "adguard extra" else { return false }
+        return userScripts.contains { $0.isEnabled && $0.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "twitchadsolutions (vaft)" }
     }
 
-    /// Fetches and caches the version-pinned host manifest for AdGuard Extra so wBlock
-    /// can skip injecting the 900+ KB script on non-matching hosts (#1139).
-    /// Best-effort: failures leave existing behavior (`*://*/*` fallback) intact.
     @discardableResult
-    public func refreshAdGuardExtraHostManifestIfNeeded(
-        for explicitScript: UserScript? = nil,
-        force: Bool = false
-    ) async -> Bool {
-        let targetScript = explicitScript
-            ?? userScripts.first(where: { isOfficialAdGuardExtra($0) && $0.isEnabled && $0.isDownloaded })
-        guard let script = targetScript,
-              isOfficialAdGuardExtra(script),
-              !script.version.isEmpty
-        else { return false }
-
+    public func refreshAdGuardExtraHostManifestIfNeeded(for explicitScript: UserScript? = nil, force: Bool = false) async -> Bool {
+        let targetScript = explicitScript ?? userScripts.first(where: { isOfficialAdGuardExtra($0) && $0.isEnabled && $0.isDownloaded })
+        guard let script = targetScript, isOfficialAdGuardExtra(script), !script.version.isEmpty else { return false }
         let directories = Self.scriptsDirectoryURLs()
-        if !force,
-           let cached = AdGuardExtraHostManifest.loadCached(directories: directories),
-           cached.matchesVersion(script.version) {
+        if !force, let cached = AdGuardExtraHostManifest.loadCached(directories: directories), cached.matchesVersion(script.version) {
             return false
         }
-
-        let manifestURL: URL
         #if DEBUG
-        manifestURL = Self.adGuardExtraHostManifestURLOverrideForTesting ?? AdGuardExtraHostManifest.defaultRemoteURL
+        let manifestURL = Self.adGuardExtraHostManifestURLOverrideForTesting ?? AdGuardExtraHostManifest.defaultRemoteURL
         #else
-        manifestURL = AdGuardExtraHostManifest.defaultRemoteURL
+        let manifestURL = AdGuardExtraHostManifest.defaultRemoteURL
         #endif
-
         do {
             var request = URLRequest(url: manifestURL)
             request.cachePolicy = .reloadIgnoringLocalCacheData
             let (data, response) = try await urlSession.data(for: request)
-            if let http = response as? HTTPURLResponse, http.statusCode != 200 {
-                return false
-            }
+            if let http = response as? HTTPURLResponse, http.statusCode != 200 { return false }
             guard let manifest = AdGuardExtraHostManifest.decode(data: data) else {
-                logger.warning("⚠️ Ignored invalid AdGuard Extra host manifest payload")
+                logger.warning("Ignored invalid AdGuard Extra host manifest payload")
                 return false
             }
             if let cached = AdGuardExtraHostManifest.loadCached(directories: directories),
-               cached.version == manifest.version,
-               cached.scriptSha256 == manifest.scriptSha256 {
-                return false
-            }
-            guard AdGuardExtraHostManifest.saveCached(data: data, directories: directories) else {
-                return false
-            }
+               cached.version == manifest.version, cached.scriptSha256 == manifest.scriptSha256 { return false }
+            guard AdGuardExtraHostManifest.saveCached(data: data, directories: directories) else { return false }
             cachedPayloadRevision = nil
             cachedPayloadManifestToken = nil
             Self.invalidateDocumentStartExecutionCache()
-            logger.info(
-                "✅ Cached AdGuard Extra host manifest v\(manifest.version) (\(manifest.hostCount) hosts, \(manifest.tinyShieldDomainCount) tinyShield domains)"
-            )
             return true
         } catch {
-            logger.warning("⚠️ Failed to refresh AdGuard Extra host manifest: \(error.localizedDescription)")
+            logger.warning("Failed to refresh AdGuard Extra host manifest: \(error.localizedDescription)")
             return false
         }
     }
 
     @discardableResult
-    public func setUserScript(
-        withId scriptID: UUID,
-        disabledOnHost host: String,
-        disabled: Bool,
-        includingParents: Bool = false
-    ) async -> Bool {
-        guard indexOfUserScript(withId: scriptID) != nil else { return false }
-        guard let normalizedHost = DisabledSitesNormalizer.normalizedDomain(host) else { return false }
-
+    public func setUserScript(withId scriptID: UUID, disabledOnHost host: String, disabled: Bool, includingParents: Bool = false) async -> Bool {
+        guard indexOfUserScript(withId: scriptID) != nil,
+              let normalizedHost = DisabledSitesNormalizer.normalizedDomain(host) else { return false }
         if !disabled {
             var access = dataManager.userScriptSiteAccess(forScriptID: scriptID.uuidString)
             if access.onlySelectedSites && !access.allows(host: normalizedHost) {
@@ -4230,26 +4020,15 @@ public class UserScriptManager: ObservableObject {
         return await dataManager.setUserScriptDisabledHosts(disabledHosts.sorted(), forScriptID: scriptID.uuidString)
     }
 
-    /// Per-script host settings and the site-wide userscripts switch (#835)
-    /// both stop a script; every execution gate goes through here.
     public func isUserScript(_ userScript: UserScript, disabledOnHost host: String) -> Bool {
         if dataManager.areUserScriptsDisabled(onHost: host) { return true }
-        let disabledHosts = dataManager.getUserScriptDisabledHosts(forScriptID: userScript.id.uuidString)
-        return !dataManager.userScriptSiteAccess(forScriptID: userScript.id.uuidString)
-            .allows(host: host, excludedHosts: disabledHosts)
+        let id = userScript.id.uuidString
+        return !dataManager.userScriptSiteAccess(forScriptID: id).allows(host: host, excludedHosts: dataManager.getUserScriptDisabledHosts(forScriptID: id))
     }
 
-    func disabledHosts(forScriptID id: UUID) -> [String] {
-        dataManager.getUserScriptDisabledHosts(forScriptID: id.uuidString)
-    }
-
-    func siteAccess(forScriptID id: UUID) -> UserScriptSiteAccess {
-        dataManager.userScriptSiteAccess(forScriptID: id.uuidString)
-    }
-
-    func areUserScriptsDisabled(onHost host: String) -> Bool {
-        dataManager.areUserScriptsDisabled(onHost: host)
-    }
+    func disabledHosts(forScriptID id: UUID) -> [String] { dataManager.getUserScriptDisabledHosts(forScriptID: id.uuidString) }
+    func siteAccess(forScriptID id: UUID) -> UserScriptSiteAccess { dataManager.userScriptSiteAccess(forScriptID: id.uuidString) }
+    func areUserScriptsDisabled(onHost host: String) -> Bool { dataManager.areUserScriptsDisabled(onHost: host) }
 
     func isAutoUpdateEnabledFromDisk() async -> Bool {
         await dataManager.waitUntilLoaded()
@@ -4265,51 +4044,30 @@ public class UserScriptManager: ObservableObject {
         return saved
     }
 
-    /// Confirms removal of pending duplicate userscripts
     public func confirmDuplicateRemoval() {
         let requested = pendingDuplicatesToRemove
         pendingDuplicatesToRemove = []
         showingDuplicatesAlert = false
-
         Task { @MainActor in
             guard let count = await removeDuplicateUserScripts(requested) else { return }
             statusDescription = "Removed \(count) duplicate userscript\(count == 1 ? "" : "s")"
-            logger.info("✅ Removed \(count) duplicate userscripts")
         }
     }
 
-    /// Cancels removal of pending duplicate userscripts
     public func cancelDuplicateRemoval() {
-        logger.info("❌ User cancelled removal of duplicate userscripts")
         pendingDuplicatesToRemove = []
         showingDuplicatesAlert = false
         statusDescription = "Duplicate removal cancelled"
     }
 
-    /// Called when userscript initial setup finishes (onboarding completed or a backup
-    /// restored). The script set is now settled, so run the duplicate check.
-    public func markInitialSetupComplete() {
-        logger.info("✅ Initial setup complete; checking for duplicate userscripts")
-        checkForDuplicatesAndAskForConfirmation()
-    }
+    public func markInitialSetupComplete() { checkForDuplicatesAndAskForConfirmation() }
 
     public func simulateFreshInstall() async {
-        logger.info("🧪 Simulating fresh install for testing")
-
         isReady = false
-        metadataPrefetchTask?.cancel()
-        metadataPrefetchTask = nil
-
-        // Clear all existing userscripts to simulate fresh install
+        metadataPrefetchTask?.cancel(); metadataPrefetchTask = nil
         userScripts.removeAll()
-
-        // Re-run setup as if it's the first time, and do not let onboarding continue
-        // until default script placeholders have been recreated.
         await setup()
         isReady = true
         startDeferredStartupMaintenance()
-
-        logger.info("🧪 Fresh install simulation complete")
     }
-
 }

@@ -8,34 +8,17 @@
 import Foundation
 import wBlockCoreService
 
-/// Log severity levels following Swift-Log best practices
 public enum LogLevel: String, Codable, Comparable, CaseIterable {
-    case trace   // Detailed diagnostics, not for production
-    case debug   // High-value operational info
-    case info    // Significant events, recoverable failures
-    case warning // One-time warnings, deprecations
-    case error   // Errors requiring attention
+    case trace, debug, info, warning, error
 
     public static func < (lhs: LogLevel, rhs: LogLevel) -> Bool {
-        let order: [LogLevel] = [.trace, .debug, .info, .warning, .error]
-        guard let lhsIndex = order.firstIndex(of: lhs),
-              let rhsIndex = order.firstIndex(of: rhs) else {
-            return false
-        }
-        return lhsIndex < rhsIndex
+        (allCases.firstIndex(of: lhs) ?? 0) < (allCases.firstIndex(of: rhs) ?? 0)
     }
 }
 
-/// Log category for better organization
 public enum LogCategory: String, Codable {
-    case system = "System"
-    case filterUpdate = "FilterUpdate"
-    case filterApply = "FilterApply"
-    case userScript = "UserScript"
-    case network = "Network"
-    case whitelist = "Whitelist"
-    case autoUpdate = "AutoUpdate"
-    case startup = "Startup"
+    case system = "System", filterUpdate = "FilterUpdate", filterApply = "FilterApply", userScript = "UserScript"
+    case network = "Network", whitelist = "Whitelist", autoUpdate = "AutoUpdate", startup = "Startup"
 }
 
 /// Structured log entry with metadata support
@@ -61,9 +44,17 @@ public struct LogEntry: Identifiable, Codable, Equatable {
         self.timestamp = timestamp
         self.level = level
         self.category = category
-        self.message = Self.sanitizedMessage(message)
-        self.metadata = metadata
+        self.message = Self.sanitizedMessage(Self.clipped(message))
+        self.metadata = metadata?.mapValues(Self.clipped)
         self.count = count
+    }
+
+    /// Upper bound (in Unicode scalars) for a log message and each metadata value.
+    static let maxFieldLength = 1_000
+
+    static func clipped(_ text: String) -> String {
+        let kept = text.unicodeScalars.prefix(maxFieldLength)
+        return kept.endIndex == text.unicodeScalars.endIndex ? text : String(kept) + "…"
     }
 
     static func sanitizedMessage(_ message: String) -> String {
@@ -72,46 +63,33 @@ public struct LogEntry: Identifiable, Codable, Equatable {
     }
 
     var sanitizedForDisplay: LogEntry {
-        let cleaned = Self.sanitizedMessage(message)
-        guard cleaned != message else { return self }
-        return LogEntry(
-            id: id,
-            timestamp: timestamp,
-            level: level,
-            category: category,
-            message: cleaned,
-            metadata: metadata,
-            count: count
-        )
+        let cleaned = Self.sanitizedMessage(Self.clipped(message))
+        let clippedMetadata = metadata?.mapValues(Self.clipped)
+        guard cleaned != message || clippedMetadata != metadata else { return self }
+        return LogEntry(id: id, timestamp: timestamp, level: level, category: category,
+                        message: cleaned, metadata: clippedMetadata, count: count)
     }
 
-    /// Check if this entry can be deduplicated with another
     func canDeduplicate(with other: LogEntry) -> Bool {
-        self.level == other.level &&
-        self.category == other.category &&
-        self.message == other.message &&
-        self.metadata == other.metadata
+        level == other.level && category == other.category && message == other.message && metadata == other.metadata
     }
 
-    /// Compact single-line format
+    private var formattedMetadata: String {
+        metadata?.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: ", ") ?? ""
+    }
+
     var compactFormat: String {
         let time = LogDateFormatters.timeFormatter.string(from: timestamp)
-        let metaStr = metadata?.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: ", ") ?? ""
-        let meta = metaStr.isEmpty ? "" : " (\(metaStr))"
+        let meta = formattedMetadata.isEmpty ? "" : " (\(formattedMetadata))"
         let countStr = count > 1 ? " ×\(count)" : ""
         return "\(time) [\(level.rawValue.uppercased())] \(category.rawValue): \(message)\(meta)\(countStr)"
     }
 
-    /// Export format for txt file
     var exportFormat: String {
         let time = LogDateFormatters.exportTimeFormatter.string(from: timestamp)
         var lines = ["\(time) [\(level.rawValue.uppercased())] \(category.rawValue): \(message)"]
-        if let metadata = metadata, !metadata.isEmpty {
-            lines.append("  Metadata: \(metadata.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: ", "))")
-        }
-        if count > 1 {
-            lines.append("  Repeated: \(count) times")
-        }
+        if !formattedMetadata.isEmpty { lines.append("  Metadata: \(formattedMetadata)") }
+        if count > 1 { lines.append("  Repeated: \(count) times") }
         return lines.joined(separator: "\n")
     }
 
@@ -123,6 +101,8 @@ public actor ConcurrentLogManager {
     private let maxLogEntries: Int = 5_000
     private let cleanupThreshold: Int = 6_000
     private let deduplicationWindow: TimeInterval = 60 // 1 minute
+    /// Drop oversized persisted logs unread (e.g. from builds without per-entry caps).
+    private let maxPersistedLogBytes = 64 * 1024 * 1024
 
     private var logEntries: [LogEntry] = []
     private let iso8601Formatter = ISO8601DateFormatter()
@@ -214,22 +194,16 @@ public actor ConcurrentLogManager {
         log(.error, category, message, metadata: metadata, file: file, function: function, line: line)
     }
 
-    /// Logs an error together with a full description of the thrown value
-    /// (domain, code, underlying errors) under the `error` metadata key.
     public func error(_ category: LogCategory, _ message: String, error: Error,
                       metadata: [String: String] = [:],
                       file: String = #file, function: String = #function, line: Int = #line) {
-        var merged = metadata
-        merged["error"] = LogErrorDescriber.describe(error)
-        log(.error, category, message, metadata: merged, file: file, function: function, line: line)
+        log(.error, category, message, metadata: metadata.merging(["error": LogErrorDescriber.describe(error)]) { _, new in new }, file: file, function: function, line: line)
     }
 
     public func warning(_ category: LogCategory, _ message: String, error: Error,
                         metadata: [String: String] = [:],
                         file: String = #file, function: String = #function, line: Int = #line) {
-        var merged = metadata
-        merged["error"] = LogErrorDescriber.describe(error)
-        log(.warning, category, message, metadata: merged, file: file, function: function, line: line)
+        log(.warning, category, message, metadata: metadata.merging(["error": LogErrorDescriber.describe(error)]) { _, new in new }, file: file, function: function, line: line)
     }
 
     // MARK: - Environment
@@ -305,8 +279,12 @@ public actor ConcurrentLogManager {
     public func loadPersistedEntriesIfNeeded() {
         guard !hasLoadedPersistedEntries else { return }
         hasLoadedPersistedEntries = true
-        guard let url = Self.persistedLogURL,
-              let data = try? Data(contentsOf: url),
+        guard let url = Self.persistedLogURL else { return }
+        if let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size > maxPersistedLogBytes {
+            removePersistedEntries()
+            return
+        }
+        guard let data = try? Data(contentsOf: url),
               let saved = try? JSONDecoder().decode([LogEntry].self, from: data),
               !saved.isEmpty else { return }
         let existingIDs = Set(logEntries.map(\.id))
@@ -399,31 +377,27 @@ public actor ConcurrentLogManager {
         return header + entries.map { $0.exportFormat }.joined(separator: "\n\n")
     }
 
-    /// Clear all log entries
     public func clearLogs() {
         logEntries.removeAll()
         persistTask?.cancel()
         persistTask = nil
         removePersistedEntries()
-        _ = drainSharedLog(at: sharedAutoUpdateLogURL())
-        _ = drainSharedLog(at: sharedWebExtensionLogURL())
+        _ = drainSharedLog(at: sharedLogURL("auto_update.log"))
+        _ = drainSharedLog(at: sharedLogURL("web_extension.log"))
     }
 
     // MARK: - Shared Auto-Update Log Ingestion
 
-    private func sharedAutoUpdateLogURL() -> URL? {
-        FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: GroupIdentifier.shared.value)?
-            .appendingPathComponent("auto_update.log")
-    }
+    private static let legacyHelperTriggers = ["XPCService", "LaunchAgent", "LegacyLoginItem"]
 
-    private func sharedWebExtensionLogURL() -> URL? {
+    private func sharedLogURL(_ filename: String) -> URL? {
         FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: GroupIdentifier.shared.value)?
-            .appendingPathComponent("web_extension.log")
+            .appendingPathComponent(filename)
     }
 
     public func ingestSharedAutoUpdateLog() {
-        guard let content = drainSharedLog(at: sharedAutoUpdateLogURL()) else { return }
-        guard LogDisplayPreference.isLoggingEnabled else { return }
+        guard let content = drainSharedLog(at: sharedLogURL("auto_update.log")),
+              LogDisplayPreference.isLoggingEnabled else { return }
 
         let lines = content.split(separator: "\n").map(String.init)
         for line in lines {
@@ -439,15 +413,13 @@ public actor ConcurrentLogManager {
             .filter { $0.fields["event"] == "run result" }
         let results = parsedResults.filter {
             let fields = $0.fields
-            let helperTriggers = ["XPCService", "LaunchAgent", "LegacyLoginItem"]
             return !(fields["result"] == "failed"
                 && fields["phase"] == "content blocker reload"
-                && helperTriggers.contains(fields["trigger"] ?? ""))
+                && Self.legacyHelperTriggers.contains(fields["trigger"] ?? ""))
         }
 
         if parsedResults.isEmpty {
-            for line in lines {
-                if parseSharedFieldsLine(line, prefix: "telemetry ") != nil { continue }
+            for line in lines where parseSharedFieldsLine(line, prefix: "telemetry ") == nil {
                 let parsed = parseSharedLine(line)
                 if shouldIgnoreLegacyHelperReloadFailure(parsed.body) { continue }
                 let level: LogLevel = parsed.body.localizedCaseInsensitiveContains("failed") ? .error
@@ -462,13 +434,8 @@ public actor ConcurrentLogManager {
             metadata.removeValue(forKey: "event")
             let outcome = metadata.removeValue(forKey: "result") ?? "unknown"
             let level: LogLevel = outcome == "failed" ? .error : outcome == "deferred" ? .warning : .info
-            log(
-                level,
-                .autoUpdate,
-                LocalizedStrings.format("Auto-update: %@", outcome),
-                metadata: metadata,
-                timestamp: result.timestamp ?? Date()
-            )
+            log(level, .autoUpdate, LocalizedStrings.format("Auto-update: %@", outcome),
+                metadata: metadata, timestamp: result.timestamp ?? Date())
         }
 
         for line in lines where parseSharedFieldsLine(line, prefix: "telemetry ") == nil {
@@ -476,65 +443,43 @@ public actor ConcurrentLogManager {
             if shouldIgnoreLegacyHelperReloadFailure(parsed.body) { continue }
             let isPerFilterFailureSummary = parsed.body.localizedCaseInsensitiveContains("could not check for updates")
                 || parsed.body.localizedCaseInsensitiveContains("Filter checks failed")
-            let level: LogLevel?
-            if parsed.body.localizedCaseInsensitiveContains("failed") {
-                level = .error
-            } else if isPerFilterFailureSummary || parsed.body.localizedCaseInsensitiveContains("deferred") {
-                level = .warning
-            } else {
-                level = nil
-            }
+            let level: LogLevel? = parsed.body.localizedCaseInsensitiveContains("failed") ? .error
+                : (isPerFilterFailureSummary || parsed.body.localizedCaseInsensitiveContains("deferred")) ? .warning : nil
             guard let level else { continue }
             let represented = !isPerFilterFailureSummary && parsedResults.contains { result in
-                guard let rawTimestamp = parsed.timestamp,
-                      let resultTimestamp = result.timestamp else { return false }
+                guard let rawTimestamp = parsed.timestamp, let resultTimestamp = result.timestamp else { return false }
                 return abs(rawTimestamp.timeIntervalSince(resultTimestamp)) < 5
                     && (result.fields["result"] == "failed" || result.fields["result"] == "deferred")
             }
-            if !represented {
-                log(level, .autoUpdate, parsed.body, timestamp: parsed.timestamp ?? Date())
-            }
+            if !represented { log(level, .autoUpdate, parsed.body, timestamp: parsed.timestamp ?? Date()) }
         }
     }
 
     private func shouldIgnoreLegacyHelperReloadFailure(_ body: String) -> Bool {
         let normalized = body.replacingOccurrences(of: "_", with: " ")
-        let helperTriggers = ["XPCService", "LaunchAgent", "LegacyLoginItem"]
         return normalized.contains("Auto-update failed:")
             && normalized.contains("phase=content blocker reload")
-            && helperTriggers.contains { normalized.contains("trigger=\($0)") }
+            && Self.legacyHelperTriggers.contains { normalized.contains("trigger=\($0)") }
     }
 
     private func shouldIgnoreSharedWebExtensionDiagnostic(_ fields: [String: String]) -> Bool {
-        func normalizedValue(for key: String) -> String {
-            fields[key]?.replacingOccurrences(of: " ", with: "_") ?? ""
-        }
-
-        guard normalizedValue(for: "event") == "support_decision",
-              normalizedValue(for: "source") == "background",
-              normalizedValue(for: "outcome") == "unsupported" else { return false }
-        let reason = normalizedValue(for: "reason")
-        return reason == "missing_url"
-            || (reason == "unsupported_scheme" && normalizedValue(for: "protocol") == "favorites:")
+        func value(_ key: String) -> String { fields[key]?.replacingOccurrences(of: " ", with: "_") ?? "" }
+        guard value("event") == "support_decision", value("source") == "background", value("outcome") == "unsupported" else { return false }
+        let reason = value("reason")
+        return reason == "missing_url" || (reason == "unsupported_scheme" && value("protocol") == "favorites:")
     }
 
     public func ingestSharedWebExtensionLog() {
-        guard let content = drainSharedLog(at: sharedWebExtensionLogURL()) else { return }
-        guard LogDisplayPreference.isLoggingEnabled else { return }
+        guard let content = drainSharedLog(at: sharedLogURL("web_extension.log")),
+              LogDisplayPreference.isLoggingEnabled else { return }
 
         for line in content.split(separator: "\n").map(String.init) {
             if let parsed = parseSharedFieldsLine(line, prefix: "diagnostic ") {
                 guard !shouldIgnoreSharedWebExtensionDiagnostic(parsed.fields) else { continue }
                 var metadata = parsed.fields
-                metadata.removeValue(forKey: "event")
-                let event = parsed.fields["event"] ?? "diagnostic"
-                log(
-                    .debug,
-                    .system,
-                    LocalizedStrings.format("Web extension %@", event),
-                    metadata: metadata,
-                    timestamp: parsed.timestamp ?? Date()
-                )
+                let event = metadata.removeValue(forKey: "event") ?? "diagnostic"
+                log(.debug, .system, LocalizedStrings.format("Web extension %@", event),
+                    metadata: metadata, timestamp: parsed.timestamp ?? Date())
             } else {
                 let parsed = parseSharedLine(line)
                 log(.debug, .system, parsed.body, metadata: ["source": "web-extension"], timestamp: parsed.timestamp ?? Date())

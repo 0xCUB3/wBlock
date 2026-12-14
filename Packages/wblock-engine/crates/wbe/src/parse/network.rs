@@ -156,7 +156,8 @@ struct NetOpt {
 
 /// `r.raw` restated with `r`'s exception flag, `important` and `domain=`, so
 /// the runtime engine, which reads raw lines, sees a list's site scope.
-pub(crate) fn restate(r: &NetworkRule) -> String {
+/// Returns `None` if the rewritten line does not parse back as the same rule.
+pub(crate) fn restate(r: &NetworkRule) -> Option<String> {
     let head = strip_inline_comment(&r.raw, r.raw.contains(char::is_whitespace)).trim_end();
     let anchor = index_of_net_anchor(head).unwrap_or(head.len());
     let pattern = head[..anchor].strip_prefix("@@").unwrap_or(&head[..anchor]);
@@ -168,17 +169,36 @@ pub(crate) fn restate(r: &NetworkRule) -> String {
         .filter(|o| !matches!(o.opt, Opt::From | Opt::Important))
         .map(|o| &options[o.text])
         .collect();
-    let domains: Vec<String> = super::cosmetic::domain_texts(&r.from).iter().map(|d| d.replace('|', "\\|")).collect();
+    // Network rule negations are per-rule, so `skip` folds into `exclude`.
+    let mut from = r.from.clone();
+    let own = from.exclude.len();
+    for site in std::mem::take(&mut from.skip) {
+        if !from.exclude[..own].contains(&site) {
+            from.exclude.push(site);
+        }
+    }
+    let domains: Vec<String> = super::cosmetic::domain_texts(&from)
+        .iter()
+        .map(|d| d.replace('|', "\\|"))
+        .collect();
     let domains = (!domains.is_empty()).then(|| format!("domain={}", domains.join("|")));
     parts.extend(r.important.then_some("important"));
     parts.extend(domains.as_deref());
-    format!(
+    let line = format!(
         "{}{}{}{}",
         if r.exception { "@@" } else { "" },
         hosts.map_or(pattern.to_string(), |host| format!("||{host}^")),
         if parts.is_empty() { "" } else { "$" },
         parts.join(","),
+    );
+    let expected_from = from.without_unreachable_excludes();
+    matches!(
+        super::parse_line(&line, r.source),
+        ParsedLine::Rule(Rule::Network(back))
+            if (back.exception, back.important) == (r.exception, r.important)
+                && back.from == expected_from
     )
+    .then_some(line)
 }
 
 /// Line-level facts uBO computes once (`hasWhitespace`, `hasUppercase`,
@@ -405,6 +425,9 @@ fn parse_options(s: &str) -> Result<Vec<NetOpt>, String> {
         out.push(NetOpt { opt, neg, value, text: i..end });
         if end == n {
             return Ok(out);
+        }
+        if !b[end].is_ascii() {
+            return Err(format!("unknown option at `{}`", &s[end..]));
         }
         i = end + 1;
         if i == n {
@@ -1419,10 +1442,13 @@ fn method_list(v: &str) -> MethodList {
         let Some(method) = METHODS.iter().find(|&&m| m == lower) else {
             continue;
         };
-        if neg {
-            list.exclude.push((*method).into());
+        let side = if neg {
+            &mut list.exclude
         } else {
-            list.include.push((*method).into());
+            &mut list.include
+        };
+        if !side.iter().any(|m| m == method) {
+            side.push((*method).into());
         }
     }
     let excluded = list.exclude.clone();
@@ -1514,7 +1540,9 @@ fn build(
             Opt::Ipaddress => runtime.push(with_value("ipaddress", v)),
             Opt::Cname => runtime.push("cname".into()),
             Opt::Top => {
-                parse_domains(v.unwrap_or(""), DomainMode::Net).map_err(|e| invalid(&e))?;
+                let entries =
+                    parse_domains(v.unwrap_or(""), DomainMode::Net).map_err(|e| invalid(&e))?;
+                rule.top = domain_list(entries);
                 runtime.push(with_value("top", v));
             }
             Opt::From => {
@@ -2054,7 +2082,7 @@ mod tests {
             let host = r.from.include.iter().find_map(|m| match m { DomainMatcher::Hostname(h) => Some(h.clone()), _ => None });
             r.from.exclude.push(DomainMatcher::Hostname(format!("sub.{}", host.unwrap_or("ex.org".into()))));
             r.important = !r.important;
-            let restated = restate(&r);
+            let restated = restate(&r).expect(line);
             let ParsedLine::Rule(Rule::Network(mut back)) = parse(&restated, SourceRef::default()) else { panic!("{restated}") };
             back.raw.clone_from(&r.raw);
             assert_eq!(back, r, "{line} -> {restated}");

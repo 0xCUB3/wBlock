@@ -1,5 +1,3 @@
-const ZAPPER_STORAGE_PREFIX = 'wblock.zapperRules.v1:';
-const ZAPPER_META_PREFIX = 'wblock.zapperMeta.v1:';
 const NO_AUTOPLAY_ENABLED_KEY = 'wblock.noAutoplay.enabled.v1';
 const NO_AUTOPLAY_ALLOW_PREFIX = 'wblock.noAutoplayAllow.v1:';
 const NO_AUTOPLAY_NATIVE_MIGRATED_KEY = 'wblock.noAutoplay.nativeMigrated.v1';
@@ -12,7 +10,25 @@ const NATIVE_MESSAGE_TIMEOUT_MS = 3500;
 const POPUP_LOAD_TIMEOUT_MS = 15000;
 const FILTER_UPDATE_POLL_INTERVAL_MS = 500;
 const FILTER_UPDATE_POLL_ATTEMPTS = 120;
+const CONFIG_CACHE_DB_NAME = 'wblockConfigCache';
+const ZAPPER_STATE_DB_NAME = 'wblockZapperState';
+const ZAPPER_STATE_STORE = 'sites';
+const fallbackZapperStore = new Map();
 let resumeInFlight = false;
+
+const $ = (id) => document.getElementById(id);
+const errMsg = (error) => String((error && error.message) || error);
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const clearConfigCache = () => browser.runtime.sendMessage({ action: 'wblock:clearCache' }).catch((error) => {
+    console.warn('[wBlock] Failed to clear configuration cache:', error);
+});
+
+function createEl(tag, className, text) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined) node.textContent = text;
+    return node;
+}
 
 function installPopupAppearanceTracking() {
     const root = document.documentElement;
@@ -30,66 +46,104 @@ function installPopupAppearanceTracking() {
     preference.addEventListener('change', sync);
     window.addEventListener('pageshow', resume);
     window.addEventListener('focus', resume);
-    document.addEventListener('visibilitychange', () => {
-        if (!document.hidden) resume();
-    });
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) resume(); });
     sync();
 }
-
 installPopupAppearanceTracking();
 
 function t(key, substitutions, fallback = '') {
     const message = browser.i18n.getMessage(key, substitutions);
-    if (typeof message === 'string' && message.length > 0) {
-        return message;
-    }
-    return fallback;
+    return typeof message === 'string' && message.length > 0 ? message : fallback;
 }
 
 function localizeStaticPopupText() {
-    const nodes = document.querySelectorAll('[data-i18n]');
-    for (const node of nodes) {
+    for (const node of document.querySelectorAll('[data-i18n]')) {
         const key = node.getAttribute('data-i18n');
-        if (!key) continue;
-        const localized = t(key, undefined, '');
-        if (!localized) continue;
-        node.textContent = localized;
+        const localized = key ? t(key, undefined, '') : '';
+        if (localized) node.textContent = localized;
     }
-}
-
-function normalizeDiagnosticFields(fields) {
-    return Object.fromEntries(
-        Object.entries(fields)
-            .filter(([, value]) => value !== undefined && value !== null && value !== '')
-            .map(([key, value]) => [key, String(value)])
-    );
 }
 
 function withTimeout(promise, timeoutMs, message = 'Operation timed out.') {
     let timer = null;
     return Promise.race([
-        Promise.resolve(promise).finally(() => {
-            if (timer !== null) clearTimeout(timer);
-        }),
-        new Promise((_, reject) => {
-            timer = setTimeout(() => reject(new Error(message)), timeoutMs);
-        }),
+        Promise.resolve(promise).finally(() => { if (timer !== null) clearTimeout(timer); }),
+        new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(message)), timeoutMs); }),
     ]);
 }
 
-// The background times out each native call by action, with room for the
-// native host's slow first launch after an update. A shorter cutoff here
-// reported that launch as a failure.
+function deleteConfigCacheDb() {
+    if (typeof indexedDB === 'undefined' || typeof indexedDB.deleteDatabase !== 'function') return Promise.resolve();
+    return new Promise((resolve) => {
+        try {
+            const req = indexedDB.deleteDatabase(CONFIG_CACHE_DB_NAME);
+            req.onsuccess = req.onerror = req.onblocked = () => resolve();
+        } catch {
+            resolve();
+        }
+    });
+}
+
+function withZapperStateStore(mode, fn) {
+    if (typeof indexedDB === 'undefined' || typeof indexedDB.open !== 'function') return Promise.resolve(fn(null));
+    return new Promise((resolve, reject) => {
+        const req = indexedDB.open(ZAPPER_STATE_DB_NAME, 1);
+        req.onupgradeneeded = () => {
+            if (!req.result.objectStoreNames.contains(ZAPPER_STATE_STORE)) req.result.createObjectStore(ZAPPER_STATE_STORE);
+        };
+        req.onerror = () => reject(req.error || new Error('IndexedDB open failed'));
+        req.onsuccess = () => {
+            const db = req.result;
+            let settled = false;
+            const done = (ok, val) => {
+                if (settled) return;
+                settled = true;
+                try { db.close(); } catch {}
+                if (ok) resolve(val); else reject(val);
+            };
+            try {
+                const tx = db.transaction(ZAPPER_STATE_STORE, mode);
+                const out = fn(tx.objectStore(ZAPPER_STATE_STORE));
+                tx.oncomplete = () => done(true, out && 'result' in out ? out.result : out);
+                tx.onerror = tx.onabort = () => done(false, tx.error || new Error('IndexedDB tx failed'));
+            } catch (err) {
+                done(false, err);
+            }
+        };
+    });
+}
+
+async function readZapperSiteRecord(siteHost) {
+    if (!siteHost) return { rules: [], meta: normalizeSyncMeta(null) };
+    try {
+        const raw = await withZapperStateStore('readonly', (store) => (
+            store ? store.get(siteHost) : fallbackZapperStore.get(siteHost)
+        ));
+        return { rules: normalizeRules(raw && raw.rules), meta: normalizeSyncMeta(raw && raw.meta) };
+    } catch {
+        return { rules: [], meta: normalizeSyncMeta(null) };
+    }
+}
+
+async function writeZapperSiteRecord(siteHost, record) {
+    if (!siteHost) return;
+    const next = { rules: normalizeRules(record.rules), meta: normalizeSyncMeta(record.meta) };
+    try {
+        await withZapperStateStore('readwrite', (store) => (
+            store ? store.put(next, siteHost) : fallbackZapperStore.set(siteHost, next)
+        ));
+    } catch (error) {
+        console.warn('[wBlock] Failed to persist zapper state:', error);
+    }
+}
+
+// The background relays so it can drop its caches around changes; when a Safari
+// relaunch leaves it unloaded, fall back directly and drop the persisted cache.
 async function sendNativeMessage(message) {
-    // The background relays so it can drop its caches around changes.
     const response = await browser.runtime.sendMessage({ action: 'wblock:popup:nativeMessage', message });
     if (response === undefined) {
-        // After a Safari relaunch the non-persistent background stays unloaded, so
-        // nothing answers the relay. An unloaded background has no in-memory cache,
-        // but the persisted config cache survives and would be hydrated on wake, so
-        // drop it here (same key the background clears).
         const result = await browser.runtime.sendNativeMessage('application.id', message);
-        await browser.storage.local.remove('wblockConfigCacheV2');
+        await deleteConfigCacheDb();
         return result;
     }
     if (!response || response.ok !== true) {
@@ -99,271 +153,146 @@ async function sendNativeMessage(message) {
 }
 
 async function logExtensionDiagnostic(fields) {
-    const normalizedFields = normalizeDiagnosticFields(fields);
+    const normalizedFields = Object.fromEntries(
+        Object.entries(fields)
+            .filter(([, value]) => value !== undefined && value !== null && value !== '')
+            .map(([key, value]) => [key, String(value)])
+    );
     console.info('[wBlock] Support diagnostic', normalizedFields);
     try {
-        await sendNativeMessage({
-            action: 'logExtensionDiagnostic',
-            fields: normalizedFields,
-        }, 1200);
+        await sendNativeMessage({ action: 'logExtensionDiagnostic', fields: normalizedFields });
     } catch (error) {
         console.warn('[wBlock] Failed to forward support diagnostic to native log:', error, normalizedFields);
     }
 }
 
 function normalizeRules(rules) {
-    return Array.from(new Set((rules || [])
-        .filter((r) => typeof r === 'string')
-        .map((r) => r.trim())
-        .filter(Boolean)));
+    return Array.from(new Set((rules || []).filter((r) => typeof r === 'string').map((r) => r.trim()).filter(Boolean)));
 }
 
-function rulesSignature(rules) {
-    return normalizeRules(rules).join('\u001f');
-}
-
-function zapperMetaKey(host) {
-    return `${ZAPPER_META_PREFIX}${host}`;
-}
-
-// The content script writes the pending delta into this same meta record, so
-// every field it uses must survive a normalize here.
+// Extension-origin IndexedDB stores both rules and pending sync delta so
+// content-world userscripts cannot tamper with zapper state via storage.local.
 function normalizeSyncMeta(raw) {
     const source = raw && typeof raw === 'object' ? raw : {};
-    const lastLocalEditAt = Number(source.lastLocalEditAt);
-    const lastSyncAt = Number(source.lastSyncAt);
     const pendingSync = Boolean(source.pendingSync);
+    const num = (v) => (Number.isFinite(Number(v)) ? Number(v) : 0);
     return {
         pendingSync,
         // Null marks pending state saved before edits were kept as deltas.
         pendingAdded: !pendingSync ? [] : Array.isArray(source.pendingAdded) ? normalizeRules(source.pendingAdded) : null,
         pendingRemoved: pendingSync ? normalizeRules(source.pendingRemoved) : [],
-        lastLocalEditAt: Number.isFinite(lastLocalEditAt) ? lastLocalEditAt : 0,
-        lastSyncAt: Number.isFinite(lastSyncAt) ? lastSyncAt : 0,
+        lastLocalEditAt: num(source.lastLocalEditAt),
+        lastSyncAt: num(source.lastSyncAt),
         disabled: source.disabled === true,
     };
 }
 
-// Pending edits travel as add/remove deltas. Pushing the full local list after a
-// failed sync would erase rules added from another surface (Share Sheet, another tab).
+// Pending edits travel as add/remove deltas so a failed sync never erases rules added elsewhere.
 function pendingDeltaOf(meta) {
     return meta.pendingAdded === null ? null : { added: meta.pendingAdded, removed: meta.pendingRemoved };
-}
-
-function deltaKey(delta) {
-    return JSON.stringify([delta.added, delta.removed]);
 }
 
 function mergeDelta(base, edit) {
     const added = new Set(base.added);
     const removed = new Set(base.removed);
-    for (const selector of edit.added) {
-        removed.delete(selector);
-        added.add(selector);
-    }
-    for (const selector of edit.removed) {
-        added.delete(selector);
-        removed.add(selector);
-    }
+    for (const selector of edit.added) { removed.delete(selector); added.add(selector); }
+    for (const selector of edit.removed) { added.delete(selector); removed.add(selector); }
     return { added: [...added], removed: [...removed] };
 }
 
-async function getSyncMeta(host) {
-    if (!host) return normalizeSyncMeta(null);
-    try {
-        const key = zapperMetaKey(host);
-        const result = await browser.storage.local.get(key);
-        return normalizeSyncMeta(result[key]);
-    } catch {
-        return normalizeSyncMeta(null);
-    }
-}
-
-async function setSyncMeta(host, patch) {
-    if (!host) return;
-    const key = zapperMetaKey(host);
-    const current = await getSyncMeta(host);
-    const next = normalizeSyncMeta({
-        ...current,
-        ...patch,
-    });
-    await browser.storage.local.set({ [key]: next });
-}
-
-async function cacheZapperState(host, rules, disabled) {
-    if (!host) return;
-    const key = zapperStorageKey(host);
-    await browser.storage.local.set({ [key]: normalizeRules(rules) });
-    await setSyncMeta(host, {
-        pendingSync: false,
-        lastSyncAt: Date.now(),
-        disabled: disabled === true,
-    });
-}
-
-async function migrateLegacyZapperRulesDisabled(host, rules = null) {
-    if (!host) return false;
-    const key = `wblock.zapperRulesDisabled.v1:${host}`;
-    try {
-        const result = await browser.storage.local.get(key);
-        if (result[key] !== true) {
-            return false;
-        }
-        if (Array.isArray(rules) && rules.length > 0) {
-            await syncRulesToNative(host, rules);
-        }
-        const response = await setSiteZapperDisabled(host, true);
-        // Keep the legacy flag unless native confirmed the write, so a failed or timed-out write retries on the next open.
-        if (response && response.ok === true) await browser.storage.local.remove(key);
-        return Boolean(response && response.disabled);
-    } catch (error) {
-        console.warn('[wBlock] Failed to migrate legacy Zapper state:', error);
-        return false;
-    }
+async function setSyncMeta(siteHost, patch) {
+    if (!siteHost) return;
+    const record = await readZapperSiteRecord(siteHost);
+    await writeZapperSiteRecord(siteHost, { rules: record.rules, meta: { ...record.meta, ...patch } });
 }
 
 function normalizeNativeZapperState(response) {
-    if (!response || !Array.isArray(response.rules)) {
-        return null;
-    }
-    return {
-        rules: normalizeRules(response.rules),
-        disabled: response.disabled === true,
-    };
+    if (!response || response.ok !== true || !Array.isArray(response.rules)) return null;
+    return { rules: normalizeRules(response.rules), disabled: response.disabled === true };
 }
 
 // Native's list is authoritative after a sync. A pending delta clears only when no
 // newer edit merged into it while this sync was in flight.
-async function adoptSyncedRules(host, rules, delta) {
+async function adoptSyncedRules(siteHost, rules, delta) {
     const normalized = normalizeRules(rules);
-    await browser.storage.local.set({ [zapperStorageKey(host)]: normalized });
-    const current = pendingDeltaOf(await getSyncMeta(host));
-    const settled = !delta || (current !== null && deltaKey(current) === deltaKey(delta));
-    await setSyncMeta(host, settled
-        ? { pendingSync: false, pendingAdded: [], pendingRemoved: [], lastSyncAt: Date.now() }
-        : { lastSyncAt: Date.now() });
+    const record = await readZapperSiteRecord(siteHost);
+    const current = pendingDeltaOf(record.meta);
+    const settled = !delta || (current !== null && JSON.stringify([current.added, current.removed]) === JSON.stringify([delta.added, delta.removed]));
+    await writeZapperSiteRecord(siteHost, {
+        rules: normalized,
+        meta: {
+            ...record.meta,
+            ...(settled ? { pendingSync: false, pendingAdded: [], pendingRemoved: [] } : {}),
+            lastSyncAt: Date.now(),
+        },
+    });
     return normalized;
 }
 
+async function relayZapperRequest(bgAction, nativeAction, payload, timeoutMessage) {
+    try {
+        return await withTimeout(browser.runtime.sendMessage({ action: bgAction, ...payload }), NATIVE_MESSAGE_TIMEOUT_MS, timeoutMessage);
+    } catch {
+        try {
+            return await sendNativeMessage({ action: nativeAction, ...payload });
+        } catch {
+            return null;
+        }
+    }
+}
+
 // A delta is merged natively; the full list rides along for relays that only forward `rules`.
-async function syncRulesToNative(host, rules, delta = null) {
-    if (!host) return null;
-    const payload = { rules: normalizeRules(rules) };
+async function syncRulesToNative(siteHost, rules, delta = null) {
+    if (!siteHost) return null;
+    const payload = { hostname: siteHost, rules: normalizeRules(rules) };
     if (delta) {
         payload.added = normalizeRules(delta.added);
         payload.removed = normalizeRules(delta.removed);
     }
-    try {
-        const response = await withTimeout(browser.runtime.sendMessage({
-            action: 'wblock:zapper:syncRules',
-            hostname: host,
-            ...payload
-        }), NATIVE_MESSAGE_TIMEOUT_MS, 'Zapper sync timed out.');
-        if (response && Array.isArray(response.rules)) {
-            return await adoptSyncedRules(host, response.rules, delta);
-        }
-        return null;
-    } catch {
-        try {
-            const response = await sendNativeMessage({
-                action: 'syncZapperRules',
-                hostname: host,
-                ...payload
-            });
-            if (response && Array.isArray(response.rules)) {
-                return await adoptSyncedRules(host, response.rules, delta);
-            }
-        } catch {
-            return null;
-        }
-        return null;
-    }
+    const response = await relayZapperRequest('wblock:zapper:syncRules', 'syncZapperRules', payload, 'Zapper sync timed out.');
+    return response && response.ok === true && Array.isArray(response.rules)
+        ? adoptSyncedRules(siteHost, response.rules, delta)
+        : null;
 }
 
-async function reconcileNativeZapperState(host, response) {
+async function reconcileNativeZapperState(siteHost, response) {
     const state = normalizeNativeZapperState(response);
-    if (!state) {
-        return null;
+    if (!state) return null;
+    const { rules: localRules, meta } = await readZapperSiteRecord(siteHost);
+    if (meta.pendingSync && localRules.join('\u001f') !== state.rules.join('\u001f')) {
+        const reconciled = await syncRulesToNative(siteHost, localRules, pendingDeltaOf(meta));
+        await setSyncMeta(siteHost, { disabled: state.disabled });
+        return { rules: Array.isArray(reconciled) ? reconciled : localRules, disabled: state.disabled };
     }
-    const localRules = await loadZapperRules(host);
-    const localSig = rulesSignature(localRules);
-    const nativeSig = rulesSignature(state.rules);
-    const meta = await getSyncMeta(host);
-    if (meta.pendingSync && localSig !== nativeSig) {
-        const reconciled = await syncRulesToNative(host, localRules, pendingDeltaOf(meta));
-        const rules = Array.isArray(reconciled) ? reconciled : localRules;
-        const disabled = state.disabled || await migrateLegacyZapperRulesDisabled(host, rules);
-        await setSyncMeta(host, { disabled });
-        return { rules, disabled };
-    }
-    const disabled = state.disabled || await migrateLegacyZapperRulesDisabled(host, state.rules.length === 0 ? localRules : null);
-    await cacheZapperState(host, state.rules, disabled);
-    return { rules: state.rules, disabled };
-}
-
-async function fetchRulesFromNative(host) {
-    if (!host) return null;
-    try {
-        const response = await withTimeout(browser.runtime.sendMessage({
-            action: 'wblock:zapper:getRules',
-            hostname: host,
-        }), NATIVE_MESSAGE_TIMEOUT_MS, 'Zapper fetch timed out.');
-        return await reconcileNativeZapperState(host, response);
-    } catch {
-        try {
-            const response = await sendNativeMessage({
-                action: 'getZapperRules',
-                hostname: host,
-            });
-            return await reconcileNativeZapperState(host, response);
-        } catch {
-            return null;
-        }
-    }
+    await writeZapperSiteRecord(siteHost, {
+        rules: state.rules,
+        meta: { ...meta, pendingSync: false, pendingAdded: [], pendingRemoved: [], lastSyncAt: Date.now(), disabled: state.disabled === true },
+    });
+    return state;
 }
 
 async function getAuthoritativeZapperState(host, preloadedNative = undefined) {
     if (!host) return { rules: [], disabled: false };
-    const nativeState = preloadedNative !== undefined
-        ? await reconcileNativeZapperState(host, preloadedNative).catch(() => null)
-        : await fetchRulesFromNative(host);
-    if (nativeState && Array.isArray(nativeState.rules)) {
-        return nativeState;
+    let nativeState = null;
+    if (preloadedNative !== undefined) {
+        nativeState = await reconcileNativeZapperState(host, preloadedNative).catch(() => null);
+    } else {
+        const response = await relayZapperRequest('wblock:zapper:getRules', 'getZapperRules', { hostname: host }, 'Zapper fetch timed out.');
+        nativeState = await reconcileNativeZapperState(host, response);
     }
-    const localRules = await loadZapperRules(host);
-    const meta = await getSyncMeta(host);
+    if (nativeState && Array.isArray(nativeState.rules)) return nativeState;
+    const { rules: localRules, meta } = await readZapperSiteRecord(host);
     // Only a pending edit is pushed; the cached list may be older than native's.
-    if (meta.pendingSync) {
-        syncRulesToNative(host, localRules, pendingDeltaOf(meta)).catch(() => {});
-    }
-    return {
-        rules: localRules,
-        disabled: meta.disabled === true,
-    };
+    if (meta.pendingSync) syncRulesToNative(host, localRules, pendingDeltaOf(meta)).catch(() => {});
+    return { rules: localRules, disabled: meta.disabled === true };
 }
 
-async function getAuthoritativeZapperRules(host) {
-    return (await getAuthoritativeZapperState(host)).rules;
-}
-
-function isIpadDevice() {
-    return /iPad/i.test(navigator.userAgent) || (
-        navigator.platform === 'MacIntel' && Number(navigator.maxTouchPoints) > 1
-    );
-}
-
-// Unfolded foldable phones (regular-width inner display) present Safari
-// extension popups as an iPad-style popover even though the UA stays iPhone.
+// Unfolded foldable phones present Safari popups as an iPad-style popover even though the UA stays iPhone.
 function isIosPopoverHost() {
-    if (isIpadDevice()) return true;
-    const screenWidth = Number(window.screen && window.screen.width);
-    const screenHeight = Number(window.screen && window.screen.height);
-    return Number.isFinite(screenWidth) && Number.isFinite(screenHeight)
-        && Math.min(screenWidth, screenHeight) >= 600;
-}
-
-function shouldFillIosPhoneSheet() {
-    return CSS.supports('-webkit-touch-callout', 'none') && !isIosPopoverHost();
+    if (/iPad/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && Number(navigator.maxTouchPoints) > 1)) return true;
+    const sw = Number(window.screen && window.screen.width);
+    const sh = Number(window.screen && window.screen.height);
+    return Number.isFinite(sw) && Number.isFinite(sh) && Math.min(sw, sh) >= 600;
 }
 
 function syncIosPopupPresentation() {
@@ -373,24 +302,16 @@ function syncIosPopupPresentation() {
     root.classList.toggle('ios-phone-sheet', isTouchIos && !usePopover);
     root.classList.toggle('ios-ipad-popover', usePopover);
 }
-
 syncIosPopupPresentation();
 window.addEventListener('resize', syncIosPopupPresentation);
 
 function setError(message, { scrollToTop = true } = {}) {
-    const el = document.getElementById('error');
+    const el = $('error');
     if (!el) return;
-    if (!message) {
-        el.hidden = true;
-        el.textContent = '';
-        return;
-    }
-    el.hidden = false;
-    el.textContent = message;
-    // `#error` lives inside `.popup-sticky` above `.popup-body`, so scrolling
-    // `.popup-body` is never needed on desktop or iPad popovers. Only scroll
-    // the document on iPhone full-height sheets where the header scrolls away.
-    if (scrollToTop && shouldFillIosPhoneSheet() && document.scrollingElement) {
+    el.hidden = !message;
+    el.textContent = message || '';
+    // Only scroll the document on iPhone full-height sheets where the header scrolls away.
+    if (message && scrollToTop && CSS.supports('-webkit-touch-callout', 'none') && !isIosPopoverHost() && document.scrollingElement) {
         document.scrollingElement.scrollTop = 0;
     }
 }
@@ -406,44 +327,31 @@ function replaceChildrenPreservingScroll(container, nodes) {
         container.innerHTML = '';
         for (const node of nodes) container.appendChild(node);
     }
-    if (popupBody && popupBody.scrollTop !== bodyScrollTop) {
-        popupBody.scrollTop = bodyScrollTop;
-    }
-    if (docScroller && docScroller.scrollTop !== docScrollTop) {
-        docScroller.scrollTop = docScrollTop;
-    }
+    if (popupBody && popupBody.scrollTop !== bodyScrollTop) popupBody.scrollTop = bodyScrollTop;
+    if (docScroller && docScroller.scrollTop !== docScrollTop) docScroller.scrollTop = docScrollTop;
 }
 
 function setStatus(text, kind = 'neutral') {
-    const statusEl = document.getElementById('blocking-status');
+    const statusEl = $('blocking-status');
     if (!statusEl) return;
     statusEl.textContent = text;
     statusEl.title = text;
     statusEl.setAttribute('aria-label', text);
     statusEl.classList.remove('is-active', 'is-disabled', 'is-paused', 'is-neutral', 'is-error');
-    if (kind === 'active') statusEl.classList.add('is-active');
-    else if (kind === 'disabled') statusEl.classList.add('is-disabled');
-    else if (kind === 'paused') statusEl.classList.add('is-paused');
-    else if (kind === 'error') statusEl.classList.add('is-error');
-    else statusEl.classList.add('is-neutral');
+    statusEl.classList.add(`is-${['active', 'disabled', 'paused', 'error'].includes(kind) ? kind : 'neutral'}`);
 }
 
 let filterUpdatePollPromise = null;
 let filterUpdatePollToken = 0;
-
 let filterUpdateDoneTimer = null;
 
-// The button shows progress and success; the line under the actions only
-// explains a failure.
+// The button shows progress and success; the line under the actions only explains a failure.
 function renderFilterUpdateStatus(snapshot) {
-    const button = document.getElementById('update-filters');
-    const statusEl = document.getElementById('filter-update-status');
+    const button = $('update-filters');
+    const statusEl = $('filter-update-status');
     if (!button || !statusEl) return;
-
     const state = snapshot && typeof snapshot.state === 'string' ? snapshot.state : 'idle';
     const running = state === 'running';
-    // The checkmark marks an update finishing while the popup is open, not
-    // the result of one that finished earlier.
     const done = (state === 'succeeded' || state === 'no_change') && button.classList.contains('is-running');
     clearTimeout(filterUpdateDoneTimer);
     button.disabled = running;
@@ -451,10 +359,7 @@ function renderFilterUpdateStatus(snapshot) {
     button.classList.toggle('is-done', done);
     if (running) button.setAttribute('aria-busy', 'true');
     else button.removeAttribute('aria-busy');
-    if (done) {
-        filterUpdateDoneTimer = setTimeout(() => button.classList.remove('is-done'), 2000);
-    }
-
+    if (done) filterUpdateDoneTimer = setTimeout(() => button.classList.remove('is-done'), 2000);
     statusEl.hidden = state !== 'failed';
     statusEl.classList.toggle('is-error', state === 'failed');
     statusEl.textContent = state === 'failed'
@@ -496,9 +401,7 @@ async function pollFilterUpdateStatus() {
             await sleep(FILTER_UPDATE_POLL_INTERVAL_MS);
         }
         throw new Error(t('popup_error_filter_update', undefined, 'Filter update status is unavailable.'));
-    })().finally(() => {
-        filterUpdatePollPromise = null;
-    });
+    })().finally(() => { filterUpdatePollPromise = null; });
     return filterUpdatePollPromise;
 }
 
@@ -506,16 +409,14 @@ async function refreshFilterUpdateStatus() {
     try {
         const snapshot = await getFilterUpdateStatus();
         renderFilterUpdateStatus(snapshot);
-        if (snapshot.state === 'running') {
-            await pollFilterUpdateStatus();
-        }
+        if (snapshot.state === 'running') await pollFilterUpdateStatus();
     } catch (error) {
         console.warn('[wBlock] Filter update status unavailable:', error);
     }
 }
 
 async function startFilterUpdate() {
-    const button = document.getElementById('update-filters');
+    const button = $('update-filters');
     if (!button || button.disabled) return;
     setError('');
     renderFilterUpdateStatus({ state: 'running' });
@@ -531,63 +432,40 @@ async function startFilterUpdate() {
         await pollFilterUpdateStatus();
     } catch (error) {
         console.error('[wBlock] Filter update failed:', error);
-        renderFilterUpdateStatus({
-            state: 'failed',
-            error: (error && error.message) || t('popup_error_filter_update', undefined, 'Filter update failed.'),
-        });
+        renderFilterUpdateStatus({ state: 'failed', error: (error && error.message) || t('popup_error_filter_update', undefined, 'Filter update failed.') });
     }
 }
 
-// Hands a wblockapp:// URL to the page's tab. Navigating the popup itself works on
-// iPhone, but an iPad popover opens it as an empty new tab instead.
-async function openWBlockApp(host) {
-    const url = `wblockapp://${host}`;
-    const tab = await getActiveTab();
-    if (!hasTabId(tab)) {
+// Hands a wblockapp:// URL to the page's tab (iPad popovers open popup navigations as empty tabs).
+async function openWBlockApp(path) {
+    const url = `wblockapp://${path}`;
+    const active = await getActiveTab();
+    if (!hasTabId(active)) {
         window.location.href = url;
         return;
     }
-    await browser.tabs.update(tab.id, { url });
+    await browser.tabs.update(active.id, { url });
     window.close();
 }
 
-// macOS navigating a tab to a custom scheme shows a prompt, so the containing app
-// is launched by the native handler there. iPadOS can also report 'mac', and the
-// native handler declines on iOS, so any failure falls back to the wblockapp URL.
-async function openAppFromHeader() {
+// macOS launches the containing app natively to avoid the custom-scheme prompt; iOS falls back to wblockapp://.
+async function openAppWithFallback(nativeMessage, appPath) {
     if (await isMacPlatform()) {
-        const response = await sendNativeMessage({ action: 'openApp' }).catch(() => null);
+        const response = await sendNativeMessage(nativeMessage).catch(() => null);
         if (response && response.ok === true) {
             window.close();
             return;
         }
     }
-    await openWBlockApp('open');
+    await openWBlockApp(appPath);
 }
 
-async function openSiteOverridesFromFooter(targetHost) {
-    const cleanHost = typeof targetHost === 'string' ? targetHost.trim() : '';
-    if (await isMacPlatform()) {
-        const message = { action: 'openApp', destination: 'site-overrides' };
-        if (cleanHost) message.host = cleanHost;
-        const response = await sendNativeMessage(message).catch(() => null);
-        if (response && response.ok === true) {
-            window.close();
-            return;
-        }
-    }
-    const suffix = cleanHost ? `site-overrides?host=${encodeURIComponent(cleanHost)}` : 'site-overrides';
-    await openWBlockApp(suffix);
-}
+const hasTabId = (candidate) => Boolean(candidate && candidate.id !== undefined && candidate.id !== null);
 
-function hasTabId(tab) {
-    return Boolean(tab && tab.id !== undefined && tab.id !== null);
-}
-
-function hasUsableHttpUrl(tab) {
-    if (!tab || typeof tab.url !== 'string' || tab.url.length === 0) return false;
+function hasUsableHttpUrl(candidate) {
+    if (!candidate || typeof candidate.url !== 'string' || !candidate.url) return false;
     try {
-        const url = new URL(tab.url);
+        const url = new URL(candidate.url);
         return (url.protocol === 'http:' || url.protocol === 'https:') && Boolean(url.hostname);
     } catch {
         return false;
@@ -597,8 +475,7 @@ function hasUsableHttpUrl(tab) {
 function parsePopupTabId() {
     try {
         const raw = new URLSearchParams((typeof window !== 'undefined' && window.location && window.location.search) || '').get('tabId');
-        if (!raw || !/^\d+$/.test(raw)) return null;
-        const parsed = Number(raw);
+        const parsed = raw && /^\d+$/.test(raw) ? Number(raw) : NaN;
         return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null;
     } catch {
         return null;
@@ -607,10 +484,7 @@ function parsePopupTabId() {
 
 let boundTabId = parsePopupTabId();
 
-// Prefer the tabId bound to this popup's action URL (#1113) so Safari's
-// frontmost-window/profile desync cannot point the popup at another window's
-// tab. Wider queries remain only for popups opened without a tabId or when the
-// popup's own window reports no active tab (iPad popovers).
+// Prefer the tabId bound to this popup's action URL (#1113) before falling back to window queries.
 async function getActiveTab() {
     if (boundTabId !== null && browser.tabs && typeof browser.tabs.get === 'function') {
         try {
@@ -620,20 +494,11 @@ async function getActiveTab() {
             boundTabId = null;
         }
     }
-    const queries = [
-        { active: true, currentWindow: true },
-        { active: true, lastFocusedWindow: true },
-        { active: true },
-    ];
-    for (const query of queries) {
-        const tab = ((await browser.tabs.query(query)) || []).find(hasTabId);
-        if (!tab) continue;
-        if (hasUsableHttpUrl(tab)) return tab;
-        try {
-            return await browser.tabs.get(tab.id);
-        } catch {
-            return tab;
-        }
+    for (const query of [{ active: true, currentWindow: true }, { active: true, lastFocusedWindow: true }, { active: true }]) {
+        const found = ((await browser.tabs.query(query)) || []).find(hasTabId);
+        if (!found) continue;
+        if (hasUsableHttpUrl(found)) return found;
+        try { return await browser.tabs.get(found.id); } catch { return found; }
     }
     return null;
 }
@@ -641,102 +506,61 @@ async function getActiveTab() {
 async function getActiveTabWithRetry() {
     for (let attempt = 0; attempt < SUPPORT_PROBE_ATTEMPTS; attempt += 1) {
         const activeTab = await getActiveTab();
-        if (hasUsableHttpUrl(activeTab)) {
-            return activeTab;
-        }
-        if (attempt + 1 < SUPPORT_PROBE_ATTEMPTS) {
-            await sleep(SUPPORT_PROBE_RETRY_DELAY_MS);
-        }
+        if (hasUsableHttpUrl(activeTab)) return activeTab;
+        if (attempt + 1 < SUPPORT_PROBE_ATTEMPTS) await sleep(SUPPORT_PROBE_RETRY_DELAY_MS);
     }
-
     return getActiveTab();
 }
 
-function getPageSupport(tab) {
-    if (!tab || !tab.id || typeof tab.url !== 'string' || tab.url.length === 0) {
-        return { supported: false, host: '' };
+function getPageSupport(candidate) {
+    if (!candidate || !candidate.id || typeof candidate.url !== 'string' || !candidate.url) {
+        return { supported: false, host: '', protocol: '' };
     }
-
     try {
-        const url = new URL(tab.url);
+        const url = new URL(candidate.url);
         const supported = (url.protocol === 'http:' || url.protocol === 'https:') && Boolean(url.hostname);
-        return {
-            supported,
-            host: supported ? url.hostname : '',
-        };
+        return { supported, host: supported ? url.hostname : '', protocol: url.protocol };
     } catch {
-        return { supported: false, host: '' };
+        return { supported: false, host: '', protocol: '' };
     }
 }
 
-function isSuccessfulTabMessageResponse(response) {
-    return Boolean(response && response.ok === true);
-}
+const isOkResponse = (response) => Boolean(response && response.ok === true);
+const isSupportedProbeResponse = (response) => Boolean(
+    isOkResponse(response) && (response.protocol === 'http:' || response.protocol === 'https:')
+    && typeof response.host === 'string' && response.host.length > 0
+);
+const isZapperCommandResponse = (response) => Boolean(isOkResponse(response) && response.handledBy === 'zapper-content');
 
-function isSupportedProbeResponse(response) {
-    return Boolean(
-        isSuccessfulTabMessageResponse(response) &&
-        (response.protocol === 'http:' || response.protocol === 'https:') &&
-        typeof response.host === 'string' &&
-        response.host.length > 0
-    );
-}
-
-function isZapperCommandResponse(response) {
-    return Boolean(
-        isSuccessfulTabMessageResponse(response) &&
-        response.handledBy === 'zapper-content'
-    );
-}
-
-async function sendTabMessageWithRetry(tabId, message, { attempts = SUPPORT_PROBE_ATTEMPTS, timeoutMs = null, validateResponse = isSuccessfulTabMessageResponse, frameId = TOP_FRAME_ID } = {}) {
+async function sendTabMessageWithRetry(tabId, message, { attempts = SUPPORT_PROBE_ATTEMPTS, timeoutMs = null, validateResponse = isOkResponse, frameId = TOP_FRAME_ID } = {}) {
     if (!tabId) throw new Error('Missing tab');
     let lastError = null;
     const maxAttempts = Math.max(1, attempts);
-
     for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
         try {
-            const messageOptions = typeof frameId === 'number' ? { frameId } : undefined;
-            const messagePromise = messageOptions
-                ? browser.tabs.sendMessage(tabId, message, messageOptions)
+            const promise = typeof frameId === 'number'
+                ? browser.tabs.sendMessage(tabId, message, { frameId })
                 : browser.tabs.sendMessage(tabId, message);
-            const response = timeoutMs === null
-                ? await messagePromise
-                : await withTimeout(messagePromise, timeoutMs, 'Tab message timed out.');
-
-            if (!validateResponse || validateResponse(response)) {
-                return response;
-            }
-
+            const response = timeoutMs === null ? await promise : await withTimeout(promise, timeoutMs, 'Tab message timed out.');
+            if (!validateResponse || validateResponse(response)) return response;
             lastError = new Error('Unexpected tab message response.');
         } catch (error) {
             lastError = error;
         }
-
-        if (attempt + 1 < maxAttempts) {
-            await sleep(SUPPORT_PROBE_RETRY_DELAY_MS);
-        }
+        if (attempt + 1 < maxAttempts) await sleep(SUPPORT_PROBE_RETRY_DELAY_MS);
     }
-
     throw lastError || new Error('Failed to deliver tab message.');
 }
 
 async function injectZapperContentScript(tabId) {
-    if (!tabId || !browser.scripting || typeof browser.scripting.executeScript !== 'function') {
-        return false;
-    }
+    if (!tabId || !browser.scripting || typeof browser.scripting.executeScript !== 'function') return false;
+    const files = ['zapper-content.js', 'zapper-picker.js'];
     try {
-        await browser.scripting.executeScript({
-            target: { tabId, frameIds: [TOP_FRAME_ID] },
-            files: ['zapper-content.js', 'zapper-picker.js'],
-        });
+        await browser.scripting.executeScript({ target: { tabId, frameIds: [TOP_FRAME_ID] }, files });
         return true;
     } catch (frameError) {
         try {
-            await browser.scripting.executeScript({
-                target: { tabId },
-                files: ['zapper-content.js', 'zapper-picker.js'],
-            });
+            await browser.scripting.executeScript({ target: { tabId }, files });
             return true;
         } catch {
             console.warn('[wBlock] On-demand zapper injection failed:', frameError);
@@ -746,47 +570,25 @@ async function injectZapperContentScript(tabId) {
 }
 
 async function activateZapperInTab(tabId) {
-    // Popup only enables Activate after confirming the site and zapper are active
-    // (including direct native fallback when Safari 17.5 leaves the background asleep, #1041).
+    // Popup only enables Activate after confirming the site and zapper are active (#1041).
     const message = { type: 'wblock:zapper:activate', verifiedSiteActive: true };
     const injectedUpfront = await injectZapperContentScript(tabId);
+    const send = (frameId = TOP_FRAME_ID) => sendTabMessageWithRetry(tabId, message, {
+        validateResponse: isZapperCommandResponse,
+        frameId,
+    });
     try {
-        return await sendTabMessageWithRetry(tabId, message, {
-            validateResponse: isZapperCommandResponse,
-        });
+        return await send();
     } catch (initialError) {
-        // When permission is granted on demand (e.g. a second Safari profile
-        // or a tab opened before enabling wBlock), zapper-content.js may not
-        // have been injected at page load.
-        if (!injectedUpfront) {
-            const injected = await injectZapperContentScript(tabId);
-            if (injected) {
-                try {
-                    return await sendTabMessageWithRetry(tabId, message, {
-                        validateResponse: isZapperCommandResponse,
-                    });
-                } catch {
-                    return await sendTabMessageWithRetry(tabId, message, {
-                        validateResponse: isZapperCommandResponse,
-                        frameId: null,
-                    });
-                }
-            }
+        if (!injectedUpfront && await injectZapperContentScript(tabId)) {
+            try { return await send(); } catch {}
         }
-        try {
-            return await sendTabMessageWithRetry(tabId, message, {
-                validateResponse: isZapperCommandResponse,
-                frameId: null,
-            });
-        } catch {
-            throw initialError;
-        }
+        try { return await send(null); } catch { throw initialError; }
     }
 }
 
 async function probeTabSupport(tabId, { attempts = SUPPORT_PROBE_ATTEMPTS, timeoutMs = SUPPORT_PROBE_TIMEOUT_MS } = {}) {
     if (!tabId) return null;
-
     try {
         const response = await sendTabMessageWithRetry(tabId, { type: 'wblock:pageSupportProbe' }, {
             attempts,
@@ -805,98 +607,55 @@ async function probeTabSupport(tabId, { attempts = SUPPORT_PROBE_ATTEMPTS, timeo
     }
 }
 
-// If Safari handed the popup a tab from a hidden window (such as a Private
-// Browsing tab behind a regular/profile tab on iOS), check whether another
-// active tab is actually visible on screen (#1113).
+// If Safari handed the popup a tab from a hidden window, check whether another active tab is visible (#1113).
 async function findVisibleActiveTab(excludeTabId) {
     let activeTabs = [];
-    try {
-        activeTabs = (await browser.tabs.query({ active: true })) || [];
-    } catch {
-        return null;
-    }
+    try { activeTabs = (await browser.tabs.query({ active: true })) || []; } catch { return null; }
     const candidates = activeTabs.filter((candidate) => (
-        hasTabId(candidate) &&
-        candidate.id !== excludeTabId &&
-        (hasUsableHttpUrl(candidate) || typeof candidate.url !== 'string' || candidate.url.length === 0)
+        hasTabId(candidate) && candidate.id !== excludeTabId
+        && (hasUsableHttpUrl(candidate) || typeof candidate.url !== 'string' || !candidate.url)
     ));
-    if (candidates.length === 0) return null;
-
+    if (!candidates.length) return null;
     const probed = await Promise.all(candidates.map(async (candidate) => ({
         tab: candidate,
         probe: await probeTabSupport(candidate.id, { attempts: 1, timeoutMs: 300 }),
     })));
-    const visibleMatches = probed.filter(({ probe }) => probe && probe.visible === true);
-    if (visibleMatches.length === 0) return null;
-    const focusedMatch = visibleMatches.find(({ probe }) => probe.hasFocus === true);
-    return (focusedMatch || visibleMatches[0]).tab;
+    const visible = probed.filter(({ probe }) => probe && probe.visible === true);
+    if (!visible.length) return null;
+    return (visible.find(({ probe }) => probe.hasFocus === true) || visible[0]).tab;
 }
 
-function zapperStorageKey(host) {
-    return `${ZAPPER_STORAGE_PREFIX}${host}`;
+function renderZapperCount(siteHost, count) {
+    const countEl = $('zapper-count');
+    const clearBtn = $('zapper-clear');
+    if (countEl) countEl.textContent = siteHost ? String(count) : '—';
+    if (clearBtn) clearBtn.disabled = siteControlsLocked || count === 0;
 }
 
-async function getZapperCount(host) {
-    if (!host) return 0;
-    const key = zapperStorageKey(host);
-    const result = await browser.storage.local.get(key);
-    return Array.isArray(result[key]) ? result[key].length : 0;
-}
-
-function renderZapperCount(host, count) {
-    const countEl = document.getElementById('zapper-count');
-    const clearBtn = document.getElementById('zapper-clear');
-    if (countEl) countEl.textContent = host ? String(count) : '—';
-    if (clearBtn) clearBtn.disabled = count === 0;
-}
-
-async function updateZapperCount(host) {
-    const count = await getZapperCount(host);
-    renderZapperCount(host, count);
-    return count;
-}
-
-async function loadZapperRules(host) {
-    if (!host) return [];
-    try {
-        const key = zapperStorageKey(host);
-        const result = await browser.storage.local.get(key);
-        const rules = Array.isArray(result[key]) ? result[key] : [];
-        return rules
-            .filter((r) => typeof r === 'string')
-            .map((r) => r.trim())
-            .filter(Boolean);
-    } catch (error) {
-        console.warn('[wBlock] Failed to load zapper rules:', error);
-        return [];
-    }
-}
-
-// `edit` lists the selectors this change added and removed; only that delta is
-// sent, so a stale popup list cannot erase rules saved elsewhere.
-async function saveZapperRules(host, rules, edit) {
-    if (!host) return;
+// `edit` lists the selectors this change added and removed so stale lists cannot erase rules saved elsewhere.
+async function saveZapperRules(siteHost, rules, edit) {
+    if (!siteHost) return;
     const normalized = normalizeRules(rules);
-    const meta = await getSyncMeta(host);
-    const legacyPending = meta.pendingSync && meta.pendingAdded === null;
-    const pending = legacyPending ? null : mergeDelta(pendingDeltaOf(meta) || { added: [], removed: [] }, edit);
-    await browser.storage.local.set({ [zapperStorageKey(host)]: normalized });
-    await setSyncMeta(host, {
-        pendingSync: true,
-        pendingAdded: pending ? pending.added : null,
-        pendingRemoved: pending ? pending.removed : [],
-        lastLocalEditAt: Date.now(),
+    const { meta } = await readZapperSiteRecord(siteHost);
+    const pending = meta.pendingSync && meta.pendingAdded === null
+        ? null
+        : mergeDelta(pendingDeltaOf(meta) || { added: [], removed: [] }, edit);
+    await writeZapperSiteRecord(siteHost, {
+        rules: normalized,
+        meta: {
+            ...meta,
+            pendingSync: true,
+            pendingAdded: pending ? pending.added : null,
+            pendingRemoved: pending ? pending.removed : [],
+            lastLocalEditAt: Date.now(),
+        },
     });
-    await syncRulesToNative(host, normalized, pending);
+    await syncRulesToNative(siteHost, normalized, pending);
 }
 
 async function notifyZapperRulesChanged(tabId) {
     if (!tabId) return;
-    try {
-        await browser.tabs.sendMessage(tabId, { type: 'wblock:zapper:reloadRules' }, { frameId: TOP_FRAME_ID });
-    } catch {
-        // Content script may not be reachable on certain pages; ignore.
-    }
+    try { await browser.tabs.sendMessage(tabId, { type: 'wblock:zapper:reloadRules' }, { frameId: TOP_FRAME_ID }); } catch {}
 }
 
 let zapperRulesExpanded = false;
@@ -911,11 +670,11 @@ let host = '';
 let tab = null;
 let siteToggleGeneration = 0;
 let siteToggleInFlight = false;
+let siteControlsLocked = false;
 
 function disclosureDurationMs(panel) {
     try {
-        const raw = getComputedStyle(panel).transitionDuration || '0s';
-        const seconds = parseFloat(raw.split(',')[0]);
+        const seconds = parseFloat((getComputedStyle(panel).transitionDuration || '0s').split(',')[0]);
         return Number.isFinite(seconds) && seconds > 0 ? Math.round(seconds * 1000) : 0;
     } catch {
         return 0;
@@ -926,9 +685,7 @@ function setDisclosureInert(panel, inert) {
     if ('inert' in panel) {
         panel.inert = inert;
         if (!inert) panel.removeAttribute('aria-hidden');
-        return;
-    }
-    if (inert) {
+    } else if (inert) {
         panel.setAttribute('aria-hidden', 'true');
     } else {
         panel.removeAttribute('aria-hidden');
@@ -937,41 +694,10 @@ function setDisclosureInert(panel, inert) {
 
 function setDisclosureOpen(panel, open, toggle) {
     if (!panel) return;
-
-    const alreadyOpen = !panel.hidden && panel.classList.contains('is-open');
-    const alreadyClosed = panel.hidden && !panel.classList.contains('is-open');
-    if (open && alreadyOpen) return;
-    if (!open && alreadyClosed) return;
-
+    if (open ? (!panel.hidden && panel.classList.contains('is-open')) : (panel.hidden && !panel.classList.contains('is-open'))) return;
     const token = (Number(panel.dataset.disclosureToken) || 0) + 1;
     panel.dataset.disclosureToken = String(token);
-
-    if (panel._disclosureOnEnd) {
-        panel.removeEventListener('transitionend', panel._disclosureOnEnd);
-        panel._disclosureOnEnd = null;
-    }
-    if (panel._disclosureTimer) {
-        clearTimeout(panel._disclosureTimer);
-        panel._disclosureTimer = 0;
-    }
-
-    if (open) {
-        setDisclosureInert(panel, false);
-        panel.hidden = false;
-        // Resolve the collapsed style before changing grid tracks. Waiting for
-        // two frames here stalls the first resize of Safari's toolbar popup.
-        void getComputedStyle(panel).gridTemplateRows;
-        panel.classList.add('is-open');
-        return;
-    }
-
-    setDisclosureInert(panel, true);
-    if (toggle && panel.contains(document.activeElement)) {
-        toggle.focus();
-    }
-
-    const hide = () => {
-        if (Number(panel.dataset.disclosureToken) !== token) return;
+    const cleanup = () => {
         if (panel._disclosureOnEnd) {
             panel.removeEventListener('transitionend', panel._disclosureOnEnd);
             panel._disclosureOnEnd = null;
@@ -980,73 +706,96 @@ function setDisclosureOpen(panel, open, toggle) {
             clearTimeout(panel._disclosureTimer);
             panel._disclosureTimer = 0;
         }
+    };
+    cleanup();
+    if (open) {
+        setDisclosureInert(panel, false);
+        panel.hidden = false;
+        // Resolve collapsed style before changing grid tracks so Safari resizes immediately.
+        void getComputedStyle(panel).gridTemplateRows;
+        panel.classList.add('is-open');
+        return;
+    }
+    setDisclosureInert(panel, true);
+    if (toggle && panel.contains(document.activeElement)) toggle.focus();
+    const hide = () => {
+        if (Number(panel.dataset.disclosureToken) !== token) return;
+        cleanup();
         panel.hidden = true;
         panel.classList.remove('is-open');
     };
-
     const durationMs = disclosureDurationMs(panel);
-    if (durationMs === 0) {
-        hide();
-        return;
-    }
-
+    if (durationMs === 0) { hide(); return; }
     panel.classList.remove('is-open');
-    panel._disclosureOnEnd = (event) => {
-        if (event.target !== panel) return;
-        hide();
-    };
+    panel._disclosureOnEnd = (event) => { if (event.target === panel) hide(); };
     panel.addEventListener('transitionend', panel._disclosureOnEnd);
     panel._disclosureTimer = setTimeout(hide, durationMs + 50);
 }
 
+function setPanelExpanded(prefix, expanded, hasItems = null) {
+    const toggle = $(`${prefix}-toggle`);
+    if (toggle) toggle.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+    if (hasItems !== null) {
+        const list = $(`${prefix}-list`);
+        const empty = $(`${prefix}-empty`);
+        if (list) list.hidden = !hasItems;
+        if (empty) empty.hidden = hasItems;
+    }
+    setDisclosureOpen($(`${prefix}-panel`), expanded, toggle);
+}
+
 function setRulesExpanded(expanded) {
     zapperRulesExpanded = expanded;
-    const toggle = document.getElementById('zapper-rules-toggle');
-    if (toggle) toggle.setAttribute('aria-expanded', expanded ? 'true' : 'false');
-    setDisclosureOpen(document.getElementById('zapper-rules-panel'), expanded, toggle);
+    setPanelExpanded('zapper-rules', expanded);
 }
-
 function setUserscriptsExpanded(expanded) {
     userscriptsExpanded = expanded;
-    const toggle = document.getElementById('userscripts-toggle');
-    const list = document.getElementById('userscripts-list');
-    const empty = document.getElementById('userscripts-empty');
-    const hasScripts = currentPageUserScripts.length > 0;
-    if (toggle) toggle.setAttribute('aria-expanded', expanded ? 'true' : 'false');
-    if (list) list.hidden = !hasScripts;
-    if (empty) empty.hidden = hasScripts;
-    setDisclosureOpen(document.getElementById('userscripts-panel'), expanded, toggle);
+    setPanelExpanded('userscripts', expanded, currentPageUserScripts.length > 0);
 }
-
 function setFilterListsExpanded(expanded) {
     filterListsExpanded = expanded;
-    const toggle = document.getElementById('filter-lists-toggle');
-    const list = document.getElementById('filter-lists-list');
-    const empty = document.getElementById('filter-lists-empty');
-    const hasItems = currentSiteFilterLists.lists.length > 0;
-    if (toggle) toggle.setAttribute('aria-expanded', expanded ? 'true' : 'false');
-    if (list) list.hidden = !hasItems;
-    if (empty) empty.hidden = hasItems;
-    setDisclosureOpen(document.getElementById('filter-lists-panel'), expanded, toggle);
+    setPanelExpanded('filter-lists', expanded, currentSiteFilterLists.lists.length > 0);
+}
+
+function buildSwitchRow({ key, title, subtitle, checked, disabled, inputClass, dataAttr, dataVal, toggleId, nameId, textTag = 'div' }) {
+    const row = createEl('div', 'userscript-row');
+    if (key) row.dataset.scopeKey = key;
+    const textWrap = createEl(textTag, 'userscript-text');
+    const nameEl = createEl(textTag, 'userscript-name', title);
+    if (nameId) nameEl.id = nameId;
+    textWrap.appendChild(nameEl);
+    if (subtitle) textWrap.appendChild(createEl('div', 'override-caption', subtitle));
+
+    const sw = createEl('label', 'switch');
+    if (toggleId) sw.htmlFor = toggleId;
+    const input = createEl('input', inputClass);
+    input.type = 'checkbox';
+    if (toggleId) input.id = toggleId;
+    input.checked = Boolean(checked);
+    input.disabled = Boolean(disabled);
+    input.setAttribute(dataAttr, dataVal);
+    if (nameId) input.setAttribute('aria-labelledby', nameId);
+    input.setAttribute('aria-label', title);
+    const slider = createEl('span', 'slider');
+    slider.setAttribute('aria-hidden', 'true');
+    sw.appendChild(input);
+    sw.appendChild(slider);
+
+    row.appendChild(textWrap);
+    row.appendChild(sw);
+    return row;
 }
 
 function renderSiteFilterLists(data, locked) {
-    const safe = data && typeof data === 'object' ? data : { lists: [] };
-    currentSiteFilterLists = {
-        lists: Array.isArray(safe.lists) ? safe.lists : [],
-    };
-    const countEl = document.getElementById('filter-lists-count');
-    const listEl = document.getElementById('filter-lists-list');
-    const emptyEl = document.getElementById('filter-lists-empty');
-
-    const totalLists = currentSiteFilterLists.lists.length;
-    const enabledLists = currentSiteFilterLists.lists.filter((item) => item.enabled).length;
-    if (countEl) {
-        countEl.textContent = totalLists > 0 ? `${enabledLists}/${totalLists}` : '';
-    }
+    const lists = data && typeof data === 'object' && Array.isArray(data.lists) ? data.lists : [];
+    currentSiteFilterLists = { lists };
+    const countEl = $('filter-lists-count');
+    const listEl = $('filter-lists-list');
+    const emptyEl = $('filter-lists-empty');
+    if (countEl) countEl.textContent = lists.length > 0 ? `${lists.filter((item) => item.enabled).length}/${lists.length}` : '';
     if (!listEl) return;
 
-    if (totalLists === 0) {
+    if (lists.length === 0) {
         listEl.dataset.viewMode = '';
         replaceChildrenPreservingScroll(listEl, []);
         listEl.hidden = true;
@@ -1056,32 +805,27 @@ function renderSiteFilterLists(data, locked) {
 
     const expectedEntries = [];
     let lastCat = '';
-    for (const item of currentSiteFilterLists.lists) {
+    for (const item of lists) {
         if (item.categoryName !== lastCat) {
             lastCat = item.categoryName;
-            expectedEntries.push({
-                kind: 'heading',
-                key: `head:${item.categoryName}`,
-                title: item.categoryName,
-            });
+            expectedEntries.push({ kind: 'heading', key: `head:${item.categoryName}`, title: item.categoryName });
         }
-        const sub = item.overridden
-            ? (item.enabled ? t('popup_override_on_site', undefined, 'On for this site only') : t('popup_override_off_site', undefined, 'Off on this site'))
-            : '';
         expectedEntries.push({
             kind: 'row',
             key: `list:${item.id}`,
             title: item.name,
-            subtitle: sub,
+            subtitle: item.overridden
+                ? (item.enabled ? t('popup_override_on_site', undefined, 'On for this site only') : t('popup_override_off_site', undefined, 'Off on this site'))
+                : '',
             checked: Boolean(item.enabled),
+            inputClass: 'filter-scope-toggle',
             dataAttr: 'data-filter-id',
             dataVal: item.id,
             disabled: Boolean(locked),
         });
     }
 
-    // Patch existing rows in place when structure is unchanged so switch
-    // animations, keyboard focus, and scroll position stay intact.
+    // Patch existing rows in place when structure is unchanged to keep animations/focus/scroll intact.
     const existingChildren = Array.from(listEl.children || []);
     const canPatchInPlace = listEl.dataset.viewMode === 'lists'
         && existingChildren.length === expectedEntries.length
@@ -1094,13 +838,11 @@ function renderSiteFilterLists(data, locked) {
             const row = existingChildren[idx];
             const textWrap = row.children && row.children[0];
             if (textWrap && textWrap.children) {
-                const nameEl = textWrap.children[0];
-                if (nameEl) nameEl.textContent = entry.title;
+                if (textWrap.children[0]) textWrap.children[0].textContent = entry.title;
                 let subEl = textWrap.children[1] || null;
                 if (entry.subtitle) {
                     if (!subEl) {
-                        subEl = document.createElement('div');
-                        subEl.className = 'override-caption';
+                        subEl = createEl('div', 'override-caption');
                         textWrap.appendChild(subEl);
                     }
                     subEl.textContent = entry.subtitle;
@@ -1110,147 +852,70 @@ function renderSiteFilterLists(data, locked) {
                     subEl.hidden = true;
                 }
             }
-            const sw = row.children && row.children[1];
-            const input = sw && sw.children && sw.children[0];
+            const input = row.children?.[1]?.children?.[0];
             if (input) {
                 input.checked = entry.checked;
                 input.disabled = entry.disabled;
             }
         }
-        listEl.hidden = false;
-        if (emptyEl) emptyEl.hidden = true;
-        return;
+    } else {
+        const nextNodes = expectedEntries.map((entry) => {
+            if (entry.kind === 'heading') {
+                const head = createEl('div', 'filter-cat-heading', entry.title);
+                head.dataset.scopeKey = entry.key;
+                return head;
+            }
+            return buildSwitchRow(entry);
+        });
+        listEl.dataset.viewMode = 'lists';
+        replaceChildrenPreservingScroll(listEl, nextNodes);
     }
-
-    const buildSwitchRow = ({ key, title, subtitle, checked, dataAttr, dataVal, disabled }) => {
-        const row = document.createElement('div');
-        row.className = 'userscript-row';
-        row.dataset.scopeKey = key;
-
-        const textWrap = document.createElement('div');
-        textWrap.className = 'userscript-text';
-        const nameEl = document.createElement('div');
-        nameEl.className = 'userscript-name';
-        nameEl.textContent = title;
-        textWrap.appendChild(nameEl);
-        if (subtitle) {
-            const subEl = document.createElement('div');
-            subEl.className = 'override-caption';
-            subEl.textContent = subtitle;
-            textWrap.appendChild(subEl);
-        }
-
-        const sw = document.createElement('label');
-        sw.className = 'switch';
-        const input = document.createElement('input');
-        input.type = 'checkbox';
-        input.className = 'filter-scope-toggle';
-        input.checked = Boolean(checked);
-        input.disabled = Boolean(disabled);
-        input.setAttribute(dataAttr, dataVal);
-        input.setAttribute('aria-label', title);
-        const slider = document.createElement('span');
-        slider.className = 'slider';
-        slider.setAttribute('aria-hidden', 'true');
-        sw.appendChild(input);
-        sw.appendChild(slider);
-
-        row.appendChild(textWrap);
-        row.appendChild(sw);
-        return row;
-    };
-
-    const nextNodes = [];
-    for (const entry of expectedEntries) {
-        if (entry.kind === 'heading') {
-            const head = document.createElement('div');
-            head.className = 'filter-cat-heading';
-            head.dataset.scopeKey = entry.key;
-            head.textContent = entry.title;
-            nextNodes.push(head);
-        } else {
-            nextNodes.push(buildSwitchRow(entry));
-        }
-    }
-
-    listEl.dataset.viewMode = 'lists';
-    replaceChildrenPreservingScroll(listEl, nextNodes);
     listEl.hidden = false;
     if (emptyEl) emptyEl.hidden = true;
 }
 
 function renderZapperRules(rules) {
-    const container = document.getElementById('zapper-rules');
+    const container = $('zapper-rules');
     if (!container) return;
-
     if (!rules.length) {
-        const empty = document.createElement('div');
-        empty.className = 'rule-empty';
-        empty.textContent = t('popup_rules_empty', undefined, 'No rules');
-        replaceChildrenPreservingScroll(container, [empty]);
+        replaceChildrenPreservingScroll(container, [createEl('div', 'rule-empty', t('popup_rules_empty', undefined, 'No rules'))]);
         return;
     }
-
-    const nextNodes = [];
-    for (let index = 0; index < rules.length; index += 1) {
-        const rule = rules[index];
-        const row = document.createElement('div');
-        row.className = 'rule-row';
-
-        const text = document.createElement('div');
-        text.className = 'rule-text';
-        text.textContent = rule;
-
-        const del = document.createElement('button');
+    const nextNodes = rules.map((rule, index) => {
+        const row = createEl('div', 'rule-row');
+        const del = createEl('button', 'rule-delete');
         del.type = 'button';
-        del.className = 'rule-delete';
+        del.disabled = siteControlsLocked;
         del.setAttribute('data-index', String(index));
         del.setAttribute('aria-label', t('popup_rule_delete_aria', undefined, 'Delete rule'));
         del.innerHTML = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true"><path d="M4.5 4.5 11.5 11.5M11.5 4.5 4.5 11.5"/></svg>';
-
-        row.appendChild(text);
+        row.appendChild(createEl('div', 'rule-text', rule));
         row.appendChild(del);
-        nextNodes.push(row);
-    }
+        return row;
+    });
     replaceChildrenPreservingScroll(container, nextNodes);
 }
 
 function normalizeBlockingPausedState(response) {
-    if (!response || typeof response.paused !== 'boolean' ||
-        typeof response.filtersPaused !== 'boolean' ||
-        typeof response.userScriptsPaused !== 'boolean' ||
-        typeof response.elementZapperPaused !== 'boolean' ||
-        typeof response.resumeAvailable !== 'boolean') {
-        return null;
-    }
-    return response;
+    return response && ['paused', 'filtersPaused', 'userScriptsPaused', 'elementZapperPaused', 'resumeAvailable']
+        .every((key) => typeof response[key] === 'boolean') ? response : null;
 }
 
 async function getBlockingPausedState() {
     try {
-        const response = await sendNativeMessage({
-            action: 'getBlockingPausedState',
-        });
-        const normalized = normalizeBlockingPausedState(response);
-        if (!normalized) {
-            throw new Error('Invalid pause state response');
-        }
+        const normalized = normalizeBlockingPausedState(await sendNativeMessage({ action: 'getBlockingPausedState' }));
+        if (!normalized) throw new Error('Invalid pause state response');
         return normalized;
     } catch (error) {
         console.error('[wBlock] Failed to get pause state:', error);
-        return { error: String((error && error.message) || error) };
+        return { error: errMsg(error) };
     }
 }
 
 async function getResumeRequestStatus() {
     try {
-        const response = await sendNativeMessage({
-            action: 'getResumeRequestStatus',
-        });
-        if (!response || response.ok !== true || typeof response.status !== 'string') {
-            return null;
-        }
-        return response;
+        const response = await sendNativeMessage({ action: 'getResumeRequestStatus' });
+        return response && response.ok === true && typeof response.status === 'string' ? response : null;
     } catch (error) {
         console.warn('[wBlock] Resume status unavailable:', error);
         return null;
@@ -1260,45 +925,26 @@ async function getResumeRequestStatus() {
 async function resumeBlocking() {
     let response;
     try {
-        response = await sendNativeMessage({
-            action: 'resumeBlocking',
-        }, 10000);
+        response = await sendNativeMessage({ action: 'resumeBlocking' });
     } catch (error) {
         console.warn('[wBlock] Containing app did not answer resume request:', error);
         return { status: 'unavailable' };
     }
-    if (!response || response.ok !== true) {
-        throw new Error((response && response.error) || 'Resume request failed');
-    }
-    if (response.status === 'succeeded' && response.paused === false) {
-        return { status: 'succeeded' };
-    }
-    // A wake failure only means the app was not launched by this request. Keep polling
-    // briefly because a resident containing app can still consume the Darwin request.
-    if (typeof response.status !== 'string') {
-        return { status: 'unavailable' };
-    }
-
+    if (!response || response.ok !== true) throw new Error((response && response.error) || 'Resume request failed');
+    if (response.status === 'succeeded' && response.paused === false) return { status: 'succeeded' };
+    // Keep polling briefly because a resident containing app can still consume the Darwin request.
+    if (typeof response.status !== 'string') return { status: 'unavailable' };
     for (let attempt = 0; attempt < 20; attempt += 1) {
         await sleep(300);
         const status = await getResumeRequestStatus();
         if (!status) continue;
-        if (status.status === 'succeeded' && status.paused === false) {
-            return { status: 'succeeded' };
-        }
-        if (status.status === 'failed') {
-            throw new Error(status.error || 'Resume request failed');
-        }
+        if (status.status === 'succeeded' && status.paused === false) return { status: 'succeeded' };
+        if (status.status === 'failed') throw new Error(status.error || 'Resume request failed');
     }
-    // A pending request means the extension bridge is alive, but the containing app
-    // may be terminated. Do not claim Active; leave the paused UI authoritative.
     return { status: 'unavailable' };
 }
 
-// Content Filtering (#835) reads and writes
-// the filter-only list, so userscripts and the zapper keep their own
-// switches. A site on the master whitelist reports disabled too, since
-// filtering is off there as well, and the switch stays locked for it.
+// Content Filtering (#835) reads/writes the filter-only list; master whitelist locks the switch.
 let siteWhitelisted = false;
 let allSiteComponentsDisabled = null;
 
@@ -1311,15 +957,10 @@ function normalizeSiteDisabledState(response) {
     };
 }
 
-// `disabled` and `allDisabled` are null when the state could not be read.
-async function getSiteDisabledState(host) {
-    if (!host) return { disabled: false, whitelisted: false, allDisabled: null };
+async function getSiteDisabledState(targetHost) {
+    if (!targetHost) return { disabled: false, whitelisted: false, allDisabled: null };
     try {
-        const response = await sendNativeMessage({
-            action: 'getSiteFilterDisabledState',
-            host,
-        });
-        return normalizeSiteDisabledState(response);
+        return normalizeSiteDisabledState(await sendNativeMessage({ action: 'getSiteFilterDisabledState', host: targetHost }));
     } catch (error) {
         console.error('[wBlock] Failed to get disabled state:', error);
         return { disabled: null, whitelisted: false, allDisabled: null };
@@ -1336,67 +977,47 @@ async function readSiteDisabledStateAfterTimeout(targetHost, allComponents = fal
     return state[field];
 }
 
-async function setSiteDisabledState(host, disabled, allComponents = false) {
-    if (!host) return;
+async function setSiteDisabledState(targetHost, disabled, allComponents = false) {
+    if (!targetHost) return;
     const response = await sendNativeMessage({
         action: allComponents ? 'setAllSiteComponentsDisabled' : 'setSiteFilterDisabledState',
-        host,
+        host: targetHost,
         disabled: Boolean(disabled),
-    }, 10000);
+    });
     if (!response || response.error || (allComponents && response.ok !== true)) {
         throw new Error(response?.error || 'Invalid site state response');
     }
     return response;
 }
 
-async function setUserScriptsSiteDisabled(host, disabled) {
-    if (!host) return { ok: false, disabled: false };
-    const response = await sendNativeMessage({
-        action: 'setUserScriptsSiteDisabled',
-        host,
-        disabled: Boolean(disabled),
-    }, 5000);
+async function setUserScriptsSiteDisabled(targetHost, disabled) {
+    if (!targetHost) return { ok: false, disabled: false };
+    const response = await sendNativeMessage({ action: 'setUserScriptsSiteDisabled', host: targetHost, disabled: Boolean(disabled) });
     if (!response || response.ok !== true || typeof response.disabled !== 'boolean') {
         throw new Error((response && response.error) || 'Invalid userscripts site state response');
     }
-    try {
-        await browser.runtime.sendMessage({ action: 'wblock:clearCache' });
-    } catch (error) {
-        console.warn('[wBlock] Failed to clear cache after userscripts site change:', error);
-    }
+    await clearConfigCache();
     return response;
 }
 
-async function setSiteZapperDisabled(host, disabled) {
-    if (!host) return { ok: false, disabled: false };
-    const response = await sendNativeMessage({
-        action: 'setSiteZapperDisabled',
-        hostname: host,
-        disabled: Boolean(disabled),
-    }, 10000);
+async function setSiteZapperDisabled(targetHost, disabled) {
+    if (!targetHost) return { ok: false, disabled: false };
+    const response = await sendNativeMessage({ action: 'setSiteZapperDisabled', hostname: targetHost, disabled: Boolean(disabled) });
     if (!response || response.ok !== true || typeof response.disabled !== 'boolean') {
         throw new Error((response && response.error) || 'Invalid Zapper state response');
     }
-    const nextDisabled = response.disabled;
-    await setSyncMeta(host, { disabled: nextDisabled });
+    await setSyncMeta(targetHost, { disabled: response.disabled });
     return response;
 }
 
-function normalizeSiteFilterLists(response) {
-    if (!response || response.ok !== true) return { lists: [] };
-    return {
-        lists: Array.isArray(response.lists) ? response.lists : [],
-    };
-}
+const normalizeSiteFilterLists = (response) => ({
+    lists: response && response.ok === true && Array.isArray(response.lists) ? response.lists : [],
+});
 
 async function getSiteFilterLists(targetHost) {
     if (!targetHost) return { lists: [] };
     try {
-        const response = await sendNativeMessage({
-            action: 'getSiteFilterLists',
-            host: targetHost,
-        });
-        return normalizeSiteFilterLists(response);
+        return normalizeSiteFilterLists(await sendNativeMessage({ action: 'getSiteFilterLists', host: targetHost }));
     } catch (error) {
         console.warn('[wBlock] Failed to get site filter lists:', error);
         return { lists: [] };
@@ -1404,22 +1025,13 @@ async function getSiteFilterLists(targetHost) {
 }
 
 async function setSiteFilterListState(targetHost, filterId, enabled) {
-    const response = await sendNativeMessage({
-        action: 'setSiteFilterListState',
-        host: targetHost,
-        filterId,
-        enabled: Boolean(enabled),
-    }, 10000);
-    if (!response || response.ok !== true) {
-        throw new Error((response && response.error) || 'Failed to update filter list');
-    }
+    const response = await sendNativeMessage({ action: 'setSiteFilterListState', host: targetHost, filterId, enabled: Boolean(enabled) });
+    if (!response || response.ok !== true) throw new Error((response && response.error) || 'Failed to update filter list');
     return response;
 }
 
 function normalizeSiteCosmeticFilteringState(response) {
-    if (!response || typeof response.enabled !== 'boolean') {
-        return { enabled: null, globalEnabled: true, overrideState: 'none' };
-    }
+    if (!response || typeof response.enabled !== 'boolean') return { enabled: null, globalEnabled: true, overrideState: 'none' };
     return {
         enabled: response.enabled,
         globalEnabled: response.globalEnabled !== false,
@@ -1427,114 +1039,72 @@ function normalizeSiteCosmeticFilteringState(response) {
     };
 }
 
-async function getSiteCosmeticFilteringState(host) {
-    if (!host) return { enabled: false, globalEnabled: true, overrideState: 'none' };
+async function getSiteCosmeticFilteringState(targetHost) {
+    if (!targetHost) return { enabled: false, globalEnabled: true, overrideState: 'none' };
     try {
-        const response = await sendNativeMessage({
-            action: 'getSiteCosmeticFilteringState',
-            host,
-        });
-        return normalizeSiteCosmeticFilteringState(response);
+        return normalizeSiteCosmeticFilteringState(await sendNativeMessage({ action: 'getSiteCosmeticFilteringState', host: targetHost }));
     } catch (error) {
         console.error('[wBlock] Failed to get cosmetic filtering state:', error);
         return { enabled: null, globalEnabled: true, overrideState: 'none' };
     }
 }
 
-async function setSiteCosmeticFilteringState(host, enabled, options = {}) {
-    if (!host) return;
-    const message = {
-        action: 'setSiteCosmeticFilteringState',
-        host,
-        enabled: Boolean(enabled),
-    };
+async function setSiteCosmeticFilteringState(targetHost, enabled, options = {}) {
+    if (!targetHost) return;
+    const message = { action: 'setSiteCosmeticFilteringState', host: targetHost, enabled: Boolean(enabled) };
     if (options.reset === true) message.reset = true;
-    const response = await sendNativeMessage(message, 10000);
+    const response = await sendNativeMessage(message);
     if (!response || response.ok !== true || typeof response.enabled !== 'boolean') {
         throw new Error((response && response.error) || 'Invalid cosmetic filtering state response');
     }
     return response;
 }
 
-function sleep(ms) {
-    return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
 async function reloadActiveTab(tabId) {
     if (!tabId) return;
     try {
         await browser.tabs.reload(tabId, { bypassCache: true });
-    } catch (error) {
-        try {
-            await browser.tabs.reload(tabId);
-        } catch (fallbackError) {
-            console.warn('[wBlock] Failed to reload tab:', fallbackError);
-        }
+    } catch {
+        try { await browser.tabs.reload(tabId); } catch (error) { console.warn('[wBlock] Failed to reload tab:', error); }
     }
 }
 
 async function isMacPlatform() {
     try {
-        const info = await browser.runtime.getPlatformInfo();
-        return typeof info?.os === 'string' && info.os === 'mac';
+        return (await browser.runtime.getPlatformInfo())?.os === 'mac';
     } catch (error) {
         console.warn('[wBlock] Failed to get platform info:', error);
         return false;
     }
 }
-function getClosestTarget(event, selector) {
-    if (!event || !event.target || !event.target.closest) return null;
-    return event.target.closest(selector);
-}
+
+const getClosestTarget = (event, selector) => (event?.target?.closest ? event.target.closest(selector) : null);
 
 function renderUserscriptCommands(commands) {
-    const container = document.getElementById('userscript-commands');
+    const container = $('userscript-commands');
     if (!container) return;
-
-    if (!Array.isArray(commands) || commands.length === 0) {
+    const valid = Array.isArray(commands) ? commands.filter((c) => c && typeof c.caption === 'string' && c.caption.trim()) : [];
+    if (!valid.length) {
         replaceChildrenPreservingScroll(container, []);
         container.hidden = true;
         return;
     }
-
-    const list = document.createElement('div');
-    list.className = 'command-list';
-
-    for (const command of commands) {
-        if (!command || typeof command.caption !== 'string' || !command.caption.trim()) continue;
-
-        const button = document.createElement('button');
+    const list = createEl('div', 'command-list');
+    for (const command of valid) {
+        const button = createEl('button', 'btn command-btn');
         button.type = 'button';
-        button.className = 'btn command-btn';
         button.setAttribute('data-bridge-id', command.bridgeId);
         button.setAttribute('data-command-id', command.commandId);
         button.setAttribute('data-frame-id', String(typeof command.frameId === 'number' ? command.frameId : 0));
-
-        const label = document.createElement('span');
-        label.className = 'command-label';
-        label.textContent = command.caption;
-        button.appendChild(label);
-
-        const metaParts = [];
-        if (typeof command.scriptName === 'string' && command.scriptName.trim()) metaParts.push(command.scriptName.trim());
-        if (typeof command.frameId === 'number' && command.frameId !== 0) metaParts.push(`#${command.frameId}`);
-        if (typeof command.title === 'string' && command.title.trim()) metaParts.push(command.title.trim());
-        if (metaParts.length > 0) {
-            const meta = document.createElement('span');
-            meta.className = 'command-meta';
-            meta.textContent = metaParts.join(', ');
-            button.appendChild(meta);
-        }
-
+        button.appendChild(createEl('span', 'command-label', command.caption));
+        const metaParts = [
+            typeof command.scriptName === 'string' && command.scriptName.trim(),
+            typeof command.frameId === 'number' && command.frameId !== 0 && `#${command.frameId}`,
+            typeof command.title === 'string' && command.title.trim(),
+        ].filter(Boolean);
+        if (metaParts.length) button.appendChild(createEl('span', 'command-meta', metaParts.join(', ')));
         list.appendChild(button);
     }
-
-    if (list.childElementCount === 0) {
-        replaceChildrenPreservingScroll(container, []);
-        container.hidden = true;
-        return;
-    }
-
     replaceChildrenPreservingScroll(container, [list]);
     container.hidden = false;
 }
@@ -1542,20 +1112,9 @@ function renderUserscriptCommands(commands) {
 async function fetchUserscriptCommands(tabId) {
     if (!tabId) return [];
     try {
-        const response = await browser.runtime.sendMessage({
-            action: 'wblock:menu:getCommands',
-            tabId,
-        });
-        if (!response || !Array.isArray(response.commands)) {
-            return [];
-        }
-        return response.commands.filter((command) => (
-            command
-            && typeof command.bridgeId === 'string'
-            && typeof command.commandId === 'string'
-            && typeof command.caption === 'string'
-            && command.caption.trim().length > 0
-        ));
+        const response = await browser.runtime.sendMessage({ action: 'wblock:menu:getCommands', tabId });
+        if (!response || !Array.isArray(response.commands)) return [];
+        return response.commands.filter((c) => c && typeof c.bridgeId === 'string' && typeof c.commandId === 'string' && typeof c.caption === 'string' && c.caption.trim().length > 0);
     } catch (error) {
         console.warn('[wBlock] Failed to fetch userscript commands:', error);
         return [];
@@ -1565,64 +1124,45 @@ async function fetchUserscriptCommands(tabId) {
 let userScriptsSiteDisabled = false;
 
 function normalizePageUserScripts(response) {
-    if (!response || !Array.isArray(response.userScripts)) {
-        return { scripts: [], siteDisabled: false };
-    }
+    if (!response || !Array.isArray(response.userScripts)) return { scripts: [], siteDisabled: false };
     return {
         siteDisabled: response.siteDisabled === true,
-        scripts: response.userScripts.filter((script) => (
-            script
-            && typeof script.id === 'string'
-            && typeof script.name === 'string'
-            && script.name.trim().length > 0
-        )),
+        scripts: response.userScripts.filter((s) => s && typeof s.id === 'string' && typeof s.name === 'string' && s.name.trim().length > 0),
     };
 }
 
 async function fetchPageUserScripts(url) {
-    const none = { scripts: [], siteDisabled: false };
-    if (!url) return none;
+    if (!url) return { scripts: [], siteDisabled: false };
     try {
-        const response = await sendNativeMessage({
-            action: 'getPageUserScripts',
-            url,
-        });
-        return normalizePageUserScripts(response);
+        return normalizePageUserScripts(await sendNativeMessage({ action: 'getPageUserScripts', url }));
     } catch (error) {
         console.warn('[wBlock] Failed to fetch page userscripts:', error);
-        return none;
+        return { scripts: [], siteDisabled: false };
     }
 }
 
 async function setUserscriptSiteDisabled(scriptId, disabled) {
-    if (!scriptId || !host) {
-        return { ok: false, error: 'Invalid userscript site setting request' };
-    }
+    if (!scriptId || !host) return { ok: false, error: 'Invalid userscript site setting request' };
     try {
-        const response = await sendNativeMessage({
-            action: 'setUserScriptSiteDisabledState',
-            scriptId,
-            host,
-            disabled: Boolean(disabled),
-        }, 5000);
+        const response = await sendNativeMessage({ action: 'setUserScriptSiteDisabledState', scriptId, host, disabled: Boolean(disabled) });
         return response || { ok: false, error: 'Userscript setting returned no response' };
     } catch (error) {
-        return { ok: false, error: error && error.message ? error.message : String(error) };
+        return { ok: false, error: errMsg(error) };
     }
 }
 
 function renderPageUserScripts(scripts, controlsDisabled = false) {
-    const section = document.getElementById('userscripts-section');
-    const list = document.getElementById('userscripts-list');
-    const empty = document.getElementById('userscripts-empty');
-    const count = document.getElementById('userscripts-count');
+    const section = $('userscripts-section');
+    const list = $('userscripts-list');
+    const empty = $('userscripts-empty');
+    const count = $('userscripts-count');
     if (!section || !list) return;
 
     const normalizedScripts = Array.isArray(scripts) ? scripts : [];
     currentPageUserScripts = normalizedScripts;
-    if (count) count.textContent = String(normalizedScripts.filter((script) => script && script.running !== false).length);
+    if (count) count.textContent = String(normalizedScripts.filter((s) => s && s.running !== false).length);
 
-    if (normalizedScripts.length === 0) {
+    if (!normalizedScripts.length) {
         replaceChildrenPreservingScroll(list, []);
         section.hidden = true;
         setUserscriptsExpanded(false);
@@ -1631,96 +1171,49 @@ function renderPageUserScripts(scripts, controlsDisabled = false) {
 
     section.hidden = false;
     if (empty) empty.hidden = true;
-    const siteToggle = document.getElementById('userscripts-site-toggle');
+    const siteToggle = $('userscripts-site-toggle');
     if (siteToggle) {
         siteToggle.checked = !userScriptsSiteDisabled;
         siteToggle.disabled = controlsDisabled;
     }
 
-    const nextNodes = [];
-    for (const script of normalizedScripts) {
+    const nextNodes = normalizedScripts.map((script) => {
         const idSuffix = String(script.id).replace(/[^A-Za-z0-9_-]/g, '_');
-        const toggleId = `userscript-toggle-${idSuffix}`;
-        const nameId = `userscript-name-${idSuffix}`;
-
-        const row = document.createElement('div');
-        row.className = 'userscript-row';
-
-        const text = document.createElement('span');
-        text.className = 'userscript-text';
-
-        const name = document.createElement('span');
-        name.className = 'userscript-name';
-        name.id = nameId;
-        name.textContent = script.name;
-        text.appendChild(name);
-
-        const control = document.createElement('label');
-        control.className = 'switch';
-        control.htmlFor = toggleId;
-
-        const input = document.createElement('input');
-        input.type = 'checkbox';
-        input.id = toggleId;
-        input.className = 'userscript-toggle';
-        input.setAttribute('data-script-id', script.id);
-        input.setAttribute('aria-labelledby', nameId);
-        input.setAttribute('aria-label', script.name);
-        input.checked = !script.disabledForSite;
-        // The site switch already stops every script; the per-script rows
-        // show their own state but cannot be flipped until it is back on.
-        input.disabled = controlsDisabled || userScriptsSiteDisabled;
-
-        const slider = document.createElement('span');
-        slider.className = 'slider';
-        slider.setAttribute('aria-hidden', 'true');
-
-        control.appendChild(input);
-        control.appendChild(slider);
-        row.appendChild(text);
-        row.appendChild(control);
-        nextNodes.push(row);
-    }
+        return buildSwitchRow({
+            title: script.name,
+            checked: !script.disabledForSite,
+            disabled: controlsDisabled || userScriptsSiteDisabled,
+            inputClass: 'userscript-toggle',
+            dataAttr: 'data-script-id',
+            dataVal: script.id,
+            toggleId: `userscript-toggle-${idSuffix}`,
+            nameId: `userscript-name-${idSuffix}`,
+            textTag: 'span',
+        });
+    });
 
     replaceChildrenPreservingScroll(list, nextNodes);
     setUserscriptsExpanded(userscriptsExpanded);
 }
 
 async function invokeUserscriptCommand(tabId, frameId, bridgeId, commandId) {
-    if (!tabId || !bridgeId || !commandId) {
-        return { ok: false, error: 'Invalid menu command request' };
-    }
+    if (!tabId || !bridgeId || !commandId) return { ok: false, error: 'Invalid menu command request' };
     try {
-        const response = await browser.runtime.sendMessage({
-            action: 'wblock:menu:invokeCommand',
-            tabId,
-            frameId,
-            bridgeId,
-            commandId,
-        });
+        const response = await browser.runtime.sendMessage({ action: 'wblock:menu:invokeCommand', tabId, frameId, bridgeId, commandId });
         return response || { ok: false, error: 'Menu command invocation returned no response' };
     } catch (error) {
-        return { ok: false, error: error && error.message ? error.message : String(error) };
+        return { ok: false, error: errMsg(error) };
     }
 }
 
 
-function noAutoplayAllowKey(siteHost) {
-    return `${NO_AUTOPLAY_ALLOW_PREFIX}${siteHost}`;
-}
-
-function isNativeNoAutoplayState(response) {
-    return Boolean(
-        response
-        && typeof response.enabled === 'boolean'
-        && typeof response.siteAllowed === 'boolean'
-        && typeof response.globalEnabled === 'boolean'
-    );
-}
+const noAutoplayAllowKey = (siteHost) => `${NO_AUTOPLAY_ALLOW_PREFIX}${siteHost}`;
+const isNativeNoAutoplayState = (response) => Boolean(
+    response && typeof response.enabled === 'boolean' && typeof response.siteAllowed === 'boolean' && typeof response.globalEnabled === 'boolean'
+);
 
 async function readNoAutoplayLocalCache(siteHost) {
-    const keys = [NO_AUTOPLAY_ENABLED_KEY];
-    if (siteHost) keys.push(noAutoplayAllowKey(siteHost));
+    const keys = siteHost ? [NO_AUTOPLAY_ENABLED_KEY, noAutoplayAllowKey(siteHost)] : [NO_AUTOPLAY_ENABLED_KEY];
     try {
         const result = await browser.storage.local.get(keys);
         return {
@@ -1738,11 +1231,8 @@ async function mirrorNoAutoplayLocalCache(enabled, siteHost, siteAllowed) {
         await browser.storage.local.set({ [NO_AUTOPLAY_ENABLED_KEY]: enabled === true });
         if (siteHost) {
             const allowKey = noAutoplayAllowKey(siteHost);
-            if (siteAllowed === true) {
-                await browser.storage.local.set({ [allowKey]: true });
-            } else {
-                await browser.storage.local.remove(allowKey);
-            }
+            if (siteAllowed === true) await browser.storage.local.set({ [allowKey]: true });
+            else await browser.storage.local.remove(allowKey);
         }
     } catch (error) {
         console.warn('[wBlock] Failed to mirror No Autoplay cache:', error);
@@ -1761,102 +1251,58 @@ function normalizeNativeNoAutoplayState(response) {
 
 async function fetchNativeNoAutoplayState(siteHost) {
     try {
-        const message = { action: 'getNoAutoplayState' };
-        if (siteHost) message.host = siteHost;
-        const response = await sendNativeMessage(message);
-        return normalizeNativeNoAutoplayState(response);
+        const message = siteHost ? { action: 'getNoAutoplayState', host: siteHost } : { action: 'getNoAutoplayState' };
+        return normalizeNativeNoAutoplayState(await sendNativeMessage(message));
     } catch (error) {
         console.warn('[wBlock] Failed to read native No Autoplay state:', error);
         return null;
     }
 }
 
-async function hasMigratedNoAutoplayToNative() {
-    try {
-        const result = await browser.storage.local.get(NO_AUTOPLAY_NATIVE_MIGRATED_KEY);
-        return result[NO_AUTOPLAY_NATIVE_MIGRATED_KEY] === true;
-    } catch {
-        return false;
-    }
-}
-
-async function markNoAutoplayNativeMigrated() {
-    try {
-        await browser.storage.local.set({ [NO_AUTOPLAY_NATIVE_MIGRATED_KEY]: true });
-    } catch (error) {
-        console.warn('[wBlock] Failed to persist No Autoplay native migration flag:', error);
-    }
-}
-
 function normalizedLegacyNoAutoplayAllowHost(rawHost) {
-    let host = String(rawHost || '').trim().toLowerCase();
-    if (!host) return null;
-    const schemeIndex = host.indexOf('://');
-    if (schemeIndex !== -1) host = host.slice(schemeIndex + 3);
-    const separatorIndex = host.search(/[/?#]/);
-    if (separatorIndex !== -1) host = host.slice(0, separatorIndex);
-    const credentialsIndex = host.lastIndexOf('@');
-    if (credentialsIndex !== -1) host = host.slice(credentialsIndex + 1);
-    const portIndex = host.indexOf(':');
-    if (portIndex !== -1) host = host.slice(0, portIndex);
-    return /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$/.test(host) ? host : null;
-}
-
-async function collectLegacyNoAutoplayAllowHosts(siteHost, localSiteAllowed) {
-    const hosts = new Set();
-    const addHost = (candidate) => {
-        const host = normalizedLegacyNoAutoplayAllowHost(candidate);
-        if (host) hosts.add(host);
-    };
-    if (localSiteAllowed === true) addHost(siteHost);
-    let all;
-    try {
-        all = await browser.storage.local.get(null);
-    } catch (error) {
-        console.warn('[wBlock] Failed to enumerate legacy No Autoplay allows:', error);
-        throw error;
-    }
-    for (const [key, value] of Object.entries(all || {})) {
-        if (!key.startsWith(NO_AUTOPLAY_ALLOW_PREFIX) || value !== true) continue;
-        addHost(key.slice(NO_AUTOPLAY_ALLOW_PREFIX.length));
-    }
-    return [...hosts];
+    let h = String(rawHost || '').trim().toLowerCase();
+    if (!h) return null;
+    const scheme = h.indexOf('://');
+    if (scheme !== -1) h = h.slice(scheme + 3);
+    const sep = h.search(/[/?#]/);
+    if (sep !== -1) h = h.slice(0, sep);
+    const at = h.lastIndexOf('@');
+    if (at !== -1) h = h.slice(at + 1);
+    const port = h.indexOf(':');
+    if (port !== -1) h = h.slice(0, port);
+    return /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$/.test(h) ? h : null;
 }
 
 async function migrateLegacyNoAutoplayToNative(local, siteHost) {
-    if (await hasMigratedNoAutoplayToNative()) {
-        return { ok: true, wrote: false };
-    }
+    try {
+        const flag = await browser.storage.local.get(NO_AUTOPLAY_NATIVE_MIGRATED_KEY);
+        if (flag[NO_AUTOPLAY_NATIVE_MIGRATED_KEY] === true) return { ok: true, wrote: false };
+    } catch {}
     let wrote = false;
     try {
-        const hosts = await collectLegacyNoAutoplayAllowHosts(siteHost, local.siteAllowed);
-        for (const host of hosts) {
-            const siteResponse = await sendNativeMessage({
-                action: 'setNoAutoplaySiteAllowed',
-                host,
-                allowed: true,
-            });
-            if (siteResponse && siteResponse.error === 'Invalid host') {
-                continue;
-            }
-            if (!siteResponse || siteResponse.ok !== true
-                || typeof siteResponse.enabled !== 'boolean'
-                || typeof siteResponse.siteAllowed !== 'boolean') {
+        const hosts = new Set();
+        const addHost = (candidate) => { const h = normalizedLegacyNoAutoplayAllowHost(candidate); if (h) hosts.add(h); };
+        if (local.siteAllowed === true) addHost(siteHost);
+        const all = await browser.storage.local.get(null);
+        for (const [key, value] of Object.entries(all || {})) {
+            if (key.startsWith(NO_AUTOPLAY_ALLOW_PREFIX) && value === true) addHost(key.slice(NO_AUTOPLAY_ALLOW_PREFIX.length));
+        }
+        for (const h of hosts) {
+            const siteResponse = await sendNativeMessage({ action: 'setNoAutoplaySiteAllowed', host: h, allowed: true });
+            if (siteResponse && siteResponse.error === 'Invalid host') continue;
+            if (!siteResponse || siteResponse.ok !== true || typeof siteResponse.enabled !== 'boolean' || typeof siteResponse.siteAllowed !== 'boolean') {
                 return { ok: false, wrote };
             }
             wrote = true;
         }
         if (local.enabled === true) {
-            const enabledResponse = await sendNativeMessage({
-                action: 'setNoAutoplayEnabled',
-                enabled: true,
-            });
-            if (!enabledResponse || enabledResponse.ok !== true || typeof enabledResponse.enabled !== 'boolean') {
-                return { ok: false, wrote };
-            }
+            const enabledResponse = await sendNativeMessage({ action: 'setNoAutoplayEnabled', enabled: true });
+            if (!enabledResponse || enabledResponse.ok !== true || typeof enabledResponse.enabled !== 'boolean') return { ok: false, wrote };
             wrote = true;
         }
-        await markNoAutoplayNativeMigrated();
+        await browser.storage.local.set({ [NO_AUTOPLAY_NATIVE_MIGRATED_KEY]: true }).catch((error) => {
+            console.warn('[wBlock] Failed to persist No Autoplay native migration flag:', error);
+        });
         return { ok: true, wrote };
     } catch (error) {
         console.warn('[wBlock] Failed to migrate No Autoplay state to native:', error);
@@ -1866,49 +1312,20 @@ async function migrateLegacyNoAutoplayToNative(local, siteHost) {
 
 async function getNoAutoplayState(siteHost, preloadedNative = undefined) {
     const local = await readNoAutoplayLocalCache(siteHost);
-    const localForMigrate = local ?? { enabled: false, siteAllowed: false };
     let native = preloadedNative !== undefined
         ? normalizeNativeNoAutoplayState(preloadedNative)
         : await fetchNativeNoAutoplayState(siteHost);
-    if (!native) {
-        return local ?? { enabled: false, siteAllowed: false };
-    }
-
-    const migration = await migrateLegacyNoAutoplayToNative(localForMigrate, siteHost);
-    if (!migration.ok) {
-        if (local !== null) {
-            return local;
-        }
-        return native;
-    }
-
-    if (migration.wrote) {
-        native = await fetchNativeNoAutoplayState(siteHost) || native;
-    }
+    if (!native) return local ?? { enabled: false, siteAllowed: false };
+    const migration = await migrateLegacyNoAutoplayToNative(local ?? { enabled: false, siteAllowed: false }, siteHost);
+    if (!migration.ok) return local !== null ? local : native;
+    if (migration.wrote) native = await fetchNativeNoAutoplayState(siteHost) || native;
     await mirrorNoAutoplayLocalCache(native.globalEnabled, siteHost, native.siteAllowed);
     return native;
 }
 
-async function setNoAutoplayEnabled(enabled) {
-    const nextEnabled = enabled === true;
-    const response = await sendNativeMessage({
-        action: 'setNoAutoplayEnabled',
-        enabled: nextEnabled,
-    });
-    if (!response || response.ok !== true || typeof response.enabled !== 'boolean') {
-        throw new Error('Native No Autoplay enabled write did not persist');
-    }
-    await mirrorNoAutoplayLocalCache(response.enabled, null, false);
-}
-
 async function setNoAutoplaySiteAllowed(siteHost, allowed, options = {}) {
     if (!siteHost) return;
-    const nextAllowed = allowed === true;
-    const message = {
-        action: 'setNoAutoplaySiteAllowed',
-        host: siteHost,
-        allowed: nextAllowed,
-    };
+    const message = { action: 'setNoAutoplaySiteAllowed', host: siteHost, allowed: allowed === true };
     if (options.reset === true) message.reset = true;
     const response = await sendNativeMessage(message);
     if (response?.ok !== true || !isNativeNoAutoplayState(response)) {
@@ -1918,20 +1335,21 @@ async function setNoAutoplaySiteAllowed(siteHost, allowed, options = {}) {
     return response;
 }
 
-function renderOverrideMeta(metaEl, textEl, resetEl, overrideState, globalOn, locked) {
+const OVERRIDE_META_LABELS = {
+    included: ['popup_override_on_site', 'On for this site only'],
+    excluded: ['popup_override_off_site', 'Off on this site'],
+    dormant: ['popup_override_saved', 'Site choice saved'],
+};
+
+function renderOverrideMeta(prefix, overrideState, globalOn, locked) {
+    const metaEl = $(`${prefix}-override-meta`);
+    const textEl = $(`${prefix}-override-text`);
+    const resetEl = $(`${prefix}-override-reset`);
     if (!metaEl || !textEl) return;
-    textEl.classList.remove('is-included');
-    if (overrideState === 'included') {
-        textEl.textContent = t('popup_override_on_site', undefined, 'On for this site only');
-        textEl.classList.add('is-included');
-        metaEl.hidden = false;
-        if (resetEl) { resetEl.hidden = false; resetEl.disabled = Boolean(locked); }
-    } else if (overrideState === 'excluded') {
-        textEl.textContent = t('popup_override_off_site', undefined, 'Off on this site');
-        metaEl.hidden = false;
-        if (resetEl) { resetEl.hidden = false; resetEl.disabled = Boolean(locked); }
-    } else if (overrideState === 'dormant') {
-        textEl.textContent = t('popup_override_saved', undefined, 'Site choice saved');
+    textEl.classList.toggle('is-included', overrideState === 'included');
+    const label = OVERRIDE_META_LABELS[overrideState];
+    if (label) {
+        textEl.textContent = t(label[0], undefined, label[1]);
         metaEl.hidden = false;
         if (resetEl) { resetEl.hidden = false; resetEl.disabled = Boolean(locked); }
     } else if (!globalOn) {
@@ -1944,294 +1362,231 @@ function renderOverrideMeta(metaEl, textEl, resetEl, overrideState, globalOn, lo
     }
 }
 
-// The global and per-site switches both read as Block Autoplay (off by default,
-// matching `state.enabled` = gate armed). The site switch overrides the global
-// default in either direction (#835, #1241).
+// Both switches read as Block Autoplay (off by default, matching `state.enabled` = gate armed, #835/#1241).
 function updateNoAutoplayControls(state, options = {}) {
     lastNoAutoplayState = state || { enabled: false, siteAllowed: false, globalEnabled: false, overrideState: 'none' };
-    const siteRow = document.getElementById('no-autoplay-site-row');
-    const siteToggle = document.getElementById('no-autoplay-site-toggle');
-    const locked = options.locked === true;
+    const siteRow = $('no-autoplay-site-row');
+    const siteToggle = $('no-autoplay-site-toggle');
+    const disabled = options.locked === true || options.siteDisabled === true;
     if (siteRow) siteRow.hidden = !options.host;
     if (siteToggle) {
         siteToggle.checked = Boolean(lastNoAutoplayState.enabled);
-        siteToggle.disabled = locked || options.siteDisabled === true;
+        siteToggle.disabled = disabled;
     }
-    const globalBlockAutoplay = lastNoAutoplayState.globalEnabled === true;
-    renderOverrideMeta(
-        document.getElementById('autoplay-override-meta'),
-        document.getElementById('autoplay-override-text'),
-        document.getElementById('autoplay-override-reset'),
-        options.host ? (lastNoAutoplayState.overrideState || 'none') : 'none',
-        globalBlockAutoplay,
-        locked || options.siteDisabled === true
-    );
+    renderOverrideMeta('autoplay', options.host ? (lastNoAutoplayState.overrideState || 'none') : 'none', lastNoAutoplayState.globalEnabled === true, disabled);
 }
 
 function updateCosmeticControls(state, options = {}) {
     lastCosmeticState = state || { enabled: null, globalEnabled: true, overrideState: 'none' };
-    const row = document.getElementById('cosmetic-site-row');
-    const toggle = document.getElementById('cosmetic-site-toggle');
+    const row = $('cosmetic-site-row');
+    const toggle = $('cosmetic-site-toggle');
     const hasHost = Boolean(options.host);
     if (row) row.hidden = !hasHost;
-    const globalEnabled = lastCosmeticState.globalEnabled !== false;
     const enabled = typeof lastCosmeticState.enabled === 'boolean' ? lastCosmeticState.enabled : null;
     const disabled = options.locked === true || options.siteDisabled === true || enabled === null;
     if (toggle) {
         toggle.checked = enabled === true;
         toggle.disabled = disabled;
     }
-    renderOverrideMeta(
-        document.getElementById('cosmetic-override-meta'),
-        document.getElementById('cosmetic-override-text'),
-        document.getElementById('cosmetic-override-reset'),
-        hasHost ? (lastCosmeticState.overrideState || 'none') : 'none',
-        globalEnabled,
-        disabled
-    );
+    renderOverrideMeta('cosmetic', hasHost ? (lastCosmeticState.overrideState || 'none') : 'none', lastCosmeticState.globalEnabled !== false, disabled);
 }
 
 function updateSiteOverridesFooter(targetHost, siteState, zapperState) {
-    const footer = document.getElementById('site-overrides-footer');
-    const summary = document.getElementById('site-overrides-summary');
+    const footer = $('site-overrides-footer');
+    const summary = $('site-overrides-summary');
     if (!footer || !summary) return;
-    if (!targetHost) {
-        footer.hidden = true;
-        return;
-    }
+    if (!targetHost) { footer.hidden = true; return; }
     let count = 0;
     if (siteState && (siteState.whitelisted || siteState.disabled)) count += 1;
     count += currentSiteFilterLists.lists.filter((l) => l.overridden).length;
-    if (lastCosmeticState && lastCosmeticState.overrideState && lastCosmeticState.overrideState !== 'none') count += 1;
+    if (lastCosmeticState?.overrideState && lastCosmeticState.overrideState !== 'none') count += 1;
     if (userScriptsSiteDisabled) count += 1;
     count += currentPageUserScripts.filter((s) => s.disabledForSite).length;
     if (zapperState && zapperState.disabled) count += 1;
     count += Array.isArray(currentZapperRules) ? currentZapperRules.length : 0;
-    if (lastNoAutoplayState && lastNoAutoplayState.overrideState && lastNoAutoplayState.overrideState !== 'none') count += 1;
-
-    if (count === 0) {
-        summary.textContent = t('popup_follows_settings', undefined, 'Follows Settings defaults');
-    } else if (count === 1) {
-        summary.textContent = t('popup_override_count_one', undefined, '1 override on this site');
-    } else {
-        summary.textContent = t('popup_override_count_other', [String(count)], `${count} overrides on this site`);
-    }
+    if (lastNoAutoplayState?.overrideState && lastNoAutoplayState.overrideState !== 'none') count += 1;
+    summary.textContent = count === 0
+        ? t('popup_follows_settings', undefined, 'Follows Settings defaults')
+        : count === 1
+            ? t('popup_override_count_one', undefined, '1 override on this site')
+            : t('popup_override_count_other', [String(count)], `${count} overrides on this site`);
     footer.hidden = false;
 }
 
-// The per-site switches act on `host`, so they stay locked until the
-// current site's state is on screen.
+// The per-site switches act on `host`, so they stay locked until the current site's state is on screen.
 function lockSiteControls() {
-    for (const id of ['site-enabled-toggle', 'enable-toggle', 'userscripts-site-toggle', 'zapper-enabled-toggle', 'no-autoplay-site-toggle', 'cosmetic-site-toggle', 'zapper-activate', 'zapper-rules-toggle', 'zapper-clear']) {
-        const control = document.getElementById(id);
+    siteControlsLocked = true;
+    for (const id of [
+        'site-enabled-toggle', 'enable-toggle', 'userscripts-site-toggle',
+        'zapper-enabled-toggle', 'no-autoplay-site-toggle', 'cosmetic-site-toggle',
+        'cosmetic-override-reset', 'autoplay-override-reset',
+        'zapper-activate', 'zapper-rules-toggle', 'zapper-clear',
+    ]) {
+        const control = $(id);
         if (control) control.disabled = true;
+    }
+    if (typeof document.querySelectorAll === 'function') {
+        for (const el of document.querySelectorAll('.filter-scope-toggle, .userscript-toggle, .rule-delete')) el.disabled = true;
     }
 }
 
 async function showYouTubeQuality(siteHost) {
-    const section = document.getElementById('youtube-quality');
+    const section = $('youtube-quality');
     if (!section) return;
     section.hidden = !/(^|\.)youtube\.com$/.test(siteHost);
     if (section.hidden || section.dataset.ready) return;
     const keys = ['youtubeWifi', 'youtubeMobile'];
     const prefs = await browser.storage.local.get(keys);
     for (const key of keys) {
-        const select = document.getElementById(key);
+        const select = $(key);
         select.replaceChildren(new Option(t('popup_youtube_auto', undefined, 'Auto'), '0'));
-        for (const height of [2160, 1440, 1080, 720, 480, 360, 240, 144]) {
-            select.add(new Option(`${height}p`, String(height)));
-        }
+        for (const height of [2160, 1440, 1080, 720, 480, 360, 240, 144]) select.add(new Option(`${height}p`, String(height)));
         select.value = String(prefs[key] || 0);
         select.onchange = () => browser.storage.local.set({ [key]: Number(select.value) });
     }
     section.dataset.ready = 'true';
 }
 
+function reportApplyOutcome(result) {
+    if (result && result.requiresFullApply) {
+        setError(t('popup_warning_open_app_to_apply', undefined, 'Open wBlock to finish applying filters.'), { scrollToTop: false });
+    } else if (Number(result && result.failedTargets) > 0) {
+        setError(t('popup_error_update_site_setting', undefined, 'Failed to update site setting.'));
+    }
+}
+
+async function runSiteControlUpdate(control, action, { label, revert } = {}) {
+    try {
+        setError('');
+        control.disabled = true;
+        await action();
+    } catch (error) {
+        console.error(`[wBlock] Failed to ${label}:`, error);
+        setError(t('popup_error_update_site_setting', undefined, 'Failed to update site setting.'));
+        if (revert) revert();
+    } finally {
+        await refreshUi({ preserveError: true });
+    }
+}
+
 function setupListeners() {
-    const rulesToggle = document.getElementById('zapper-rules-toggle');
-    const rulesContainer = document.getElementById('zapper-rules');
-    const disableToggle = document.getElementById('enable-toggle');
-    const zapperEnabledToggle = document.getElementById('zapper-enabled-toggle');
-    const zapperActivate = document.getElementById('zapper-activate');
-    const zapperClear = document.getElementById('zapper-clear');
-    const userscriptCommands = document.getElementById('userscript-commands');
-    const userscriptsList = document.getElementById('userscripts-list');
-    const userscriptsToggle = document.getElementById('userscripts-toggle');
-    const resumeButton = document.getElementById('resume-blocking');
-    const updateFiltersButton = document.getElementById('update-filters');
+    const rulesToggle = $('zapper-rules-toggle');
+    const rulesContainer = $('zapper-rules');
+    const disableToggle = $('enable-toggle');
+    const zapperEnabledToggle = $('zapper-enabled-toggle');
+    const zapperActivate = $('zapper-activate');
+    const zapperClear = $('zapper-clear');
+    const userscriptCommands = $('userscript-commands');
+    const userscriptsList = $('userscripts-list');
+    const resumeButton = $('resume-blocking');
+    const updateFiltersButton = $('update-filters');
 
     if (updateFiltersButton) {
-        const updateLabel = t('popup_button_update_filters', undefined, 'Update Filters');
-        updateFiltersButton.title = updateLabel;
-        updateFiltersButton.setAttribute('aria-label', updateLabel);
+        const label = t('popup_button_update_filters', undefined, 'Update Filters');
+        updateFiltersButton.title = label;
+        updateFiltersButton.setAttribute('aria-label', label);
         updateFiltersButton.addEventListener('click', () => {
-            if (updateFiltersButton.dataset.openInApp === 'true') {
-                openWBlockApp('update-filters').catch((error) => {
-                    console.error('[wBlock] Could not open wBlock:', error);
-                });
-                return;
-            }
-            startFilterUpdate().catch((error) => {
-                console.error('[wBlock] Filter update action failed:', error);
-            });
+            (updateFiltersButton.dataset.openInApp === 'true' ? openWBlockApp('update-filters') : startFilterUpdate())
+                .catch((error) => console.error('[wBlock] Filter update action failed:', error));
         });
     }
 
-    const openAppButton = document.getElementById('open-app');
+    const openAppButton = $('open-app');
     if (openAppButton) {
-        const openAppLabel = t('popup_button_open_short', undefined, 'Open wBlock');
-        openAppButton.title = openAppLabel;
-        openAppButton.setAttribute('aria-label', openAppLabel);
+        const label = t('popup_button_open_short', undefined, 'Open wBlock');
+        openAppButton.title = label;
+        openAppButton.setAttribute('aria-label', label);
         openAppButton.addEventListener('click', () => {
-            openAppFromHeader().catch((error) => {
-                console.error('[wBlock] Could not open wBlock:', error);
-            });
+            openAppWithFallback({ action: 'openApp' }, 'open').catch((error) => console.error('[wBlock] Could not open wBlock:', error));
         });
     }
 
-    if (userscriptsToggle) {
-        userscriptsToggle.addEventListener('click', () => {
-            setUserscriptsExpanded(!userscriptsExpanded);
-        });
-    }
+    $('userscripts-toggle')?.addEventListener('click', () => setUserscriptsExpanded(!userscriptsExpanded));
+    $('filter-lists-toggle')?.addEventListener('click', () => setFilterListsExpanded(!filterListsExpanded));
 
-    const filterListsToggle = document.getElementById('filter-lists-toggle');
-    if (filterListsToggle) {
-        filterListsToggle.addEventListener('click', () => {
-            setFilterListsExpanded(!filterListsExpanded);
-        });
-    }
+    $('filter-lists-list')?.addEventListener('change', (event) => {
+        const input = getClosestTarget(event, 'input.filter-scope-toggle');
+        if (!input || !host) return;
+        const filterId = input.getAttribute('data-filter-id');
+        const nextEnabled = input.checked;
+        void runSiteControlUpdate(input, async () => {
+            const response = await setSiteFilterListState(host, filterId, nextEnabled);
+            renderSiteFilterLists(response, siteControlsLocked);
+            if (response && response.requiresFullApply) reportApplyOutcome(response);
+        }, { label: 'update per-site filter scope', revert: () => { input.checked = !nextEnabled; } });
+    });
 
-    const filterListsContainer = document.getElementById('filter-lists-list');
-    if (filterListsContainer) {
-        filterListsContainer.addEventListener('change', async (event) => {
-            const input = getClosestTarget(event, 'input.filter-scope-toggle');
-            if (!input || !host) return;
-            const filterId = input.getAttribute('data-filter-id');
-            const nextEnabled = input.checked;
-            try {
-                setError('');
-                input.disabled = true;
-                const response = await setSiteFilterListState(host, filterId, nextEnabled);
-                renderSiteFilterLists(response, false);
-                if (response && response.requiresFullApply) {
-                    setError(t(
-                        'popup_warning_open_app_to_apply',
-                        undefined,
-                        'Open wBlock to finish applying filters.'
-                    ), { scrollToTop: false });
-                }
-            } catch (error) {
-                console.error('[wBlock] Failed to update per-site filter scope:', error);
-                setError(t('popup_error_update_site_setting', undefined, 'Failed to update site setting.'));
-                input.checked = !nextEnabled;
-            } finally {
-                await refreshUi({ preserveError: true });
-            }
-        });
-    }
+    const cosmeticOverrideReset = $('cosmetic-override-reset');
+    cosmeticOverrideReset?.addEventListener('click', () => {
+        if (!host) return;
+        void runSiteControlUpdate(cosmeticOverrideReset, async () => {
+            const result = await setSiteCosmeticFilteringState(host, true, { reset: true });
+            await clearConfigCache();
+            if (result && result.requiresFullApply) reportApplyOutcome(result);
+            await reloadActiveTab(tab && tab.id);
+        }, { label: 'reset cosmetic override' });
+    });
 
-    const cosmeticOverrideReset = document.getElementById('cosmetic-override-reset');
-    if (cosmeticOverrideReset) {
-        cosmeticOverrideReset.addEventListener('click', async () => {
-            if (!host) return;
-            try {
-                setError('');
-                cosmeticOverrideReset.disabled = true;
-                const result = await setSiteCosmeticFilteringState(host, true, { reset: true });
-                try {
-                    await browser.runtime.sendMessage({ action: 'wblock:clearCache' });
-                } catch {}
-                if (result && result.requiresFullApply) {
-                    setError(t('popup_warning_open_app_to_apply', undefined, 'Open wBlock to finish applying filters.'), { scrollToTop: false });
-                }
-                await reloadActiveTab(tab && tab.id);
-            } catch (error) {
-                console.error('[wBlock] Failed to reset cosmetic override:', error);
-                setError(t('popup_error_update_site_setting', undefined, 'Failed to update site setting.'));
-            } finally {
-                await refreshUi({ preserveError: true });
-            }
-        });
-    }
+    const autoplayOverrideReset = $('autoplay-override-reset');
+    autoplayOverrideReset?.addEventListener('click', () => {
+        if (!host) return;
+        void runSiteControlUpdate(autoplayOverrideReset, () => setNoAutoplaySiteAllowed(host, false, { reset: true }), { label: 'reset autoplay override' });
+    });
 
-    const autoplayOverrideReset = document.getElementById('autoplay-override-reset');
-    if (autoplayOverrideReset) {
-        autoplayOverrideReset.addEventListener('click', async () => {
-            if (!host) return;
-            try {
-                setError('');
-                autoplayOverrideReset.disabled = true;
-                await setNoAutoplaySiteAllowed(host, false, { reset: true });
-            } catch (error) {
-                console.error('[wBlock] Failed to reset autoplay override:', error);
-                setError(t('popup_error_update_site_setting', undefined, 'Failed to update site setting.'));
-            } finally {
-                await refreshUi({ preserveError: true });
-            }
-        });
-    }
+    $('open-site-overrides')?.addEventListener('click', () => {
+        const cleanHost = typeof host === 'string' ? host.trim() : '';
+        const message = cleanHost ? { action: 'openApp', destination: 'site-overrides', host: cleanHost } : { action: 'openApp', destination: 'site-overrides' };
+        const path = cleanHost ? `site-overrides?host=${encodeURIComponent(cleanHost)}` : 'site-overrides';
+        openAppWithFallback(message, path).catch((error) => console.error('[wBlock] Could not open Site Overrides:', error));
+    });
 
-    const openSiteOverridesBtn = document.getElementById('open-site-overrides');
-    if (openSiteOverridesBtn) {
-        openSiteOverridesBtn.addEventListener('click', () => {
-            openSiteOverridesFromFooter(host).catch((error) => {
-                console.error('[wBlock] Could not open Site Overrides:', error);
-            });
-        });
-    }
+    rulesToggle?.addEventListener('click', async () => {
+        const targetHost = host;
+        try {
+            setError('');
+            if (zapperRulesExpanded) { setRulesExpanded(false); return; }
+            // Lay rows out before the panel grows so the height animation has its final size from frame 1.
+            renderZapperRules(currentZapperRules);
+            setRulesExpanded(true);
+            const fetched = (await getAuthoritativeZapperState(targetHost)).rules;
+            const authoritative = Array.isArray(fetched) ? fetched : [];
+            if (!zapperRulesExpanded || host !== targetHost) return;
+            const changed = authoritative.length !== currentZapperRules.length
+                || authoritative.some((rule, index) => rule !== currentZapperRules[index]);
+            currentZapperRules = authoritative;
+            if (changed) renderZapperRules(currentZapperRules);
+        } catch (error) {
+            console.error('[wBlock] Failed to toggle rules:', error);
+            setError(t('popup_error_load_rules', undefined, 'Failed to load rules.'));
+        }
+    });
 
-    if (rulesToggle) {
-        rulesToggle.addEventListener('click', async () => {
-            try {
-                setError('');
-                const expanding = !zapperRulesExpanded;
-                if (!expanding) {
-                    setRulesExpanded(false);
-                    return;
-                }
-                // Lay the rows out before the panel starts growing so the
-                // height animation has its final size from the first frame.
+    rulesContainer?.addEventListener('click', async (event) => {
+        const element = getClosestTarget(event, 'button.rule-delete');
+        if (!element || element.disabled || siteControlsLocked) return;
+        const idx = Number(element.getAttribute('data-index'));
+        if (!Number.isFinite(idx) || idx < 0 || idx >= currentZapperRules.length) return;
+        const targetHost = host;
+        const targetTab = tab;
+        try {
+            setError('');
+            const next = currentZapperRules.slice();
+            const [deleted] = next.splice(idx, 1);
+            await saveZapperRules(targetHost, next, { added: [], removed: [deleted] });
+            const updated = (await getAuthoritativeZapperState(targetHost)).rules;
+            if (host === targetHost) {
+                currentZapperRules = updated;
                 renderZapperRules(currentZapperRules);
-                setRulesExpanded(true);
-                const fetched = await getAuthoritativeZapperRules(host);
-                const authoritative = Array.isArray(fetched) ? fetched : [];
-                if (!zapperRulesExpanded) return;
-                const changed = authoritative.length !== currentZapperRules.length
-                    || authoritative.some((rule, index) => rule !== currentZapperRules[index]);
-                currentZapperRules = authoritative;
-                if (changed) renderZapperRules(currentZapperRules);
-            } catch (error) {
-                console.error('[wBlock] Failed to toggle rules:', error);
-                setError(t('popup_error_load_rules', undefined, 'Failed to load rules.'));
+                renderZapperCount(targetHost, currentZapperRules.length);
             }
-        });
-    }
+            await notifyZapperRulesChanged(targetTab && targetTab.id);
+        } catch (error) {
+            console.error('[wBlock] Failed to delete rule:', error);
+            setError(t('popup_error_delete_rule', undefined, 'Failed to delete rule.'));
+        }
+    });
 
-    if (rulesContainer) {
-        rulesContainer.addEventListener('click', async (event) => {
-            const element = getClosestTarget(event, 'button.rule-delete');
-            if (!element) return;
-            const idx = Number(element.getAttribute('data-index'));
-            if (!Number.isFinite(idx) || idx < 0 || idx >= currentZapperRules.length) return;
-
-            try {
-                setError('');
-                const next = currentZapperRules.slice();
-                const [deleted] = next.splice(idx, 1);
-                await saveZapperRules(host, next, { added: [], removed: [deleted] });
-                currentZapperRules = await getAuthoritativeZapperRules(host);
-                renderZapperRules(currentZapperRules);
-                await updateZapperCount(host);
-                await notifyZapperRulesChanged(tab.id);
-            } catch (error) {
-                console.error('[wBlock] Failed to delete rule:', error);
-                setError(t('popup_error_delete_rule', undefined, 'Failed to delete rule.'));
-            }
-        });
-    }
-
-    for (const toggle of [disableToggle, document.getElementById('site-enabled-toggle')].filter(Boolean)) {
+    for (const toggle of [disableToggle, $('site-enabled-toggle')].filter(Boolean)) {
         const allComponents = toggle.id === 'site-enabled-toggle';
         toggle.addEventListener('change', async () => {
             const generation = ++siteToggleGeneration;
@@ -2240,62 +1595,36 @@ function setupListeners() {
             const previousChecked = !toggle.checked;
             const targetHost = host;
             const targetTab = tab;
+            const setAppliedStatus = (disabled) => setStatus(
+                disabled ? t('popup_status_disabled', undefined, 'Disabled') : t('popup_status_active', undefined, 'Active'),
+                disabled ? 'disabled' : 'active'
+            );
             try {
-                if (!targetHost) {
-                    toggle.checked = previousChecked;
-                    return;
-                }
-
+                if (!targetHost) { toggle.checked = previousChecked; return; }
                 setError('');
                 lockSiteControls();
-                setStatus(next
-                    ? t('popup_status_disabling', undefined, 'Disabling…')
-                    : t('popup_status_enabling', undefined, 'Enabling…'), 'neutral');
+                setStatus(next ? t('popup_status_disabling', undefined, 'Disabling…') : t('popup_status_enabling', undefined, 'Enabling…'), 'neutral');
                 const updateResult = await setSiteDisabledState(targetHost, next, allComponents);
-                try {
-                    await browser.runtime.sendMessage({ action: 'wblock:clearCache' });
-                } catch (error) {
-                    console.warn('[wBlock] Failed to clear configuration cache:', error);
-                }
-                const failedTargets = Number(updateResult && updateResult.failedTargets) || 0;
-                const requiresFullApply = Boolean(updateResult && updateResult.requiresFullApply);
-                if (requiresFullApply) {
-                    setError(t(
-                        'popup_warning_open_app_to_apply',
-                        undefined,
-                        'Open wBlock to finish applying filters.'
-                    ), { scrollToTop: false });
-                } else if (failedTargets > 0) {
-                    setError(t('popup_error_update_site_setting', undefined, 'Failed to update site setting.'));
-                }
+                await clearConfigCache();
+                reportApplyOutcome(updateResult);
                 toggle.checked = !next;
-                if (requiresFullApply) {
+                if (updateResult && updateResult.requiresFullApply) {
                     setStatus(t('popup_status_pending', undefined, 'Pending'), 'neutral');
                 } else {
-                    setStatus(next
-                        ? t('popup_status_disabled', undefined, 'Disabled')
-                        : t('popup_status_active', undefined, 'Active'),
-                    next ? 'disabled' : 'active');
+                    setAppliedStatus(next);
                 }
                 await reloadActiveTab(targetTab && targetTab.id);
             } catch (error) {
                 console.error('[wBlock] Failed to update disabled state:', error);
-                // The native write can finish after the popup times out. Re-read
-                // the authoritative state before treating this as a hard failure.
-                let actuallyDisabled = null;
-                try {
-                    actuallyDisabled = await readSiteDisabledStateAfterTimeout(targetHost, allComponents);
-                } catch (reconcileError) {
+                // The native write can finish after the popup times out; re-read before treating as a hard failure.
+                const actuallyDisabled = await readSiteDisabledStateAfterTimeout(targetHost, allComponents).catch((reconcileError) => {
                     console.warn('[wBlock] Failed to reconcile site setting after error:', reconcileError);
-                    actuallyDisabled = null;
-                }
+                    return null;
+                });
                 if (typeof actuallyDisabled === 'boolean') {
                     toggle.checked = !actuallyDisabled;
                     if (actuallyDisabled === next) {
-                        setStatus(next
-                            ? t('popup_status_disabled', undefined, 'Disabled')
-                            : t('popup_status_active', undefined, 'Active'),
-                        next ? 'disabled' : 'active');
+                        setAppliedStatus(next);
                         await reloadActiveTab(targetTab && targetTab.id);
                         return;
                     }
@@ -2313,245 +1642,173 @@ function setupListeners() {
         });
     }
 
-    if (zapperEnabledToggle) {
-        zapperEnabledToggle.addEventListener('change', async () => {
-            const nextEnabled = zapperEnabledToggle.checked;
-            try {
-                setError('');
-                zapperEnabledToggle.disabled = true;
-                const response = await setSiteZapperDisabled(host, !nextEnabled);
-                const disabled = Boolean(response && response.disabled);
-                zapperEnabledToggle.checked = !disabled;
-                if (zapperActivate) {
-                    zapperActivate.disabled = (disableToggle ? !disableToggle.checked : false) || disabled;
-                }
-                await reloadActiveTab(tab.id);
-            } catch (error) {
-                console.error('[wBlock] Failed to update Zapper state:', error);
-                setError(t('popup_error_update_site_setting', undefined, 'Failed to update site setting.'));
-                zapperEnabledToggle.checked = !nextEnabled;
-            } finally {
-                await refreshUi({ preserveError: true });
-            }
+    zapperEnabledToggle?.addEventListener('change', () => {
+        const nextEnabled = zapperEnabledToggle.checked;
+        void runSiteControlUpdate(zapperEnabledToggle, async () => {
+            const response = await setSiteZapperDisabled(host, !nextEnabled);
+            const disabled = Boolean(response && response.disabled);
+            zapperEnabledToggle.checked = !disabled;
+            if (zapperActivate) zapperActivate.disabled = (disableToggle ? !disableToggle.checked : false) || disabled;
+            await reloadActiveTab(tab.id);
+        }, { label: 'update Zapper state', revert: () => { zapperEnabledToggle.checked = !nextEnabled; } });
+    });
+
+    const userscriptsSiteToggle = $('userscripts-site-toggle');
+    userscriptsSiteToggle?.addEventListener('change', () => {
+        const nextDisabled = !userscriptsSiteToggle.checked;
+        void runSiteControlUpdate(userscriptsSiteToggle, async () => {
+            await setUserScriptsSiteDisabled(host, nextDisabled);
+            const page = await fetchPageUserScripts(tab && tab.url);
+            userScriptsSiteDisabled = page.siteDisabled;
+            renderPageUserScripts(page.scripts, siteControlsLocked);
+            await reloadActiveTab(tab && tab.id);
+        }, { label: 'update userscripts site setting', revert: () => { userscriptsSiteToggle.checked = nextDisabled; } });
+    });
+
+    const noAutoplaySiteToggle = $('no-autoplay-site-toggle');
+    noAutoplaySiteToggle?.addEventListener('change', () => {
+        const nextBlocked = noAutoplaySiteToggle.checked;
+        void runSiteControlUpdate(noAutoplaySiteToggle, () => setNoAutoplaySiteAllowed(host, !nextBlocked), {
+            label: 'update No Autoplay site setting',
+            revert: () => { noAutoplaySiteToggle.checked = !nextBlocked; },
         });
-    }
+    });
 
-    const noAutoplaySiteToggle = document.getElementById('no-autoplay-site-toggle');
+    const cosmeticSiteToggle = $('cosmetic-site-toggle');
+    cosmeticSiteToggle?.addEventListener('change', () => {
+        const nextEnabled = cosmeticSiteToggle.checked;
+        const targetHost = host;
+        const targetTab = tab;
+        if (!targetHost) { cosmeticSiteToggle.checked = !nextEnabled; return; }
+        void runSiteControlUpdate(cosmeticSiteToggle, async () => {
+            const updateResult = await setSiteCosmeticFilteringState(targetHost, nextEnabled);
+            await clearConfigCache();
+            reportApplyOutcome(updateResult);
+            cosmeticSiteToggle.checked = Boolean(updateResult && updateResult.enabled);
+            await reloadActiveTab(targetTab && targetTab.id);
+        }, { label: 'update cosmetic filtering setting', revert: () => { cosmeticSiteToggle.checked = !nextEnabled; } });
+    });
 
-    const userscriptsSiteToggle = document.getElementById('userscripts-site-toggle');
-    if (userscriptsSiteToggle) {
-        userscriptsSiteToggle.addEventListener('change', async () => {
-            const nextDisabled = !userscriptsSiteToggle.checked;
-            try {
-                setError('');
-                userscriptsSiteToggle.disabled = true;
-                await setUserScriptsSiteDisabled(host, nextDisabled);
-                const page = await fetchPageUserScripts(tab && tab.url);
-                userScriptsSiteDisabled = page.siteDisabled;
-                renderPageUserScripts(page.scripts, false);
-                await reloadActiveTab(tab && tab.id);
-            } catch (error) {
-                console.error('[wBlock] Failed to update userscripts site setting:', error);
-                setError(t('popup_error_update_site_setting', undefined, 'Failed to update site setting.'));
-                userscriptsSiteToggle.checked = nextDisabled;
-            } finally {
-                await refreshUi({ preserveError: true });
+    zapperActivate?.addEventListener('click', async () => {
+        try {
+            setError('');
+            await activateZapperInTab(tab.id);
+            window.close();
+        } catch (error) {
+            console.error('[wBlock] Failed to activate zapper:', error);
+            setError(t('popup_error_zapper_unavailable', undefined, 'Element Zapper is unavailable on this page.'));
+        }
+    });
+
+    userscriptsList?.addEventListener('change', async (event) => {
+        const input = getClosestTarget(event, 'input.userscript-toggle');
+        if (!input || !tab || !tab.id) return;
+        const scriptId = input.getAttribute('data-script-id') || '';
+        const disabledForSite = !input.checked;
+        try {
+            setError('');
+            input.disabled = true;
+            const response = await setUserscriptSiteDisabled(scriptId, disabledForSite);
+            if (!response || response.ok === false) {
+                throw new Error((response && response.error) || t('popup_error_update_userscript', undefined, 'Failed to update userscript setting.'));
             }
-        });
-    }
+            currentPageUserScripts = currentPageUserScripts.map((script) => (
+                script.id === scriptId ? { ...script, disabledForSite, running: !disabledForSite } : script
+            ));
+            renderPageUserScripts(currentPageUserScripts, siteControlsLocked);
+            await reloadActiveTab(tab.id);
+        } catch (error) {
+            console.error('[wBlock] Failed to update userscript site setting:', error);
+            setError((error && error.message) || t('popup_error_update_userscript', undefined, 'Failed to update userscript setting.'));
+            input.checked = !input.checked;
+            input.disabled = false;
+        }
+    });
 
-    if (noAutoplaySiteToggle) {
-        noAutoplaySiteToggle.addEventListener('change', async () => {
-            const nextBlocked = noAutoplaySiteToggle.checked;
-            try {
-                setError('');
-                noAutoplaySiteToggle.disabled = true;
-                await setNoAutoplaySiteAllowed(host, !nextBlocked);
-            } catch (error) {
-                console.error('[wBlock] Failed to update No Autoplay site setting:', error);
-                setError(t('popup_error_update_site_setting', undefined, 'Failed to update site setting.'));
-                noAutoplaySiteToggle.checked = !nextBlocked;
-            } finally {
-                await refreshUi({ preserveError: true });
+    userscriptCommands?.addEventListener('click', async (event) => {
+        const button = getClosestTarget(event, 'button.command-btn');
+        if (!button || !tab || !tab.id) return;
+        const bridgeId = button.getAttribute('data-bridge-id') || '';
+        const commandId = button.getAttribute('data-command-id') || '';
+        const frameId = Number(button.getAttribute('data-frame-id'));
+        if (!bridgeId || !commandId || !Number.isFinite(frameId)) return;
+        try {
+            setError('');
+            button.disabled = true;
+            const response = await invokeUserscriptCommand(tab.id, frameId, bridgeId, commandId);
+            if (!response || response.ok === false) {
+                throw new Error((response && response.error) || t('popup_error_load_popup', undefined, 'Failed to load popup.'));
             }
-        });
-    }
+            await refreshUi();
+        } catch (error) {
+            console.error('[wBlock] Failed to invoke userscript menu command:', error);
+            setError((error && error.message) || t('popup_error_load_popup', undefined, 'Failed to load popup.'));
+            button.disabled = false;
+        }
+    });
 
-    const cosmeticSiteToggle = document.getElementById('cosmetic-site-toggle');
-    if (cosmeticSiteToggle) {
-        cosmeticSiteToggle.addEventListener('change', async () => {
-            const nextEnabled = cosmeticSiteToggle.checked;
-            const targetHost = host;
-            const targetTab = tab;
-            try {
-                if (!targetHost) {
-                    cosmeticSiteToggle.checked = !nextEnabled;
-                    return;
-                }
-                setError('');
-                cosmeticSiteToggle.disabled = true;
-                const updateResult = await setSiteCosmeticFilteringState(targetHost, nextEnabled);
-                try {
-                    await browser.runtime.sendMessage({ action: 'wblock:clearCache' });
-                } catch (error) {
-                    console.warn('[wBlock] Failed to clear configuration cache:', error);
-                }
-                const failedTargets = Number(updateResult && updateResult.failedTargets) || 0;
-                const requiresFullApply = Boolean(updateResult && updateResult.requiresFullApply);
-                if (requiresFullApply) {
-                    setError(t(
-                        'popup_warning_open_app_to_apply',
-                        undefined,
-                        'Open wBlock to finish applying filters.'
-                    ), { scrollToTop: false });
-                } else if (failedTargets > 0) {
-                    setError(t('popup_error_update_site_setting', undefined, 'Failed to update site setting.'));
-                }
-                cosmeticSiteToggle.checked = Boolean(updateResult && updateResult.enabled);
-                await reloadActiveTab(targetTab && targetTab.id);
-            } catch (error) {
-                console.error('[wBlock] Failed to update cosmetic filtering setting:', error);
-                setError(t('popup_error_update_site_setting', undefined, 'Failed to update site setting.'));
-                cosmeticSiteToggle.checked = !nextEnabled;
-            } finally {
-                await refreshUi({ preserveError: true });
+    resumeButton?.addEventListener('click', async () => {
+        if (resumeInFlight) return;
+        resumeInFlight = true;
+        const restorePaused = (errorKey, fallback) => {
+            setError(t(errorKey, undefined, fallback));
+            resumeButton.disabled = false;
+            resumeButton.removeAttribute('aria-busy');
+            setStatus(t('popup_status_paused', undefined, 'Paused'), 'disabled');
+        };
+        try {
+            setError('');
+            resumeButton.disabled = true;
+            resumeButton.setAttribute('aria-busy', 'true');
+            setStatus(t('popup_status_resuming', undefined, 'Resuming…'), 'neutral');
+            const result = await resumeBlocking();
+            if (result.status === 'unavailable') {
+                restorePaused('popup_error_resume_unavailable', 'Open wBlock to resume blocking.');
+                return;
             }
-        });
-    }
+            await refreshUi();
+        } catch (error) {
+            console.error('[wBlock] Failed to resume blocking:', error);
+            restorePaused('popup_error_resume_blocking', 'Failed to resume blocking.');
+        } finally {
+            resumeInFlight = false;
+        }
+    });
 
-    if (zapperActivate) {
-        zapperActivate.addEventListener('click', async () => {
-            try {
-                setError('');
-                await activateZapperInTab(tab.id);
-                window.close();
-            } catch (error) {
-                console.error('[wBlock] Failed to activate zapper:', error);
-                setError(t('popup_error_zapper_unavailable', undefined, 'Element Zapper is unavailable on this page.'));
-            }
-        });
-    }
-
-    if (userscriptsList) {
-        userscriptsList.addEventListener('change', async (event) => {
-            const input = getClosestTarget(event, 'input.userscript-toggle');
-            if (!input || !tab || !tab.id) return;
-
-            const scriptId = input.getAttribute('data-script-id') || '';
-            const disabledForSite = !input.checked;
-            try {
-                setError('');
-                input.disabled = true;
-                const response = await setUserscriptSiteDisabled(scriptId, disabledForSite);
-                if (!response || response.ok === false) {
-                    throw new Error((response && response.error) || t('popup_error_update_userscript', undefined, 'Failed to update userscript setting.'));
-                }
-                currentPageUserScripts = currentPageUserScripts.map((script) => (
-                    script.id === scriptId
-                        ? { ...script, disabledForSite, running: !disabledForSite }
-                        : script
-                ));
-                renderPageUserScripts(currentPageUserScripts, false);
-                await reloadActiveTab(tab.id);
-            } catch (error) {
-                console.error('[wBlock] Failed to update userscript site setting:', error);
-                setError((error && error.message) || t('popup_error_update_userscript', undefined, 'Failed to update userscript setting.'));
-                input.checked = !input.checked;
-                input.disabled = false;
-            }
-        });
-    }
-
-    if (userscriptCommands) {
-        userscriptCommands.addEventListener('click', async (event) => {
-            const button = getClosestTarget(event, 'button.command-btn');
-            if (!button || !tab || !tab.id) return;
-
-            const bridgeId = button.getAttribute('data-bridge-id') || '';
-            const commandId = button.getAttribute('data-command-id') || '';
-            const frameId = Number(button.getAttribute('data-frame-id'));
-            if (!bridgeId || !commandId || !Number.isFinite(frameId)) return;
-
-            try {
-                setError('');
-                button.disabled = true;
-                const response = await invokeUserscriptCommand(tab.id, frameId, bridgeId, commandId);
-                if (!response || response.ok === false) {
-                    throw new Error((response && response.error) || t('popup_error_load_popup', undefined, 'Failed to load popup.'));
-                }
-                await refreshUi();
-            } catch (error) {
-                console.error('[wBlock] Failed to invoke userscript menu command:', error);
-                setError((error && error.message) || t('popup_error_load_popup', undefined, 'Failed to load popup.'));
-                button.disabled = false;
-            }
-        });
-    }
-
-    if (resumeButton) {
-        resumeButton.addEventListener('click', async () => {
-            if (resumeInFlight) return;
-            resumeInFlight = true;
-            try {
-                setError('');
-                resumeButton.disabled = true;
-                resumeButton.setAttribute('aria-busy', 'true');
-                setStatus(t('popup_status_resuming', undefined, 'Resuming…'), 'neutral');
-                const result = await resumeBlocking();
-                if (result.status === 'unavailable') {
-                    setError(t(
-                        'popup_error_resume_unavailable',
-                        undefined,
-                        'Open wBlock to resume blocking.'
-                    ));
-                    resumeButton.disabled = false;
-                    resumeButton.removeAttribute('aria-busy');
-                    setStatus(t('popup_status_paused', undefined, 'Paused'), 'disabled');
-                    return;
-                }
-                await refreshUi();
-            } catch (error) {
-                console.error('[wBlock] Failed to resume blocking:', error);
-                setError(t('popup_error_resume_blocking', undefined, 'Failed to resume blocking.'));
-                resumeButton.disabled = false;
-                resumeButton.removeAttribute('aria-busy');
-                setStatus(t('popup_status_paused', undefined, 'Paused'), 'disabled');
-            } finally {
-                resumeInFlight = false;
-            }
-        });
-    }
-
-    if (zapperClear) {
-        zapperClear.addEventListener('click', async () => {
-            try {
-                setError('');
-                const key = zapperStorageKey(host);
-                await browser.storage.local.remove(key);
-                const syncedRules = await syncRulesToNative(host, []);
+    zapperClear?.addEventListener('click', async () => {
+        const targetHost = host;
+        const targetTab = tab;
+        if (!targetHost) return;
+        try {
+            setError('');
+            const { meta } = await readZapperSiteRecord(targetHost);
+            await writeZapperSiteRecord(targetHost, {
+                rules: [],
+                meta: { ...meta, pendingSync: true, pendingAdded: null, pendingRemoved: [], lastLocalEditAt: Date.now() },
+            });
+            const syncedRules = await syncRulesToNative(targetHost, []);
+            if (host === targetHost) {
                 currentZapperRules = Array.isArray(syncedRules) ? syncedRules : [];
-                await updateZapperCount(host);
+                renderZapperCount(targetHost, currentZapperRules.length);
                 if (zapperRulesExpanded) renderZapperRules(currentZapperRules);
-                await notifyZapperRulesChanged(tab.id);
-                await reloadActiveTab(tab.id);
-            } catch (error) {
-                console.error('[wBlock] Failed to clear zaps:', error);
-                setError(t('popup_error_clear_rules', undefined, 'Failed to clear zapper rules.'));
             }
-        });
-    }
+            await notifyZapperRulesChanged(targetTab && targetTab.id);
+            await reloadActiveTab(targetTab && targetTab.id);
+        } catch (error) {
+            console.error('[wBlock] Failed to clear zaps:', error);
+            setError(t('popup_error_clear_rules', undefined, 'Failed to clear zapper rules.'));
+        }
+    });
 }
 
-// While the app finishes a resume, look again so the zapper and switches
-// unlock once it commits.
+// While the app finishes a resume, recheck so the zapper and switches unlock once it commits.
 let resumeRecheckTimer = null;
 function scheduleResumeRecheck(resuming) {
     clearTimeout(resumeRecheckTimer);
     resumeRecheckTimer = resuming ? setTimeout(() => { refreshUi({ resumeRecheck: true }).catch(() => {}); }, 2000) : null;
 }
 
-// Each load supersedes the ones before it, so a slow answer for the
-// previous page cannot overwrite the page the tab shows now.
+// Each load supersedes the ones before it so a slow answer for a previous page cannot overwrite the current one.
 let popupLoadGeneration = 0;
 
 async function fetchPopupState(targetHost, targetUrl) {
@@ -2560,16 +1817,13 @@ async function fetchPopupState(targetHost, targetUrl) {
     if (typeof targetUrl === 'string' && targetUrl.length > 0) message.url = targetUrl;
     try {
         const response = await sendNativeMessage(message);
-        if (!response || !normalizeBlockingPausedState(response.pauseState)) {
-            return { supported: false };
-        }
-        return { supported: true, data: response };
+        return response && normalizeBlockingPausedState(response.pauseState)
+            ? { supported: true, data: response }
+            : { supported: false };
     } catch (error) {
-        const reason = String((error && error.message) || error || '');
+        const reason = errMsg(error);
         // Older background relays reject unknown actions with "Invalid popup native request".
-        if (/Invalid popup native request/i.test(reason)) {
-            return { supported: false };
-        }
+        if (/Invalid popup native request/i.test(reason)) return { supported: false };
         // Preserve raw sender/timeout/transport failures (#896) without issuing 7 redundant calls.
         console.error('[wBlock] Failed to load batched popup state:', error);
         return { supported: true, error: reason };
@@ -2580,84 +1834,62 @@ async function refreshUi(options = {}) {
     const generationAtStart = siteToggleGeneration;
     const load = ++popupLoadGeneration;
     const stale = () => load !== popupLoadGeneration;
-    if (!siteToggleInFlight && !options.preserveError) {
-        setError('');
-    }
+    if (!siteToggleInFlight && !options.preserveError) setError('');
     const isMac = await isMacPlatform();
     if (stale()) return;
-    const updateFiltersButton = document.getElementById('update-filters');
+    const updateFiltersButton = $('update-filters');
     if (updateFiltersButton) {
         updateFiltersButton.hidden = false;
         updateFiltersButton.dataset.openInApp = String(!isMac);
     }
-    if (isMac) {
-        refreshFilterUpdateStatus().catch((error) => {
-            console.warn('[wBlock] Failed to restore filter update status:', error);
-        });
-    }
-    // The resume poll reruns this every 2 s, and the background forces a reinstall
-    // per request, so only a regular load asks for one.
+    if (isMac) refreshFilterUpdateStatus().catch((error) => console.warn('[wBlock] Failed to restore filter update status:', error));
     if (!options.resumeRecheck) {
         browser.runtime.sendMessage({ action: 'wblock:installRemoveParamDNRRules', force: false }).catch((error) => {
             console.warn('[wBlock] Failed to refresh removeparam DNR rules:', error);
         });
     }
 
-    const hostEl = document.getElementById('site-host');
-    const disableToggle = document.getElementById('enable-toggle');
-    const siteToggle = document.getElementById('site-enabled-toggle');
+    const hostEl = $('site-host');
+    const disableToggle = $('enable-toggle');
+    const siteToggle = $('site-enabled-toggle');
     if (siteToggle) siteToggle.disabled = true;
-    const zapperEnabledToggle = document.getElementById('zapper-enabled-toggle');
-    const zapperActivate = document.getElementById('zapper-activate');
-    const rulesToggle = document.getElementById('zapper-rules-toggle');
-    const userscriptsSection = document.getElementById('userscripts-section');
-    const pausedPrompt = document.getElementById('paused-prompt');
-    const pausedPromptTitle = document.getElementById('paused-prompt-title');
-    const pausedPromptMessage = document.getElementById('paused-prompt-message');
-    const resumeButton = document.getElementById('resume-blocking');
+    const zapperEnabledToggle = $('zapper-enabled-toggle');
+    const zapperActivate = $('zapper-activate');
+    const rulesToggle = $('zapper-rules-toggle');
+    const userscriptsSection = $('userscripts-section');
+    const pausedPrompt = $('paused-prompt');
+    const pausedPromptTitle = $('paused-prompt-title');
+    const pausedPromptMessage = $('paused-prompt-message');
+    const resumeButton = $('resume-blocking');
 
     const activeTab = await getActiveTabWithRetry();
     if (stale()) return;
     let pageSupport = getPageSupport(activeTab);
     let supportProbe = null;
-    const tabUrlMissing = hasTabId(activeTab) && (
-        typeof activeTab.url !== 'string' || activeTab.url.length === 0
-    );
-    if (!pageSupport.supported && tabUrlMissing) {
+    if (!pageSupport.supported && hasTabId(activeTab) && (typeof activeTab.url !== 'string' || !activeTab.url)) {
         supportProbe = await probeTabSupport(activeTab.id);
         if (stale()) return;
-        if (supportProbe) {
-            pageSupport = { supported: true, host: supportProbe.host };
-        }
+        if (supportProbe) pageSupport = { supported: true, host: supportProbe.host };
     }
     tab = activeTab;
     if (pageSupport.host !== host) lockSiteControls();
     host = pageSupport.host;
     void showYouTubeQuality(host);
-
     if (hostEl) hostEl.textContent = host || '—';
 
     if (!pageSupport.supported) {
         setStatus(t('popup_status_unsupported', undefined, 'Unsupported'), 'neutral');
-        if (disableToggle) disableToggle.disabled = true;
-        if (zapperEnabledToggle) zapperEnabledToggle.disabled = true;
+        for (const el of [disableToggle, zapperEnabledToggle, zapperActivate, rulesToggle]) if (el) el.disabled = true;
         if (pausedPrompt) pausedPrompt.hidden = true;
         if (resumeButton) resumeButton.hidden = true;
-        if (zapperActivate) zapperActivate.disabled = true;
-        if (rulesToggle) rulesToggle.disabled = true;
         currentPageUserScripts = [];
         userscriptsExpanded = false;
         renderPageUserScripts([], true);
         if (userscriptsSection) userscriptsSection.hidden = true;
         renderUserscriptCommands([]);
         await logExtensionDiagnostic({
-            event: 'popup_support_fallback',
-            source: 'popup',
-            outcome: 'unsupported',
-            reason: 'url_unsupported',
-            tabId: tab && tab.id ? tab.id : '',
-            url: tab && typeof tab.url === 'string' ? tab.url : '',
-            host: pageSupport.host,
+            event: 'popup_support_fallback', source: 'popup', outcome: 'unsupported',
+            reason: 'url_unsupported', tabId: tab && tab.id ? tab.id : '', protocol: pageSupport.protocol,
         });
         if (stale()) return;
         renderZapperCount('', 0);
@@ -2672,24 +1904,14 @@ async function refreshUi(options = {}) {
         return;
     }
 
-    const contentScriptReachablePromise = supportProbe
-        ? Promise.resolve(supportProbe)
-        : probeTabSupport(tab.id);
+    const contentScriptReachablePromise = supportProbe ? Promise.resolve(supportProbe) : probeTabSupport(tab.id);
     const popupStatePromise = fetchPopupState(host, tab.url);
-
     setStatus(t('popup_status_checking', undefined, 'Checking…'), 'neutral');
 
     const batched = await popupStatePromise;
     if (stale()) return;
 
-    let pauseState;
-    let siteState;
-    let siteFilterLists;
-    let zapperState;
-    let noAutoplayState;
-    let cosmeticState;
-    let page;
-
+    let pauseState, siteState, siteFilterLists, zapperState, noAutoplayState, cosmeticState, page;
     if (batched.supported && batched.error !== undefined) {
         pauseState = { error: batched.error };
         siteState = { disabled: null, whitelisted: false, allDisabled: null };
@@ -2702,30 +1924,18 @@ async function refreshUi(options = {}) {
         const data = batched.data;
         pauseState = normalizeBlockingPausedState(data.pauseState);
         [siteState, siteFilterLists, zapperState, noAutoplayState, cosmeticState, page] = await Promise.all([
-            data.siteState && typeof data.siteState === 'object'
-                ? Promise.resolve(normalizeSiteDisabledState(data.siteState))
-                : getSiteDisabledState(host),
-            data.siteFilterLists && typeof data.siteFilterLists === 'object'
-                ? Promise.resolve(normalizeSiteFilterLists(data.siteFilterLists))
-                : getSiteFilterLists(host),
+            data.siteState && typeof data.siteState === 'object' ? normalizeSiteDisabledState(data.siteState) : getSiteDisabledState(host),
+            data.siteFilterLists && typeof data.siteFilterLists === 'object' ? normalizeSiteFilterLists(data.siteFilterLists) : getSiteFilterLists(host),
             getAuthoritativeZapperState(host, normalizeNativeZapperState(data.zapperState) ? data.zapperState : undefined),
             getNoAutoplayState(host, isNativeNoAutoplayState(data.noAutoplayState) ? data.noAutoplayState : undefined),
-            data.cosmeticState && typeof data.cosmeticState === 'object'
-                ? Promise.resolve(normalizeSiteCosmeticFilteringState(data.cosmeticState))
-                : getSiteCosmeticFilteringState(host),
-            data.pageUserScripts && Array.isArray(data.pageUserScripts.userScripts)
-                ? Promise.resolve(normalizePageUserScripts(data.pageUserScripts))
-                : fetchPageUserScripts(tab.url),
+            data.cosmeticState && typeof data.cosmeticState === 'object' ? normalizeSiteCosmeticFilteringState(data.cosmeticState) : getSiteCosmeticFilteringState(host),
+            data.pageUserScripts && Array.isArray(data.pageUserScripts.userScripts) ? normalizePageUserScripts(data.pageUserScripts) : fetchPageUserScripts(tab.url),
         ]);
     } else {
         [pauseState, siteState, siteFilterLists, zapperState, noAutoplayState, cosmeticState, page] = await Promise.all([
-            getBlockingPausedState(),
-            getSiteDisabledState(host),
-            getSiteFilterLists(host),
-            getAuthoritativeZapperState(host),
-            getNoAutoplayState(host),
-            getSiteCosmeticFilteringState(host),
-            fetchPageUserScripts(tab.url),
+            getBlockingPausedState(), getSiteDisabledState(host), getSiteFilterLists(host),
+            getAuthoritativeZapperState(host), getNoAutoplayState(host),
+            getSiteCosmeticFilteringState(host), fetchPageUserScripts(tab.url),
         ]);
     }
     if (stale()) return;
@@ -2734,32 +1944,23 @@ async function refreshUi(options = {}) {
     allSiteComponentsDisabled = siteState.allDisabled;
     if (pauseState.error !== undefined) {
         setStatus(t('popup_status_error', undefined, 'Error'), 'disabled');
-        // The raw reason is what tells a support screenshot apart from #896.
+        // The raw reason tells a support screenshot apart from #896.
         setError(`${t('popup_error_load_popup', undefined, 'Failed to load popup.')} (${pauseState.error})`);
-        if (disableToggle) disableToggle.disabled = true;
-        if (zapperEnabledToggle) zapperEnabledToggle.disabled = true;
-        if (zapperActivate) zapperActivate.disabled = true;
-        if (resumeButton) resumeButton.disabled = true;
+        for (const el of [disableToggle, zapperEnabledToggle, zapperActivate, resumeButton]) if (el) el.disabled = true;
         if (pausedPrompt) pausedPrompt.hidden = true;
         if (resumeButton) resumeButton.hidden = true;
         updateNoAutoplayControls(noAutoplayState, { host, locked: true });
         updateCosmeticControls(cosmeticState, { host, locked: true });
         return;
     }
+    siteControlsLocked = false;
 
-    const blockingPaused = pauseState.paused;
+    const { paused: blockingPaused, resumeAvailable, filtersPaused, userScriptsPaused, elementZapperPaused: zapperPaused } = pauseState;
     const needsAppUpgrade = pauseState.needsAppUpgrade === true;
-    // The app keeps everything paused until a resume's reload commits. Saying
-    // Paused then contradicts the app, which already shows blocking on.
     const resuming = blockingPaused && pauseState.resuming === true;
-    const resumeAvailable = pauseState.resumeAvailable;
     scheduleResumeRecheck(resuming);
-    const filtersPaused = pauseState.filtersPaused;
-    const userScriptsPaused = pauseState.userScriptsPaused;
-    const zapperPaused = pauseState.elementZapperPaused;
-    const partiallyPaused = blockingPaused && !(
-        filtersPaused && userScriptsPaused && zapperPaused
-    );
+    const allPaused = filtersPaused && userScriptsPaused && zapperPaused;
+    const partiallyPaused = blockingPaused && !allPaused;
     const siteDisabled = disabled === true;
     const siteDisabledUnknown = disabled === null;
     const skipSiteToggleCommit = siteToggleInFlight || generationAtStart !== siteToggleGeneration;
@@ -2769,7 +1970,6 @@ async function refreshUi(options = {}) {
             disableToggle.disabled = true;
         } else if (!skipSiteToggleCommit) {
             disableToggle.checked = !siteDisabled;
-            // A whitelisted site is off as a whole; that is undone in Site Settings.
             disableToggle.disabled = filtersPaused || siteWhitelisted;
         }
     }
@@ -2786,80 +1986,48 @@ async function refreshUi(options = {}) {
         resumeButton.disabled = !(blockingPaused && resumeAvailable);
         resumeButton.removeAttribute('aria-busy');
     }
-    if (pausedPromptTitle) {
-        pausedPromptTitle.textContent = t('popup_paused_prompt_title', undefined, 'Protection Paused');
-    }
+    if (pausedPromptTitle) pausedPromptTitle.textContent = t('popup_paused_prompt_title', undefined, 'Protection Paused');
     if (pausedPromptMessage) {
-        if (partiallyPaused) {
-            const pausedNames = [];
-            if (filtersPaused) pausedNames.push(t('popup_content_filtering', undefined, 'Content Filtering'));
-            if (zapperPaused) pausedNames.push(t('popup_element_zapper', undefined, 'Element Zapper'));
-            if (userScriptsPaused) pausedNames.push(t('popup_userscripts', undefined, 'Userscripts & Userstyles'));
-            pausedPromptMessage.textContent = pausedNames.join(', ');
-            pausedPromptMessage.hidden = pausedNames.length === 0;
-        } else {
-            pausedPromptMessage.textContent = '';
-            pausedPromptMessage.hidden = true;
-        }
+        const pausedNames = partiallyPaused ? [
+            filtersPaused && t('popup_content_filtering', undefined, 'Content Filtering'),
+            zapperPaused && t('popup_element_zapper', undefined, 'Element Zapper'),
+            userScriptsPaused && t('popup_userscripts', undefined, 'Userscripts & Userstyles'),
+        ].filter(Boolean) : [];
+        pausedPromptMessage.textContent = pausedNames.join(', ');
+        pausedPromptMessage.hidden = pausedNames.length === 0;
     }
-    // Only the master whitelist turns the rest of the panel off. Content
-    // Filtering alone leaves the zapper, autoplay, and userscripts usable.
     if (zapperEnabledToggle) {
         zapperEnabledToggle.checked = !zapperRulesDisabled;
         zapperEnabledToggle.disabled = siteWhitelisted || zapperPaused || siteToggleInFlight;
     }
-    const allPaused = filtersPaused && userScriptsPaused && zapperPaused;
     updateNoAutoplayControls(noAutoplayState, { host, siteDisabled: siteWhitelisted || allPaused, locked: siteToggleInFlight });
-    updateCosmeticControls(cosmeticState, {
-        host,
-        siteDisabled: siteWhitelisted || siteDisabled || filtersPaused,
-        locked: siteToggleInFlight,
-    });
+    updateCosmeticControls(cosmeticState, { host, siteDisabled: siteWhitelisted || siteDisabled || filtersPaused, locked: siteToggleInFlight });
     if (needsAppUpgrade && !blockingPaused && !options.preserveError) {
-        setError(t(
-            'popup_warning_open_app_to_finish_update',
-            undefined,
-            'Open wBlock to finish updating and restore script and cosmetic blocking.'
-        ));
+        setError(t('popup_warning_open_app_to_finish_update', undefined, 'Open wBlock to finish updating and restore script and cosmetic blocking.'));
     }
-    const shouldCommitSiteStatus = !skipSiteToggleCommit || blockingPaused;
-    if (shouldCommitSiteStatus) {
-        if (resuming) {
-            setStatus(t('popup_status_resuming', undefined, 'Resuming…'), 'neutral');
-        } else if (needsAppUpgrade && !blockingPaused) {
-            setStatus(t('popup_status_update_pending', undefined, 'Update Pending'), 'neutral');
-        } else if ((siteDisabledUnknown || allSiteComponentsDisabled === null) && !blockingPaused) {
-            setStatus(t('popup_status_unavailable', undefined, 'Unavailable'), 'neutral');
-        } else {
-            setStatus(
-                blockingPaused && !partiallyPaused
-                    ? t('popup_status_paused', undefined, 'Paused')
-                    : blockingPaused
-                        ? t('popup_status_partially_paused', undefined, 'Partially Paused')
-                        : allSiteComponentsDisabled
-                            ? t('popup_status_disabled', undefined, 'Disabled')
-                            : t('popup_status_active', undefined, 'Active'),
-                blockingPaused ? 'paused' : (allSiteComponentsDisabled ? 'disabled' : 'active')
-            );
-        }
+    if (!skipSiteToggleCommit || blockingPaused) {
+        if (resuming) setStatus(t('popup_status_resuming', undefined, 'Resuming…'), 'neutral');
+        else if (needsAppUpgrade && !blockingPaused) setStatus(t('popup_status_update_pending', undefined, 'Update Pending'), 'neutral');
+        else if ((siteDisabledUnknown || allSiteComponentsDisabled === null) && !blockingPaused) setStatus(t('popup_status_unavailable', undefined, 'Unavailable'), 'neutral');
+        else setStatus(
+            blockingPaused && !partiallyPaused ? t('popup_status_paused', undefined, 'Paused')
+                : blockingPaused ? t('popup_status_partially_paused', undefined, 'Partially Paused')
+                    : allSiteComponentsDisabled ? t('popup_status_disabled', undefined, 'Disabled')
+                        : t('popup_status_active', undefined, 'Active'),
+            blockingPaused ? 'paused' : (allSiteComponentsDisabled ? 'disabled' : 'active')
+        );
     }
 
-    if (zapperActivate) {
-        zapperActivate.disabled = siteWhitelisted || zapperPaused || zapperRulesDisabled;
-    }
-    if (rulesToggle) {
-        rulesToggle.disabled = zapperPaused;
-    }
+    if (zapperActivate) zapperActivate.disabled = siteWhitelisted || zapperPaused || zapperRulesDisabled;
+    if (rulesToggle) rulesToggle.disabled = zapperPaused;
     userScriptsSiteDisabled = page.siteDisabled;
     renderPageUserScripts(page.scripts, siteWhitelisted || userScriptsPaused || siteToggleInFlight);
     currentZapperRules = zapperState.rules;
     renderZapperCount(host, currentZapperRules.length);
-    const zapperClear = document.getElementById('zapper-clear');
+    const zapperClear = $('zapper-clear');
     if (zapperClear) zapperClear.disabled = zapperPaused || currentZapperRules.length === 0;
     renderSiteFilterLists(siteFilterLists, filtersPaused || siteWhitelisted || siteDisabled || siteToggleInFlight);
-    if (zapperRulesExpanded) {
-        renderZapperRules(currentZapperRules);
-    }
+    if (zapperRulesExpanded) renderZapperRules(currentZapperRules);
     updateSiteOverridesFooter(host, siteState, zapperState);
     const contentScriptReachable = await contentScriptReachablePromise;
     if (stale()) return;
@@ -2884,31 +2052,23 @@ function loadPopup() {
         console.error('[wBlock] Popup load failed:', error);
         setError(t('popup_error_load_popup', undefined, 'Failed to load popup.'));
         // A slow cold start can still finish after the timeout; then the error goes away.
-        load.then(() => {
-            if (generation === popupLoadGeneration) setError('');
-        }, () => {});
+        load.then(() => { if (generation === popupLoadGeneration) setError(''); }, () => {});
     });
 }
 
-// An open popup follows its window's tab when that tab navigates or the user
-// switches tabs. A hidden popup waits and loads once it is shown again.
+// An open popup follows its window's tab when that tab navigates or the user switches tabs.
 let followTabTimer = null;
 let followTabPending = false;
 function scheduleTabReload() {
     clearTimeout(followTabTimer);
-    if (document.hidden) {
-        followTabPending = true;
-        return;
-    }
+    if (document.hidden) { followTabPending = true; return; }
     followTabTimer = setTimeout(loadPopup, 100);
 }
 
 function followActiveTab() {
     browser.tabs.onActivated.addListener((info) => {
         if (!tab || tab.windowId === undefined || info.windowId === tab.windowId) {
-            if (typeof info.tabId === 'number' && info.tabId > 0) {
-                boundTabId = info.tabId;
-            }
+            if (typeof info.tabId === 'number' && info.tabId > 0) boundTabId = info.tabId;
             scheduleTabReload();
         }
     });
@@ -2921,17 +2081,12 @@ function followActiveTab() {
         followTabPending = false;
         scheduleTabReload();
     });
-    window.addEventListener('pagehide', () => {
-        clearTimeout(followTabTimer);
-        followTabTimer = null;
-    });
+    window.addEventListener('pagehide', () => { clearTimeout(followTabTimer); followTabTimer = null; });
 }
 
 document.addEventListener('DOMContentLoaded', () => {
     // Safari can autofocus the first toolbar button even on a mouse open.
-    document.addEventListener('keydown', () => {
-        document.documentElement.classList.add('keyboard-used');
-    }, { once: true });
+    document.addEventListener('keydown', () => { document.documentElement.classList.add('keyboard-used'); }, { once: true });
     localizeStaticPopupText();
     setupListeners();
     followActiveTab();

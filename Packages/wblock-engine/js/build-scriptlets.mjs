@@ -71,25 +71,25 @@ safeSelfRes.content = safeSelfSrc.replace(
             return typeof self[k] === 'function' ? self[k] : Function.prototype.call.bind(self.JSON.stringify, self.JSON);
         })(),`
 );
-// uBO's remove-attr observes { attributes: true } but omits attribute records in mutationHandler.
+// uBO's remove-attr observes { attributes: true } but omits attribute records in mutationHandler,
+// and with `asap` strips inside the observer callback (risking an endless microtask loop with
+// pages that restore the attribute). Defer every mutation response to rmAttrLazily().
 const removeAttr = byName.get('remove-attr.js');
 if (!removeAttr) throw new Error('missing remove-attr.js');
 const removeAttrSrc = source(removeAttr);
-const attrLoop = 'for ( const { addedNodes, removedNodes } of mutations ) {';
-if (!removeAttrSrc.includes(attrLoop)) {
+const recordLoop = /for \( const \{ addedNodes, removedNodes \} of mutations \) \{\n[^]*?\n {8}\}\n/;
+if (!recordLoop.test(removeAttrSrc)) {
   throw new Error('missing remove-attr.js mutation loop');
 }
 removeAttr.content = removeAttrSrc.replace(
-  attrLoop,
-  `for ( const { type, target, addedNodes, removedNodes } of mutations ) {
-            if ( type === 'attributes' ) {
-                if ( lazily ) { return rmAttrLazily(); }
-                if ( target.nodeType === 1 && target.isConnected ) {
-                    if ( target.matches(selector) ) { rmattrFromNode(target); }
-                    if ( target.childElementCount ) { rmattr(target.querySelectorAll(selector)); }
-                }
-                continue;
-            }`
+  recordLoop,
+  `for ( const { type, addedNodes } of mutations ) {
+            if ( type === 'attributes' ) { return rmAttrLazily(); }
+            for ( const node of addedNodes ) {
+                if ( node.nodeType === 1 ) { return rmAttrLazily(); }
+            }
+        }
+`
 );
 // uBO's trusted-prevent-dom-bypass checks exact 'about:blank' (misses
 // 'about:blank#...' used by Facebook's ghost_owl), fails to reset me/it across

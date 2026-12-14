@@ -39,13 +39,27 @@ public enum HTTPModifiedDate {
 /// the local download time.
 public enum UserScriptModifiedStore {
     private static let key = "wblock.userScriptLastModified"
+    private static let maximumURLBytes = 4096
+    private static let maximumHeaderBytes = 128
+
+    #if DEBUG
+    nonisolated(unsafe) static var defaultsOverrideForTesting: UserDefaults?
+    #endif
 
     private static var defaults: UserDefaults {
-        UserDefaults(suiteName: GroupIdentifier.shared.value) ?? .standard
+        #if DEBUG
+        if let override = defaultsOverrideForTesting { return override }
+        #endif
+        return UserDefaults(suiteName: GroupIdentifier.shared.value) ?? .standard
+    }
+
+    private static func entryKey(for url: URL) -> String? {
+        let urlString = url.absoluteString
+        return urlString.utf8.count <= maximumURLBytes ? urlString : nil
     }
 
     public static func date(for url: URL?) -> Date? {
-        guard let urlString = url?.absoluteString else { return nil }
+        guard let url, let urlString = entryKey(for: url) else { return nil }
         guard let map = defaults.dictionary(forKey: key) as? [String: String] else { return nil }
         return HTTPModifiedDate.date(from: map[urlString])
     }
@@ -64,11 +78,11 @@ public enum UserScriptModifiedStore {
     }
 
     public static func record(_ headerValue: String?, for urls: [URL]) {
-        guard !urls.isEmpty else { return }
-        let urlStrings = Set(urls.map(\.absoluteString))
+        let urlStrings = Set(urls.compactMap(entryKey(for:)))
+        guard !urlStrings.isEmpty else { return }
         var map = (defaults.dictionary(forKey: key) as? [String: String]) ?? [:]
         var changed = false
-        if let headerValue, !headerValue.isEmpty {
+        if let headerValue, !headerValue.isEmpty, headerValue.utf8.count <= maximumHeaderBytes {
             for urlString in urlStrings where map[urlString] != headerValue {
                 map[urlString] = headerValue
                 changed = true
@@ -80,6 +94,21 @@ public enum UserScriptModifiedStore {
         }
         if changed {
             defaults.set(map, forKey: key)
+        }
+    }
+
+    /// Drops entries no longer referenced by any installed script's source or `@downloadURL`.
+    public static func prune(keeping scripts: [UserScript]) {
+        guard let map = defaults.dictionary(forKey: key) as? [String: String], !map.isEmpty else { return }
+        var live = Set<String>()
+        for script in scripts {
+            for url in [script.resolvedDownloadURL, script.url] {
+                if let url, let urlString = entryKey(for: url) { live.insert(urlString) }
+            }
+        }
+        let kept = map.filter { live.contains($0.key) }
+        if kept.count != map.count {
+            defaults.set(kept, forKey: key)
         }
     }
 }

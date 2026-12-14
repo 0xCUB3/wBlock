@@ -32,43 +32,30 @@ struct ContentBlockerPipelineTests {
         print("PASS: content blocker pipeline suite")
     }
 
-    // MARK: - Shared Helpers
-
-    private static func check(_ condition: Bool, _ message: String) {
-        guard condition else { fputs("FAIL: \(message)\n", stderr); exit(1) }
-    }
-
+    private static func check(_ condition: Bool, _ message: String) { guard condition else { fputs("FAIL: \(message)\n", stderr); exit(1) } }
     private static func checkEqual<T: Equatable>(_ actual: T, _ expected: T, _ message: String) {
-        guard actual == expected else {
-            fputs("FAIL: \(message)\nactual: \(actual)\nexpected: \(expected)\n", stderr)
-            exit(1)
-        }
+        guard actual == expected else { fputs("FAIL: \(message)\nactual: \(actual)\nexpected: \(expected)\n", stderr); exit(1) }
     }
-
-    private static func withTempContainer<T>(_ name: String, _ body: (URL, String) throws -> T) throws -> T {
+    private static func makeTempDir(_ name: String) throws -> (URL, String) {
         let group = "group.wblock.test.\(name).\(UUID().uuidString.prefix(8))"
-        let dir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("wblock-\(name)-\(UUID().uuidString)", isDirectory: true)
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("wblock-\(name)-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        defer {
-            try? FileManager.default.removeItem(at: dir)
-            UserDefaults().removePersistentDomain(forName: group)
-        }
+        return (dir, group)
+    }
+    private static func withTempContainer<T>(_ name: String, _ body: (URL, String) throws -> T) throws -> T {
+        let (dir, group) = try makeTempDir(name)
+        defer { try? FileManager.default.removeItem(at: dir); UserDefaults().removePersistentDomain(forName: group) }
         return try body(dir, group)
     }
-
     private static func withTempContainerAsync<T>(_ name: String, _ body: (URL, String) async throws -> T) async throws -> T {
-        let group = "group.wblock.test.\(name).\(UUID().uuidString.prefix(8))"
-        let dir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("wblock-\(name)-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        defer {
-            try? FileManager.default.removeItem(at: dir)
-            UserDefaults().removePersistentDomain(forName: group)
-        }
+        let (dir, group) = try makeTempDir(name)
+        defer { try? FileManager.default.removeItem(at: dir); UserDefaults().removePersistentDomain(forName: group) }
         return try await body(dir, group)
     }
-
+    private static func mkFilter(_ name: String, url: String? = nil, cat: FilterListCategory = .ads, custom: Bool = false, selected: Bool = true, rules: Int? = nil, updated: TimeInterval? = nil) -> FilterList {
+        FilterList(name: name, url: URL(string: url ?? "https://example.com/\(name).txt")!, category: cat, isCustom: custom, isSelected: selected,
+                   sourceRuleCount: rules, lastUpdated: updated.map { Date(timeIntervalSince1970: $0) })
+    }
     private static func writeFilter(_ filter: FilterList, _ text: String, in container: URL, bumpMtime: Bool = false) throws {
         let url = container.appendingPathComponent(ContentBlockerIncrementalCache.localFilename(for: filter))
         try text.write(to: url, atomically: true, encoding: .utf8)
@@ -77,116 +64,50 @@ struct ContentBlockerPipelineTests {
             try FileManager.default.setAttributes([.modificationDate: next], ofItemAtPath: url.path)
         }
     }
-
     private static func readRules(_ filename: String, in container: URL) throws -> [[String: Any]] {
-        let data = try Data(contentsOf: container.appendingPathComponent(filename))
-        return try JSONSerialization.jsonObject(with: data) as? [[String: Any]] ?? []
+        try JSONSerialization.jsonObject(with: Data(contentsOf: container.appendingPathComponent(filename))) as? [[String: Any]] ?? []
+    }
+    private static func compileTarget(_ filters: [FilterList], ordered: [FilterList]? = nil, target: ContentBlockerTargetInfo, all: [ContentBlockerTargetInfo]? = nil,
+                                      disabled: [String] = [], extra: String? = nil, group: String, container: URL) throws -> ContentBlockerService.ContentBlockerTargetOutcome {
+        try ContentBlockerService.compileTargetRules(
+            filters: filters, orderedSelectedFilters: ordered ?? ContentBlockerMappingService.orderedForCompilation(filters),
+            targetInfo: target, allTargets: all ?? [target], disabledSites: disabled, extraRulesText: extra, groupIdentifier: group, containerURL: container)
     }
 
-    // MARK: - Rule Analysis & AppliedRuleCounts (#675, #1169, #1199)
-
     private static func testRuleAnalysisAndAppliedRuleCounts() throws {
-        let content = """
-        ! Title: Sample
-        [Adblock Plus 2.0]
-        ||ads.example.com^
-        example.com##.banner
-        example.com#?#.card:has(> .ad)
-        example.com#%#//scriptlet('set-constant', 'adsEnabled', 'false')
-        ||ads.example.com^
-        ||
-        # hosts-style comment
-        example.com#$#body { overflow: auto !important; }
-        @@||example.com^$jsinject
-        """
+        let content = "! Title: Sample\n[Adblock Plus 2.0]\n||ads.example.com^\nexample.com##.banner\nexample.com#?#.card:has(> .ad)\nexample.com#%#//scriptlet('set-constant', 'adsEnabled', 'false')\n||ads.example.com^\n||\n# hosts-style comment\nexample.com#$#body { overflow: auto !important; }\n@@||example.com^$jsinject"
         let analysis = FilterRuleAnalysis.analyze(content: content, seenInEarlierLists: ["example.com##.banner"])
-        checkEqual(analysis.lines.map(\.kind),
-                   [.comment, .comment, .network, .duplicate, .elementHiding, .advanced, .duplicate, .unsupported, .comment, .advanced, .network],
-                   "line kinds")
-        check(analysis.count(of: .duplicate) == 2 && analysis.count(of: .unsupported) == 1
-              && analysis.lines.map(\.text) == content.components(separatedBy: "\n"), "counts and line text preserved")
+        checkEqual(analysis.lines.map(\.kind), [.comment, .comment, .network, .duplicate, .elementHiding, .advanced, .duplicate, .unsupported, .comment, .advanced, .network], "line kinds")
+        check(analysis.count(of: .duplicate) == 2 && analysis.count(of: .unsupported) == 1 && analysis.lines.map(\.text) == content.components(separatedBy: "\n"), "counts and line text preserved")
         checkEqual(FilterRuleAnalysis.ruleSet(from: "! c\n  ||a.com^  \n\n||b.com^"), ["||a.com^", "||b.com^"], "ruleSet trims and drops comments")
 
-        let cleaning = FilterRuleAnalysis.analyze(content: """
-        $removeparam=gclid
-        $removeparam=utm_source
-        @@||example.com^$removeparam
-        $removeparam=/^utm_/
-        $removeparam=~keep
-        $removeparam=x,unsupported-option
-        /^https:\\/\\/(?:www\\.)?instagram\\.com\\/(.*)/$doc,uritransform=//https:\\/\\/kittygr.am\\/$1/
-        @@/^https:\\/\\/(?:www\\.)?instagram\\.com\\/specificpath/$doc,uritransform
-        ||instagram.com^$doc,uritransform=//https:\\/\\/kittygr.am\\/$1/
-        /^https:\\/\\/example\\.com\\/(.*)/$doc,uritransform=/a/b/
-        """)
-        checkEqual(cleaning.lines.map(\.kind),
-                   [.removeParam, .removeParam, .removeParam, .removeParam, .removeParam, .unsupported,
-                    .removeParam, .removeParam, .unsupported, .unsupported], "removeparam/uritransform kinds")
+        let cleaning = FilterRuleAnalysis.analyze(content: "$removeparam=gclid\n$removeparam=utm_source\n@@||example.com^$removeparam\n$removeparam=/^utm_/\n$removeparam=~keep\n$removeparam=x,unsupported-option\n/^https:\\/\\/(?:www\\.)?instagram\\.com\\/(.*)/$doc,uritransform=//https:\\/\\/kittygr.am\\/$1/\n@@/^https:\\/\\/(?:www\\.)?instagram\\.com\\/specificpath/$doc,uritransform\n||instagram.com^$doc,uritransform=//https:\\/\\/kittygr.am\\/$1/\n/^https:\\/\\/example\\.com\\/(.*)/$doc,uritransform=/a/b/")
+        checkEqual(cleaning.lines.map(\.kind), [.removeParam, .removeParam, .removeParam, .removeParam, .removeParam, .unsupported, .removeParam, .removeParam, .unsupported, .unsupported], "removeparam/uritransform kinds")
         checkEqual(cleaning.count(of: .removeParam), 7, "removeParam count")
 
-        let identities = FilterRuleAnalysis.analyze(content: """
-        ||EXAMPLE.com^
-        ||example.com^
-        EXAMPLE.com##.Ad
-        example.com##.Ad
-        example.com##.ad
-        ||example.com/Ad$match-case
-        ||example.com/ad$match-case
-        /\\D/
-        /\\d/
-        $removeparam=Name
-        $removeparam=name
-        """)
+        let identities = FilterRuleAnalysis.analyze(content: "||EXAMPLE.com^\n||example.com^\nEXAMPLE.com##.Ad\nexample.com##.Ad\nexample.com##.ad\n||example.com/Ad$match-case\n||example.com/ad$match-case\n/\\D/\n/\\d/\n$removeparam=Name\n$removeparam=name")
         checkEqual(identities.count(of: .duplicate), 2, "fold domains only")
-        checkEqual(FilterRuleAnalysis.analyze(content: "||example.com^", seenInEarlierLists: ["||EXAMPLE.COM^"]).count(of: .duplicate), 1,
-                   "normalize earlier-list identities")
+        checkEqual(FilterRuleAnalysis.analyze(content: "||example.com^", seenInEarlierLists: ["||EXAMPLE.COM^"]).count(of: .duplicate), 1, "normalize earlier-list identities")
         check(FilterRuleAnalysis.analyze(content: content, isCancelled: { true }).lines.isEmpty, "cancellation yields empty analysis")
 
-        // #1169: scriptlet parameter validation.
-        let scriptlets = FilterRuleAnalysis.analyze(content: """
-        duckduckgo.com##+js(set-cookie, bg, -1)
-        duckduckgo.com#%#//scriptlet('set-cookie', 'bg', '-1')
-        duckduckgo.com##+js(set-cookie-reload, bg, -1)
-        duckduckgo.com##+js(set-cookie, bg, -32767, /)
-        duckduckgo.com##+js(set-cookie, bg, invalid)
-        duckduckgo.com#%#//scriptlet('set-cookie', 'bg', 'invalid')
-        duckduckgo.com##+js(set-cookie, bg, -32768)
-        duckduckgo.com##+js(set-cookie, bg, -1, /badpath)
-        duckduckgo.com#@#+js(set-cookie, bg)
-        duckduckgo.com##+js(trusted-set-cookie, bg, custom, 1day, /)
-        duckduckgo.com##+js(trusted-set-cookie, bg, custom, bad-expiry)
-        duckduckgo.com##+js(set-local-storage-item, k, -1)
-        duckduckgo.com##+js(set-local-storage-item, k, invalid)
-        duckduckgo.com##+js(set-attr, div, data-x, true)
-        duckduckgo.com##+js(set-attr, div, data-x, -1)
-        """)
-        checkEqual(scriptlets.lines.map(\.kind), [
-            .advanced, .advanced, .advanced, .advanced, .unsupported, .unsupported, .unsupported, .unsupported,
-            .advanced, .advanced, .unsupported, .advanced, .unsupported, .advanced, .unsupported
-        ], "scriptlet parameter classification")
+        let scriptlets = FilterRuleAnalysis.analyze(content: "duckduckgo.com##+js(set-cookie, bg, -1)\nduckduckgo.com#%#//scriptlet('set-cookie', 'bg', '-1')\nduckduckgo.com##+js(set-cookie-reload, bg, -1)\nduckduckgo.com##+js(set-cookie, bg, -32767, /)\nduckduckgo.com##+js(set-cookie, bg, invalid)\nduckduckgo.com#%#//scriptlet('set-cookie', 'bg', 'invalid')\nduckduckgo.com##+js(set-cookie, bg, -32768)\nduckduckgo.com##+js(set-cookie, bg, -1, /badpath)\nduckduckgo.com#@#+js(set-cookie, bg)\nduckduckgo.com##+js(trusted-set-cookie, bg, custom, 1day, /)\nduckduckgo.com##+js(trusted-set-cookie, bg, custom, bad-expiry)\nduckduckgo.com##+js(set-local-storage-item, k, -1)\nduckduckgo.com##+js(set-local-storage-item, k, invalid)\nduckduckgo.com##+js(set-attr, div, data-x, true)\nduckduckgo.com##+js(set-attr, div, data-x, -1)")
+        checkEqual(scriptlets.lines.map(\.kind), [.advanced, .advanced, .advanced, .advanced, .unsupported, .unsupported, .unsupported, .unsupported, .advanced, .advanced, .unsupported, .advanced, .unsupported, .advanced, .unsupported], "scriptlet parameter classification")
 
-        // Edge cases: empty, trailing newline, CRLF, multi-byte UTF-8.
         check(FilterRuleAnalysis.analyze(content: "").lines.isEmpty, "empty content")
         let trailing = FilterRuleAnalysis.analyze(content: "! header\n\n||example.com^\n")
         check(trailing.lines.map(\.kind) == [.comment, .comment, .network] && trailing.lines.map(\.text) == ["! header", "", "||example.com^"], "trailing newline")
         let crlf = FilterRuleAnalysis.analyze(content: "! Title: CRLF\r\n||one.example^\r\n\r\nexample.com##.ad\r\n||one.example^")
-        check(crlf.lines.map(\.kind) == [.comment, .network, .comment, .elementHiding, .duplicate]
-              && crlf.lines.map(\.text) == ["! Title: CRLF", "||one.example^", "", "example.com##.ad", "||one.example^"], "CRLF preservation")
-        checkEqual(FilterRuleAnalysis.analyze(content: "||café.example^\nexample.com##.ad😀\n||café.example^").lines.map(\.kind),
-                   [.network, .elementHiding, .duplicate], "UTF-8 indices")
+        check(crlf.lines.map(\.kind) == [.comment, .network, .comment, .elementHiding, .duplicate] && crlf.lines.map(\.text) == ["! Title: CRLF", "||one.example^", "", "example.com##.ad", "||one.example^"], "CRLF preservation")
+        checkEqual(FilterRuleAnalysis.analyze(content: "||café.example^\nexample.com##.ad😀\n||café.example^").lines.map(\.kind), [.network, .elementHiding, .duplicate], "UTF-8 indices")
 
-        // #1199: AppliedRuleCounts records exact JSON byte sizes and element-hiding counts per blocker.
         try withTempContainer("applied-counts") { dir, _ in
             let targets = Array(ContentBlockerTargetManager.shared.allTargets(forPlatform: .macOS).prefix(2))
             let p0 = Data(#"[{"trigger":{"url-filter":".*"},"action":{"type":"css-display-none","selector":".ad"}}]"#.utf8)
             let p1 = Data(#"[{"trigger":{"url-filter":"ads"},"action":{"type":"block"}}]"#.utf8)
-            try p0.write(to: dir.appendingPathComponent(targets[0].rulesFilename))
-            try p1.write(to: dir.appendingPathComponent(targets[1].rulesFilename))
+            try p0.write(to: dir.appendingPathComponent(targets[0].rulesFilename)); try p1.write(to: dir.appendingPathComponent(targets[1].rulesFilename))
             let loaded = AppliedRuleCounts.load(targets: targets, groupIdentifier: "test.group", containerURL: dir)
-            check(loaded.jsonBytesByTarget[targets[0].bundleIdentifier] == p0.count
-                  && loaded.jsonBytesByTarget[targets[1].bundleIdentifier] == p1.count
-                  && loaded.elementHidingByTarget[targets[0].bundleIdentifier] == 1
-                  && loaded.elementHidingByTarget[targets[1].bundleIdentifier] == 0, "AppliedRuleCounts bytes & hiding counts")
+            check(loaded.jsonBytesByTarget[targets[0].bundleIdentifier] == p0.count && loaded.jsonBytesByTarget[targets[1].bundleIdentifier] == p1.count
+                  && loaded.elementHidingByTarget[targets[0].bundleIdentifier] == 1 && loaded.elementHidingByTarget[targets[1].bundleIdentifier] == 0, "AppliedRuleCounts bytes & hiding counts")
         }
     }
 
@@ -419,184 +340,106 @@ struct ContentBlockerPipelineTests {
         }
     }
 
-    // MARK: - Cross-Target Exceptions (#836)
-
     private static func testCrossTargetExceptions() throws {
         try withTempContainer("issue836") { container, group in
             let targets = ContentBlockerTargetManager.shared.allTargets(forPlatform: .iOS)
-            var blocker = FilterList(name: "Blocker", url: URL(string: "https://example.com/blocker.txt")!, category: .privacy, isSelected: true)
-            var excepter = FilterList(name: "Excepter", url: URL(string: "https://example.com/excepter.txt")!, category: .ads, isSelected: true)
-            blocker.sourceRuleCount = 500; excepter.sourceRuleCount = 5
-            let filler = (1...500).map { "||site\($0).example^" }.joined(separator: "\n")
-            try writeFilter(blocker, filler + "\n||bing.com/fd/ls/GLinkPing.aspx?\n||tracker.example^\n", in: container)
-            try writeFilter(excepter, """
-            ||ads.example^
-            @@||bing.com/fd/ls/GLinkPing.aspx?
-            @@||sub.tracker.example/path$script
-            @@||unrelated.example^
-            @@||ads.example^$domain=news.example
-            """, in: container)
-
-            let selection = [blocker, excepter]
-            let ordered = ContentBlockerMappingService.orderedForCompilation(selection)
+            let blocker = mkFilter("Blocker", cat: .privacy, rules: 500), excepter = mkFilter("Excepter", rules: 5)
+            try writeFilter(blocker, (1...500).map { "||site\($0).example^" }.joined(separator: "\n") + "\n||bing.com/fd/ls/GLinkPing.aspx?\n||tracker.example^\n", in: container)
+            try writeFilter(excepter, "||ads.example^\n@@||bing.com/fd/ls/GLinkPing.aspx?\n@@||sub.tracker.example/path$script\n@@||unrelated.example^\n@@||ads.example^$domain=news.example", in: container)
+            let selection = [blocker, excepter], ordered = ContentBlockerMappingService.orderedForCompilation(selection)
             let mapping = ContentBlockerMappingService.distribute(selectedFilters: selection, across: targets)
             let slotOf = { (f: FilterList) in mapping.first(where: { $0.value.contains(where: { $0.id == f.id }) })?.key }
             check(slotOf(blocker) != nil && slotOf(blocker) != slotOf(excepter), "lists must land in different blockers")
-
             func compileAll() throws -> (blockers: [[[String: Any]]], reused: [Bool]) {
                 var blockers: [[[String: Any]]] = [], reused: [Bool] = []
                 for slot in targets {
-                    let out = try ContentBlockerService.compileTargetRules(
-                        filters: mapping[slot] ?? [], orderedSelectedFilters: ordered, targetInfo: slot, allTargets: targets,
-                        disabledSites: [], extraRulesText: nil, groupIdentifier: group, containerURL: container)
-                    blockers.append(try readRules(slot.rulesFilename, in: container))
-                    reused.append(out.reusedCachedBase)
+                    let out = try compileTarget(mapping[slot] ?? [], ordered: ordered, target: slot, all: targets, group: group, container: container)
+                    blockers.append(try readRules(slot.rulesFilename, in: container)); reused.append(out.reusedCachedBase)
                 }
                 return (blockers, reused)
             }
-
-            let glink = "https://www.bing.com/fd/ls/GLinkPing.aspx?IG=1"
-            let first = try compileAll()
-            func blocks(_ url: String, on host: String = "page.example", type: String = "script") -> Bool {
-                safariBlocks(url, on: host, type: type, in: first.blockers)
-            }
-            check(blocks("https://site1.example/x.js") && blocks("https://tracker.example/x.js"), "blocker rules apply")
-            check(!blocks(glink), "cross-target exception lifts block")
-            check(!blocks("https://sub.tracker.example/path/x.js") && blocks("https://sub.tracker.example/path/x.js", type: "image"), "narrow exception lifts only named type")
-            check(blocks("https://cdn.example/js/widget/ads.js") && !blocks("https://unrelated.example/js/widget/ads.js"), "exception lifts generic path block")
-            check(blocks("https://ads.example/a.js") && !blocks("https://ads.example/a.js", on: "news.example"), "same-list domain exception works")
-
+            let glink = "https://www.bing.com/fd/ls/GLinkPing.aspx?IG=1", first = try compileAll()
+            func blocks(_ url: String, on host: String = "page.example", type: String = "script") -> Bool { safariBlocks(url, on: host, type: type, in: first.blockers) }
+            check(blocks("https://site1.example/x.js") && blocks("https://tracker.example/x.js") && !blocks(glink)
+                  && !blocks("https://sub.tracker.example/path/x.js") && blocks("https://sub.tracker.example/path/x.js", type: "image")
+                  && blocks("https://cdn.example/js/widget/ads.js") && !blocks("https://unrelated.example/js/widget/ads.js")
+                  && blocks("https://ads.example/a.js") && !blocks("https://ads.example/a.js", on: "news.example"), "cross-target & same-list exceptions")
             check(try compileAll().reused.allSatisfy { $0 }, "unchanged cross-target inputs hit cache")
             try writeFilter(excepter, "||ads.example^\n@@||unrelated.example^\n", in: container, bumpMtime: true)
             let rebuilt = try compileAll()
-            check(safariBlocks(glink, on: "page.example", in: rebuilt.blockers)
-                  && !safariBlocks("https://unrelated.example/js/widget/ads.js", on: "page.example", in: rebuilt.blockers),
-                  "removed exception restores block while keeping remaining exception")
+            check(safariBlocks(glink, on: "page.example", in: rebuilt.blockers) && !safariBlocks("https://unrelated.example/js/widget/ads.js", on: "page.example", in: rebuilt.blockers), "removed exception restores block while keeping remaining exception")
         }
     }
-
-    // MARK: - Site Exclusion Ignore Segment (#925, #1032)
 
     private static func testSiteExclusionIgnoreSegment() throws {
         try withTempContainer("site-excl-seg") { container, group in
             let target = ContentBlockerTargetManager.shared.allTargets(forPlatform: .macOS)[0]
-            var excluded = FilterList(name: "excluded", url: URL(string: "https://example.com/a.txt")!, category: .privacy, isSelected: true)
-            excluded.excludedSites = ["example.com", "shop.*"]
-            let other = FilterList(name: "other", url: URL(string: "https://example.com/b.txt")!, category: .privacy, isSelected: true)
-            let unscoped = (0..<2000).map { "||tracker\($0).net^" }.joined(separator: "\n")
-            try writeFilter(excluded, unscoped + "\n||scoped.net^$domain=news.org\n@@||allowed.net^\n", in: container)
+            var excluded = mkFilter("excluded", url: "https://example.com/a.txt", cat: .privacy); excluded.excludedSites = ["example.com", "shop.*"]
+            let other = mkFilter("other", url: "https://example.com/b.txt", cat: .privacy)
+            try writeFilter(excluded, (0..<2000).map { "||tracker\($0).net^" }.joined(separator: "\n") + "\n||scoped.net^$domain=news.org\n@@||allowed.net^\n", in: container)
             try writeFilter(other, "||other.net^\n", in: container)
-
-            let ordered = ContentBlockerMappingService.orderedForCompilation([excluded, other])
-            _ = try ContentBlockerService.compileTargetRules(
-                filters: [excluded, other], orderedSelectedFilters: ordered, targetInfo: target, allTargets: [target],
-                disabledSites: [], extraRulesText: nil, groupIdentifier: group, containerURL: container)
+            _ = try compileTarget([excluded, other], target: target, group: group, container: container)
             let rules = try readRules(target.rulesFilename, in: container)
             let conditioned = rules.filter { let t = $0["trigger"] as? [String: Any] ?? [:]; return t["unless-domain"] != nil || t["unless-top-url"] != nil }.count
             func blocked(_ url: String, on host: String) -> Bool { safariBlocks(url, on: host, in: [rules]) }
             check(conditioned < 10, "unscoped rules carry no per-rule negation: \(conditioned)")
-            check(blocked("https://tracker7.net/x.js", on: "news.org") && !blocked("https://tracker7.net/x.js", on: "www.example.com"), "excluded site lifted")
-            check(!blocked("https://scoped.net/x.js", on: "example.com") && blocked("https://scoped.net/x.js", on: "news.org"), "scoped rule keeps scope")
-            check(blocked("https://other.net/x.js", on: "example.com"), "other list still blocks on excluded site")
-            check(!blocked("https://tracker7.net/x.js", on: "www.shop.co.uk") && blocked("https://tracker7.net/x.js", on: "shopping.com"), "name.* wildcard scope")
+            check(blocked("https://tracker7.net/x.js", on: "news.org") && !blocked("https://tracker7.net/x.js", on: "www.example.com")
+                  && !blocked("https://scoped.net/x.js", on: "example.com") && blocked("https://scoped.net/x.js", on: "news.org")
+                  && blocked("https://other.net/x.js", on: "example.com")
+                  && !blocked("https://tracker7.net/x.js", on: "www.shop.co.uk") && blocked("https://tracker7.net/x.js", on: "shopping.com"), "site exclusion ignore segment")
         }
     }
-
-    // MARK: - Domain Case Normalization (#898)
 
     private static func testDomainCaseNormalization() throws {
         try withTempContainer("domain-case") { container, group in
             CosmeticFilteringPreference.setEnabled(true, groupIdentifier: group)
             let target = ContentBlockerTargetManager.shared.allTargets(forPlatform: .macOS)[0]
-            let list = FilterList(name: "mixed case", url: URL(string: "https://example.com/list.txt")!, category: .foreign, isSelected: true)
+            let list = mkFilter("mixed case", url: "https://example.com/list.txt", cat: .foreign)
             try writeFilter(list, "~Foo.COM,~bar.com##.ad\n##a[href*=\"Karo.Studio\"]>img\n##.generic-ad\n", in: container)
-            _ = try ContentBlockerService.compileTargetRules(
-                filters: [list], orderedSelectedFilters: ContentBlockerMappingService.orderedForCompilation([list]),
-                targetInfo: target, allTargets: [target], disabledSites: [], extraRulesText: nil, groupIdentifier: group, containerURL: container)
+            _ = try compileTarget([list], target: target, group: group, container: container)
             let rules = try readRules(target.rulesFilename, in: container)
-            let domains = rules.flatMap { r -> [String] in
-                let t = r["trigger"] as? [String: Any] ?? [:]
-                return (t["if-domain"] as? [String] ?? []) + (t["unless-domain"] as? [String] ?? [])
-            }
+            let domains = rules.flatMap { let t = $0["trigger"] as? [String: Any] ?? [:]; return (t["if-domain"] as? [String] ?? []) + (t["unless-domain"] as? [String] ?? []) }
             let selectors = rules.compactMap { ($0["action"] as? [String: Any])?["selector"] as? String }
-            check(Set(["*foo.com", "*bar.com"]).isSubset(of: domains) && domains.allSatisfy { $0 == $0.lowercased() }
-                  && selectors.contains { $0.contains("Karo.Studio") }, "domains lowercased while selectors keep case")
+            check(Set(["*foo.com", "*bar.com"]).isSubset(of: domains) && domains.allSatisfy { $0 == $0.lowercased() } && selectors.contains { $0.contains("Karo.Studio") }, "domains lowercased while selectors keep case")
         }
     }
 
-    // MARK: - Spotify Ad Media Fallback (Native + DNR)
-
     private static func testSpotifyAdFallback() throws {
         let adMedia = [
-            "https://adstudio-assets.scdn.co/mp3/c4a0aa2af6fb7edb210cf4e54ef8294f60652b48.mp3",
-            "https://audio.scdn.co/mp3/ad.mp3", "https://p.scdn.co/mp3-ad/ad.mp3",
-            "https://track.amillionads.com/a.mp3", "https://ads.2mdn.net/a.mp3",
+            "https://adstudio-assets.scdn.co/mp3/c4a0aa2af6fb7edb210cf4e54ef8294f60652b48.mp3", "https://audio.scdn.co/mp3/ad.mp3",
+            "https://p.scdn.co/mp3-ad/ad.mp3", "https://track.amillionads.com/a.mp3", "https://ads.2mdn.net/a.mp3",
             "https://ads.adxcel.com/a.mp3", "https://www.spotify.com/ad-logic/a.mp3",
         ]
         try withTempContainer("spotify-fallback") { container, group in
             let targets = ContentBlockerTargetManager.shared.allTargets(forPlatform: .iOS)
-            var ads = FilterList(name: "Ads", url: URL(string: "https://example.com/ads.txt")!, category: .ads, isSelected: true)
-            ads.sourceRuleCount = 9
-            try writeFilter(ads, """
-            ||adstudio-assets.scdn.co^
-            ||scdn.co/mp3/
-            ||scdn.co/mp3-ad/
-            ||amillionads.com^
-            ||2mdn.net^
-            ||adxcel.com^
-            ||spotify.com/ad-logic/
-            ||scdn.co/audio/
-            ||blocked.example^
-            """, in: container)
+            let ads = mkFilter("Ads", rules: 9)
+            try writeFilter(ads, "||adstudio-assets.scdn.co^\n||scdn.co/mp3/\n||scdn.co/mp3-ad/\n||amillionads.com^\n||2mdn.net^\n||adxcel.com^\n||spotify.com/ad-logic/\n||scdn.co/audio/\n||blocked.example^", in: container)
             let ordered = ContentBlockerMappingService.orderedForCompilation([ads])
             let mapping = ContentBlockerMappingService.distribute(selectedFilters: [ads], across: targets)
             let blockers = try targets.map { slot -> [[String: Any]] in
-                _ = try ContentBlockerService.compileTargetRules(
-                    filters: mapping[slot] ?? [], orderedSelectedFilters: ordered, targetInfo: slot, allTargets: targets,
-                    disabledSites: [], extraRulesText: nil, groupIdentifier: group, containerURL: container)
+                _ = try compileTarget(mapping[slot] ?? [], ordered: ordered, target: slot, all: targets, group: group, container: container)
                 return try readRules(slot.rulesFilename, in: container)
             }
             for url in adMedia {
-                check(!safariBlocks(url, on: "open.spotify.com", type: "media", in: blockers), "ad media unblocked on Spotify: \(url)")
-                check(safariBlocks(url, on: "page.example", type: "media", in: blockers), "ad media blocked elsewhere: \(url)")
-                check(safariBlocks(url, on: "open.spotify.com", type: "script", in: blockers), "ad script stays blocked on Spotify: \(url)")
+                check(!safariBlocks(url, on: "open.spotify.com", type: "media", in: blockers) && safariBlocks(url, on: "page.example", type: "media", in: blockers) && safariBlocks(url, on: "open.spotify.com", type: "script", in: blockers), "Spotify media/script \(url)")
             }
             let song = "https://ap.scdn.co/audio/track.mp3"
-            check(!safariBlocks(song, on: "open.spotify.com", type: "media", in: blockers)
-                  && safariBlocks(song, on: "page.example", type: "media", in: blockers)
-                  && safariBlocks("https://blocked.example/x.mp3", on: "open.spotify.com", type: "media", in: blockers),
-                  "Spotify music and unrelated blocks")
+            check(!safariBlocks(song, on: "open.spotify.com", type: "media", in: blockers) && safariBlocks(song, on: "page.example", type: "media", in: blockers) && safariBlocks("https://blocked.example/x.mp3", on: "open.spotify.com", type: "media", in: blockers), "Spotify music and unrelated blocks")
 
-            // DNR redirects.
             typealias Rule = RemoveParamDNRRuleGenerator.DeclarativeRule
-            let spotifyRedirectFilters = ["||scdn.co/mp3-ad/", "||scdn.co/mp3/", "||adstudio-assets.scdn.co^",
-                                          "||amillionads.com^", "||2mdn.net^", "||adxcel.com^", "||spotify.com/ad-logic/"]
-            try """
-            ||scdn.co/mp3-ad/$media,redirect=noop-1s.mp4:10,domain=open.spotify.com
-            ||scdn.co/mp3/$media,redirect=noop-1s.mp4:10,domain=open.spotify.com
-            ||adstudio-assets.scdn.co^$media,redirect=noop-1s.mp4:10,domain=open.spotify.com
-            ||amillionads.com^$media,redirect=noop-1s.mp4:10,domain=open.spotify.com
-            ||2mdn.net^$media,redirect=noop-1s.mp4:10,domain=open.spotify.com
-            ||2mdn.net^$media,redirect=noop-1s.mp4:10,domain=example.com
-            ||adxcel.com^$media,redirect=noop-1s.mp4:10,domain=open.spotify.com
-            ||spotify.com/ad-logic/$media,redirect=noop-1s.mp4:10,domain=open.spotify.com
-            ||ads.example/tag.js$script,redirect=noopjs
-            """.write(to: container.appendingPathComponent("Spotify.txt"), atomically: true, encoding: .utf8)
-            let sp = FilterList(name: "Spotify", url: URL(string: "https://example.com/Spotify.txt")!, category: .ads, isSelected: true)
-            _ = try RemoveParamDNRRuleGenerator.saveRules(for: [sp], disabledSites: [], blockedCount: false, groupIdentifier: "unused", containerURL: container)
-            let dnr = try JSONDecoder().decode([Rule].self, from: Data(contentsOf: container.appendingPathComponent(RemoveParamDNRRuleGenerator.rulesFilename)))
-                .filter { $0.action.redirect?.extensionPath != nil }
+            let spotifyRedirectFilters = ["||scdn.co/mp3-ad/", "||scdn.co/mp3/", "||adstudio-assets.scdn.co^", "||amillionads.com^", "||2mdn.net^", "||adxcel.com^", "||spotify.com/ad-logic/"]
+            let spText = spotifyRedirectFilters.map { "\($0)$media,redirect=noop-1s.mp4:10,domain=open.spotify.com" }.joined(separator: "\n") + "\n||2mdn.net^$media,redirect=noop-1s.mp4:10,domain=example.com\n||ads.example/tag.js$script,redirect=noopjs"
+            try spText.write(to: container.appendingPathComponent("Spotify.txt"), atomically: true, encoding: .utf8)
+            _ = try RemoveParamDNRRuleGenerator.saveRules(for: [mkFilter("Spotify")], disabledSites: [], blockedCount: false, groupIdentifier: "unused", containerURL: container)
+            let dnr = try JSONDecoder().decode([Rule].self, from: Data(contentsOf: container.appendingPathComponent(RemoveParamDNRRuleGenerator.rulesFilename))).filter { $0.action.redirect?.extensionPath != nil }
             func applies(_ rule: Rule, on host: String, type: String) -> Bool {
                 func listed(_ sites: [String]?) -> Bool { sites?.contains { host == $0 || host.hasSuffix("." + $0) } ?? false }
                 guard rule.condition.resourceTypes?.contains(type) ?? true else { return false }
                 return (rule.condition.domains.map(listed) ?? true) && !listed(rule.condition.excludedDomains)
             }
-            for pat in spotifyRedirectFilters {
-                check(!dnr.contains(where: { $0.condition.urlFilter == pat && applies($0, on: "open.spotify.com", type: "media") }), "Spotify DNR redirect skipped: \(pat)")
-            }
+            for pat in spotifyRedirectFilters { check(!dnr.contains(where: { $0.condition.urlFilter == pat && applies($0, on: "open.spotify.com", type: "media") }), "Spotify DNR redirect skipped: \(pat)") }
             check(dnr.contains(where: { $0.condition.urlFilter == "||2mdn.net^" && applies($0, on: "example.com", type: "media") })
-                  && dnr.contains(where: { $0.condition.urlFilter == "||ads.example/tag.js" && applies($0, on: "open.spotify.com", type: "script") }),
-                  "other-site and unrelated DNR redirects preserved")
+                  && dnr.contains(where: { $0.condition.urlFilter == "||ads.example/tag.js" && applies($0, on: "open.spotify.com", type: "script") }), "other-site and unrelated DNR redirects preserved")
         }
     }
 
@@ -751,8 +594,12 @@ struct ContentBlockerPipelineTests {
         func parse(_ data: Data) -> [[String: Any]] { (try? JSONSerialization.jsonObject(with: data) as? [[String: Any]]) ?? [] }
         func filterOf(_ r: [String: Any]) -> String? { (r["trigger"] as? [String: Any])?["url-filter"] as? String }
         func isIgnore(_ r: [String: Any], _ domains: [String]) -> Bool {
-            (r["action"] as? [String: Any])?["type"] as? String == "ignore-previous-rules"
-                && filterOf(r) == ".*" && ((r["trigger"] as? [String: Any])?["if-domain"] as? [String]) == domains
+            let expected = domains.map {
+                let host = $0.hasPrefix("*") ? String($0.dropFirst()) : $0
+                return #"^[a-z]+://([a-z0-9._-]+\.)?"# + NSRegularExpression.escapedPattern(for: host) + "[/:?#]"
+            }
+            return (r["action"] as? [String: Any])?["type"] as? String == "ignore-previous-rules"
+                && filterOf(r) == ".*" && ((r["trigger"] as? [String: Any])?["if-top-url"] as? [String]) == expected
         }
 
         let three = Data(compact([blockRule("a"), blockRule("b"), blockRule("c")]).utf8)
@@ -762,6 +609,10 @@ struct ContentBlockerPipelineTests {
         let under = ContentBlockerService.finalizeContentBlockerJSON(baseJSON: three, disabledSites: ["example.com"], knownBaseCount: 3)
         let underR = parse(under.json)
         check(under.ruleCount == 4 && underR.count == 4 && filterOf(underR[0]) == "a" && isIgnore(underR[3], ["*example.com"]), "under-limit appends ignore")
+        let ignorePatterns = ((underR[3]["trigger"] as? [String: Any])?["if-top-url"] as? [String]) ?? []
+        check(ignorePatterns.contains { "https://www.example.com:8443/a".range(of: $0, options: .regularExpression) != nil }
+              && !ignorePatterns.contains { "https://shop.test/?http://example.com/".range(of: $0, options: .regularExpression) != nil },
+              "host-anchored ignore rule does not match disabled site in query string")
 
         let atLimit = ContentBlockerService.finalizeContentBlockerJSON(baseJSON: three, disabledSites: ["example.com"], knownBaseCount: 3, ruleLimit: 3)
         let atR = parse(atLimit.json)
@@ -880,50 +731,24 @@ struct ContentBlockerPipelineTests {
                   && ContentBlockerService.automaticRebuildDelay(signatureMismatch: true, failedCurrentUpgrade: true, handoverPending: true, hasPublishedEngine: true) == 0,
                   "automaticRebuildDelay debounce/handover")
 
-            // Legacy 3.x cache invalidation, tricky syntax compilation, empty blocker, and WebKit repair.
             let targets = ContentBlockerTargetManager.shared.allTargets(forPlatform: .macOS)
-            let list = FilterList(name: "upgrade", url: URL(string: "https://example.com/list.txt")!, category: .ads, isSelected: true)
-            try writeFilter(list, """
-            ||ads.example^
-            0.0.0.0 tracker.example
-            /banner\\d{2,3}x/$image
-            /x{0}/$script,domain=example.org
-            google.*##.sponsored
-            example.com##div:has(> .ad)
-            example.com##.promo:has-text(Sponsored)
-            example.com##+js(set-constant, ads, false)
-            *$script,3p,denyallow=cdn.example|static.example,domain=site.example
-            ||bad.example^$badfilter
-            ||bad.example^
-            @@||ads.example/ok^$document
-            """, in: container)
+            let list = mkFilter("upgrade", url: "https://example.com/list.txt")
+            try writeFilter(list, "||ads.example^\n0.0.0.0 tracker.example\n/banner\\d{2,3}x/$image\n/x{0}/$script,domain=example.org\ngoogle.*##.sponsored\nexample.com##div:has(> .ad)\nexample.com##.promo:has-text(Sponsored)\nexample.com##+js(set-constant, ads, false)\n*$script,3p,denyallow=cdn.example|static.example,domain=site.example\n||bad.example^$badfilter\n||bad.example^\n@@||ads.example/ok^$document", in: container)
             let base = ContentBlockerIncrementalCache.baseRulesFilename(for: targets[0].rulesFilename)
             try #"[{"trigger":{"url-filter":"legacy"},"action":{"type":"block"}}]"#.write(to: container.appendingPathComponent(base), atomically: true, encoding: .utf8)
             try "1".write(to: container.appendingPathComponent("\(base).count"), atomically: true, encoding: .utf8)
-            try "example.com#%#//scriptlet('legacy')".write(
-                to: container.appendingPathComponent(ContentBlockerIncrementalCache.baseAdvancedRulesFilename(for: targets[0].rulesFilename)), atomically: true, encoding: .utf8)
-            check(!ContentBlockerIncrementalCache.hasCoherentBaseRulesCache(targetRulesFilename: targets[0].rulesFilename, groupIdentifier: group, containerURL: container),
-                  "legacy cache without engine sidecar rejected")
-
-            let res = try ContentBlockerService.compileTargetRules(
-                filters: [list], orderedSelectedFilters: ContentBlockerMappingService.orderedForCompilation([list]),
-                targetInfo: targets[0], allTargets: [targets[0]], disabledSites: ["example.*"], extraRulesText: nil,
-                groupIdentifier: group, containerURL: container)
-            let outData = try Data(contentsOf: container.appendingPathComponent(targets[0].rulesFilename))
-            let outText = String(decoding: outData, as: UTF8.self)
-            check(!res.reusedCachedBase && !outText.contains("legacy")
-                  && ContentBlockerIncrementalCache.hasCoherentBaseRulesCache(targetRulesFilename: targets[0].rulesFilename, groupIdentifier: group, containerURL: container)
-                  && !(res.advancedRulesText ?? "").contains("legacy")
-                  && (res.advancedRulesText ?? "").contains("+js(set-constant")
-                  && !outText.contains("wbe-trust") && !outText.contains(#""url-filter":"on""#) && !outText.contains(#""url-filter":"off""#),
-                  "recompiled output drops legacy rules & trust markers and preserves scriptlets")
+            try "example.com#%#//scriptlet('legacy')".write(to: container.appendingPathComponent(ContentBlockerIncrementalCache.baseAdvancedRulesFilename(for: targets[0].rulesFilename)), atomically: true, encoding: .utf8)
+            check(!ContentBlockerIncrementalCache.hasCoherentBaseRulesCache(targetRulesFilename: targets[0].rulesFilename, groupIdentifier: group, containerURL: container), "legacy cache without engine sidecar rejected")
+            let res = try compileTarget([list], target: targets[0], disabled: ["example.*"], group: group, container: container)
+            let outData = try Data(contentsOf: container.appendingPathComponent(targets[0].rulesFilename)), outText = String(decoding: outData, as: UTF8.self)
+            check(!res.reusedCachedBase && !outText.contains("legacy") && ContentBlockerIncrementalCache.hasCoherentBaseRulesCache(targetRulesFilename: targets[0].rulesFilename, groupIdentifier: group, containerURL: container)
+                  && !(res.advancedRulesText ?? "").contains("legacy") && (res.advancedRulesText ?? "").contains("+js(set-constant")
+                  && !outText.contains("wbe-trust") && !outText.contains(#""url-filter":"on""#) && !outText.contains(#""url-filter":"off""#), "recompiled output drops legacy rules & trust markers and preserves scriptlets")
             check(await ContentBlockerRuleRepair.repaired(outData) == nil, "WebKit accepts compiled output as is")
 
-            let scriptsOnly = FilterList(name: "scripts only", url: URL(string: "https://example.com/s.txt")!, category: .ads, isSelected: true)
+            let scriptsOnly = mkFilter("scripts only", url: "https://example.com/s.txt")
             try writeFilter(scriptsOnly, "example.com##+js(set-constant, a, 1)\n! nothing native\n", in: container)
-            _ = try ContentBlockerService.compileTargetRules(
-                filters: [scriptsOnly], orderedSelectedFilters: ContentBlockerMappingService.orderedForCompilation([scriptsOnly]),
-                targetInfo: targets[1], allTargets: [targets[1]], disabledSites: [], extraRulesText: nil, groupIdentifier: group, containerURL: container)
+            _ = try compileTarget([scriptsOnly], target: targets[1], group: group, container: container)
             let emptyOut = try Data(contentsOf: container.appendingPathComponent(targets[1].rulesFilename))
             check(await ContentBlockerRuleRepair.repaired(emptyOut) == nil && String(decoding: emptyOut, as: UTF8.self) != "[]", "scripts-only blocker still loads")
 
@@ -931,23 +756,15 @@ struct ContentBlockerPipelineTests {
             let repaired = await ContentBlockerRuleRepair.repaired(Data(badRules.utf8))
             let kept = (try? JSONSerialization.jsonObject(with: repaired?.data ?? Data())) as? [[String: Any]]
             check(repaired?.dropped.count == 1 && kept?.count == 2, "repair drops only the rejected rule")
-            let invalid = #"[{"trigger":{"url-filter":""},"action":{"type":"block"}}]"#
-            let fallback = await ContentBlockerRuleRepair.repaired(Data(invalid.utf8))
-            check(fallback?.data == Data(ContentBlockerService.inertContentBlockerRulesJSON.utf8), "repair keeps an inert blocker")
-            let unsafe = badRules.replacingOccurrences(of: "block", with: "ignore-previous-rules")
-            check(await ContentBlockerRuleRepair.repaired(Data(unsafe.utf8)) == nil, "repair never drops a barrier or exception")
+            check((await ContentBlockerRuleRepair.repaired(Data(#"[{"trigger":{"url-filter":""},"action":{"type":"block"}}]"#.utf8)))?.data == Data(ContentBlockerService.inertContentBlockerRulesJSON.utf8), "repair keeps an inert blocker")
+            check(await ContentBlockerRuleRepair.repaired(Data(badRules.replacingOccurrences(of: "block", with: "ignore-previous-rules").utf8)) == nil, "repair never drops a barrier or exception")
         }
     }
-
-    // MARK: - Target Compilation & Reload Pass Timing
 
     private static func testTargetCompilationAndReloadPassTiming() async {
         let macTargets = ContentBlockerTargetManager.shared.allTargets(forPlatform: .macOS)
         func reqs(deadline: Date? = nil, cancelled: Bool) -> [SharedAutoUpdateManager.TargetCompilationRequest] {
-            macTargets.map {
-                .init(target: $0, filters: [], allTargets: macTargets, disabledSites: [], orderedFilters: [],
-                      extraRulesText: nil, deadline: deadline, minimumTime: 12, isCancelled: { cancelled })
-            }
+            macTargets.map { .init(target: $0, filters: [], allTargets: macTargets, disabledSites: [], orderedFilters: [], extraRulesText: nil, deadline: deadline, minimumTime: 12, isCancelled: { cancelled }) }
         }
         var delivered: [ContentBlockerTargetInfo] = []
         let cancelled = await SharedAutoUpdateManager.compileTargets(reqs(cancelled: true)) { delivered.append($0.target) }
@@ -955,57 +772,35 @@ struct ContentBlockerPipelineTests {
               && cancelled.allSatisfy { $0.outcome == nil && $0.failureDescription == nil && $0.budgetExpired == nil }, "cancelled target compilation")
         let expired = await SharedAutoUpdateManager.compileTargets(reqs(deadline: Date().addingTimeInterval(-1), cancelled: false))
         check(expired.count == macTargets.count && expired.allSatisfy { $0.budgetExpired == 0 && $0.outcome == nil }, "expired deadline")
-        let empty = await SharedAutoUpdateManager.compileTargets([]) { _ in check(false, "empty work must not deliver") }
-        check(empty.isEmpty, "empty requests")
+        check((await SharedAutoUpdateManager.compileTargets([]) { _ in check(false, "empty work must not deliver") }).isEmpty, "empty requests")
         let stopped = await Task { withUnsafeCurrentTask { $0?.cancel() }; return await SharedAutoUpdateManager.compileTargets(reqs(cancelled: false)) }.value
         check(stopped.allSatisfy { $0.outcome == nil }, "cancelled parent task")
 
-        // Reload pass timing.
         let iosTargets = ContentBlockerTargetManager.shared.allTargets(forPlatform: .iOS)
         @Sendable func reloadResult(skipped: Bool) -> ContentBlockerService.ReloadAttemptResult { .init(success: true, skipped: skipped, attempts: skipped ? 0 : 1, durationMs: 0) }
-        let verified = await ContentBlockerReloadPolicy.reloadPass(iosTargets, groupIdentifier: "test", reload: { _ in
-            try? await Task.sleep(nanoseconds: 60_000_000)
-            return reloadResult(skipped: true)
-        })
+        let verified = await ContentBlockerReloadPolicy.reloadPass(iosTargets, groupIdentifier: "test", reload: { _ in try? await Task.sleep(nanoseconds: 60_000_000); return reloadResult(skipped: true) })
         let minimum = iosTargets.count * 50
         check(verified.results.count == iosTargets.count && verified.durationMs >= minimum, "all-skipped pass measures duration: \(verified.durationMs)ms")
-
-        let slowest = iosTargets.max { $0.slot < $1.slot }!
-        var order: [String] = []
-        let outOfOrder = await ContentBlockerReloadPolicy.reloadPass(
-            iosTargets, groupIdentifier: "test", maxConcurrent: iosTargets.count,
-            reload: { t in
-                try? await Task.sleep(nanoseconds: UInt64(t.bundleIdentifier == slowest.bundleIdentifier ? 300 : 20) * 1_000_000)
-                return reloadResult(skipped: t.bundleIdentifier != slowest.bundleIdentifier)
-            },
-            onResult: { order.append($0.target.bundleIdentifier) }
-        )
+        let slowest = iosTargets.max { $0.slot < $1.slot }!; var order: [String] = []
+        let outOfOrder = await ContentBlockerReloadPolicy.reloadPass(iosTargets, groupIdentifier: "test", maxConcurrent: iosTargets.count, reload: { t in
+            try? await Task.sleep(nanoseconds: UInt64(t.bundleIdentifier == slowest.bundleIdentifier ? 300 : 20) * 1_000_000)
+            return reloadResult(skipped: t.bundleIdentifier != slowest.bundleIdentifier)
+        }, onResult: { order.append($0.target.bundleIdentifier) })
         check(order.last == slowest.bundleIdentifier && order.count == iosTargets.count && outOfOrder.durationMs >= 250, "out-of-order pass waits for slowest")
-        let warm = await ContentBlockerReloadPolicy.reloadPass(iosTargets, groupIdentifier: "test", reload: { _ in reloadResult(skipped: true) })
-        check(warm.durationMs < minimum, "warm pass adds no fixed delay: \(warm.durationMs)ms")
+        check((await ContentBlockerReloadPolicy.reloadPass(iosTargets, groupIdentifier: "test", reload: { _ in reloadResult(skipped: true) })).durationMs < minimum, "warm pass adds no fixed delay")
     }
-
-    // MARK: - Headless Auto-Rebuild Gate (#729)
 
     private static func testHeadlessRebuildGate() throws {
         try withTempContainer("headless-gate") { root, _ in
-            let now: TimeInterval = 10_000
-            let startAt = Date().timeIntervalSince1970 + 0.25
+            let now: TimeInterval = 10_000, startAt = Date().timeIntervalSince1970 + 0.25
             let children = try (0..<10).map { _ -> (Process, Pipe) in
-                let p = Process()
-                p.executableURL = URL(fileURLWithPath: CommandLine.arguments[0])
-                p.arguments = ["--headless-gate-child", root.path, String(now), String(startAt)]
-                let pipe = Pipe()
-                p.standardOutput = pipe; p.standardError = Pipe()
-                try p.run()
-                return (p, pipe)
+                let p = Process(), pipe = Pipe()
+                p.executableURL = URL(fileURLWithPath: CommandLine.arguments[0]); p.arguments = ["--headless-gate-child", root.path, String(now), String(startAt)]
+                p.standardOutput = pipe; p.standardError = Pipe(); try p.run(); return (p, pipe)
             }
             let allowed = children.reduce(into: 0) { count, child in
-                child.0.waitUntilExit()
-                check(child.0.terminationStatus == 0, "headless gate child exited cleanly")
-                if String(data: child.1.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) == "1" {
-                    count += 1
-                }
+                child.0.waitUntilExit(); check(child.0.terminationStatus == 0, "headless gate child exited cleanly")
+                if String(data: child.1.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) == "1" { count += 1 }
             }
             checkEqual(allowed, 1, "serialized headless gate allows exactly one concurrent process")
         }

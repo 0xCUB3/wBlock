@@ -7,6 +7,8 @@ import Foundation
 public struct FilterListTooLargeError: Error, Equatable {
     public static let maxBytes = 64 << 20
     public static let maxRules = 1_000_000
+    /// Total lines (including comments/blank lines) allowed before preprocessing splits the list.
+    public static let maxLines = 2 * maxRules
     /// Rules all selected lists may add up to before Apply refuses, well
     /// past real setups and short of what the device's memory can't hold.
     #if os(iOS)
@@ -19,6 +21,10 @@ public struct FilterListTooLargeError: Error, Equatable {
 }
 
 public enum FilterDownloadProcessor {
+    /// Caps distinct unsupported `!#` directives remembered for logging so dedup stays O(1) per line.
+    public static let maxReportedStrippedDirectives = 32
+    /// Total budget for expanding all `!#include` directives of one list (below Apply's 60 s lease wait).
+    private static let includeExpansionTimeout: TimeInterval = IncludeResolver.maxExpansionDuration
     private actor IncludeFailureTracker {
         private(set) var failed = false
 
@@ -162,6 +168,13 @@ public enum FilterDownloadProcessor {
         guard normalized.rawCount <= FilterListTooLargeError.maxRules else {
             throw FilterListTooLargeError(ruleCount: normalized.rawCount)
         }
+        var lineCount = 0
+        RuleText.forEachLine(
+            normalized.content, emptyLines: .keptPerScalar, limit: FilterListTooLargeError.maxLines + 1
+        ) { _ in lineCount += 1 }
+        guard lineCount <= FilterListTooLargeError.maxLines else {
+            throw FilterListTooLargeError(ruleCount: nil)
+        }
 
         let expansion: String?
         if filter.isOptimizedBuiltin {
@@ -175,10 +188,13 @@ public enum FilterDownloadProcessor {
                     await onIncludeFetchError?(url, statusCode)
                 }
             )
-            expansion = await preprocessor.preprocessIfNeeded(
-                content: normalized.content,
-                listURL: sourceURL
-            )
+            let contentToExpand = normalized.content
+            expansion = try await withIncludeDeadline {
+                await preprocessor.preprocessIfNeeded(
+                    content: contentToExpand,
+                    listURL: sourceURL
+                )
+            }
             try Task.checkCancellation()
             guard !(await includeFailureTracker.failed) else {
                 throw ProcessingError.invalidContent
@@ -223,6 +239,23 @@ public enum FilterDownloadProcessor {
         )
     }
 
+    private static func withIncludeDeadline<T: Sendable>(
+        _ expand: @escaping @Sendable () async -> T
+    ) async throws -> T {
+        try await withThrowingTaskGroup(of: T?.self) { group in
+            group.addTask { await expand() }
+            group.addTask {
+                try await Task.sleep(nanoseconds: UInt64(includeExpansionTimeout * 1_000_000_000))
+                return nil
+            }
+            defer { group.cancelAll() }
+            guard let first = try await group.next(), let result = first else {
+                throw URLError(.timedOut)
+            }
+            return result
+        }
+    }
+
     private static func normalize(
         _ data: Data
     ) throws -> (content: String, rawCount: Int, strippedDirectives: [String], hasDiffMetadata: Bool) {
@@ -231,7 +264,9 @@ public enum FilterDownloadProcessor {
         }
         var strippedDirectives: [String] = []
         let (content, rawCount) = FilterListContentProcessing.normalize(from: rawContent) {
-            if !strippedDirectives.contains($0) { strippedDirectives.append($0) }
+            guard strippedDirectives.count < Self.maxReportedStrippedDirectives,
+                  !strippedDirectives.contains($0) else { return }
+            strippedDirectives.append($0)
         }
         return (
             content: content,

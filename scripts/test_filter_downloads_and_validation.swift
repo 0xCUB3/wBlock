@@ -5,136 +5,90 @@ import Foundation
 // Consolidated filter downloads, validation, diff updates, artifact storage,
 // mirrors, metadata loading/policy, user list conditionals, and include resolution suite.
 
-private func fail(_ message: String) -> Never {
-    fputs("FAIL: \(message)\n", stderr)
-    exit(1)
-}
-
-private func expect(_ condition: Bool, _ message: String) {
-    if !condition { fail(message) }
-}
-
+private func fail(_ message: String) -> Never { fputs("FAIL: \(message)\n", stderr); exit(1) }
+private func expect(_ condition: Bool, _ message: String) { if !condition { fail(message) } }
 private func expectEqual<T: Equatable>(_ actual: T, _ expected: T, _ message: String) {
     if actual != expected { fail("\(message)\nactual: \(actual)\nexpected: \(expected)") }
 }
-
 private func waitUntil(_ message: String = "condition timed out", _ condition: () -> Bool) async {
-    for _ in 0..<300 {
-        if condition() { return }
-        try? await Task.sleep(nanoseconds: 10_000_000)
-    }
+    for _ in 0..<300 { if condition() { return }; try? await Task.sleep(nanoseconds: 10_000_000) }
     fail(message)
 }
 
-// MARK: - URLProtocol Fixtures
-
 private final class FilterDownloadProtocol: URLProtocol, @unchecked Sendable {
-    nonisolated(unsafe) static var requests: [URL] = []
-    nonisolated(unsafe) static var statusCode = 200
-    nonisolated(unsafe) static var responseData = Data("||included.example^\n".utf8)
-    nonisolated(unsafe) static var responseError: Error?
-
+    nonisolated(unsafe) static var requests: [URL] = [], statusCode = 200, responseData = Data("||included.example^\n".utf8), responseError: Error?
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func startLoading() {
         guard let url = request.url else { return }
         Self.requests.append(url)
         if let error = Self.responseError { client?.urlProtocol(self, didFailWithError: error); return }
-        let response = HTTPURLResponse(url: url, statusCode: Self.statusCode, httpVersion: nil, headerFields: ["Content-Type": "text/plain"])!
-        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-        client?.urlProtocol(self, didLoad: Self.responseData)
-        client?.urlProtocolDidFinishLoading(self)
+        client?.urlProtocol(self, didReceive: HTTPURLResponse(url: url, statusCode: Self.statusCode, httpVersion: nil, headerFields: ["Content-Type": "text/plain"])!, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Self.responseData); client?.urlProtocolDidFinishLoading(self)
     }
     override func stopLoading() {}
 }
 
 private final class ChainProtocol: URLProtocol, @unchecked Sendable {
-    nonisolated(unsafe) static var statuses: [Int] = []
-    nonisolated(unsafe) static var bodies: [Data?] = []
-    nonisolated(unsafe) static var requests: [URLRequest] = []
-    nonisolated(unsafe) static var holdHosts: Set<String> = []
-    nonisolated(unsafe) static var held: [ChainProtocol] = []
-    nonisolated(unsafe) static var stopped = 0
+    nonisolated(unsafe) static var statuses: [Int] = [], bodies: [Data?] = [], requests: [URLRequest] = [], holdHosts: Set<String> = [], held: [ChainProtocol] = [], stopped = 0
     private static let lock = NSLock()
-
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func startLoading() {
-        Self.lock.lock()
-        Self.requests.append(request)
-        let hold = Self.holdHosts.contains(request.url?.host ?? "")
-        if hold { Self.held.append(self) }
-        Self.lock.unlock()
+        let hold: Bool = Self.lock.withLock {
+            Self.requests.append(request)
+            let h = Self.holdHosts.contains(request.url?.host ?? ""); if h { Self.held.append(self) }; return h
+        }
         if hold { return }
         let status = Self.statuses.isEmpty ? 500 : Self.statuses.removeFirst()
         let body = Self.bodies.isEmpty ? (status == 200 ? Data("||example.com^".utf8) : Data()) : (Self.bodies.removeFirst() ?? Data())
         respond(status: status, body: body)
     }
     override func stopLoading() {
-        Self.lock.lock(); defer { Self.lock.unlock() }
-        if let idx = Self.held.firstIndex(where: { $0 === self }) { Self.held.remove(at: idx); Self.stopped += 1 }
+        Self.lock.withLock { if let idx = Self.held.firstIndex(where: { $0 === self }) { Self.held.remove(at: idx); Self.stopped += 1 } }
     }
     private func respond(status: Int, body: Data) {
-        let res = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!
-        client?.urlProtocol(self, didReceive: res, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didReceive: HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: body); client?.urlProtocolDidFinishLoading(self)
     }
-    static func releaseHeld(_ body: Data) {
-        lock.lock(); let waiting = held; held = []; lock.unlock()
-        for inst in waiting { inst.respond(status: 200, body: body) }
-    }
+    static func releaseHeld(_ body: Data) { for inst in lock.withLock({ let w = held; held = []; return w }) { inst.respond(status: 200, body: body) } }
 }
 
 private final class MetadataProtocol: URLProtocol, @unchecked Sendable {
     enum Mode { case partial, ignoredRange, notFound, neverFinishes }
     private static let stateLock = NSLock()
-    nonisolated(unsafe) private static var _mode: Mode = .partial
-    nonisolated(unsafe) private static var _range: String?
-    nonisolated(unsafe) private static var _stopped = false
-    nonisolated(unsafe) private static var _bytes = 0
-    private let streamLock = NSLock()
-    private var streamStopped = false
-
+    nonisolated(unsafe) private static var _mode: Mode = .partial, _range: String?, _stopped = false, _bytes = 0
+    private let streamLock = NSLock(); private var streamStopped = false
     static var mode: Mode { get { stateLock.withLock { _mode } } set { stateLock.withLock { _mode = newValue } } }
     static var requestedRange: String? { get { stateLock.withLock { _range } } set { stateLock.withLock { _range = newValue } } }
     static var stoppedLoading: Bool { get { stateLock.withLock { _stopped } } set { stateLock.withLock { _stopped = newValue } } }
     static var bytesSent: Int { get { stateLock.withLock { _bytes } } set { stateLock.withLock { _bytes = newValue } } }
-
     static let prefix = "! Title: Remote Test List\n! Description: Metadata from the first lines"
     static let bigBody = prefix + "\n" + String(repeating: "||example.com^\n", count: 2_000)
-
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     static func reset(mode: Mode) { self.mode = mode; requestedRange = nil; stoppedLoading = false; bytesSent = 0 }
-
     override func startLoading() {
         Self.requestedRange = request.value(forHTTPHeaderField: "Range")
         switch Self.mode {
         case .partial: send(206, Self.prefix + "\n||example.com^\n")
         case .ignoredRange: streamIgnoredRange(0)
         case .notFound: send(404, Self.prefix)
-        case .neverFinishes:
-            let r = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "text/plain; charset=utf-8"])!
-            client?.urlProtocol(self, didReceive: r, cacheStoragePolicy: .notAllowed)
+        case .neverFinishes: client?.urlProtocol(self, didReceive: HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "text/plain; charset=utf-8"])!, cacheStoragePolicy: .notAllowed)
         }
     }
     override func stopLoading() { streamLock.withLock { streamStopped = true }; Self.stoppedLoading = true }
     private func send(_ code: Int, _ body: String) {
         let data = Data(body.utf8)
-        let r = HTTPURLResponse(url: request.url!, statusCode: code, httpVersion: nil, headerFields: ["Content-Type": "text/plain; charset=utf-8"])!
-        client?.urlProtocol(self, didReceive: r, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didReceive: HTTPURLResponse(url: request.url!, statusCode: code, httpVersion: nil, headerFields: ["Content-Type": "text/plain; charset=utf-8"])!, cacheStoragePolicy: .notAllowed)
         Self.bytesSent += data.count; client?.urlProtocol(self, didLoad: data); client?.urlProtocolDidFinishLoading(self)
     }
     private func streamIgnoredRange(_ offset: Int) {
         if streamLock.withLock({ streamStopped }) { return }
-        if offset == 0 {
-            let r = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "text/plain; charset=utf-8"])!
-            client?.urlProtocol(self, didReceive: r, cacheStoragePolicy: .notAllowed)
-        }
+        if offset == 0 { client?.urlProtocol(self, didReceive: HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "text/plain; charset=utf-8"])!, cacheStoragePolicy: .notAllowed) }
         let data = Data(Self.bigBody.utf8)
         guard offset < data.count else { client?.urlProtocolDidFinishLoading(self); return }
-        let end = min(offset + 16, data.count)
-        Self.bytesSent += end - offset
+        let end = min(offset + 16, data.count); Self.bytesSent += end - offset
         client?.urlProtocol(self, didLoad: data.subdata(in: offset..<end))
         DispatchQueue.global().asyncAfter(deadline: .now() + 0.01) { [weak self] in self?.streamIgnoredRange(end) }
     }
@@ -147,10 +101,7 @@ private final class IncludeFailureProtocol: URLProtocol, @unchecked Sendable {
     override func stopLoading() {}
 }
 
-private actor FetchedIncludes {
-    private(set) var urls: [String] = []
-    func record(_ url: URL) { urls.append(url.absoluteString) }
-}
+private actor FetchedIncludes { private(set) var urls: [String] = []; func record(_ url: URL) { urls.append(url.absoluteString) } }
 
 @main
 struct FilterDownloadsAndValidationSuite {
@@ -203,18 +154,9 @@ struct FilterDownloadsAndValidationSuite {
         try FilterArtifactStorage.write(prefix, to: rules, sharingBlocksWith: root.appendingPathComponent("missing"))
         expect(try Data(contentsOf: rules) == prefix && Data(contentsOf: base) == prefix, "missing sibling fallback")
 
-        // Stale sibling stamp must fall back to byte comparison instead of splicing a mismatched prefix.
-        let originalStamp = FileStamp.capture(at: base)
-        let expectedOut = prefix + Data("tail".utf8)
-        let replacedBase = Data((0..<300_000).map { UInt8(truncatingIfNeeded: ($0 &* 17) ^ 0xA5) })
-        try FilterArtifactStorage.write(replacedBase, to: base)
-        try FilterArtifactStorage.write(
-            expectedOut,
-            to: rules,
-            sharingBlocksWith: base,
-            knownSharedPrefix: prefix.count,
-            expectedSiblingStamp: originalStamp
-        )
+        let originalStamp = FileStamp.capture(at: base), expectedOut = prefix + Data("tail".utf8)
+        try FilterArtifactStorage.write(Data((0..<300_000).map { UInt8(truncatingIfNeeded: ($0 &* 17) ^ 0xA5) }), to: base)
+        try FilterArtifactStorage.write(expectedOut, to: rules, sharingBlocksWith: base, knownSharedPrefix: prefix.count, expectedSiblingStamp: originalStamp)
         expect(try Data(contentsOf: rules) == expectedOut, "mismatched sibling stamp must not corrupt output")
 
         let legacy = try make("rules_ads_ios.base.json")
@@ -297,6 +239,8 @@ struct FilterDownloadsAndValidationSuite {
         for bad in ["d4 1\nd2 1", "d0 1", "d99 1", "a99 1\nx", "d99999999999999999999999 1", "a1 999999999999999999999999\nx", "a1 2\nonly-one", "d1 2\nd3 \(Int.max)"] {
             expect(FilterDiffUpdater.applyRCSDiff(bad, to: "1\n2\n3\n4\n5") == nil, "invalid diff \(bad)")
         }
+        expectEqual(FilterDiffUpdater.parsePatchFile("diff name:x lines:\(Int.max) checksum:0000000000\nd1 1")?["x"]?.diffText, "d1 1", "lines:Int.max clamps instead of overflowing")
+        expect(FilterDiffUpdater.parsePatchFile(String(repeating: "\n", count: FilterDiffUpdater.maxLines)) == nil, "patch exceeding maxLines rejected")
     }
 
     // MARK: - 3. FilterDownloadProcessor
@@ -312,121 +256,91 @@ struct FilterDownloadsAndValidationSuite {
         FilterDownloadProtocol.requests = []; FilterDownloadProtocol.statusCode = 200
         FilterDownloadProtocol.responseData = Data("||included.example^\n".utf8); FilterDownloadProtocol.responseError = nil
 
+        func publish(_ data: Data, sourceURL: URL, filter: FilterList, dir: URL? = nil, etag: String? = nil, lastModified: String? = nil) async throws -> (filter: FilterList, strippedDirectives: [String]) {
+            try await FilterDownloadProcessor.processAndPublish(data: data, sourceURL: sourceURL, filter: filter, containerURL: dir ?? container, etag: etag, lastModified: lastModified, urlSession: session)
+        }
         let sourceURL = URL(string: "https://fallback.example/lists/main.txt")!
         let filter = FilterList(name: "My Name", url: URL(string: "https://primary.example/main.txt")!, category: .custom,
                                 isCustom: true, description: "My Description", hasUserProvidedName: true, hasUserProvidedDescription: true)
         let raw = "! Title: Remote Name\n! Description: Remote Description\n! Version: 2026.09.07\n! Diff-Path: ../patches/latest.patch#main\n! Diff-Name: main\n!#unsupported foo\n!#include child.txt\n!#if ext_ublock\n||parent.example^\n!#else\n||wrong-engine.example^\n!#endif\n!#if env_firefox\n||wrong-browser.example^\n!#endif\n"
-        let processed = try await FilterDownloadProcessor.processAndPublish(
-            data: Data(raw.utf8), sourceURL: sourceURL, filter: filter, containerURL: container,
-            etag: "etag-1", lastModified: "Mon, 07 Sep 2026 20:00:00 GMT", urlSession: session
-        )
-        expect(processed.filter.name == "My Name" && processed.filter.description == "My Description"
-               && processed.filter.version == "2026.09.07" && processed.filter.sourceRuleCount == 2
-               && processed.filter.rawSourceRuleCount == 3 && processed.filter.etag == "etag-1"
-               && processed.strippedDirectives.contains("!#unsupported foo")
-               && FilterDownloadProtocol.requests.first?.absoluteString == "https://fallback.example/lists/child.txt", "processed metadata & relative include")
+        let processed = try await publish(Data(raw.utf8), sourceURL: sourceURL, filter: filter, etag: "etag-1", lastModified: "Mon, 07 Sep 2026 20:00:00 GMT")
+        expect(processed.filter.name == "My Name" && processed.filter.description == "My Description" && processed.filter.version == "2026.09.07"
+               && processed.filter.sourceRuleCount == 2 && processed.filter.rawSourceRuleCount == 3 && processed.filter.etag == "etag-1"
+               && processed.strippedDirectives.contains("!#unsupported foo") && FilterDownloadProtocol.requests.first?.absoluteString == "https://fallback.example/lists/child.txt", "processed metadata & relative include")
 
         let filename = ContentBlockerIncrementalCache.localFilename(for: filter)
-        let publishedURL = container.appendingPathComponent(filename)
-        let baselineURL = container.appendingPathComponent("diff-baseline-\(filename)")
-        expect(try publishedURL.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup == false
-               && baselineURL.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup == true, "backup flags")
+        let publishedURL = container.appendingPathComponent(filename), baselineURL = container.appendingPathComponent("diff-baseline-\(filename)")
+        expect(try publishedURL.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup == false && baselineURL.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup == true, "backup flags")
         let published = try String(contentsOf: publishedURL, encoding: .utf8)
         expect(published.contains("||parent.example^") && !published.contains("wrong-") && published.contains("||included.example^") && !published.contains("!#unsupported"), "published content")
 
-        let revStore = container.appendingPathComponent(PendingFilterUpdateRevisions.filename)
-        let savedSource = try Data(contentsOf: publishedURL)
+        let revStore = container.appendingPathComponent(PendingFilterUpdateRevisions.filename), savedSource = try Data(contentsOf: publishedURL)
         let digest = FilterListNormalizedDigest.load(for: filter, containerURL: container)
         expectEqual(digest, DigestSupport.sha256Hex(FilterListContentProcessing.normalizedContent(from: raw)), "digest before expansion")
         expect(!FilterUpdateResponseClassifier.contentDiffers(remoteData: Data(raw.utf8), localData: savedSource, localNormalizedDigest: digest), "unchanged include body")
         let savedRevs = PendingFilterUpdateRevisions.load(storeURL: revStore)
         func expectFailedInclude(_ label: String) async {
-            do {
-                _ = try await FilterDownloadProcessor.processAndPublish(
-                    data: Data("!#include child.txt\n||replacement.example^\n".utf8), sourceURL: sourceURL,
-                    filter: processed.filter, containerURL: container, etag: "etag-fail", lastModified: nil, urlSession: session)
-                fail("\(label) must fail")
-            } catch {
-                expect((try! Data(contentsOf: publishedURL)) == savedSource && PendingFilterUpdateRevisions.load(storeURL: revStore) == savedRevs, "\(label) preserves published state")
-            }
+            do { _ = try await publish(Data("!#include child.txt\n||replacement.example^\n".utf8), sourceURL: sourceURL, filter: processed.filter, etag: "etag-fail"); fail("\(label) must fail") }
+            catch { expect((try! Data(contentsOf: publishedURL)) == savedSource && PendingFilterUpdateRevisions.load(storeURL: revStore) == savedRevs, "\(label) preserves published state") }
         }
         FilterDownloadProtocol.statusCode = 503; await expectFailedInclude("HTTP 503")
         FilterDownloadProtocol.statusCode = 200; FilterDownloadProtocol.responseData = Data([0xff, 0xfe]); await expectFailedInclude("bad UTF-8")
         FilterDownloadProtocol.responseData = Data("||included.example^\n".utf8); FilterDownloadProtocol.responseError = URLError(.cannotConnectToHost); await expectFailedInclude("network error")
         FilterDownloadProtocol.responseError = nil
 
-        // Cancelled include
-        let cancelledInc = Task {
-            withUnsafeCurrentTask { $0?.cancel() }
-            return try await FilterDownloadProcessor.processAndPublish(
-                data: Data("!#include child.txt\n||replacement.example^\n".utf8), sourceURL: sourceURL,
-                filter: processed.filter, containerURL: container, etag: "etag-c", lastModified: nil, urlSession: session)
-        }
+        let cancelledInc = Task { withUnsafeCurrentTask { $0?.cancel() }; return try await publish(Data("!#include child.txt\n||replacement.example^\n".utf8), sourceURL: sourceURL, filter: processed.filter, etag: "etag-c") }
         do { _ = try await cancelledInc.value; fail("cancelled include published") }
         catch is CancellationError { expect((try Data(contentsOf: publishedURL)) == savedSource && PendingFilterUpdateRevisions.load(storeURL: revStore) == savedRevs, "cancelled include preserves state") }
 
-        // Empty HTTP 200 include succeeds
         let emptyDir = container.appendingPathComponent("empty-inc", isDirectory: true)
-        try FileManager.default.createDirectory(at: emptyDir, withIntermediateDirectories: true)
-        FilterDownloadProtocol.responseData = Data()
+        try FileManager.default.createDirectory(at: emptyDir, withIntermediateDirectories: true); FilterDownloadProtocol.responseData = Data()
         let emptyFilter = FilterList(name: "Empty", url: URL(string: "https://fallback.example/lists/empty.txt")!, category: .custom, isCustom: true)
-        let emptyRes = try await FilterDownloadProcessor.processAndPublish(
-            data: Data("!#include child.txt\n||empty-control.example^\n".utf8), sourceURL: emptyFilter.url,
-            filter: emptyFilter, containerURL: emptyDir, etag: nil, lastModified: nil, urlSession: session)
+        let emptyRes = try await publish(Data("!#include child.txt\n||empty-control.example^\n".utf8), sourceURL: emptyFilter.url, filter: emptyFilter, dir: emptyDir)
         expect(try emptyRes.filter.sourceRuleCount == 1 && String(contentsOf: emptyDir.appendingPathComponent(ContentBlockerIncrementalCache.localFilename(for: emptyFilter)), encoding: .utf8).contains("||empty-control.example^"), "empty 200 include ok")
         FilterDownloadProtocol.responseData = Data("||included.example^\n".utf8)
 
         let rev = PendingFilterUpdateRevisions.load(storeURL: revStore)[filter.id.uuidString]
-        expect(rev?.etag == "etag-1" && rev?.sourceFilename == filename && rev?.sourceSHA256?.isEmpty == false
-               && PendingFilterUpdateRevisions.isPublished(filterID: filter.id.uuidString, storeURL: revStore), "pending revision recorded")
+        expect(rev?.etag == "etag-1" && rev?.sourceFilename == filename && rev?.sourceSHA256?.isEmpty == false && PendingFilterUpdateRevisions.isPublished(filterID: filter.id.uuidString, storeURL: revStore), "pending revision recorded")
         expectEqual(try String(contentsOf: baselineURL, encoding: .utf8), raw, "baseline exact body")
 
         let noDiffRaw = "! Version: 2026.09.08\n||new.example^\n"
-        let second = try await FilterDownloadProcessor.processAndPublish(
-            data: Data(noDiffRaw.utf8), sourceURL: sourceURL, filter: processed.filter,
-            containerURL: container, etag: nil, lastModified: nil, urlSession: session)
+        let second = try await publish(Data(noDiffRaw.utf8), sourceURL: sourceURL, filter: processed.filter)
         let rev2 = PendingFilterUpdateRevisions.load(storeURL: revStore)[filter.id.uuidString]
         expectEqual(FilterListNormalizedDigest.load(for: filter, containerURL: container), DigestSupport.sha256Hex(noDiffRaw), "replacement digest")
-        expect(second.filter.description == "My Description" && !FileManager.default.fileExists(atPath: baselineURL.path)
-               && rev2 != nil && rev2?.etag == nil && rev2?.lastModified == nil, "non-delta clears baseline & nil validators")
+        expect(second.filter.description == "My Description" && !FileManager.default.fileExists(atPath: baselineURL.path) && rev2 != nil && rev2?.etag == nil && rev2?.lastModified == nil, "non-delta clears baseline & nil validators")
 
         let validSrc = try Data(contentsOf: publishedURL), validRevs = PendingFilterUpdateRevisions.load(storeURL: revStore)
         for bad in [Data("<html>challenge</html>".utf8), Data([0xff, 0xfe])] {
-            do {
-                _ = try await FilterDownloadProcessor.processAndPublish(data: bad, sourceURL: sourceURL, filter: second.filter, containerURL: container, etag: "bad", lastModified: nil, urlSession: session)
-                fail("invalid response published")
-            } catch {
-                expect((try Data(contentsOf: publishedURL)) == validSrc && PendingFilterUpdateRevisions.load(storeURL: revStore) == validRevs, "invalid preserves rules")
-            }
+            do { _ = try await publish(bad, sourceURL: sourceURL, filter: second.filter, etag: "bad"); fail("invalid response published") }
+            catch { expect((try Data(contentsOf: publishedURL)) == validSrc && PendingFilterUpdateRevisions.load(storeURL: revStore) == validRevs, "invalid preserves rules") }
         }
-        let cancelledPub = Task {
-            withUnsafeCurrentTask { $0?.cancel() }
-            return try await FilterDownloadProcessor.processAndPublish(data: Data(noDiffRaw.utf8), sourceURL: sourceURL, filter: second.filter, containerURL: container, etag: "c", lastModified: nil, urlSession: session)
-        }
+        let cancelledPub = Task { withUnsafeCurrentTask { $0?.cancel() }; return try await publish(Data(noDiffRaw.utf8), sourceURL: sourceURL, filter: second.filter, etag: "c") }
         do { _ = try await cancelledPub.value; fail("cancelled published") }
         catch is CancellationError { expect((try Data(contentsOf: publishedURL)) == validSrc && PendingFilterUpdateRevisions.load(storeURL: revStore) == validRevs, "cancelled preserves rules") }
 
         FilterDownloadProtocol.requests = []
         let opt = FilterList(name: "Optimized", url: URL(string: "https://filters.example/list_optimized.txt")!, category: .ads)
-        _ = try await FilterDownloadProcessor.processAndPublish(data: Data("!#include child.txt\n||opt.example^\n".utf8), sourceURL: opt.url, filter: opt, containerURL: container, etag: nil, lastModified: nil, urlSession: session)
+        _ = try await publish(Data("!#include child.txt\n||opt.example^\n".utf8), sourceURL: opt.url, filter: opt)
         let builtInURL = container.appendingPathComponent(ContentBlockerIncrementalCache.localFilename(for: opt))
         expect(try FilterDownloadProtocol.requests.isEmpty && builtInURL.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup == true, "optimized bypasses includes & excludes backup")
-        _ = try await FilterDownloadProcessor.processAndPublish(data: Data("||rep.example^\n".utf8), sourceURL: opt.url, filter: opt, containerURL: container, etag: nil, lastModified: nil, urlSession: session)
-        expect(try builtInURL.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup == true
-               && publishedURL.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup == false, "backup flags survive replacement")
+        _ = try await publish(Data("||rep.example^\n".utf8), sourceURL: opt.url, filter: opt)
+        expect(try builtInURL.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup == true && publishedURL.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup == false, "backup flags survive replacement")
 
-        // Unwritable revision store cleans up staged file
         let blockedDir = container.appendingPathComponent("blocked-rev", isDirectory: true)
         try FileManager.default.createDirectory(at: blockedDir.appendingPathComponent(PendingFilterUpdateRevisions.filename, isDirectory: true), withIntermediateDirectories: true)
         let blockedFilter = FilterList(name: "Blocked", url: URL(string: "https://blocked.example/list.txt")!, category: .custom, isCustom: true)
-        do {
-            _ = try await FilterDownloadProcessor.processAndPublish(data: Data("||blocked.example^\n".utf8), sourceURL: blockedFilter.url, filter: blockedFilter, containerURL: blockedDir, etag: "b", lastModified: nil, urlSession: session)
-            fail("blocked publish should fail")
-        } catch {
+        do { _ = try await publish(Data("||blocked.example^\n".utf8), sourceURL: blockedFilter.url, filter: blockedFilter, dir: blockedDir, etag: "b"); fail("blocked publish should fail") }
+        catch {
             expect(LogErrorDescriber.describe(error).contains("Failed to publish filter:"), "preserves cause")
-            let leftovers = try FileManager.default.contentsOfDirectory(atPath: blockedDir.path).filter { $0.hasPrefix(".pending-filter-") && $0.hasSuffix(".txt") }
-            expectEqual(leftovers, [], "staged file cleaned up")
+            expectEqual(try FileManager.default.contentsOfDirectory(atPath: blockedDir.path).filter { $0.hasPrefix(".pending-filter-") && $0.hasSuffix(".txt") }, [], "staged file cleaned up")
         }
+
+        let manyUnsupported = (0..<64).map { "!#unsupported \($0)" }.joined(separator: "\n") + "\n||ok.example^\n"
+        expectEqual((try await publish(Data(manyUnsupported.utf8), sourceURL: opt.url, filter: opt)).strippedDirectives.count, FilterDownloadProcessor.maxReportedStrippedDirectives, "caps reported stripped directives")
+        do {
+            var lineFlood = Data(repeating: 0x0A, count: FilterListTooLargeError.maxLines + 1); lineFlood.append(contentsOf: "||a.example^\n".utf8)
+            _ = try await publish(lineFlood, sourceURL: opt.url, filter: opt); fail("line-flooded list should be refused")
+        } catch is FilterListTooLargeError {}
     }
 
     // MARK: - 4. FilterListFetchChain
@@ -517,8 +431,12 @@ struct FilterDownloadsAndValidationSuite {
         let filter = FilterList(name: "Missing", url: primary, category: .custom, isCustom: true)
         let source = dir.appendingPathComponent(ContentBlockerIncrementalCache.localFilename(for: filter))
         let baselineURL = FilterListFetchChain.diffBaselineURL(for: filter, containerURL: dir)
+        func datedPatch(daysFromNow: Double) -> String {
+            let comps = Calendar(identifier: .gregorian).dateComponents(in: TimeZone(identifier: "UTC")!, from: Date().addingTimeInterval(daysFromNow * 86_400))
+            return "\(comps.year!).\(comps.month!).\(comps.day!).\((comps.hour ?? 0) * 60 + (comps.minute ?? 0))"
+        }
         do {
-            try Data("! Diff-Path: ../patches/2999.1.1.0.patch#a\n||a.com^\n".utf8).write(to: baselineURL)
+            try Data("! Diff-Path: ../patches/\(datedPatch(daysFromNow: 2)).patch#a\n||a.com^\n".utf8).write(to: baselineURL)
             for empty in [false, true] {
                 if empty { try Data().write(to: source) }
                 reset([200], [installed])
@@ -561,8 +479,16 @@ struct FilterDownloadsAndValidationSuite {
             let f1 = try await deltaFetch("one.txt", oldBase, patches), f2 = try await deltaFetch("two.txt", oldBase, patches)
             expect(f1.response.statusCode == 200 && String(decoding: f1.data, as: UTF8.self) == patched && f1.response.value(forHTTPHeaderField: "ETag") == nil
                    && f2.data == f1.data && ChainProtocol.requests.map { $0.url!.absoluteString } == ["https://cdn.example/patches/1.1.1.0.patch"], "shared patch fetch")
-            reset([]); let def = try await deltaFetch("one.txt", baseline("2999.1.1.0"), patches)
+            reset([]); let def = try await deltaFetch("one.txt", baseline(datedPatch(daysFromNow: 2)), patches)
             expect(def.response.statusCode == 304 && ChainProtocol.requests.isEmpty, "future patch deferred")
+            reset([200], [Data("||fresh.com^\n".utf8)])
+            let farFuture = try await deltaFetch("far.txt", baseline("2999.1.1.0"), FilterPatchCache())
+            expect(farFuture.response.statusCode == 200 && ChainProtocol.requests.count == 1, "far-future patch falls back to full fetch")
+            let longWindowBase = dir.appendingPathComponent(UUID().uuidString)
+            try? Data("! Diff-Path: ../patches/\(datedPatch(daysFromNow: -15)).patch#a\n! Diff-Expires: 365 days\n||a.com^\n".utf8).write(to: longWindowBase)
+            reset([404, 200], [Data(), Data("||fresh.com^\n".utf8)])
+            let lapsed404 = try await deltaFetch("lapsed.txt", longWindowBase, FilterPatchCache())
+            expect(lapsed404.response.statusCode == 200 && ChainProtocol.requests.count == 2, "404 deferral capped at 14 days")
             reset([404, 304])
             let miss = try await FilterListFetchChain.fetch(session: session, primaryURL: primary, fallbackURLs: [], etag: "old", retryDelay: 0, diffBaselineURL: baseline("1.1.2.0"), patches: FilterPatchCache())
             expect(miss.response.statusCode == 304 && ChainProtocol.requests.count == 2 && ChainProtocol.requests.last?.value(forHTTPHeaderField: "If-None-Match") == "old", "missing patch falls back to conditional GET")
@@ -950,5 +876,20 @@ struct FilterDownloadsAndValidationSuite {
         }
         _ = await prep.preprocess(content: "!#include foo.txt\n!#include Foo.txt", listURL: listURL)
         expectEqual(await fetched.urls, ["https://example.com/filters/foo.txt"], "case-sensitive fetch & skip self")
+
+        for (urlString, expected) in [
+            ("https://ublockorigin.github.io/uAssetsCDN/filters/filters.min.txt", true), ("https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/privacy.txt", true),
+            ("https://cdn.jsdelivr.net/gh/uBlockOrigin/uAssetsCDN@main/filters/annoyances.min.txt", true), ("https://raw.githubusercontent.com/AdguardTeam/AdguardFilters/master/BaseFilter/sections/adservers.txt", true),
+            ("https://ublockorigin.github.io/uAssetsCDN/thirdparties/easylist.txt", false), ("https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/thirdparties/easylist/easylist.txt", false),
+            ("https://raw.githubusercontent.com/uBlockOrigin/uAssets/0123456789abcdef/filters/filters.txt", false), ("https://raw.githubusercontent.com/uBlockOrigin/uAssets/refs/pull/1/head/filters/filters.txt", false),
+            ("https://cdn.jsdelivr.net/gh/uBlockOrigin/uAssets@0123456789abcdef/filters/filters.txt", false),
+        ] { expectEqual(FilterList(name: "T", url: URL(string: urlString)!, category: .custom).isTrustedSource, expected, "isTrustedSource \(urlString)") }
+
+        let parsedMeta = FilterListMetadataParser.parse(from: "! Title: " + String(repeating: "A", count: 4000) + "\n! Version: " + String(repeating: "1", count: 2000) + "\n")
+        expect((parsedMeta.title?.unicodeScalars.count ?? 0) <= FilterListMetadataParser.maxLineScalars && (parsedMeta.version?.unicodeScalars.count ?? 0) <= FilterListMetadataParser.maxLineScalars, "metadata line length capped")
+        expectEqual(FilterListContentProcessing.normalizedContent(from: "0.0.0.0 a.example\tb.example # c.example"), "||a.example^\n||b.example^", "streaming hosts")
+        expect(IncludeResolver.allowsRedirect(to: https, from: http) && !IncludeResolver.allowsRedirect(to: http, from: https) && !IncludeResolver.allowsRedirect(to: URL(string: "https://evil.example/a.txt")!, from: https), "include redirect policy")
+        let deepExpr = String(repeating: "(", count: 200) + "true" + String(repeating: ")", count: 200)
+        expectEqual(ConditionalEvaluator.evaluate(lines: ["!#if \(deepExpr)", "drop", "!#endif", "keep"]), ["keep"], "deep !#if expression fails closed")
     }
 }

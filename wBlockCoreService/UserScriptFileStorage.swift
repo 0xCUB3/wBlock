@@ -79,13 +79,35 @@ enum UserScriptFileStorage {
                 }
             }
             if index > 0, let shared = directories.first {
-                // Migrate legacy private files only when no shared file exists.
-                // copyItem refuses to overwrite a concurrent app update.
-                try? FileManager.default.createDirectory(at: shared, withIntermediateDirectories: true)
-                try? FileManager.default.copyItem(at: file, to: shared.appendingPathComponent(fileName))
+                // Move legacy private files into the shared container so later shared eviction cannot resurrect them.
+                let fm = FileManager.default
+                let destination = shared.appendingPathComponent(fileName)
+                try? fm.createDirectory(at: shared, withIntermediateDirectories: true)
+                if (try? fm.moveItem(at: file, to: destination)) == nil, fm.fileExists(atPath: destination.path) {
+                    try? fm.removeItem(at: file)
+                }
             }
             return value
         }
         return nil
+    }
+
+    /// Removes stale process-private copies once the shared copy exists or a remote script is disabled.
+    nonisolated static func pruneLegacyPrivateCopies(
+        in privateDirectory: URL,
+        sharedDirectory: URL,
+        disabledRemoteIDs: Set<UUID>
+    ) {
+        let fm = FileManager.default
+        for url in (try? fm.contentsOfDirectory(at: privateDirectory, includingPropertiesForKeys: nil)) ?? [] {
+            let name = url.lastPathComponent
+            guard name.hasSuffix(".user.js") || name.hasSuffix(".resources.json") else { continue }
+            let hasShared = fm.fileExists(atPath: sharedDirectory.appendingPathComponent(name).path)
+            let isDisabledRemote = name.dropFirst(36).first == "."
+                && UUID(uuidString: String(name.prefix(36))).map(disabledRemoteIDs.contains) == true
+            if hasShared || isDisabledRemote {
+                try? fm.removeItem(at: url)
+            }
+        }
     }
 }

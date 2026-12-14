@@ -23,12 +23,19 @@ public enum FilterListSiteExclusion {
     }
 
     /// The page-URL pattern for a `name.*` domain, which `if-domain` cannot
-    /// express. Used with `if-top-url`, which every supported Safari has
-    /// (`if-frame-url` needs a newer one).
+    /// express. Matches the engine's `domain_top_url` (compile/regex.rs): starts
+    /// at the host and allows one ending label, optionally prefixed by `co.`/`com.`.
     static func wildcardTopURLPattern(_ site: String) -> String? {
         guard site.hasSuffix(".*") else { return nil }
         let name = NSRegularExpression.escapedPattern(for: String(site.dropLast(2)))
-        return #"^[^:]+://+([^:/]+\.)?"# + name + #"\.[^/:]+([/:?#].*)?$"#
+        return #"^[a-z]+://([a-z0-9._-]+\.)?"# + name + #"\.(com?\.)?[^:/.]+[/:?#]"#
+    }
+
+    /// Host-anchored `if-top-url` pattern for a normalized site and its subdomains,
+    /// matching the engine's `regex::host_top_url`. Avoids WebKit's unanchored `if-domain`.
+    static func topURLPattern(_ site: String) -> String {
+        if let pattern = wildcardTopURLPattern(site) { return pattern }
+        return #"^[a-z]+://([a-z0-9._-]+\.)?"# + NSRegularExpression.escapedPattern(for: site) + "[/:?#]"
     }
 
     /// Cache identity for a site scope, since it changes compiled output

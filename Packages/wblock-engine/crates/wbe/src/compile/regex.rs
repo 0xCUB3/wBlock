@@ -204,9 +204,136 @@ pub fn url_filter(p: &Pattern) -> Option<Vec<String>> {
     }
 }
 
-/// The filters when WebKit accepts every one of them.
+/// The filters when WebKit accepts every one of them without DFA blowup.
 fn accepted(filters: Vec<String>) -> Option<Vec<String>> {
-    filters.iter().all(|f| webkit_accepts(f)).then_some(filters)
+    filters
+        .iter()
+        .all(|f| webkit_accepts(f) && any_steps(f) <= MAX_ANY_REPEAT)
+        .then_some(filters)
+}
+
+/// Counts fixed/optional wide steps (`.`, negated classes `[^...]`, and
+/// unanchored positive classes that can overlap the preceding prefix) so one
+/// regex cannot blow up WebKit's DFA state count.
+fn any_steps(f: &str) -> u32 {
+    let b = f.as_bytes();
+    let mut anchored = b.first() == Some(&b'^');
+    let mut has_prefix = false;
+    let mut prev_lit: Option<u8> = None;
+    let mut leading_class: Option<&[u8]> = None;
+    let (mut i, mut steps) = (usize::from(anchored), 0u32);
+    while i < b.len() {
+        let (atom_end, kind) = match b[i] {
+            b'\\' if i + 1 < b.len() => (i + 2, AtomKind::Lit(b[i + 1])),
+            b'.' => (i + 1, AtomKind::Wide),
+            b'[' => {
+                let Some(end) = class_end(b, i) else { break };
+                let negated = b.get(i + 1) == Some(&b'^');
+                (
+                    end + 1,
+                    if negated {
+                        AtomKind::Wide
+                    } else {
+                        AtomKind::PosClass(i + 1, end)
+                    },
+                )
+            }
+            b'(' | b')' | b'^' | b'$' => {
+                if b[i] == b'(' {
+                    prev_lit = None;
+                    leading_class = None;
+                }
+                i += 1;
+                continue;
+            }
+            c => (i + 1, AtomKind::Lit(c)),
+        };
+        let quant = b.get(atom_end).copied();
+        let unbounded = matches!(quant, Some(b'*' | b'+'));
+        i = atom_end + usize::from(matches!(quant, Some(b'*' | b'+' | b'?')));
+        if unbounded {
+            anchored = false;
+            has_prefix = true;
+            prev_lit = None;
+            leading_class = None;
+            continue;
+        }
+        match kind {
+            AtomKind::Wide => {
+                steps += 1;
+                has_prefix = true;
+                prev_lit = None;
+                leading_class = None;
+            }
+            AtomKind::PosClass(s, e) => {
+                let cls = &b[s..e];
+                if !has_prefix {
+                    if leading_class.is_none_or(|prev| prev == cls) {
+                        leading_class = Some(cls);
+                    } else {
+                        has_prefix = true;
+                        leading_class = None;
+                        if !anchored {
+                            steps += 1;
+                        }
+                    }
+                } else if !anchored && prev_lit.map_or(true, |c| class_contains(cls, c)) {
+                    steps += 1;
+                }
+            }
+            AtomKind::Lit(c) => {
+                has_prefix = true;
+                prev_lit = Some(c);
+                leading_class = None;
+            }
+        }
+    }
+    steps
+}
+
+#[derive(Clone, Copy)]
+enum AtomKind {
+    Wide,
+    PosClass(usize, usize),
+    Lit(u8),
+}
+
+/// Whether positive character class body `body` (between `[` and `]`) matches `byte`.
+fn class_contains(body: &[u8], byte: u8) -> bool {
+    let mut i = 0;
+    let mut prev: Option<u8> = None;
+    while i < body.len() {
+        let escaped = body[i] == b'\\';
+        let c = if escaped {
+            i += 1;
+            let Some(&ch) = body.get(i) else { break };
+            ch
+        } else {
+            body[i]
+        };
+        if !escaped && c == b'-' && prev.is_some() && i + 1 < body.len() {
+            let lo = prev.unwrap();
+            i += 1;
+            let hi = if body[i] == b'\\' {
+                i += 1;
+                let Some(&ch) = body.get(i) else { break };
+                ch
+            } else {
+                body[i]
+            };
+            if (lo..=hi).contains(&byte) {
+                return true;
+            }
+            prev = None;
+        } else {
+            if c == byte {
+                return true;
+            }
+            prev = Some(c);
+        }
+        i += 1;
+    }
+    false
 }
 
 /// `f` in the form WebKit compiles faster: an unanchored filter with a wide
@@ -316,15 +443,16 @@ fn class_end(b: &[u8], start: usize) -> Option<usize> {
     let first = i;
     let mut prev: Option<u8> = None;
     while i < b.len() {
+        let escaped = b[i] == b'\\';
         let c = match b[i] {
-            b']' if i > first => return Some(i),
+            b']' => return (i > first).then_some(i),
             b'\\' => {
                 i += 1;
                 *b.get(i)?
             }
             c => c,
         };
-        if c == b'-' && prev.is_some() && b.get(i + 1).is_some_and(|&n| n != b']') {
+        if !escaped && c == b'-' && prev.is_some() && b.get(i + 1).is_some_and(|&n| n != b']') {
             let lo = prev?;
             i += 1;
             let hi = match b[i] {
@@ -454,6 +582,8 @@ fn literal(body: &str, out: &mut String) -> Option<()> {
 /// Most url-filters one regex expands to. WebKit has no alternation, so each
 /// alternative is a filter of its own, and so another rule.
 const MAX_ALTERNATIVES: usize = 16;
+/// Maximum parenthesized group nesting depth during translation.
+const MAX_GROUP_DEPTH: u32 = 32;
 
 /// Translates a uBO regex body into the WebKit subset: one regex per
 /// alternative, with anchors left where they fall for `webkit_accepts` to
@@ -474,10 +604,21 @@ fn translate(src: &str, exclude: &'static str) -> Option<Vec<String>> {
 }
 
 /// Every alternative of `a` followed by every one of `b`, or `None` past
-/// MAX_ALTERNATIVES.
+/// `MAX_ALTERNATIVES` or `MAX_FILTER_LEN`.
 fn product(a: &[String], b: &[String]) -> Option<Vec<String>> {
-    (a.len() * b.len() <= MAX_ALTERNATIVES)
-        .then(|| a.iter().flat_map(|x| b.iter().map(move |y| format!("{x}{y}"))).collect())
+    if a.len().saturating_mul(b.len()) > MAX_ALTERNATIVES {
+        return None;
+    }
+    let mut out = Vec::with_capacity(a.len() * b.len());
+    for x in a {
+        for y in b {
+            if x.len().saturating_add(y.len()) > MAX_FILTER_LEN {
+                return None;
+            }
+            out.push(format!("{x}{y}"));
+        }
+    }
+    Some(out)
 }
 
 /// Whether a translated atom matches only word characters (`\w`).
@@ -554,6 +695,9 @@ impl Translator<'_> {
                     self.pos += 1;
                     self.last_word = false;
                     done.append(&mut cur);
+                    if done.len() >= MAX_ALTERNATIVES {
+                        return None;
+                    }
                     cur.push(String::new());
                 }
                 _ => cur = product(&cur, &self.piece(depth)?)?,
@@ -581,6 +725,10 @@ impl Translator<'_> {
                 return None;
             }
             let one = if kind == Atom::Group { format!("({one})") } else { one.clone() };
+            let copies = max.unwrap_or(min.max(1)) as usize;
+            if one.len().saturating_mul(copies) > MAX_FILTER_LEN {
+                return None;
+            }
             let mut out = String::new();
             repeat(&one, min, max, &mut out);
             return Some(vec![out]);
@@ -603,6 +751,9 @@ impl Translator<'_> {
             b'^' | b'$' => Some((vec![(c as char).to_string()], Atom::Assertion)),
             b'.' => one(self.any()),
             b'(' => {
+                if depth >= MAX_GROUP_DEPTH {
+                    return None;
+                }
                 if self.peek() == Some(b'?') {
                     if self.src.get(self.pos + 1) != Some(&b':') {
                         return None;
@@ -715,39 +866,97 @@ impl Translator<'_> {
     }
 
     /// Character class body up to `]`. `\d` and `\w` are expanded, `\s`
-    /// adds nothing a URL holds, `\S` makes the class any character, and the
-    /// remaining escapes are passed through.
+    /// adds nothing a URL holds, `\S` makes the class any character, and
+    /// literal hyphens beside shorthand classes or `self.exclude` are escaped.
     fn class(&mut self) -> Option<String> {
-        let mut out = String::from("[");
+        enum Member {
+            Char { byte: u8, escaped: bool },
+            Class(&'static str),
+            Space,
+        }
         let negated = self.peek() == Some(b'^');
         if negated {
             self.pos += 1;
-            out.push('^');
         }
-        let (start, mut any) = (self.pos, false);
+        let mut items = Vec::new();
+        let mut any = false;
         loop {
             match self.next()? {
-                b']' if self.pos - 1 > start => break,
-                b']' | b'[' => return None,
+                b']' => {
+                    if items.is_empty() && !any {
+                        return None;
+                    }
+                    break;
+                }
+                b'[' => return None,
                 b'\\' => match self.next()? {
-                    b'd' => out.push_str("0-9"),
-                    b'w' => out.push_str("a-zA-Z0-9_"),
-                    b's' => {}
+                    b'd' => items.push(Member::Class("0-9")),
+                    b'w' => items.push(Member::Class("a-zA-Z0-9_")),
+                    b's' => items.push(Member::Space),
                     b'S' => any = true,
                     c @ (b'.' | b'*' | b'+' | b'?' | b'(' | b')' | b'{' | b'}' | b'\\' | b'^'
                     | b'$' | b'|' | b'-' | b'/' | b'[' | b']') => {
-                        out.push('\\');
-                        out.push(c as char);
+                        items.push(Member::Char { byte: c, escaped: true });
                     }
                     c @ (b':' | b'=' | b'&' | b'%' | b'_' | b'#' | b',' | b'@' | b'!' | b'~'
-                    | b'\'' | b'"' | b'<' | b'>' | b';' | b' ') => out.push(c as char),
+                    | b'\'' | b'"' | b'<' | b'>' | b';' | b' ') => {
+                        items.push(Member::Char { byte: c, escaped: false });
+                    }
                     _ => return None,
                 },
-                c => out.push(c as char),
+                c => items.push(Member::Char { byte: c, escaped: false }),
             }
         }
         if any {
             return (!negated).then(|| self.any());
+        }
+        let mut out = String::from(if negated { "[^" } else { "[" });
+        let mut had_content = false;
+        let mut prev_can_range = false;
+        for (i, item) in items.iter().enumerate() {
+            match *item {
+                Member::Space => prev_can_range = false,
+                Member::Class(s) => {
+                    out.push_str(s);
+                    had_content = true;
+                    prev_can_range = false;
+                }
+                Member::Char { byte: b'-', escaped: false } => {
+                    let is_range = prev_can_range
+                        && matches!(items.get(i + 1), Some(Member::Char { .. }));
+                    let at_end = i + 1 == items.len() && (!negated || self.exclude.is_empty());
+                    if is_range || at_end {
+                        out.push('-');
+                    } else {
+                        out.push_str("\\-");
+                    }
+                    had_content = true;
+                    prev_can_range = false;
+                }
+                Member::Char { byte, escaped } => {
+                    if escaped
+                        && matches!(
+                            byte,
+                            b'.' | b'*' | b'+' | b'?' | b'(' | b')' | b'{' | b'}' | b'\\'
+                                | b'^' | b'$' | b'|' | b'-' | b'/' | b'[' | b']'
+                        )
+                    {
+                        out.push('\\');
+                    } else if matches!(byte, b'\\' | b']' | b'[' | b'-') {
+                        out.push('\\');
+                    }
+                    out.push(byte as char);
+                    had_content = true;
+                    // If this char ended a range `a-z`, it cannot start another range `a-z-0`.
+                    let ended_range = i >= 2
+                        && matches!(items[i - 1], Member::Char { byte: b'-', escaped: false })
+                        && !prev_can_range;
+                    prev_can_range = !ended_range;
+                }
+            }
+        }
+        if !had_content {
+            return negated.then(|| self.any());
         }
         if negated {
             out.push_str(self.exclude);
@@ -1090,6 +1299,19 @@ mod tests {
         assert_eq!(filter(&regex("[^a-z\\-]")).unwrap(), "[^a-z\\-]");
         assert_eq!(filter(&regex("[\\w-]")).unwrap(), "[a-zA-Z0-9_-]");
         assert_eq!(filter(&regex("[\\/]")).unwrap(), "[\\/]");
+        assert_eq!(filter(&regex("[\\w-a]")).unwrap(), "[a-zA-Z0-9_\\-a]");
+        assert_eq!(filter(&regex("[\\s]")), None);
+        assert_eq!(filter(&regex("[^\\s]")).unwrap(), ".");
+        assert!(top(DomainMatcher::Regex("[^a-]".into())).is_some());
+        assert!(!webkit_accepts("[]a]"));
+        assert!(webkit_accepts("[a\\-0]"));
+        // Bounded expansion, group depth, and DFA wide-step guard (02RMBSOU, P65X2A8J, Y7ZHTVPX).
+        assert_eq!(filter(&regex(&format!("{}a{}", "(".repeat(40), ")".repeat(40)))), None);
+        assert_eq!(filter(&regex("(((a{32}){32}){32})")), None);
+        assert_eq!(filter(&regex("a[^/]{32}b")), None);
+        assert_eq!(filter(&regex("a[a-z0-9]{32}b")), None);
+        assert!(filter(&regex("a\\/[a-f0-9]{32}b")).is_some());
+        assert!(filter(&regex("[0-9a-f]{32}\\.js")).is_some());
     }
 
     #[test]

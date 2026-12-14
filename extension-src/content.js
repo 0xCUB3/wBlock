@@ -1,83 +1,14 @@
 (function (browser) {
   'use strict';
 
-  /**
-   * @file Contains the implementation of the content script.
-   *
-   * protectStyleElementContent is adapted from AdGuard SafariConverterLib's
-   * extension (GPL-3.0).
-   */
-  /**
-   * Protects specified style element from changes to the current document
-   * Add a mutation observer, which is adds our rules again if it was removed
-   *
-   * @param {HTMLElement} protectStyleEl protected style element.
-   */
-  const protectStyleElementContent = protectStyleEl => {
-    const {
-      MutationObserver
-    } = window;
-    if (!MutationObserver) {
-      return;
-    }
-    // Observer, which observe protectStyleEl inner changes, without deleting
-    // styleEl.
-    const innerObserver = new MutationObserver(mutations => {
-      for (let i = 0; i < mutations.length; i += 1) {
-        const m = mutations[i];
-        if (protectStyleEl.hasAttribute('mod') && protectStyleEl.getAttribute('mod') === 'inner') {
-          protectStyleEl.removeAttribute('mod');
-          break;
-        }
-        protectStyleEl.setAttribute('mod', 'inner');
-        let isProtectStyleElModified = false;
-        // There are two mutually exclusive situations:
-        //
-        // 1. There were changes to the inner text of protectStyleEl.
-        // 2. The whole "text" element of protectStyleEl was removed.
-        if (m.removedNodes.length > 0) {
-          for (let j = 0; j < m.removedNodes.length; j += 1) {
-            isProtectStyleElModified = true;
-            protectStyleEl.appendChild(m.removedNodes[j]);
-          }
-        } else if (m.oldValue) {
-          isProtectStyleElModified = true;
-          // eslint-disable-next-line no-param-reassign
-          protectStyleEl.textContent = m.oldValue;
-        }
-        if (!isProtectStyleElModified) {
-          protectStyleEl.removeAttribute('mod');
-        }
-      }
-    });
-    innerObserver.observe(protectStyleEl, {
-      childList: true,
-      characterData: true,
-      subtree: true,
-      characterDataOldValue: true
-    });
-  };
   const MessageType = { InitContentScript: "InitContentScript" };
-
-  /**
-   * @file Content script for the WebExtension.
-   *
-   * This script runs in the context of a frame, and it's responsible for:
-   * - Notifying the background script that the frame is available.
-   * - Exposing content script to other scripts in the ISOLATED world, so that
-   *   they were used by scripts injected by `browser.scripting.executeScript`.
-   */
   if (!browser || !browser.runtime || !browser.runtime.sendMessage) return;
-  // Cloudflare's "Verify you are human" managed-challenge interstitial and its
-  // Turnstile widget frame are sensitive to same-page URL rewrites. The Scripts
-  // extension runs at document_start in every frame, including the Turnstile
-  // iframe served from challenges.cloudflare.com. Rewriting its URL makes
-  // Cloudflare treat the verification as tampered and reload the challenge
-  // page in a loop (issue #476). Detect these contexts early and bail out so
-  // the extension is effectively absent on challenge pages.
+
+  const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+  // Bail out on Cloudflare managed-challenge and Turnstile frames (#476).
   let cloudflareChallengeContext = false;
   const cloudflareChallengeTitleRegex = /just a moment|verifying you are human|attention required|enable cookies/i;
-  const cloudflareChallengeTitle = title => cloudflareChallengeTitleRegex.test(title || "");
   const markCloudflareChallenge = () => {
     if (cloudflareChallengeContext) return;
     cloudflareChallengeContext = true;
@@ -85,176 +16,193 @@
   };
   const isCloudflareChallengeFrameNow = () => {
     try {
-      const host = window.location && typeof window.location.hostname === "string" ? window.location.hostname : "";
-      const path = window.location && typeof window.location.pathname === "string" ? window.location.pathname : "";
-      if (host === "challenges.cloudflare.com" || host.endsWith(".challenges.cloudflare.com")) return true;
-      if (path.startsWith("/cdn-cgi/challenge")) return true;
-    } catch (_) {}
-    return false;
+      const host = typeof window.location?.hostname === "string" ? window.location.hostname : "";
+      const path = typeof window.location?.pathname === "string" ? window.location.pathname : "";
+      return host === "challenges.cloudflare.com" || host.endsWith(".challenges.cloudflare.com") || path.startsWith("/cdn-cgi/challenge");
+    } catch (_) {
+      return false;
+    }
   };
   if (isCloudflareChallengeFrameNow()) {
     markCloudflareChallenge();
     return;
   }
-  // Check markup only before applying a local payload or rewriting the URL.
-  // Neither action needs an observer watching every parsing mutation.
-  // Match interstitial challenge containers only: normal sites embed Turnstile
-  // (challenges.cloudflare.com) and passive Cloudflare precursor scripts
-  // (/cdn-cgi/challenge-platform/scripts/precursor/) outside any challenge page.
   const isCloudflareChallenge = (checkMarkup = false) => {
     if (!cloudflareChallengeContext && (isCloudflareChallengeFrameNow()
-      || cloudflareChallengeTitle(document.title)
+      || cloudflareChallengeTitleRegex.test(document.title || "")
       || (checkMarkup && document.querySelector('#challenge-form,#challenge-stage,#challenge-runner')))) {
       markCloudflareChallenge();
     }
     return cloudflareChallengeContext;
   };
-  /**
-   * Applies a payload in this frame when the background page could not, which
-   * is the case for blank frames and preloaded tabs.
-   *
-   * @param configuration Payload from the native handler.
-   */
+
   const SCRIPTLET_RETRY_DELAYS_MS = [0, 50, 150, 400, 1000, 2500];
   const MAIN_PROCEDURAL_RE = /"type"\s*:\s*"matches-(?:prop|property)"/;
   const retryBackgroundInjection = async (action, key, items, updateItems) => {
     for (const delay of SCRIPTLET_RETRY_DELAYS_MS) {
-      if (delay) await new Promise(resolve => setTimeout(resolve, delay));
+      if (delay) await sleep(delay);
       const response = await browser.runtime.sendMessage({ action, [key]: items }).catch(() => null);
       if (response?.injected) return;
       if (updateItems) items = updateItems(response, items);
     }
   };
-  const requestScriptletInjection = scriptlets => retryBackgroundInjection(
-    'wblock:injectScriptlets',
-    'scriptlets',
-    scriptlets,
-    (response, current) => (Array.isArray(response?.failedScriptlets) ? response.failedScriptlets : current)
-  );
-  const requestProceduralInjection = procedural => retryBackgroundInjection('wblock:injectProcedural', 'procedural', procedural);
-  // Set once this frame's styles live in the page itself. Those survive a bfcache
-  // restore, so they must not be restored again.
   let pageStyleApplied = false;
+  const requestFrameStyles = async () => {
+    for (const delay of SCRIPTLET_RETRY_DELAYS_MS) {
+      if (delay) await sleep(delay);
+      if (frameStylesApplied() || isCloudflareChallenge(true)) return true;
+      const response = await browser.runtime.sendMessage({ action: 'wblock:restoreFrameStyles' }).catch(() => null);
+      if (response?.restored || response?.state === 'empty' || response?.state === 'inactive') return true;
+    }
+    if (document.visibilityState && document.visibilityState !== 'visible') {
+      const onVisible = event => {
+        if (!event || !event.isTrusted || document.visibilityState !== 'visible') return;
+        document.removeEventListener('visibilitychange', onVisible);
+        void restoreFrameStyles();
+      };
+      document.addEventListener('visibilitychange', onVisible);
+    }
+    return false;
+  };
+  const splitBlankStyleRule = raw => {
+    if (typeof raw !== 'string') return null;
+    const text = raw.trim();
+    const firstOpen = text.indexOf('{');
+    const lastClose = text.lastIndexOf('}');
+    if (firstOpen <= 0 || lastClose <= firstOpen) return null;
+    const head = text.slice(0, firstOpen).trim();
+    const body = text.slice(firstOpen + 1, lastClose).trim();
+    if (head.startsWith('@')) {
+      const inner = splitBlankStyleRule(body);
+      return inner ? { ...inner, prefix: `${head} { ${inner.prefix}`, suffix: `${inner.suffix} }` } : null;
+    }
+    const pseudoMatch = head.match(/^(.*?)(::[a-z-]+(?:\([^)]*\))?)$/i);
+    const selector = (pseudoMatch ? pseudoMatch[1] : head).trim();
+    const pseudo = pseudoMatch ? pseudoMatch[2] : '';
+    return selector && body ? { prefix: '', suffix: '', selector, pseudo, decl: body } : null;
+  };
+  // Blank frames cannot receive insertCSS (WebKit bug 296702). Match selectors
+  // inside the isolated world and only emit an attribute-keyed style once an
+  // element actually matches, keeping raw user selectors out of the DOM.
+  const applyBlankFrameRules = (selectors, styles) => {
+    const rules = [
+      ...styles.map(splitBlankStyleRule).filter(Boolean),
+      ...selectors.filter(s => typeof s === 'string' && s.trim()).map(selector => ({
+        prefix: '', suffix: '', selector: selector.trim(), pseudo: '', decl: 'display: none !important;'
+      }))
+    ];
+    if (rules.length === 0) return;
+    let styleEl = null;
+    const emitted = new Set();
+    const sync = () => {
+      let cssChanged = false;
+      for (let i = 0; i < rules.length; i += 1) {
+        const attr = `data-wblock-r-${i}`;
+        let matched = [];
+        try { matched = document.querySelectorAll(rules[i].selector); } catch (_) { continue; }
+        for (let j = 0; j < matched.length; j += 1) {
+          if (typeof matched[j].setAttribute === 'function') matched[j].setAttribute(attr, '1');
+        }
+        if (matched.length > 0 && !emitted.has(i)) {
+          emitted.add(i);
+          cssChanged = true;
+        }
+      }
+      if (!cssChanged) return;
+      if (!styleEl) {
+        styleEl = document.createElement('style');
+        styleEl.setAttribute('type', 'text/css');
+        (document.head || document.documentElement).appendChild(styleEl);
+        pageStyleApplied = true;
+      }
+      styleEl.textContent = [...emitted].map(i => {
+        const r = rules[i];
+        return `${r.prefix}[data-wblock-r-${i}="1"]${r.pseudo} { ${r.decl} }${r.suffix}`;
+      }).join('\n');
+    };
+    sync();
+    if (typeof MutationObserver === 'function' && (document.documentElement || document)) {
+      new MutationObserver(sync).observe(document.documentElement || document, { childList: true, subtree: true });
+    }
+  };
   const applyConfiguration = configuration => {
     try {
+      const isHttp = location.protocol.startsWith('http');
       const selectors = configuration.css || [];
       const styles = configuration.styles || [];
       if (selectors.length > 0 || styles.length > 0) {
-        const style = document.createElement('style');
-        style.setAttribute('type', 'text/css');
-        style.textContent = [...styles, ...selectors.map(selector => `${selector} { display: none !important; }`)].join('\n');
-        (document.head || document.documentElement).appendChild(style);
-        protectStyleElementContent(style);
-        pageStyleApplied = true;
+        if (isHttp) void requestFrameStyles();
+        else applyBlankFrameRules(selectors, styles);
       }
       const procedural = configuration.procedural || [];
       if (procedural.length > 0) {
         const isolated = [];
         const main = [];
         for (const rule of procedural) (MAIN_PROCEDURAL_RE.test(rule) ? main : isolated).push(rule);
-        const hasLocal = window.wbeProcedural && typeof window.wbeProcedural.apply === 'function';
-        if (hasLocal && isolated.length > 0) {
-          window.wbeProcedural.apply(isolated);
-        }
+        const hasLocal = typeof window.wbeProcedural?.apply === 'function';
+        if (hasLocal && isolated.length > 0) window.wbeProcedural.apply(isolated);
         const pendingProcedural = hasLocal ? main : procedural;
-        if (pendingProcedural.length > 0 && location.protocol.startsWith('http')) {
-          void requestProceduralInjection(pendingProcedural);
+        if (pendingProcedural.length > 0 && isHttp) {
+          void retryBackgroundInjection('wblock:injectProcedural', 'procedural', pendingProcedural);
         }
       }
       const scriptlets = configuration.scriptlets || [];
-      // Only the background can run scriptlets past the page's CSP. A page
-      // that loaded before joining its tab is asked back once it has joined;
-      // blank frames cannot be targeted at all (WebKit bug 296702).
-      if (scriptlets.length > 0 && location.protocol.startsWith('http')) {
-        void requestScriptletInjection(scriptlets);
+      if (scriptlets.length > 0 && isHttp) {
+        void retryBackgroundInjection(
+          'wblock:injectScriptlets',
+          'scriptlets',
+          scriptlets,
+          (response, current) => (Array.isArray(response?.failedScriptlets) ? response.failedScriptlets : current)
+        );
       }
     } catch (error) {
       console.error(`[wBlock] Failed to apply configuration in content script: ${(error && error.stack) || error}`);
     }
   };
-  /**
-   * Main entry point function for the content script.
-   *
-   * This function:
-   * 1. Notifies the background page of the page that is loading. Background page
-   *    will handle this event and insert necessary CSS and JS to this frame.
-   * 2. When the background page responds, cancels any delayed events and flushes
-   *    captured events.
-   */
   let initializationStatePromise;
-  const INIT_RETRY_DELAYS_MS = [250, 1000, 3000];
-  const stateFromInitResponse = response => {
-    if (response && response.state === "error") {
-      return Promise.resolve(true);
-    }
-    // Every InitContentScript response carries native state; treat a
-    // response without it as unknown and leave the page alone.
-    return Promise.resolve(!(response && typeof response.disabled === "boolean"
-      && typeof response.paused === "boolean")
-      || response.disabled || response.paused);
-  };
+  const INIT_RETRY_DELAYS_MS = [250, 1000, 3000, 6000];
+  const stateFromInitResponse = response => Promise.resolve(
+    response?.state === "error"
+    || !(response && typeof response.disabled === "boolean" && typeof response.paused === "boolean")
+    || response.disabled
+    || response.paused
+  );
   const main = async () => {
     if (isCloudflareChallenge()) return;
-    const message = {
-      type: MessageType.InitContentScript,
-      // Keep cached scriptlets independent of userscript hydration in every frame.
-      includeUserScripts: false
-    };
-    // A failed lookup (native timeout, background waking up) is not a
-    // disabled site; retry it so the document still gets its rules.
+    const message = { type: MessageType.InitContentScript, includeUserScripts: false, origin: window.origin };
     const requestInitialization = async () => {
       for (let attempt = 0; ; attempt += 1) {
         const response = await browser.runtime.sendMessage(message).catch(error => ({
           type: MessageType.InitContentScript,
           state: "error",
-          error: String(error && error.message ? error.message : error)
+          error: String(error?.message || error)
         }));
-        if (!(response && response.state === "error")
-          || attempt >= INIT_RETRY_DELAYS_MS.length
-          || isCloudflareChallenge()) {
+        if (response?.state !== "error" || attempt >= INIT_RETRY_DELAYS_MS.length || isCloudflareChallenge()) {
           return response;
         }
-        await new Promise(resolve => setTimeout(resolve, INIT_RETRY_DELAYS_MS[attempt]));
+        await sleep(INIT_RETRY_DELAYS_MS[attempt]);
       }
     };
     const configPromise = requestInitialization();
     initializationStatePromise = configPromise.then(stateFromInitResponse);
     const response = await configPromise;
-    if (response?.userScriptsActive === true
-      && !window.wBlockUserscriptInjectorHasRun
-      && /^https?:$/.test(location.protocol)
-      && !isCloudflareChallenge()) {
+    if (response?.userScriptsActive === true && !window.wBlockUserscriptInjectorHasRun && /^https?:$/.test(location.protocol) && !isCloudflareChallenge()) {
       void browser.runtime.sendMessage({ action: "wblock:ensureUserscriptInjector" }).catch(() => {});
     }
     if (await initializationStatePromise) {
-      if (window.top === window && response && (response.disabled === true || response.paused === true)) {
+      if (window.top === window && (response?.disabled === true || response?.paused === true)) {
         try { localStorage.removeItem('__wblock_scriptlets_v1'); } catch (_) {}
       }
       return;
     }
     if (window.top === window && /(^|\.)youtube\.com$/.test(window.location.hostname)) {
-      const requestQuality = () => {
-        void browser.runtime.sendMessage({ action: 'wblock:youtubeQuality' }).catch(() => {});
-      };
-      document.addEventListener('playing', event => {
-        if (event.target.matches?.('video.html5-main-video')) requestQuality();
-      }, true);
+      const requestQuality = () => { void browser.runtime.sendMessage({ action: 'wblock:youtubeQuality' }).catch(() => {}); };
+      document.addEventListener('playing', event => { if (event.target.matches?.('video.html5-main-video')) requestQuality(); }, true);
       document.addEventListener('yt-navigate-finish', requestQuality);
       if (document.querySelector('video.html5-main-video')?.readyState >= 2) requestQuality();
     }
-    // If the background page returned payload with configuration, it means
-    // that it cannot apply it on its own and commands the content script
-    // to do that.
-    if (response?.payload && !isCloudflareChallenge(true)) {
-      applyConfiguration(response.payload);
-    }
+    if (response?.payload && !isCloudflareChallenge(true)) applyConfiguration(response.payload);
   };
-  /**
-   * WebKit drops the sheets the background inserted when a page leaves through a
-   * cross-site commit, so a bfcache restore comes back unstyled. Ask the background
-   * to insert them again. The background answers from native state, so a site
-   * disabled or paused while the page was cached stays unstyled.
-   */
   let frameStylesRestore;
   const frameStylesApplied = () => getComputedStyle(document.documentElement).getPropertyValue('--wblock-frame-styles').trim() !== '';
   const restoreFrameStyles = () => {
@@ -263,66 +211,54 @@
         for (let attempt = 0; ; attempt += 1) {
           if (pageStyleApplied || frameStylesApplied() || isCloudflareChallenge(true)) return;
           const response = await browser.runtime.sendMessage({ action: 'wblock:restoreFrameStyles' })
-            .catch(error => ({ state: 'error', error: String(error && error.message ? error.message : error) }));
-          if (!(response && response.state === 'error') || attempt >= INIT_RETRY_DELAYS_MS.length) return;
-          await new Promise(resolve => setTimeout(resolve, INIT_RETRY_DELAYS_MS[attempt]));
+            .catch(error => ({ state: 'error', error: String(error?.message || error) }));
+          if (response?.state !== 'error' || attempt >= INIT_RETRY_DELAYS_MS.length) return;
+          await sleep(INIT_RETRY_DELAYS_MS[attempt]);
         }
-      })().finally(() => {
-        frameStylesRestore = undefined;
-      });
+      })().finally(() => { frameStylesRestore = undefined; });
     }
     return frameStylesRestore;
   };
   let topFrameMessageListener = null;
-  if (window.top === window && browser.runtime.onMessage && typeof browser.runtime.onMessage.addListener === 'function') {
+  if (window.top === window && typeof browser.runtime.onMessage?.addListener === 'function') {
     topFrameMessageListener = (message, _sender, sendResponse) => {
-      if (message && message.type === 'wblock:pageSupportProbe') {
-        const payload = {
-          ok: true,
-          host: typeof location !== 'undefined' && typeof location.hostname === 'string' ? location.hostname : '',
-          protocol: typeof location !== 'undefined' && typeof location.protocol === 'string' ? location.protocol : '',
-          visible: typeof document !== 'undefined' ? document.visibilityState === 'visible' : undefined,
-          hasFocus: typeof document !== 'undefined' && typeof document.hasFocus === 'function' ? document.hasFocus() : undefined
-        };
-        if (typeof sendResponse === 'function') {
-          sendResponse(payload);
-          return true;
-        }
-        return Promise.resolve(payload);
+      if (message?.type !== 'wblock:pageSupportProbe') return;
+      const payload = {
+        ok: true,
+        host: typeof location !== 'undefined' && typeof location.hostname === 'string' ? location.hostname : '',
+        protocol: typeof location !== 'undefined' && typeof location.protocol === 'string' ? location.protocol : '',
+        visible: typeof document !== 'undefined' ? document.visibilityState === 'visible' : undefined,
+        hasFocus: typeof document?.hasFocus === 'function' ? document.hasFocus() : undefined
+      };
+      if (typeof sendResponse === 'function') {
+        sendResponse(payload);
+        return true;
       }
+      return Promise.resolve(payload);
     };
     browser.runtime.onMessage.addListener(topFrameMessageListener);
-    window.addEventListener('pagehide', () => {
+    window.addEventListener('pagehide', event => {
+      if (!event || !event.isTrusted) return;
       globalThis.__wblockLastContextMenuTarget = null;
-      if (typeof browser.runtime.onMessage.removeListener === 'function') {
-        browser.runtime.onMessage.removeListener(topFrameMessageListener);
-      }
+      browser.runtime.onMessage.removeListener?.(topFrameMessageListener);
     });
   }
-  if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+  if (typeof document?.addEventListener === 'function') {
     document.addEventListener('contextmenu', event => {
+      if (!event || !event.isTrusted) return;
       globalThis.__wblockLastContextMenuTarget = typeof Element !== 'undefined' && event.target instanceof Element ? event.target : null;
     }, { capture: true, passive: true });
 
     const parseFilterSubscriptionHref = rawHref => {
       if (typeof rawHref !== 'string' || !rawHref) return null;
-      const normalized = rawHref
-        .trim()
-        .replace(/&amp;(?=(?:location|url|title|requiresLocation|requiresTitle)=)/gi, '&');
+      const normalized = rawHref.trim().replace(/&amp;(?=(?:location|url|title|requiresLocation|requiresTitle)=)/gi, '&');
       if (!normalized) return null;
       let parsed;
-      try {
-        parsed = new URL(normalized);
-      } catch (_) {
-        return null;
-      }
+      try { parsed = new URL(normalized); } catch (_) { return null; }
       const protocol = parsed.protocol.toLowerCase();
       let acceptsURLAlias = false;
       if (protocol === 'http:' || protocol === 'https:') {
-        const trimmedPath = parsed.pathname.replace(/^\/+|\/+$/g, '');
-        if (parsed.hostname.toLowerCase() !== 'subscribe.adblockplus.org' || trimmedPath !== '') {
-          return null;
-        }
+        if (parsed.hostname.toLowerCase() !== 'subscribe.adblockplus.org' || parsed.pathname.replace(/^\/+|\/+$/g, '') !== '') return null;
       } else if (protocol === 'abp:' || protocol === 'ubo:' || protocol === 'adguard:') {
         if (!/^(?:abp|ubo|adguard):\/*subscribe\/*\?/i.test(normalized)) return null;
       } else if (protocol === 'wblockapp:') {
@@ -340,99 +276,58 @@
       const rawLocation = getParam('location') ?? (acceptsURLAlias ? getParam('url') : null);
       if (typeof rawLocation !== 'string' || !rawLocation.trim()) return null;
       let targetURL;
-      try {
-        targetURL = new URL(rawLocation.trim());
-      } catch (_) {
-        return null;
-      }
-      if (targetURL.protocol !== 'https:' && targetURL.protocol !== 'http:') return null;
-      if (!targetURL.hostname || targetURL.hostname.toLowerCase() === 'subscribe.adblockplus.org') return null;
-      if (/\.(?:user\.js|m?js|cjs)$/i.test(targetURL.pathname)) return null;
+      try { targetURL = new URL(rawLocation.trim()); } catch (_) { return null; }
+      if ((targetURL.protocol !== 'https:' && targetURL.protocol !== 'http:')
+        || !targetURL.hostname
+        || targetURL.hostname.toLowerCase() === 'subscribe.adblockplus.org'
+        || /\.(?:user\.js|m?js|cjs)$/i.test(targetURL.pathname)) return null;
       const rawTitle = getParam('title');
-      const title = typeof rawTitle === 'string'
-        ? rawTitle.replace(/[\r\n]+/g, ' ').trim().slice(0, 200)
-        : '';
+      const title = typeof rawTitle === 'string' ? rawTitle.replace(/[\r\n]+/g, ' ').trim().slice(0, 200) : '';
       return { location: targetURL.href, title };
-    };
-
-    const buildSubscriptionAppURL = ({ location, title }) => {
-      const params = new URLSearchParams();
-      params.set('location', location);
-      if (title) params.set('title', title);
-      return `wblockapp://subscribe?${params.toString()}`;
     };
 
     if (/^https?:$/i.test(window.location?.protocol || '')) {
       document.addEventListener('click', event => {
-        if (!event || event.isTrusted !== true || event.button !== 0) return;
-        if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.defaultPrevented) return;
-        const target = typeof Element !== 'undefined' && event.target instanceof Element
-          ? event.target.closest('a[href]')
-          : null;
+        if (!event || event.isTrusted !== true || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.defaultPrevented) return;
+        const target = typeof Element !== 'undefined' && event.target instanceof Element ? event.target.closest('a[href]') : null;
         if (!target) return;
-        const href = typeof target.href === 'string' && target.href
-          ? target.href
-          : (typeof target.getAttribute === 'function' ? target.getAttribute('href') : '');
+        const href = (typeof target.href === 'string' && target.href) || target.getAttribute?.('href') || '';
         const subscription = parseFilterSubscriptionHref(href);
         if (!subscription) return;
         event.preventDefault();
         event.stopPropagation();
-        const fallbackURL = buildSubscriptionAppURL(subscription);
+        const params = new URLSearchParams({ location: subscription.location });
+        if (subscription.title) params.set('title', subscription.title);
+        const fallbackURL = `wblockapp://subscribe?${params.toString()}`;
         browser.runtime.sendMessage({
           action: 'wblock:openFilterSubscription',
           location: subscription.location,
           title: subscription.title
         }).then(response => {
-          if (!response || (response.ok !== true && response.error !== 'Rate limited')) {
-            window.location.href = fallbackURL;
-          }
-        }).catch(() => {
-          window.location.href = fallbackURL;
-        });
+          if (!response || (response.ok !== true && response.error !== 'Rate limited')) window.location.href = fallbackURL;
+        }).catch(() => { window.location.href = fallbackURL; });
       }, { capture: true });
     }
   }
   window.addEventListener('pageshow', event => {
-    if (!event.persisted) return;
+    if (!event || !event.isTrusted || !event.persisted) return;
     if (topFrameMessageListener) browser.runtime.onMessage.addListener(topFrameMessageListener);
     void restoreFrameStyles();
   });
-  // Execute the main function and catch any runtime errors.
   main().catch(error => {
     console.error(`[wBlock] Error in content script: ${(error && error.stack) || error}`);
   });
-  // Best-effort top-frame URL cleanup fallback for Safari builds where
-  // declarativeNetRequest redirect/queryTransform does not run for main_frame
-  // requests. The background page uses the same generated $removeparam rules as
-  // the DNR installer, then this content script strips tracking parameters in-place
-  // via history.replaceState as early as Safari allows content scripts to run
-  // without triggering a document reload or navigation loop.
-  //
-  // Skipped on whitelisted sites: URL modification is detectable by anti-adblock
-  // walls even when content blockers are off (issue #445).
+  // Top-frame $removeparam fallback via history.replaceState (skipped on whitelisted & Cloudflare pages, #445/#476).
   (async () => {
     try {
-      // Never rewrite Cloudflare challenge pages: stripping the challenge token
-      // or redirecting mid-verification makes the interstitial reload in a loop
-      // (issue #476).
-      if (window.top !== window) return;
-      if (await (initializationStatePromise || Promise.resolve(false))) return;
-      if (isCloudflareChallenge()) return;
-      if (!window.location.search) return;
-      if (!/^https?:/i.test(window.location.href)) return;
-      if (typeof browser === "undefined" || !browser.runtime || !browser.runtime.sendMessage) return;
+      if (window.top !== window || await (initializationStatePromise || Promise.resolve(false)) || isCloudflareChallenge()) return;
+      if (!window.location.search || !/^https?:/i.test(window.location.href)) return;
       const originalURL = window.location.href;
-      const response = await browser.runtime.sendMessage({
-        action: "wblock:getCleanURL",
-        url: originalURL
-      });
-      const cleanUrl = response && typeof response.cleanUrl === "string" ? response.cleanUrl : "";
-      if (cleanUrl && cleanUrl !== originalURL && window.location.href === originalURL) {
-        if (isCloudflareChallenge(true)) return;
+      const response = await browser.runtime.sendMessage({ action: "wblock:getCleanURL", url: originalURL });
+      const cleanUrl = typeof response?.cleanUrl === "string" ? response.cleanUrl : "";
+      if (cleanUrl && cleanUrl !== originalURL && window.location.href === originalURL && !isCloudflareChallenge(true)) {
         console.info("[wBlock] Removing tracking parameters:", window.location.href, "→", cleanUrl);
-        if (typeof history !== "undefined" && typeof history.replaceState === "function") {
-          history.replaceState(history.state, "", cleanUrl);
-        }
+        if (typeof history?.replaceState === "function") history.replaceState(history.state, "", cleanUrl);
       }
     } catch (error) {
       console.warn("[wBlock] URL cleanup fallback failed:", error);

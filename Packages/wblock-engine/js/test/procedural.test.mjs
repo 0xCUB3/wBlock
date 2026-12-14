@@ -825,4 +825,45 @@ describe('compatibility gates', () => {
     await sleep(150);
     assert.equal(button.hasAttribute('disabled'), false);
   });
+
+  test('hardening: linear trackCss, batched styles, memoized property/nested/xpath, linear siblings and others', () => {
+    // HAES7D2P: repeated colons/brackets do not stall trackCss.
+    const { document, api } = setup('<div class="a"></div><div class="b"></div><div class="c"></div>');
+    const t0 = Date.now();
+    api.apply([
+      filt([op('css-selector', `${':'.repeat(2000)}a[x="${'['.repeat(2000)}"]`)]),
+      filt([op('css-selector', '.a'), op('css-selector', '~ .b, + .c')]),
+      filt([op('css-selector', '.a')], act('style', 'color: red')),
+      filt([op('css-selector', '.b')], act('style', 'color: blue')),
+    ], { observe: false });
+    assert.ok(Date.now() - t0 < 500);
+    assert.equal(isMarked(document.querySelector('.b')), true);
+    assert.equal(isMarked(document.querySelector('.c')), false);
+
+    // S4J445E1: cyclic property graph terminates cleanly with memoization.
+    const cyclic = setup('<div id="c"></div>');
+    const node = cyclic.document.querySelector('#c');
+    node.a = node;
+    node.b = node;
+    cyclic.api.apply([filt([op('css-selector', '#c'), op('matches-prop', '/a|b/./a|b/./a|b/./a|b/./a|b/./a|b/=1')])], { observe: false });
+    assert.equal(isMarked(node), false);
+
+    // IO1ZVLW1 & 4Z8A9C52: nested :has() and root-anchored :xpath() reuse cached results per pass.
+    const deep = setup('<section><div><div><div><span class="ad">Ad</span></div></div></div></section>');
+    let evals = 0;
+    const realEval = deep.document.evaluate.bind(deep.document);
+    deep.document.evaluate = (...args) => { evals++; return realEval(...args); };
+    deep.api.apply([
+      filt([op('css-selector', 'div'), op('xpath', '//span[@class="ad"]')]),
+      filt([op('css-selector', 'section'), op('has', [op('css-selector', 'div'), op('has', [op('css-selector', '.ad')])])]),
+    ], { observe: false });
+    assert.equal(evals, 1);
+    assert.equal(isMarked(deep.document.querySelector('section')), true);
+
+    // X2X72L15: :others() keeps targets and hides siblings cleanly.
+    const oth = setup('<main><div id="keep"><span>inner</span></div><div id="drop"></div></main>');
+    oth.api.apply([filt([op('css-selector', '#keep, #keep span'), op('others', '')])], { observe: false });
+    assert.equal(isMarked(oth.document.querySelector('#keep')), false);
+    assert.equal(isMarked(oth.document.querySelector('#drop')), true);
+  });
 });

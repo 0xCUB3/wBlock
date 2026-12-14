@@ -102,18 +102,13 @@ struct wBlockApp: App {
                     Task { await filterManager.refreshRuleCountsOnForeground() }
                     Task { await CloudSyncManager.shared.syncNow(trigger: "AppActive") }
                 }
+                .onOpenURL { handleIncomingURL($0) }
                 #if os(iOS)
-                .onOpenURL { url in
-                    handleIncomingURL(url)
-                }
                 .onChangeCompat(of: hasCompletedLaunchSetup) { _, _ in runPendingFilterUpdate() }
                 .onChangeCompat(of: filterManager.isLoading) { _, _ in runPendingFilterUpdate() }
                 .onChangeCompat(of: filterManager.showingApplyProgressSheet) { _, _ in runPendingFilterUpdate() }
                 #endif
                 #if os(macOS)
-                .onOpenURL { url in
-                    handleIncomingURL(url)
-                }
                 .handlesExternalEvents(
                     preferring: Set(["open", "site-overrides", "subscribe", "abp:", "ubo:"]),
                     allowing: Set(["*"])
@@ -121,9 +116,7 @@ struct wBlockApp: App {
                 .alert("Restart Onboarding?", isPresented: $showingRestartConfirmation) {
                     Button("Cancel", role: .cancel) {}
                     Button("Restart", role: .destructive) {
-                        Task { @MainActor in
-                            await filterManager.completeResetForOnboarding()
-                        }
+                        Task { @MainActor in await filterManager.completeResetForOnboarding() }
                     }
                 } message: {
                     Text("This will remove all filters, userscripts, and preferences, then relaunch the onboarding flow.")
@@ -133,41 +126,28 @@ struct wBlockApp: App {
         #if os(macOS)
         .handlesExternalEvents(matching: Set(["open", "site-overrides", "subscribe", "abp:", "ubo:"]))
         #endif
-        // The macOS and iPadOS menu bars, and hardware-keyboard shortcuts.
         .commands {
-            // The Settings tab is wBlock's settings window; ⌘, goes there
-            // rather than opening a second copy of it (#999).
             CommandGroup(replacing: .appSettings) {
                 Button("Settings…") { post(.wBlockSelectTabRequest, 2) }
                     .keyboardShortcut(",", modifiers: .command)
             }
             #if os(macOS)
             CommandGroup(after: .appInfo) {
-                Button("Restart Onboarding") {
-                    showingRestartConfirmation = true
-                }
+                Button("Restart Onboarding") { showingRestartConfirmation = true }
             }
             #endif
-            // ⌘N used to open a second copy of the main window, which looked
-            // like nothing happened. Repurpose it for the Add sheets.
             CommandGroup(replacing: .newItem) {
-                Button("Add Filter List…") {
-                    NotificationCenter.default.post(name: .wBlockAddFilterListRequest, object: nil)
-                }
-                .keyboardShortcut("n", modifiers: .command)
-                .disabled(appMode == .basic)
-                Button("Add Userscript or Userstyle…") {
-                    NotificationCenter.default.post(name: .wBlockAddUserScriptRequest, object: nil)
-                }
-                .keyboardShortcut("n", modifiers: [.command, .shift])
-                .disabled(appMode == .basic)
+                Button("Add Filter List…") { post(.wBlockAddFilterListRequest) }
+                    .keyboardShortcut("n", modifiers: .command)
+                    .disabled(appMode == .basic)
+                Button("Add Userscript or Userstyle…") { post(.wBlockAddUserScriptRequest) }
+                    .keyboardShortcut("n", modifiers: [.command, .shift])
+                    .disabled(appMode == .basic)
             }
             CommandGroup(after: .textEditing) {
-                Button("Search") {
-                    NotificationCenter.default.post(name: .wBlockSearchRequest, object: nil)
-                }
-                .keyboardShortcut("l", modifiers: .command)
-                .disabled(appMode == .basic)
+                Button("Search") { post(.wBlockSearchRequest) }
+                    .keyboardShortcut("l", modifiers: .command)
+                    .disabled(appMode == .basic)
             }
             CommandGroup(before: .toolbar) {
                 Button("Filters") { post(.wBlockSelectTabRequest, 0) }
@@ -181,8 +161,7 @@ struct wBlockApp: App {
                     get: { appMode == .advanced },
                     set: { showAll in
                         let newMode: AppMode = showAll ? .advanced : .basic
-                        guard newMode != appMode else { return }
-                        NotificationCenter.default.post(name: .wBlockSetAppModeRequest, object: newMode.rawValue)
+                        if newMode != appMode { post(.wBlockSetAppModeRequest, newMode.rawValue) }
                     }
                 ))
                 Button("Show Enabled Only") { post(.wBlockToggleEnabledOnlyRequest) }
@@ -191,10 +170,7 @@ struct wBlockApp: App {
                 Button("Logs") { post(.wBlockShowLogsRequest) }
                     .keyboardShortcut("l", modifiers: [.command, .option])
                 #if os(macOS)
-                Button(filterManager.isBlockingPaused ? "Resume Blocking" : "Pause Blocking") {
-                    Task { await filterManager.setBlockingPaused(!filterManager.isBlockingPaused) }
-                }
-                .disabled(filterManager.isReloadBusy)
+                pauseBlockingButton
                 #endif
                 Divider()
             }
@@ -208,23 +184,23 @@ struct wBlockApp: App {
             CommandMenu("Updates") {
                 Button("Update") { post(.wBlockUpdateRequest) }
                     .keyboardShortcut("r", modifiers: .command)
-                Button("Check for Filter Updates") {
-                    NotificationCenter.default.post(name: .wBlockCheckFilterUpdatesRequest, object: nil)
-                }
-                .keyboardShortcut("r", modifiers: [.command, .option])
-                Button("Check for Userscript Updates") {
-                    NotificationCenter.default.post(name: .wBlockCheckScriptUpdatesRequest, object: nil)
-                }
-                .keyboardShortcut("r", modifiers: [.command, .option, .shift])
+                Button("Check for Filter Updates") { post(.wBlockCheckFilterUpdatesRequest) }
+                    .keyboardShortcut("r", modifiers: [.command, .option])
+                Button("Check for Userscript Updates") { post(.wBlockCheckScriptUpdatesRequest) }
+                    .keyboardShortcut("r", modifiers: [.command, .option, .shift])
                 Divider()
                 Button("Apply Without Checking for Updates") { filterManager.forceApplyChanges() }
                 Divider()
-                Button(filterManager.isBlockingPaused ? "Resume Blocking" : "Pause Blocking") {
-                    Task { await filterManager.setBlockingPaused(!filterManager.isBlockingPaused) }
-                }
-                .disabled(filterManager.isReloadBusy)
+                pauseBlockingButton
             }
         }
+    }
+
+    private var pauseBlockingButton: some View {
+        Button(filterManager.isBlockingPaused ? "Resume Blocking" : "Pause Blocking") {
+            Task { await filterManager.setBlockingPaused(!filterManager.isBlockingPaused) }
+        }
+        .disabled(filterManager.isReloadBusy)
     }
 
     private func handleIncomingURL(_ url: URL) {
@@ -243,11 +219,11 @@ struct wBlockApp: App {
         if url.host == "site-overrides" {
             let host = URLComponents(url: url, resolvingAgainstBaseURL: false)?
                 .queryItems?.first(where: { $0.name == "host" })?.value
-            NotificationCenter.default.post(name: .wBlockOpenSiteOverridesRequest, object: host)
+            post(.wBlockOpenSiteOverridesRequest, host)
         }
     }
 
-    private func post(_ name: Notification.Name, _ object: Int? = nil) {
+    private func post(_ name: Notification.Name, _ object: Any? = nil) {
         NotificationCenter.default.post(name: name, object: object)
     }
 }

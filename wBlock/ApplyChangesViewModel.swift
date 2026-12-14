@@ -7,48 +7,28 @@
 
 import SwiftUI
 
-/// Presentation mode for the unified Apply Changes sheet.
-enum ApplyChangesSheetMode: Equatable {
-    case review
-    case progress
-    case result
-    case failed
-}
+enum ApplyChangesSheetMode: Equatable { case review, progress, result, failed }
 
-/// The phases the apply flow walks through.
 enum ApplyChangesPhase: String, CaseIterable, Identifiable {
-    case updating
-    case reading
-    case converting
-    case reloading
-    case saving
+    case updating, reading, converting, reloading, saving
 
     var id: String { rawValue }
-
     var title: String {
         switch self {
-        case .updating: return String(localized: "Checking for Updates")
-        case .reading: return String(localized: "Reading Files")
-        case .converting: return String(localized: "Converting Rules")
-        case .reloading: return String(localized: "Reloading Extensions")
-        case .saving: return String(localized: "Saving & Building")
+        case .updating: String(localized: "Checking for Updates")
+        case .reading: String(localized: "Reading Files")
+        case .converting: String(localized: "Converting Rules")
+        case .reloading: String(localized: "Reloading Extensions")
+        case .saving: String(localized: "Saving & Building")
         }
     }
 }
 
-/// Status flags for each phase row.
-enum ApplyChangesPhaseStatus: Equatable {
-    case pending
-    case active
-    case complete
-    case failed
-}
+enum ApplyChangesPhaseStatus: Equatable { case pending, active, complete, failed }
 
-/// Model used to render the phase list in the progress sheet.
 struct ApplyChangesPhaseProgress: Equatable, Identifiable {
     let phase: ApplyChangesPhase
     var status: ApplyChangesPhaseStatus
-
     var id: ApplyChangesPhase { phase }
 }
 
@@ -117,20 +97,13 @@ class ApplyChangesViewModel: ObservableObject {
 
     // MARK: - Public API expected by AppFilterManager
 
-    func presentReview() {
-        state = ApplyChangesState(mode: .review)
-    }
+    func presentReview() { state = ApplyChangesState(mode: .review) }
 
     func beginProgressRun() {
-        state = ApplyChangesState(
-            mode: .progress,
-            isLoading: true,
-            statusMessage: String(localized: "Checking for updates...")
-        )
+        state = ApplyChangesState(mode: .progress, isLoading: true, statusMessage: String(localized: "Checking for updates..."))
         resetPhases()
     }
 
-    /// Clears a progress run that never started or aborted before applying.
     func cancelProgressRun() {
         announcesOutcome = false
         state = ApplyChangesState(mode: .result, isLoading: false)
@@ -138,15 +111,12 @@ class ApplyChangesViewModel: ObservableObject {
 
     func updateIsLoading(_ isLoading: Bool) {
         state.isLoading = isLoading
-        if isLoading {
-            if state.mode != .progress {
-                state.mode = .progress
-            }
-            state.failureMessage = ""
-            state.limitFixes = []
-            state.limitFixesMeasuring = false
-            resetPhases()
-        }
+        guard isLoading else { return }
+        if state.mode != .progress { state.mode = .progress }
+        state.failureMessage = ""
+        state.limitFixes = []
+        state.limitFixesMeasuring = false
+        resetPhases()
     }
 
     func showLimitFixes(_ fixes: [ApplyLimitFix]) {
@@ -164,107 +134,55 @@ class ApplyChangesViewModel: ObservableObject {
         state.limitFixes.sort { rank[$0.id, default: .max] < rank[$1.id, default: .max] }
     }
 
-    func finishLimitFixes() {
-        state.limitFixesMeasuring = false
-    }
+    func finishLimitFixes() { state.limitFixesMeasuring = false }
 
     func updatePhaseCompletion(
-        updating: Bool? = nil,
-        scripts: Bool? = nil,
-        reading: Bool? = nil,
-        converting: Bool? = nil,
-        reloading: Bool? = nil,
-        saving: Bool? = nil
+        updating: Bool? = nil, scripts: Bool? = nil, reading: Bool? = nil,
+        converting: Bool? = nil, reloading: Bool? = nil, saving: Bool? = nil
     ) {
-        // Filters and scripts share one row. The script check runs second, so
-        // its completion is what closes the row; a filter-only completion keeps
-        // it active until the scripts report in.
-        if let scripts {
-            setPhase(.updating, isComplete: scripts)
-        } else if let updating {
-            setPhase(.updating, isComplete: updating)
-        }
+        if let scripts { setPhase(.updating, isComplete: scripts) }
+        else if let updating { setPhase(.updating, isComplete: updating) }
         if let reading { setPhase(.reading, isComplete: reading) }
         if let converting { setPhase(.converting, isComplete: converting) }
         if let reloading { setPhase(.reloading, isComplete: reloading) }
         if let saving { setPhase(.saving, isComplete: saving) }
     }
 
-    func updateCurrentFilter(_ name: String) {
-        guard name != state.currentFilterName else { return }
-        state.currentFilterName = name
+    private func setIfChanged<T: Equatable>(_ keyPath: WritableKeyPath<ApplyChangesState, T>, _ value: T) {
+        if state[keyPath: keyPath] != value { state[keyPath: keyPath] = value }
     }
 
-    func updateCurrentScript(_ name: String) {
-        guard name != state.currentScriptName else { return }
-        state.currentScriptName = name
-    }
+    func updateCurrentFilter(_ name: String) { setIfChanged(\.currentFilterName, name) }
+    func updateCurrentScript(_ name: String) { setIfChanged(\.currentScriptName, name) }
+    func updateProcessedCount(_ processed: Int, total: Int) { setIfChanged(\.totalCount, max(0, total)) }
+    func updateConvertingDone(_ done: Int) { setIfChanged(\.convertingDone, max(0, done)) }
+    func updateReloadingDone(_ done: Int) { setIfChanged(\.reloadingDone, max(0, done)) }
+    func updatePhaseProgress(_ progress: Double) { state.phaseProgress = (0...1).clamp(progress) }
+    func updateStageDescription(_ description: String) { setIfChanged(\.statusMessage, description) }
+    func updateFilterUpdatesFound(_ count: Int) { setIfChanged(\.filterUpdatesFound, max(0, count)) }
 
-    func updateProcessedCount(_ processed: Int, total: Int) {
-        let clampedTotal = max(0, total)
-        guard clampedTotal != state.totalCount else { return }
-        state.totalCount = clampedTotal
-    }
-
-    func updateConvertingDone(_ done: Int) {
-        let clamped = max(0, done)
-        guard clamped != state.convertingDone else { return }
-        state.convertingDone = clamped
-    }
-
-    func updateReloadingDone(_ done: Int) {
-        let clamped = max(0, done)
-        guard clamped != state.reloadingDone else { return }
-        state.reloadingDone = clamped
-    }
-
-    func updatePhaseProgress(_ progress: Double) {
-        state.phaseProgress = (0...1).clamp(progress)
-    }
-
-    /// Records how many lists have been checked out of the total for this pass.
-    /// A zero total clears the counter so the phase falls back to a percent.
     func updateFiltersChecked(_ done: Int, total: Int) {
         let clampedTotal = max(0, total)
-        let clampedDone = min(max(0, done), clampedTotal)
-        state.filtersCheckedDone = clampedDone
+        state.filtersCheckedDone = min(max(0, done), clampedTotal)
         state.filtersCheckedTotal = clampedTotal
         updateCombinedUpdatingProgress()
     }
 
-    /// Records how many scripts have been checked or downloaded out of the total.
-    /// A zero total clears the counter so the phase falls back to a percent.
     func updateScriptsChecked(_ done: Int, total: Int) {
         let clampedTotal = max(0, total)
-        let clampedDone = min(max(0, done), clampedTotal)
-        state.scriptsCheckedDone = clampedDone
+        state.scriptsCheckedDone = min(max(0, done), clampedTotal)
         state.scriptsCheckedTotal = clampedTotal
         updateCombinedUpdatingProgress()
     }
 
     private func updateCombinedUpdatingProgress() {
         let total = state.filtersCheckedTotal + state.scriptsCheckedTotal
-        if total > 0 {
-            state.phaseProgress = Double(state.filtersCheckedDone + state.scriptsCheckedDone) / Double(total)
-        }
-    }
-
-    func updateStageDescription(_ description: String) {
-        guard description != state.statusMessage else { return }
-        state.statusMessage = description
-    }
-
-    func updateFilterUpdatesFound(_ count: Int) {
-        let clamped = max(0, count)
-        guard clamped != state.filterUpdatesFound else { return }
-        state.filterUpdatesFound = clamped
+        if total > 0 { state.phaseProgress = Double(state.filtersCheckedDone + state.scriptsCheckedDone) / Double(total) }
     }
 
     func updateScriptsUpdateResult(updated: Int, failed: Int) {
-        let updatedClamped = max(0, updated)
-        let failedClamped = max(0, failed)
-        state.scriptsUpdatedCount = updatedClamped
-        state.scriptsFailedCount = failedClamped
+        state.scriptsUpdatedCount = max(0, updated)
+        state.scriptsFailedCount = max(0, failed)
     }
 
     func markFinished(statusMessage: String? = nil, resultWarning: String? = nil) {
@@ -408,34 +326,21 @@ struct ApplyProgressPresentation: Equatable {
         Self.percentString(progress)
     }
 
-    /// Title for the completion banner: names the applied update count when updates landed,
-    /// and falls back to the generic label for config-only applies.
     static func appliedBannerTitle(filterUpdates: Int, scriptUpdates: Int) -> String {
         let total = max(0, filterUpdates) + max(0, scriptUpdates)
-        if total == 1 {
-            return String(localized: "1 Update Applied")
-        }
-        if total > 1 {
-            return String.localizedStringWithFormat(
-                String(localized: "%d Updates Applied"),
-                total
-            )
-        }
+        if total == 1 { return String(localized: "1 Update Applied") }
+        if total > 1 { return String.localizedStringWithFormat(String(localized: "%d Updates Applied"), total) }
         return String(localized: "Changes Applied")
     }
 
     static func make(from state: ApplyChangesState) -> ApplyProgressPresentation {
         let focused = focusedStep(in: state)
-        let nodes = state.phases.map { step in
-            Node(
-                phase: step.phase,
-                status: step.status,
-                detail: rowDetail(for: step, state: state),
-                accessory: fractionLabel(for: step, state: state)
-            )
-        }
         return ApplyProgressPresentation(
-            nodes: nodes,
+            nodes: state.phases.map {
+                Node(phase: $0.phase, status: $0.status,
+                     detail: $0.status == .failed ? nil : detail(for: $0, state: state),
+                     accessory: fractionLabel(for: $0, state: state))
+            },
             title: focused?.phase.title ?? String(localized: "Apply Changes"),
             detail: focused.flatMap { detail(for: $0, state: state) },
             fractionLabel: focused.flatMap { fractionLabel(for: $0, state: state) },
@@ -445,43 +350,28 @@ struct ApplyProgressPresentation: Equatable {
     }
 
     static func focusedStep(in state: ApplyChangesState) -> ApplyChangesPhaseProgress? {
-        if let failed = state.phases.first(where: { $0.status == .failed }) {
-            return failed
-        }
-        if let active = state.phases.first(where: { $0.status == .active }) {
-            return active
-        }
-        return state.phases.last(where: { $0.status == .complete }) ?? state.phases.first
+        state.phases.first { $0.status == .failed }
+            ?? state.phases.first { $0.status == .active }
+            ?? state.phases.last { $0.status == .complete }
+            ?? state.phases.first
     }
 
     static func progress(from state: ApplyChangesState) -> Double {
         let phases = state.phases
-        let count = Double(max(phases.count, 1))
-        if phases.allSatisfy({ $0.status == .complete }) {
-            return 1
-        }
+        if phases.allSatisfy({ $0.status == .complete }) { return 1 }
         guard let focused = focusedStep(in: state),
-              let index = phases.firstIndex(where: { $0.phase == focused.phase }) else {
-            return 0
-        }
-        if focused.status == .complete {
-            return (0...1).clamp(Double(index + 1) / count)
-        }
-        return (0...1).clamp((Double(index) + localProgress(for: focused, state: state)) / count)
+              let index = phases.firstIndex(where: { $0.phase == focused.phase }) else { return 0 }
+        let count = Double(max(phases.count, 1))
+        let local = focused.status == .complete ? 1.0 : localProgress(for: focused, state: state)
+        return (0...1).clamp((Double(index) + local) / count)
     }
 
     static func localProgress(for step: ApplyChangesPhaseProgress, state: ApplyChangesState) -> Double {
         switch step.phase {
-        case .updating:
-            return (0...1).clamp(state.phaseProgress)
-        case .converting:
-            guard state.totalCount > 0 else { return 0 }
-            return (0...1).clamp(Double(state.convertingDone) / Double(state.totalCount))
-        case .reloading:
-            guard state.totalCount > 0 else { return 0 }
-            return (0...1).clamp(Double(state.reloadingDone) / Double(state.totalCount))
-        case .reading, .saving:
-            return 0.2
+        case .updating: (0...1).clamp(state.phaseProgress)
+        case .converting: state.totalCount > 0 ? (0...1).clamp(Double(state.convertingDone) / Double(state.totalCount)) : 0
+        case .reloading: state.totalCount > 0 ? (0...1).clamp(Double(state.reloadingDone) / Double(state.totalCount)) : 0
+        case .reading, .saving: 0.2
         }
     }
 
@@ -490,15 +380,7 @@ struct ApplyProgressPresentation: Equatable {
         formatter.numberStyle = .percent
         formatter.maximumFractionDigits = 0
         let clamped = (0...1).clamp(value)
-        return formatter.string(from: NSNumber(value: clamped))
-            ?? "\(Int((clamped * 100).rounded()))%"
-    }
-
-    private static func rowDetail(for step: ApplyChangesPhaseProgress, state: ApplyChangesState) -> String? {
-        if step.status == .failed {
-            return nil
-        }
-        return detail(for: step, state: state)
+        return formatter.string(from: NSNumber(value: clamped)) ?? "\(Int((clamped * 100).rounded()))%"
     }
 
     private static func fractionLabel(for step: ApplyChangesPhaseProgress, state: ApplyChangesState) -> String? {
@@ -506,75 +388,43 @@ struct ApplyProgressPresentation: Equatable {
         switch step.phase {
         case .updating:
             let total = state.filtersCheckedTotal + state.scriptsCheckedTotal
-            if total > 0 {
-                return "\(state.filtersCheckedDone + state.scriptsCheckedDone)/\(total)"
-            }
+            if total > 0 { return "\(state.filtersCheckedDone + state.scriptsCheckedDone)/\(total)" }
             let value = (0...1).clamp(state.phaseProgress)
             return value > 0 ? percentString(value) : nil
-        case .converting:
-            guard state.totalCount > 0 else { return nil }
-            return "\(state.convertingDone)/\(state.totalCount)"
-        case .reloading:
-            guard state.totalCount > 0 else { return nil }
-            return "\(state.reloadingDone)/\(state.totalCount)"
-        case .reading, .saving:
-            return nil
+        case .converting: return state.totalCount > 0 ? "\(state.convertingDone)/\(state.totalCount)" : nil
+        case .reloading: return state.totalCount > 0 ? "\(state.reloadingDone)/\(state.totalCount)" : nil
+        case .reading, .saving: return nil
         }
     }
 
     private static func detail(for step: ApplyChangesPhaseProgress, state: ApplyChangesState) -> String? {
         if step.status == .failed {
-            if !state.failureMessage.isEmpty {
-                return state.failureMessage
-            }
-            return state.statusMessage.isEmpty ? nil : state.statusMessage
+            return !state.failureMessage.isEmpty ? state.failureMessage : (state.statusMessage.isEmpty ? nil : state.statusMessage)
         }
-
         switch step.phase {
         case .updating:
             if step.status == .active {
-                if !state.currentFilterName.isEmpty {
-                    return state.currentFilterName
-                }
-                if !state.currentScriptName.isEmpty {
-                    return state.currentScriptName
-                }
+                if !state.currentFilterName.isEmpty { return state.currentFilterName }
+                if !state.currentScriptName.isEmpty { return state.currentScriptName }
                 return state.statusMessage.isEmpty ? nil : state.statusMessage
             }
-            if step.status == .complete {
-                var parts: [String] = []
-                if state.filterUpdatesFound > 0 {
-                    parts.append(localizedCount("Updated %d filters", count: state.filterUpdatesFound))
-                }
-                if state.scriptsUpdatedCount > 0 {
-                    parts.append(localizedCount("Updated %d scripts", count: state.scriptsUpdatedCount))
-                }
-                if state.scriptsFailedCount > 0 {
-                    parts.append(localizedCount("%d script update(s) failed", count: state.scriptsFailedCount))
-                }
-                if parts.isEmpty {
-                    return String(localized: "No updates available")
-                }
-                return parts.joined(separator: " · ")
-            }
-            return nil
+            guard step.status == .complete else { return nil }
+            var parts: [String] = []
+            if state.filterUpdatesFound > 0 { parts.append(localizedCount("Updated %d filters", count: state.filterUpdatesFound)) }
+            if state.scriptsUpdatedCount > 0 { parts.append(localizedCount("Updated %d scripts", count: state.scriptsUpdatedCount)) }
+            if state.scriptsFailedCount > 0 { parts.append(localizedCount("%d script update(s) failed", count: state.scriptsFailedCount)) }
+            return parts.isEmpty ? String(localized: "No updates available") : parts.joined(separator: " · ")
         case .reading:
-            guard state.totalCount > 0 else { return nil }
-            return localizedCount("Preparing %d extensions", count: state.totalCount)
+            return state.totalCount > 0 ? localizedCount("Preparing %d extensions", count: state.totalCount) : nil
         case .converting, .reloading:
-            guard step.status == .active else { return nil }
-            guard !state.currentFilterName.isEmpty else { return nil }
-            return state.currentFilterName
+            return (step.status == .active && !state.currentFilterName.isEmpty) ? state.currentFilterName : nil
         case .saving:
             return nil
         }
     }
 
     private static func localizedCount(_ key: String, count: Int) -> String {
-        String.localizedStringWithFormat(
-            NSLocalizedString(key, comment: "Apply changes detail"),
-            count
-        )
+        String.localizedStringWithFormat(NSLocalizedString(key, comment: "Apply changes detail"), count)
     }
 }
 

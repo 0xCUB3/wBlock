@@ -31,10 +31,11 @@ function makeZapper({
   const timers = createFakeTimers();
   const storeObj = makeStorageLocal(localStorageSeed);
   const elementsById = new Map();
-  const native = { rules: [...nativeRules], disabled: nativeDisabled, setDisabledCalls: [], syncCalls: [], getRulesCalls: 0, siteStateCalls: 0 };
+  const native = { rules: [...nativeRules], disabled: nativeDisabled, setDisabledCalls: [], syncCalls: [], getRulesCalls: 0, siteStateCalls: 0, sheetSelectors: [], setStylesCalls: 0 };
   let onMessageListener = null;
   const intervalDelays = [];
   const intervalCallbacks = [];
+  const winListeners = new Map();
 
   const handleNative = (m) => {
     if (m.action === "getZapperRules") {
@@ -64,7 +65,9 @@ function makeZapper({
 
   const windowStub = {
     setInterval: (fn, delay) => { intervalDelays.push(delay); intervalCallbacks.push(fn); return 1; },
-    clearInterval() {}, addEventListener() {},
+    clearInterval() {},
+    addEventListener(type, fn) { (winListeners.get(type) ?? winListeners.set(type, []).get(type)).push(fn); },
+    removeEventListener(type, fn) { winListeners.set(type, (winListeners.get(type) || []).filter((f) => f !== fn)); },
     location: { hostname: HOST, protocol: "https:" },
   };
   windowStub.top = isTopFrame ? windowStub : {};
@@ -78,6 +81,11 @@ function makeZapper({
           if (m.action === "wblock:zapper:getRules") return handleNative({ ...m, action: "getZapperRules" });
           if (m.action === "wblock:zapper:syncRules") return handleNative({ ...m, action: "syncZapperRules" });
           if (m.action === "wblock:zapper:setDisabled") return handleNative({ ...m, action: "setSiteZapperDisabled" });
+          if (m.action === "wblock:zapper:setStyles") {
+            native.setStylesCalls += 1;
+            native.sheetSelectors = Array.isArray(m.selectors) ? [...m.selectors] : [];
+            return { ok: true };
+          }
           if (m.action === "wblock:getSiteDisabledState") {
             native.siteStateCalls += 1;
             if (siteStateDelayMs) await new Promise((r) => timers.setTimeout(r, siteStateDelayMs));
@@ -107,23 +115,26 @@ function makeZapper({
 
   return {
     sandbox, native, storage: storeObj.data, storageCalls: storeObj.calls, timers,
-    intervalDelays, intervalCallbacks,
+    intervalDelays, intervalCallbacks, winListeners,
     styleText: () => elementsById.get(STYLE_ID)?.textContent ?? null,
+    sheet: () => native.sheetSelectors,
     reload: () => onMessageListener?.({ type: "wblock:zapper:reloadRules" }),
   };
 }
 
-// 1. Enabled rules CSS, native disable + coalesced reload, meta cache, 5-minute poll
+// 1. Enabled rules go via USER sheet (never DOM <style>), clear on disable with coalesced reload, zero storage.local access, 5m poll
 {
-  const env = makeZapper({ nativeRules: [".ad-banner", "#promo"], localStorageSeed: { [`wblock.zapperRules.v1:${HOST}`]: { corrupt: true } } });
+  const env = makeZapper({ nativeRules: [".ad-banner", "#promo", "div{background:url(https://evil.test)}"], localStorageSeed: { [`wblock.zapperRules.v1:${HOST}`]: [".poisoned"] } });
   await settle(20);
-  const applied = (env.styleText() ?? "").includes(".ad-banner") && (env.styleText() ?? "").includes("#promo { display: none !important; }");
+  const applied = env.sheet().includes(".ad-banner") && env.sheet().includes("#promo")
+    && !env.sheet().some((s) => s.includes("{"))
+    && env.styleText() === null
+    && env.storageCalls.get === 0 && env.storageCalls.set === 0;
   env.native.disabled = true;
   await Promise.all([env.reload(), env.reload()]);
   await settle(20);
-  check("applies native CSS, clears on disable with coalesced reload, caches meta, and polls every 5m",
-    applied && env.styleText() === "" && env.native.getRulesCalls === 2
-      && env.storage[`wblock.zapperMeta.v1:${HOST}`]?.disabled === true
+  check("applies native CSS via USER sheet without DOM leak or CSS injection, ignores storage.local, clears on disable, and polls every 5m",
+    applied && env.sheet().length === 0 && env.native.getRulesCalls === 2
       && env.intervalDelays.length === 1 && env.intervalDelays[0] === 5 * 60 * 1000);
 }
 
@@ -131,20 +142,20 @@ function makeZapper({
 {
   const sub = makeZapper({ isTopFrame: false });
   await settle(20);
-  const emptyOk = sub.intervalDelays.length === 0 && sub.storageCalls.get <= 2 && sub.storageCalls.set === 0
-    && sub.styleText() === null && sub.native.siteStateCalls === 0;
+  const emptyOk = sub.intervalDelays.length === 0 && sub.storageCalls.get === 0 && sub.storageCalls.set === 0
+    && sub.styleText() === null && sub.native.setStylesCalls === 0 && sub.native.siteStateCalls === 0;
   sub.native.rules = [".later"]; await sub.reload(); await settle(15);
-  const addedOk = (sub.styleText() ?? "").includes(".later");
+  const addedOk = sub.sheet().includes(".later") && sub.styleText() === null;
   sub.native.rules = []; await sub.reload(); await settle(15);
-  const clearedOk = sub.styleText() === "";
+  const clearedOk = sub.sheet().length === 0;
   const stateBefore = sub.native.siteStateCalls;
   await sub.reload(); await settle(15);
   const topEmpty = makeZapper(); await settle(20);
   const inherited = makeZapper({ inheritedRules: [".parent-ad"], isTopFrame: false }); await settle(20);
-  check("empty frames skip polling/writes, apply dynamic/inherited rules, and skip extra state lookups on empty clear",
+  check("empty frames skip polling/writes, apply dynamic/inherited rules via USER sheet, and skip extra state lookups on empty clear",
     emptyOk && addedOk && clearedOk && sub.native.siteStateCalls === stateBefore
       && topEmpty.intervalDelays.length === 0
-      && (inherited.styleText() ?? "").includes(".parent-ad") && inherited.native.siteStateCalls > 0);
+      && inherited.sheet().includes(".parent-ad") && inherited.styleText() === null && inherited.native.siteStateCalls > 0);
 }
 
 // 3. Top-frame broadcast tick refreshes iframe; in-flight invalidation coalesces into 1 follow-up read
@@ -156,7 +167,7 @@ function makeZapper({
   await settle(20);
   await top.intervalCallbacks[0]();
   await settle(20);
-  check("coarse top-frame tick refreshes iframe via background broadcast", (iframe.styleText() ?? "").includes(".fresh-frame"));
+  check("coarse top-frame tick refreshes iframe via background broadcast", iframe.sheet().includes(".fresh-frame"));
 
   const inflight = makeZapper({ nativeRules: [".initial"], getRulesDelayMs: 30 });
   await settle();
@@ -166,14 +177,12 @@ function makeZapper({
   await reloads;
   await settle(20);
   check("in-flight invalidation coalesces into one fresh follow-up read",
-    (inflight.styleText() ?? "").includes(".updated") && inflight.native.getRulesCalls === 2);
+    inflight.sheet().includes(".updated") && inflight.native.getRulesCalls === 2);
 }
 
-// 4. Disabled at load, legacy key migration, slow site-state (>800ms), combined startup
+// 4. Disabled at load, slow site-state (>800ms), combined startup, ok:false rejection, forged pagehide ignored
 {
   const dis = makeZapper({ nativeRules: [".ad-banner"], nativeDisabled: true });
-  await settle(20);
-  const mig = makeZapper({ nativeRules: [".ad-banner"], localStorageSeed: { [LEGACY_KEY]: true } });
   await settle(20);
   const slow = makeZapper({ nativeRules: [".slow-ad"], siteStateDelayMs: 1000 });
   await settle(); await slow.timers.advance(1100);
@@ -182,15 +191,21 @@ function makeZapper({
     setup: (sb) => { sb.__wblockZapperInitialization = Promise.resolve({ ok: true, rules: [".startup-ad"], inheritedRules: [], disabled: false }); },
   });
   await settle(20);
-  check("disabled load suppresses CSS, legacy key migrates once, slow site-state >800ms applies, and combined startup skips fetch",
-    (dis.styleText() ?? "") === ""
-      && mig.native.setDisabledCalls.some((c) => c.hostname === HOST && c.disabled === true)
-      && !(LEGACY_KEY in mig.storage) && mig.styleText() === ""
-      && (slow.styleText() ?? "").includes(".slow-ad")
-      && (comb.styleText() ?? "").includes(".startup-ad") && comb.native.getRulesCalls === 0);
+  const badReply = makeZapper({
+    nativeRules: [".keep"],
+    setup: (sb) => { sb.__wblockZapperInitialization = Promise.resolve({ ok: false, rules: [] }); },
+  });
+  await settle(20);
+  // Forged untrusted pagehide must not clear ruleSyncIntervalId
+  for (const fn of [...(comb.winListeners.get("pagehide") || [])]) fn({ isTrusted: false });
+  check("disabled load suppresses CSS, slow site-state >800ms applies, combined startup skips fetch, ok:false ignored",
+    dis.sheet().length === 0
+      && slow.sheet().includes(".slow-ad")
+      && comb.sheet().includes(".startup-ad") && comb.native.getRulesCalls === 0
+      && badReply.sheet().length === 0);
 }
 
-// 5. Share Sheet shim delta, pending-add delta reconciliation, stale cache yields, zapperHasRules=false skip
+// 5. Share Sheet shim delta & Share Sheet inline style fallback
 {
   const posted = [];
   const shim = { WBLOCK_MESSAGES: {}, window: { webkit: { messageHandlers: { wblock: { postMessage: (m) => { posted.push(m); return { ok: true, rules: [] }; } } } } } };
@@ -199,28 +214,14 @@ function makeZapper({
   await shim.window.browser.runtime.sendMessage({ action: "wblock:zapper:syncRules", hostname: HOST, rules: [".kept"], added: [".kept"], removed: [".dropped"] });
   const fwd = posted.at(-1);
 
-  const pending = makeZapper({
+  const shareEnv = makeZapper({
     nativeRules: [".share-rule"],
-    localStorageSeed: {
-      [`wblock.zapperRules.v1:${HOST}`]: [".tab-rule"],
-      [`wblock.zapperMeta.v1:${HOST}`]: { pendingSync: true, pendingAdded: [".tab-rule"], pendingRemoved: [], lastLocalEditAt: 1 },
-    },
+    setup: (sb) => { sb.window.wblockShareDispatch = () => {}; },
   });
-  await settle(25);
-  const stale = makeZapper({ nativeRules: [".share-rule"], localStorageSeed: { [`wblock.zapperRules.v1:${HOST}`]: [".stale-rule"] } });
   await settle(20);
-  const skip = makeZapper({ nativeRules: [".newly-added"], localStorageSeed: { "wblock.zapperHasRules.v1": false } });
-  await settle(20);
-  const skippedInit = skip.native.getRulesCalls === 0 && skip.styleText() === null;
-  await skip.reload(); await settle(20);
-
-  check("Share Sheet shim delta, pending delta merge, stale cache yield, and zapperHasRules=false skip+reload",
+  check("Share Sheet shim delta forwards added/removed and Share Sheet applies rules cleanly",
     fwd?.action === "syncZapperRules" && JSON.stringify(fwd.added) === '[".kept"]' && JSON.stringify(fwd.removed) === '[".dropped"]'
-      && pending.native.syncCalls.length === 1 && JSON.stringify(pending.native.syncCalls[0].added) === '[".tab-rule"]'
-      && pending.native.rules.includes(".share-rule") && pending.native.rules.includes(".tab-rule")
-      && (pending.styleText() ?? "").includes(".share-rule") && pending.storage[`wblock.zapperMeta.v1:${HOST}`]?.pendingSync === false
-      && (stale.styleText() ?? "").includes(".share-rule") && !(stale.styleText() ?? "").includes(".stale-rule") && stale.native.syncCalls.length === 0
-      && skippedInit && skip.native.getRulesCalls === 1 && (skip.styleText() ?? "").includes(".newly-added"));
+      && (shareEnv.styleText() ?? "").includes(".share-rule") && shareEnv.native.setStylesCalls === 0);
 }
 
 suite.finish();

@@ -23,6 +23,19 @@ enum CloudSyncRegexRedirectPolicy {
     ) -> [RegexRedirectPreference.Rule]? {
         syncEnabled ? local : shared
     }
+
+    /// Baseline for merging rules when re-enabling redirect sync: keeps only rules from
+    /// the pre-opt-out baseline that still exist locally, so untouched rules adopt remote
+    /// deletions/disables while local edits and additions survive and local-only deletes
+    /// during opt-out still union with remote.
+    static func rejoinBaseline(
+        savedBaseline: [RegexRedirectPreference.Rule]?,
+        local: [RegexRedirectPreference.Rule]
+    ) -> [RegexRedirectPreference.Rule]? {
+        guard let savedBaseline else { return nil }
+        let localIDs = Set(local.map(\.id))
+        return savedBaseline.filter { localIDs.contains($0.id) }
+    }
 }
 
 enum CloudSyncPrivacyPolicy {

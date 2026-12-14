@@ -546,6 +546,7 @@ web.facebook.com,www.facebook.com,m.facebook.com##+js(trusted-prevent-dom-bypass
         public static let cancelled = "Reload was cancelled"
         public static let invalidArguments = "Invalid reload request"
         public static let disabledInSafari = "Extension is turned off in Safari"
+        public static let pausedDuringResume = "Blocking was paused while reloading"
     }
 
     private actor ReloadCoordinator {
@@ -667,7 +668,7 @@ web.facebook.com,www.facebook.com,m.facebook.com##+js(trusted-prevent-dom-bypass
         let runtimeRuleCount: Int
     }
 
-    private static let publishedOutputStateSchema = 2
+    private static let publishedOutputStateSchema = 3
     private static let publishedOutputStateFileSuffix = ".published-state.json"
 
     static func cachedAppliedMetrics(
@@ -678,12 +679,15 @@ web.facebook.com,www.facebook.com,m.facebook.com##+js(trusted-prevent-dom-bypass
               state.schema == publishedOutputStateSchema,
               state.compilerIdentity == SafariVersionDetection.compilerIdentity,
               let outputStamp = FileStamp.capture(at: containerURL.appendingPathComponent(targetRulesFilename)),
-              state.outputIdentity == outputStamp
+              state.outputIdentity.matchesContent(of: outputStamp)
         else { return nil }
         let advancedURL = containerURL.appendingPathComponent(
             ContentBlockerIncrementalCache.baseAdvancedRulesFilename(for: targetRulesFilename)
         )
-        guard state.advancedIdentity == FileStamp.capture(at: advancedURL) else { return nil }
+        let currentAdvanced = FileStamp.capture(at: advancedURL)
+        guard (state.advancedIdentity == nil && currentAdvanced == nil)
+            || (state.advancedIdentity != nil && currentAdvanced != nil && state.advancedIdentity!.matchesContent(of: currentAdvanced!))
+        else { return nil }
         return (state.elementHidingCount, state.jsonBytes, state.runtimeRuleCount)
     }
 
@@ -740,7 +744,7 @@ web.facebook.com,www.facebook.com,m.facebook.com##+js(trusted-prevent-dom-bypass
             guard let baseIdentity = FileStamp.capture(at: baseURL),
                   expectedBaseIdentity.map({ baseIdentity.matchesContent(of: $0) }) ?? true,
                   let outputIdentity = FileStamp.capture(at: outputURL),
-                  expectedOutputIdentity == nil || expectedOutputIdentity == outputIdentity
+                  expectedOutputIdentity.map({ outputIdentity.matchesContent(of: $0) }) ?? true
             else {
                 try? FileManager.default.removeItem(at: stateURL)
                 return
@@ -1052,7 +1056,8 @@ web.facebook.com,www.facebook.com,m.facebook.com##+js(trusted-prevent-dom-bypass
         identifier: String,
         targetRulesFilename: String,
         groupIdentifier: String,
-        maxRetries: Int = 5
+        maxRetries: Int = 5,
+        failIfPaused: Bool = false
     ) async -> ReloadAttemptResult {
         let gatedResult = await reloadCoordinator.withGate(key: identifier) {
             let streak = ContentBlockerReloadPolicy.failureStreak(identifier: identifier, groupIdentifier: groupIdentifier)
@@ -1069,7 +1074,8 @@ web.facebook.com,www.facebook.com,m.facebook.com##+js(trusted-prevent-dom-bypass
                 identifier: identifier,
                 targetRulesFilename: targetRulesFilename,
                 groupIdentifier: groupIdentifier,
-                maxRetries: maxRetries
+                maxRetries: maxRetries,
+                failIfPaused: failIfPaused
             )
             ContentBlockerReloadPolicy.record(
                 identifier: identifier, groupIdentifier: groupIdentifier, success: result.success,
@@ -1136,7 +1142,8 @@ web.facebook.com,www.facebook.com,m.facebook.com##+js(trusted-prevent-dom-bypass
         identifier: String,
         targetRulesFilename: String,
         groupIdentifier: String,
-        maxRetries: Int
+        maxRetries: Int,
+        failIfPaused: Bool = false
     ) async -> ReloadAttemptResult {
         let startTime = Date()
         let elapsedMs = { Int(Date().timeIntervalSince(startTime) * 1000) }
@@ -1321,7 +1328,21 @@ web.facebook.com,www.facebook.com,m.facebook.com##+js(trusted-prevent-dom-bypass
                 expectedContext: snapshot.context,
                 groupIdentifier: groupIdentifier
             ) {
-            case .some(.written), .some(.paused):
+            case .some(.written):
+                return ReloadAttemptResult(
+                    success: true,
+                    attempts: totalAttempts,
+                    durationMs: elapsedMs()
+                )
+            case .some(.paused):
+                if failIfPaused {
+                    return ReloadAttemptResult(
+                        success: false,
+                        attempts: totalAttempts,
+                        durationMs: elapsedMs(),
+                        failureReason: ReloadFailureReason.pausedDuringResume
+                    )
+                }
                 return ReloadAttemptResult(
                     success: true,
                     attempts: totalAttempts,
@@ -1843,11 +1864,33 @@ web.facebook.com,www.facebook.com,m.facebook.com##+js(trusted-prevent-dom-bypass
         )
     }
 
+    private static let incompleteRebuildMarkerFilename = ".content-blocker-rebuild-incomplete"
+
+    static func hasIncompleteRebuild(groupIdentifier: String, containerURL explicitContainerURL: URL? = nil) -> Bool {
+        guard let dir = explicitContainerURL ?? FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: groupIdentifier) else { return false }
+        return FileManager.default.fileExists(atPath: dir.appendingPathComponent(incompleteRebuildMarkerFilename).path)
+    }
+
+    static func setIncompleteRebuild(_ incomplete: Bool, groupIdentifier: String, containerURL explicitContainerURL: URL? = nil) {
+        guard let dir = explicitContainerURL ?? FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: groupIdentifier) else { return }
+        let url = dir.appendingPathComponent(incompleteRebuildMarkerFilename)
+        if incomplete {
+            FileManager.default.createFile(atPath: url.path, contents: Data())
+        } else {
+            try? FileManager.default.removeItem(at: url)
+        }
+    }
+
     private static func memoizedRedirectCarveOuts(containerURL: URL) -> String {
-        let key = "wbe-carveouts|\(containerURL.path)"
-        return CompilationScope.current?.cachedAux(key) {
+        CompilationScope.reading("wbe-carveouts|\(containerURL.path)") {
             RemoveParamDNRRuleGenerator.savedRedirectCarveOuts(containerURL: containerURL)
-        } ?? RemoveParamDNRRuleGenerator.savedRedirectCarveOuts(containerURL: containerURL)
+        }
+    }
+
+    private static func plannedCosmeticSites(groupIdentifier: String) -> CosmeticFilteringPreference.Sites {
+        CompilationScope.reading("cosmetic-sites|\(groupIdentifier)") {
+            CosmeticFilteringPreference.effectiveSites(groupIdentifier: groupIdentifier)
+        }
     }
 
     /// Compiles rules for a specific content blocker target or reuses cached compilation results if available.
@@ -1881,7 +1924,7 @@ web.facebook.com,www.facebook.com,m.facebook.com##+js(trusted-prevent-dom-bypass
         let orderedSelectedFilters = ContentBlockerMappingService.orderedForCompilation(orderedSelectedFilters)
         let filters = ContentBlockerIncrementalCache.canonicalFilterOrder(filters)
         let rulesFilename = targetInfo.rulesFilename
-        let cosmeticSites = CosmeticFilteringPreference.effectiveSites(groupIdentifier: groupIdentifier)
+        let cosmeticSites = plannedCosmeticSites(groupIdentifier: groupIdentifier)
         // Every selected list can change cross-slot ownership or exception
         // context, even without affinity. Include all of them in cache identity.
         let assignedIDs = Set(filters.map(\.id))
@@ -2030,11 +2073,16 @@ web.facebook.com,www.facebook.com,m.facebook.com##+js(trusted-prevent-dom-bypass
             try validateContentBlockerSize(finalized.json.count)
             #endif
             if Task.isCancelled || isCancelled?() == true { throw CancellationError() }
-            // Write base.json BEFORE rules.json so rules.json clones directly from the
-            // freshly written base.json in O(1) using knownSharedPrefix (no 19 MB mmap+memcmp).
+            // Invalidate old fingerprints and input signature before replacing base.json so an
+            // interrupted save can never leave the new base paired with the previous signature.
             let packFingerprintFilename = Self.packFingerprintFilename(for: rulesFilename)
             try? FileManager.default.removeItem(at: containerURL.appendingPathComponent(fingerprintFilename))
             try? FileManager.default.removeItem(at: containerURL.appendingPathComponent(packFingerprintFilename))
+            ContentBlockerIncrementalCache.removeInputSignature(
+                targetRulesFilename: rulesFilename,
+                groupIdentifier: groupIdentifier,
+                containerURL: containerURL
+            )
             let savedBase = try saveContentBlockerIfChangedWithIdentity(
                 jsonRules: baseJSON,
                 groupIdentifier: groupIdentifier,
@@ -2188,19 +2236,18 @@ web.facebook.com,www.facebook.com,m.facebook.com##+js(trusted-prevent-dom-bypass
         let sitesDigest = disabledSitesDigest(sitesToUse, cosmeticDisabledSites: cosmeticSitesToUse)
         let currentBaseIdentity = FileStamp.capture(at: baseURL)
         let publishedState = loadPublishedOutputState(targetRulesFilename: targetRulesFilename, containerURL: containerURL)
-        let hasVerifiedBaseState = publishedState.map {
-            $0.schema == publishedOutputStateSchema
-                && $0.compilerIdentity == SafariVersionDetection.compilerIdentity
-                && $0.baseRuleCount == baseCount
-                && currentBaseIdentity != nil
-                && $0.baseIdentity == currentBaseIdentity
+        let hasVerifiedBaseState = publishedState.map { state in
+            state.schema == publishedOutputStateSchema
+                && state.compilerIdentity == SafariVersionDetection.compilerIdentity
+                && state.baseRuleCount == baseCount
+                && currentBaseIdentity.map { state.baseIdentity.matchesContent(of: $0) } == true
         } ?? false
         if let publishedState,
            hasVerifiedBaseState,
            publishedState.ruleLimit == safariContentBlockerRuleLimit,
            publishedState.disabledSitesDigest == sitesDigest,
            let currentOutputIdentity = FileStamp.capture(at: outputURL),
-           publishedState.outputIdentity == currentOutputIdentity {
+           publishedState.outputIdentity.matchesContent(of: currentOutputIdentity) {
             let advancedRulesText = includeAdvancedRules
                 ? try loadCachedAdvancedRulesText(targetRulesFilename: targetRulesFilename, containerURL: containerURL)
                 : nil
@@ -2209,8 +2256,10 @@ web.facebook.com,www.facebook.com,m.facebook.com##+js(trusted-prevent-dom-bypass
 
         let advancedURL = containerURL.appendingPathComponent(ContentBlockerIncrementalCache.baseAdvancedRulesFilename(for: targetRulesFilename))
         func resolveAdvancedRulesAndCount() throws -> (text: String?, runtimeRuleCount: Int) {
-            let cachedCount = (publishedState?.schema == publishedOutputStateSchema
-                && publishedState?.advancedIdentity == FileStamp.capture(at: advancedURL))
+            let curAdv = FileStamp.capture(at: advancedURL)
+            let advMatches = (publishedState?.advancedIdentity == nil && curAdv == nil)
+                || (publishedState?.advancedIdentity != nil && curAdv != nil && publishedState!.advancedIdentity!.matchesContent(of: curAdv!))
+            let cachedCount = (publishedState?.schema == publishedOutputStateSchema && advMatches)
                 ? publishedState?.runtimeRuleCount : nil
             if !includeAdvancedRules, let cachedCount { return (nil, cachedCount) }
             let text = try loadCachedAdvancedRulesText(targetRulesFilename: targetRulesFilename, containerURL: containerURL)
@@ -2325,13 +2374,20 @@ web.facebook.com,www.facebook.com,m.facebook.com##+js(trusted-prevent-dom-bypass
     ) throws -> BuiltPlanRequest {
         let selectedIDs = Set(orderedSelectedFilters.map(\.id))
         let planFilters = followsPlan ? orderedSelectedFilters : orderedSelectedFilters + filters.filter { !selectedIDs.contains($0.id) }
-        let available = planFilters.compactMap { filter in
-            ContentBlockerIncrementalCache.existingLocalFileURL(for: filter, containerURL: containerURL).map { (filter, filter.engineInputURL(at: $0)) }
+        let available = planFilters.compactMap { filter -> (FilterList, URL)? in
+            // Read each list's signature marker and engine input once per CompilationScope so a
+            // concurrent download rename cannot split blockers across two different plans.
+            _ = ContentBlockerIncrementalCache.localFileFingerprint(for: filter, containerURL: containerURL)
+            let engineURL = CompilationScope.reading("list-file|\(containerURL.path)|\(filter.id.uuidString)") {
+                ContentBlockerIncrementalCache.existingLocalFileURL(for: filter, containerURL: containerURL)
+                    .map { filter.engineInputURL(at: $0) }
+            }
+            return engineURL.map { (filter, $0) }
         }
         let indexes = Dictionary(uniqueKeysWithValues: available.enumerated().map { ($0.element.0.id, $0.offset) })
         var lists: [[String: Any]] = [], fingerprintEntries: [String] = []
         for (filter, url) in available {
-            let fileKey = WBEngine.Plan.fileKey(url.path)
+            let fileKey = CompilationScope.reading("list-file-key|\(url.path)") { WBEngine.Plan.fileKey(url.path) }
             var entry: [String: Any] = [
                 "id": filter.id.uuidString, "path": url.path, "trusted": filter.isTrustedSource,
                 "scope": ["exclude": FilterListSiteExclusion.normalizedDomains(from: filter.appliedExcludedSites),
@@ -2500,7 +2556,7 @@ web.facebook.com,www.facebook.com,m.facebook.com##+js(trusted-prevent-dom-bypass
             let built = try buildPlanRequest(
                 orderedSelectedFilters: ordered, distribution: ContentBlockerMappingService.plan(selectedFilters: ordered, across: allTargets),
                 allTargets: allTargets, disabledSites: disabledSites,
-                cosmeticSites: CosmeticFilteringPreference.effectiveSites(groupIdentifier: groupIdentifier),
+                cosmeticSites: plannedCosmeticSites(groupIdentifier: groupIdentifier),
                 containerURL: containerURL, targetExtrasBySlot: extrasBySlot, cachePackOutputs: false, skipPack: true
             )
             let plan = try WBEngine.Plan(requestJSON: built.planRequestJSON, hasFileKeys: true, cancellation: CompilationScope.current?.cancellation)
@@ -2538,7 +2594,8 @@ web.facebook.com,www.facebook.com,m.facebook.com##+js(trusted-prevent-dom-bypass
     }
 
     private static func engineExtrasObjects(ownRules: String, carveOuts: String) -> [[String: Any]] {
-        [["text": embeddedCompatibilityRules, "trusted": true, "every_blocker": true], ["text": ownRules, "trusted": true], ["text": carveOuts, "trusted": false]]
+        // Own rules are Element Zapper hides from page messages/sync/backups, never trusted scriptlets.
+        [["text": embeddedCompatibilityRules, "trusted": true, "every_blocker": true], ["text": ownRules, "trusted": false], ["text": carveOuts, "trusted": false]]
     }
 
     private static func serializedEngineExtras(ownRules: String, carveOuts: String) throws -> String {
@@ -2557,7 +2614,7 @@ web.facebook.com,www.facebook.com,m.facebook.com##+js(trusted-prevent-dom-bypass
         let built = try buildPlanRequest(
             orderedSelectedFilters: ordered, distribution: ContentBlockerMappingService.plan(selectedFilters: ordered, across: targets),
             allTargets: targets, disabledSites: disabledSites,
-            cosmeticSites: CosmeticFilteringPreference.effectiveSites(groupIdentifier: groupIdentifier),
+            cosmeticSites: plannedCosmeticSites(groupIdentifier: groupIdentifier),
             containerURL: containerURL, targetExtrasBySlot: slotExtras(for: targets, extraRulesText), retainParseCache: true, cachePackOutputs: false
         )
         let plan = try WBEngine.Plan(requestJSON: built.planRequestJSON, hasFileKeys: true, cancellation: CompilationScope.current?.cancellation)
@@ -2741,34 +2798,21 @@ web.facebook.com,www.facebook.com,m.facebook.com##+js(trusted-prevent-dom-bypass
         os_log(.info, "Successfully saved rules to %@", sharedFileURL.path)
     }
 
-    /// Batches plain domains into one `if-domain` rule and TLD wildcard exclusions
-    /// (`name.*`, #1032) into one `if-top-url` rule so N disabled sites consume at
-    /// most 1-2 Safari rule slots instead of N.
+    /// Batches all site exclusions (plain hosts and `name.*`) into one host-anchored
+    /// `if-top-url` rule so N disabled sites consume at most 1 Safari rule slot and never
+    /// match query strings the way WebKit's unanchored `if-domain` does.
     private static func batchedIgnoreRuleJSONStrings(
         for sites: [String],
         documentOnly: Bool
     ) -> [String] {
-        var domains: [String] = []
-        var topURLPatterns: [String] = []
-        for site in sites {
+        let topURLPatterns = sites.compactMap { site -> String? in
             let trimmed = site.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmed.isEmpty else { continue }
-            if let pattern = FilterListSiteExclusion.wildcardTopURLPattern(trimmed) {
-                topURLPatterns.append("\"\(escapeForJSONString(pattern))\"")
-            } else {
-                let wildcardDomain = trimmed.hasPrefix("*") ? trimmed : "*\(trimmed)"
-                domains.append("\"\(escapeForJSONString(wildcardDomain))\"")
-            }
+            guard !trimmed.isEmpty else { return nil }
+            return "\"\(escapeForJSONString(FilterListSiteExclusion.topURLPattern(trimmed)))\""
         }
+        guard !topURLPatterns.isEmpty else { return [] }
         let resourceType = documentOnly ? "\"resource-type\":[\"document\"]," : ""
-        var rules: [String] = []
-        if !domains.isEmpty {
-            rules.append("{\"action\":{\"type\":\"ignore-previous-rules\"},\"trigger\":{\"url-filter\":\".*\",\(resourceType)\"if-domain\":[\(domains.joined(separator: ","))]}}")
-        }
-        if !topURLPatterns.isEmpty {
-            rules.append("{\"action\":{\"type\":\"ignore-previous-rules\"},\"trigger\":{\"url-filter\":\".*\",\(resourceType)\"if-top-url\":[\(topURLPatterns.joined(separator: ","))]}}")
-        }
-        return rules
+        return ["{\"action\":{\"type\":\"ignore-previous-rules\"},\"trigger\":{\"url-filter\":\".*\",\(resourceType)\"if-top-url\":[\(topURLPatterns.joined(separator: ","))]}}"]
     }
 
     /// Inserts cosmetic-only `ignore-previous-rules` right after the leading
@@ -2831,6 +2875,7 @@ web.facebook.com,www.facebook.com,m.facebook.com##+js(trusted-prevent-dom-bypass
         groupIdentifier: String
     ) throws {
         try FilterEngineStore.publish(runtimeRules: combinedAdvancedRules, groupIdentifier: groupIdentifier)
+        setIncompleteRebuild(false, groupIdentifier: groupIdentifier)
     }
 }
 

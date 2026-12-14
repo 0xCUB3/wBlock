@@ -22,114 +22,67 @@ struct FileStamp: Codable, Equatable, Sendable {
 
     static func capture(atPath path: String) -> FileStamp? {
         var info = stat()
-        guard stat(path, &info) == 0 else { return nil }
-        return Self(info: info)
+        return stat(path, &info) == 0 ? Self(info: info) : nil
     }
 
     static func capture(at url: URL) -> FileStamp? {
         var info = stat()
-        guard url.withUnsafeFileSystemRepresentation({ path in
-            guard let path else { return Int32(-1) }
-            return fstatat(AT_FDCWD, path, &info, 0)
-        }) == 0 else { return nil }
-        return Self(info: info)
+        let ok = url.withUnsafeFileSystemRepresentation { path in
+            path.map { fstatat(AT_FDCWD, $0, &info, 0) } ?? -1
+        }
+        return ok == 0 ? Self(info: info) : nil
     }
 
     init(info: stat) {
-        self.device = info.st_dev
-        self.inode = UInt64(info.st_ino)
-        self.size = Int64(info.st_size)
-        self.mtimeSec = info.st_mtimespec.tv_sec
-        self.mtimeNsec = info.st_mtimespec.tv_nsec
-        self.ctimeSec = info.st_ctimespec.tv_sec
-        self.ctimeNsec = info.st_ctimespec.tv_nsec
+        device = info.st_dev; inode = UInt64(info.st_ino); size = Int64(info.st_size)
+        mtimeSec = info.st_mtimespec.tv_sec; mtimeNsec = info.st_mtimespec.tv_nsec
+        ctimeSec = info.st_ctimespec.tv_sec; ctimeNsec = info.st_ctimespec.tv_nsec
     }
 
-    /// True when two stamps refer to the same file content (allowing metadata-only
-    /// ctime bumps such as APFS's first `fclonefileat` marking extents copy-on-write).
     func matchesContent(of other: FileStamp) -> Bool {
         device == other.device && inode == other.inode && size == other.size
             && mtimeSec == other.mtimeSec && mtimeNsec == other.mtimeNsec
     }
 }
 
-/// SHA-256 digests as lowercase hex, the form every cache fingerprint is stored in.
 public enum DigestSupport {
-    static func hex(_ digest: SHA256.Digest) -> String {
-        digest.map { String(format: "%02x", $0) }.joined()
-    }
-
-    public static func sha256Hex(_ data: Data) -> String {
-        hex(SHA256.hash(data: data))
-    }
-
-    public static func sha256Hex(_ string: String) -> String {
-        sha256Hex(Data(string.utf8))
-    }
+    static func hex(_ digest: SHA256.Digest) -> String { digest.map { String(format: "%02x", $0) }.joined() }
+    public static func sha256Hex(_ data: Data) -> String { hex(SHA256.hash(data: data)) }
+    public static func sha256Hex(_ string: String) -> String { sha256Hex(Data(string.utf8)) }
 }
 
 public enum FilterListMetadataParser {
     private static let titleRegex = headerRegex("Title")
     private static let descriptionRegex = headerRegex("Description")
     private static let versionRegex = headerRegex("(?:version|last modified|updated)")
+    static let maxLineScalars = 1024
 
-    /// Adblock headers start with "!". Hosts-style lists use "#", where prose
-    /// comments are common, so those need the colon to count as a field.
     private static func headerRegex(_ key: String) -> NSRegularExpression {
-        try! NSRegularExpression(
-            pattern: "^(?:!\\s*\(key)\\s*:?|#\\s*\(key)\\s*:)\\s*(.*)$",
-            options: [.caseInsensitive]
-        )
+        try! NSRegularExpression(pattern: "^(?:!\\s*\(key)\\s*:?|#\\s*\(key)\\s*:)\\s*(.*)$", options: [.caseInsensitive])
     }
 
-    public static func parse(
-        from content: String,
-        maxLines: Int? = nil
-    ) -> (title: String?, description: String?, version: String?) {
-        var title: String?
-        var description: String?
-        var version: String?
+    public static func parse(from content: String, maxLines: Int? = nil) -> (title: String?, description: String?, version: String?) {
+        var title: String?, description: String?, version: String?
         var scannedLines = 0
-
         for line in RuleText.lines(content, limit: maxLines ?? .max) {
-            let trimmedLine = line.trimmingCharacters(in: .whitespaces)
-
+            let trimmedLine = String(line.unicodeScalars.prefix(maxLineScalars)).trimmingCharacters(in: .whitespaces)
             if title == nil {
-                title = firstCapturedGroup(in: trimmedLine, regex: titleRegex)
-                    .map(\.removingEmoji).flatMap { $0.isEmpty ? nil : $0 }
+                title = firstCapturedGroup(in: trimmedLine, regex: titleRegex).map(\.removingEmoji).flatMap { $0.isEmpty ? nil : $0 }
             }
-            if description == nil {
-                description = firstCapturedGroup(in: trimmedLine, regex: descriptionRegex)
-            }
-            if version == nil {
-                version = firstCapturedGroup(in: trimmedLine, regex: versionRegex)
-            }
-
-            if title != nil, description != nil, version != nil {
-                break
-            }
-
+            if description == nil { description = firstCapturedGroup(in: trimmedLine, regex: descriptionRegex) }
+            if version == nil { version = firstCapturedGroup(in: trimmedLine, regex: versionRegex) }
+            if title != nil, description != nil, version != nil { break }
             scannedLines += 1
-            if let maxLines, scannedLines >= maxLines {
-                break
-            }
+            if let maxLines, scannedLines >= maxLines { break }
         }
-
-        return (title: title, description: description, version: version)
+        return (title, description, version)
     }
 
-    private static func firstCapturedGroup(
-        in line: String,
-        regex: NSRegularExpression
-    ) -> String? {
+    private static func firstCapturedGroup(in line: String, regex: NSRegularExpression) -> String? {
         let range = NSRange(location: 0, length: line.utf16.count)
-        guard
-            let match = regex.firstMatch(in: line, options: [], range: range),
-            match.numberOfRanges > 1,
-            let valueRange = Range(match.range(at: 1), in: line)
-        else {
-            return nil
-        }
+        guard let match = regex.firstMatch(in: line, options: [], range: range),
+              match.numberOfRanges > 1,
+              let valueRange = Range(match.range(at: 1), in: line) else { return nil }
         let value = String(line[valueRange]).trimmingCharacters(in: .whitespaces)
         return value.isEmpty ? nil : value
     }
@@ -137,104 +90,61 @@ public enum FilterListMetadataParser {
 
 public enum NetworkRequestFactory {
     public static func makeConditionalRequest(
-        url: URL,
-        etag: String? = nil,
-        lastModified: String? = nil,
-        cachePolicy: URLRequest.CachePolicy = .reloadIgnoringLocalCacheData,
-        timeout: TimeInterval = 30
+        url: URL, etag: String? = nil, lastModified: String? = nil,
+        cachePolicy: URLRequest.CachePolicy = .reloadIgnoringLocalCacheData, timeout: TimeInterval = 30
     ) -> URLRequest {
         var request = URLRequest(url: url, cachePolicy: cachePolicy, timeoutInterval: timeout)
-        if let etag, !etag.isEmpty {
-            request.setValue(etag, forHTTPHeaderField: "If-None-Match")
-        }
-        if let lastModified, !lastModified.isEmpty {
-            request.setValue(lastModified, forHTTPHeaderField: "If-Modified-Since")
-        }
+        if let etag, !etag.isEmpty { request.setValue(etag, forHTTPHeaderField: "If-None-Match") }
+        if let lastModified, !lastModified.isEmpty { request.setValue(lastModified, forHTTPHeaderField: "If-Modified-Since") }
         return request
     }
-
 }
 
 public enum FilterDirectivePolicy {
-    private static let preservedDirectiveNames: Set<Substring> = [
-        "include",
-        "if",
-        "else",
-        "endif",
-        "safari_cb_affinity",
-    ]
+    private static let preservedDirectiveNames: Set<Substring> = ["include", "if", "else", "endif", "safari_cb_affinity"]
 
     public static func shouldStripUnsupportedDirective(_ trimmedLine: String) -> Bool {
         shouldStripUnsupportedDirective(trimmedLine[...])
     }
 
     static func shouldStripUnsupportedDirective(_ trimmedLine: Substring) -> Bool {
-        guard let directiveName = preprocessorDirectiveName(in: trimmedLine) else { return false }
-
-        return !preservedDirectiveNames.contains(directiveName)
+        guard let name = preprocessorDirectiveName(in: trimmedLine) else { return false }
+        return !preservedDirectiveNames.contains(name)
     }
 
     private static func preprocessorDirectiveName(in trimmedLine: Substring) -> Substring? {
-        let utf8 = trimmedLine.utf8
-        guard utf8.starts(with: "!#".utf8) else { return nil }
-
-        var index = utf8.index(utf8.startIndex, offsetBy: 2)
+        guard trimmedLine.utf8.starts(with: "!#".utf8) else { return nil }
+        var index = trimmedLine.utf8.index(trimmedLine.utf8.startIndex, offsetBy: 2)
         guard index < trimmedLine.endIndex, trimmedLine[index].isLetter else { return nil }
-
         let nameStart = index
-        while index < trimmedLine.endIndex, isDirectiveNameCharacter(trimmedLine[index]) {
+        while index < trimmedLine.endIndex {
+            let c = trimmedLine[index]
+            guard c.isLetter || c.isNumber || c == "_" || c == "-" else { break }
             index = trimmedLine.index(after: index)
         }
-
         return trimmedLine[nameStart..<index]
-    }
-
-    private static func isDirectiveNameCharacter(_ character: Character) -> Bool {
-        character.isLetter || character.isNumber || character == "_" || character == "-"
     }
 }
 
 public enum FilterListContentProcessing {
     public static func parseMetadata(
-        from content: String,
-        maxLines: Int = 120,
-        sanitize: Bool = false
+        from content: String, maxLines: Int = 120, sanitize: Bool = false
     ) -> (title: String?, description: String?, version: String?) {
-        let rawMetadata = FilterListMetadataParser.parse(from: content, maxLines: maxLines)
-
-        let title = rawMetadata.title.map { value in
-            let rewritten = value.replacingOccurrences(of: "/", with: " & ")
-            return sanitize ? Self.sanitizeMetadata(rewritten) : rewritten
+        let raw = FilterListMetadataParser.parse(from: content, maxLines: maxLines)
+        func clean(_ value: String?) -> String? {
+            value.map {
+                let rewritten = $0.replacingOccurrences(of: "/", with: " & ")
+                return sanitize ? Self.sanitizeMetadata(rewritten) : rewritten
+            }
         }
-        let description = rawMetadata.description.map { value in
-            let rewritten = value.replacingOccurrences(of: "/", with: " & ")
-            return sanitize ? Self.sanitizeMetadata(rewritten) : rewritten
-        }
-        let normalizedVersion = sanitize
-            ? rawMetadata.version.map { Self.sanitizeMetadata($0) }
-            : rawMetadata.version
-
-        let version: String?
-        if let normalizedVersion,
-            normalizedVersion.contains("%"),
-            (normalizedVersion.lowercased().contains("timestamp")
-                || normalizedVersion.lowercased().contains("date"))
-        {
-            version = nil
-        } else {
-            version = normalizedVersion
-        }
-
-        return (title: title, description: description, version: version)
+        let normalizedVersion = sanitize ? raw.version.map(Self.sanitizeMetadata) : raw.version
+        let isTemplate = normalizedVersion.map {
+            $0.contains("%") && ($0.lowercased().contains("timestamp") || $0.lowercased().contains("date"))
+        } ?? false
+        return (clean(raw.title), clean(raw.description), isTemplate ? nil : normalizedVersion)
     }
 
-    /// Drops unsupported `!#` directives and rewrites hosts-file entries
-    /// (`0.0.0.0 ads.example`) and the lines of domain-only lists
-    /// (`ads.example`) as `||ads.example^` rules.
-    public static func normalizedContent(
-        from content: String,
-        onStrip: ((String) -> Void)? = nil
-    ) -> String {
+    public static func normalizedContent(from content: String, onStrip: ((String) -> Void)? = nil) -> String {
         normalize(from: content, onStrip: onStrip).content
     }
 
@@ -306,8 +216,8 @@ public enum FilterListContentProcessing {
                 ruleCount += 1
                 appendLine("||\(RuleText.lowercased(trimmed))^")
             } else if let hosts = hostsEntryHosts(trimmed) {
-                ruleCount += hosts.count
                 for host in hosts {
+                    ruleCount += 1
                     appendLine("||\(host)^")
                 }
             } else if FilterDirectivePolicy.shouldStripUnsupportedDirective(trimmed) {
@@ -429,13 +339,22 @@ public enum FilterListContentProcessing {
         return dotCount == 3 && (1...3).contains(digitCount)
     }
 
+    private static func nextField(of rest: inout Substring) -> Substring? {
+        guard let start = rest.firstIndex(where: { !$0.isWhitespace }) else { return nil }
+        let end = rest[start...].firstIndex(where: \.isWhitespace) ?? rest.endIndex
+        let field = rest[start..<end]
+        rest = rest[end...]
+        return field
+    }
+
     /// The hostnames of a hosts-file line, or nil when the line is not one.
-    /// Loopback names such as `localhost` map to an empty list.
-    public static func hostsEntryHosts(_ trimmedLine: String) -> [String]? {
+    /// Loopback names such as `localhost` map to an empty sequence.
+    /// Streamed lazily so one very long hosts line never allocates a Substring array per field.
+    public static func hostsEntryHosts(_ trimmedLine: String) -> AnySequence<String>? {
         hostsEntryHosts(trimmedLine[...])
     }
 
-    static func hostsEntryHosts(_ trimmedLine: Substring) -> [String]? {
+    static func hostsEntryHosts(_ trimmedLine: Substring) -> AnySequence<String>? {
         // An address, then whitespace before the first name.
         let utf8 = trimmedLine.utf8
         guard let first = utf8.first,
@@ -443,230 +362,111 @@ public enum FilterListContentProcessing {
               utf8.contains(where: { $0 == 0x20 || $0 == 0x09 || $0 >= 0x80 })
         else { return nil }
         let entry = utf8.firstIndex(of: UInt8(ascii: "#")).map { trimmedLine[..<$0] } ?? trimmedLine
-        let fields = entry.split(whereSeparator: \.isWhitespace)
-        guard fields.count >= 2, isHostsAddress(fields[0]) else { return nil }
-        let names = fields.dropFirst()
-        guard names.allSatisfy({ !$0.utf8.contains(UInt8(ascii: "/")) && !$0.utf8.contains(UInt8(ascii: "$")) }) else { return nil }
-        var hosts: [String] = []
-        hosts.reserveCapacity(names.count)
-        for name in names where isHostsHostname(name.utf8) {
-            let lower = RuleText.lowercased(name)
-            if !loopbackHostnames.contains(lower) {
-                hosts.append(lower)
+        var names = entry
+        guard let address = nextField(of: &names), isHostsAddress(address),
+              names.contains(where: { !$0.isWhitespace }),
+              !names.utf8.contains(UInt8(ascii: "/")), !names.utf8.contains(UInt8(ascii: "$"))
+        else { return nil }
+        return AnySequence(sequence(state: names) { (rest: inout Substring) -> String? in
+            while let name = nextField(of: &rest) {
+                guard isHostsHostname(name.utf8) else { continue }
+                let lower = RuleText.lowercased(name)
+                if !loopbackHostnames.contains(lower) { return lower }
             }
-        }
-        return hosts
+            return nil
+        })
     }
 
     public static func localDataForComparison(filter: FilterList, containerURL: URL) -> Data? {
-        guard let localURL = ContentBlockerIncrementalCache.existingLocalFileURL(
-            for: filter,
-            containerURL: containerURL
-        ) else {
-            return nil
-        }
-        return try? Data(contentsOf: localURL)
+        ContentBlockerIncrementalCache.existingLocalFileURL(for: filter, containerURL: containerURL).flatMap { try? Data(contentsOf: $0) }
     }
 
     public static func sanitizeMetadata(_ text: String) -> String {
         guard !text.isEmpty else { return text }
-
-        var sanitized = text
-        for (regex, replacement) in sanitizationRegexes {
-            let range = NSRange(sanitized.startIndex..<sanitized.endIndex, in: sanitized)
-            sanitized = regex.stringByReplacingMatches(
-                in: sanitized,
-                options: [],
-                range: range,
-                withTemplate: replacement
-            )
+        return sanitizationRegexes.reduce(text) { current, entry in
+            entry.regex.stringByReplacingMatches(in: current, options: [], range: NSRange(current.startIndex..., in: current), withTemplate: entry.replacement)
         }
-        return sanitized
     }
 
-    private static let sanitizationRegexes: [(regex: NSRegularExpression, replacement: String)] = {
-        let patterns: [(pattern: String, replacement: String)] = [
-            ("malicious", "suspicious"),
-            ("malware", "unwanted software"),
-            ("spyware", "tracking software"),
-            ("harmful", "unwanted"),
-            ("dangerous", "risky"),
-        ]
-        return patterns.compactMap { pattern, replacement in
-            guard
-                let regex = try? NSRegularExpression(
-                    pattern: "\\b\(pattern)\\b",
-                    options: [.caseInsensitive]
-                )
-            else { return nil }
-            return (regex, replacement)
-        }
-    }()
+    private static let sanitizationRegexes: [(regex: NSRegularExpression, replacement: String)] = [
+        ("malicious", "suspicious"), ("malware", "unwanted software"),
+        ("spyware", "tracking software"), ("harmful", "unwanted"), ("dangerous", "risky"),
+    ].compactMap { pattern, replacement in
+        (try? NSRegularExpression(pattern: "\\b\(pattern)\\b", options: [.caseInsensitive])).map { ($0, replacement) }
+    }
 }
 
 public enum ContentBlockerIncrementalCache {
-    // Bump when signature inputs/schema change so stale per-target signatures
-    // do not suppress needed rebuilds.
     private static let inputSignatureSchemaVersion = "13"
+    private struct State: Codable { var inputSignature: String; var updatedAt: Int64 }
 
-    private struct State: Codable {
-        var inputSignature: String
-        var updatedAt: Int64
+    private static func resolvedContainerURL(groupIdentifier: String, override: URL?) -> URL? {
+        override ?? FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: groupIdentifier)
     }
 
-    /// Keep rule order within each list intact. Target assignment and file
-    /// fingerprints are stable, while callers pass the explicit compile order
-    /// when output order matters.
     public static func canonicalFilterOrder(_ filters: [FilterList]) -> [FilterList] {
         filters.sorted { $0.id.uuidString < $1.id.uuidString }
     }
 
-    /// - Parameters:
-    ///   - filters: Lists assigned to this target.
-    ///   - affinityContributors: Lists assigned elsewhere whose
-    ///     `!#safari_cb_affinity` blocks are replicated into this target. They
-    ///     are part of the input, so they are part of the signature (#679).
     public static func computeInputSignature(
-        filters: [FilterList],
-        affinityContributors: [FilterList] = [],
-        groupIdentifier: String,
-        extraRulesText: String? = nil,
-        cosmeticSites: CosmeticFilteringPreference.Sites = .all,
-        compileOrder: [FilterList] = [],
-        containerURL explicitContainerURL: URL? = nil
+        filters: [FilterList], affinityContributors: [FilterList] = [], groupIdentifier: String,
+        extraRulesText: String? = nil, cosmeticSites: CosmeticFilteringPreference.Sites = .all,
+        compileOrder: [FilterList] = [], containerURL explicitContainerURL: URL? = nil
     ) -> String? {
-        guard let containerURL = explicitContainerURL ?? FileManager.default.containerURL(
-            forSecurityApplicationGroupIdentifier: groupIdentifier
-        ) else {
-            return nil
-        }
-
-        var canonical = "schema=\(inputSignatureSchemaVersion)\ncompiler=\(SafariVersionDetection.compilerIdentity)\ncount=\(filters.count)\n"
-        canonical.append("jsonBudget=\(ContentBlockerService.safariContentBlockerJSONSizeLimit)\n")
+        guard let containerURL = resolvedContainerURL(groupIdentifier: groupIdentifier, override: explicitContainerURL) else { return nil }
+        var canonical = "schema=\(inputSignatureSchemaVersion)\ncompiler=\(SafariVersionDetection.compilerIdentity)\ncount=\(filters.count)\njsonBudget=\(ContentBlockerService.safariContentBlockerJSONSizeLimit)\n"
         canonical.reserveCapacity((filters.count + affinityContributors.count) * 64)
-
         for filter in canonicalFilterOrder(filters) {
-            let fileMarker = localFileFingerprint(for: filter, containerURL: containerURL)
-            canonical.append("\(filter.id.uuidString)|\(fileMarker)|\(filter.isTrustedSource)|\(siteScopeMarker(for: filter))\n")
+            canonical.append("\(filter.id.uuidString)|\(localFileFingerprint(for: filter, containerURL: containerURL))|\(filter.isTrustedSource)|\(siteScopeMarker(for: filter))\n")
         }
         if !affinityContributors.isEmpty {
             canonical.append("affinity=\(affinityContributors.count)\n")
             for filter in canonicalFilterOrder(affinityContributors) {
-                let fileMarker = localFileFingerprint(for: filter, containerURL: containerURL)
-                canonical.append("a|\(filter.id.uuidString)|\(fileMarker)|\(filter.isTrustedSource)|\(siteScopeMarker(for: filter))\n")
+                canonical.append("a|\(filter.id.uuidString)|\(localFileFingerprint(for: filter, containerURL: containerURL))|\(filter.isTrustedSource)|\(siteScopeMarker(for: filter))\n")
             }
         }
-
-        if let extraRulesText, !extraRulesText.isEmpty {
-            let extraFingerprint = DigestSupport.sha256Hex(extraRulesText)
-            canonical.append("extra=\(extraFingerprint)\n")
-        } else {
-            canonical.append("extra=\n")
-        }
+        let extraFingerprint = extraRulesText.flatMap { $0.isEmpty ? nil : DigestSupport.sha256Hex($0) } ?? ""
+        canonical.append("extra=\(extraFingerprint)\n")
         for filter in canonicalFilterOrder(filters + affinityContributors) {
             canonical.append("distribution=\(filter.id.uuidString)|\(filter.sourceRuleCount ?? 0)|\(filter.sourceSizeBytes ?? 0)\n")
         }
-        if !compileOrder.isEmpty {
-            canonical.append("compileOrder=\(compileOrder.map(\.id.uuidString).joined(separator: ","))\n")
-        }
-        if let marker = cosmeticSites.cacheMarker {
-            canonical.append("cosmetic=\(marker)\n")
-        }
-
+        if !compileOrder.isEmpty { canonical.append("compileOrder=\(compileOrder.map(\.id.uuidString).joined(separator: ","))\n") }
+        if let marker = cosmeticSites.cacheMarker { canonical.append("cosmetic=\(marker)\n") }
         return DigestSupport.sha256Hex(canonical)
     }
 
-    public static func loadInputSignature(
-        targetRulesFilename: String,
-        groupIdentifier: String,
-        containerURL: URL? = nil
-    ) -> String? {
-        guard
-            let url = stateFileURL(
-                targetRulesFilename: targetRulesFilename,
-                groupIdentifier: groupIdentifier,
-                containerURL: containerURL
-            ),
-            let data = try? Data(contentsOf: url),
-            let state = try? JSONDecoder().decode(State.self, from: data)
-        else {
-            return nil
-        }
+    public static func loadInputSignature(targetRulesFilename: String, groupIdentifier: String, containerURL: URL? = nil) -> String? {
+        guard let url = stateFileURL(targetRulesFilename: targetRulesFilename, groupIdentifier: groupIdentifier, containerURL: containerURL),
+              let data = try? Data(contentsOf: url),
+              let state = try? JSONDecoder().decode(State.self, from: data) else { return nil }
         return state.inputSignature
     }
 
-    public static func saveInputSignature(
-        _ signature: String,
-        targetRulesFilename: String,
-        groupIdentifier: String,
-        containerURL: URL? = nil
-    ) {
-        guard let url = stateFileURL(
-            targetRulesFilename: targetRulesFilename,
-            groupIdentifier: groupIdentifier,
-            containerURL: containerURL
-        ) else {
-            return
-        }
-        if loadInputSignature(
-            targetRulesFilename: targetRulesFilename,
-            groupIdentifier: groupIdentifier,
-            containerURL: containerURL
-        ) == signature {
-            return
-        }
-
-        let state = State(
-            inputSignature: signature,
-            updatedAt: Int64(Date().timeIntervalSince1970)
-        )
-
-        guard let data = try? JSONEncoder().encode(state) else { return }
+    public static func saveInputSignature(_ signature: String, targetRulesFilename: String, groupIdentifier: String, containerURL: URL? = nil) {
+        guard let url = stateFileURL(targetRulesFilename: targetRulesFilename, groupIdentifier: groupIdentifier, containerURL: containerURL),
+              loadInputSignature(targetRulesFilename: targetRulesFilename, groupIdentifier: groupIdentifier, containerURL: containerURL) != signature,
+              let data = try? JSONEncoder().encode(State(inputSignature: signature, updatedAt: Int64(Date().timeIntervalSince1970))) else { return }
         try? FilterArtifactStorage.write(data, to: url)
     }
 
     private static func isReadableRegularFile(at url: URL) -> Bool {
-        guard FileManager.default.isReadableFile(atPath: url.path),
-              let values = try? url.resourceValues(forKeys: [.isRegularFileKey]),
-              values.isRegularFile == true
-        else { return false }
-        return true
+        FileManager.default.isReadableFile(atPath: url.path) && ((try? url.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true)
     }
 
-    /// A cache hit is valid only when every artifact needed to reproduce the
-    /// target exists. In particular, a missing advanced sidecar must force a
-    /// conversion rather than silently dropping advanced rules.
-    public static func hasCoherentBaseRulesCache(
-        targetRulesFilename: String,
-        groupIdentifier: String,
-        containerURL explicitContainerURL: URL? = nil
-    ) -> Bool {
-        guard let containerURL = explicitContainerURL ?? FileManager.default.containerURL(
-            forSecurityApplicationGroupIdentifier: groupIdentifier
-        ) else { return false }
-
+    public static func hasCoherentBaseRulesCache(targetRulesFilename: String, groupIdentifier: String, containerURL explicitContainerURL: URL? = nil) -> Bool {
+        guard let containerURL = resolvedContainerURL(groupIdentifier: groupIdentifier, override: explicitContainerURL) else { return false }
         let baseURL = containerURL.appendingPathComponent(baseRulesFilename(for: targetRulesFilename))
         let countURL = containerURL.appendingPathComponent("\(baseURL.lastPathComponent).count")
         let advancedURL = containerURL.appendingPathComponent(baseAdvancedRulesFilename(for: targetRulesFilename))
         let compilerURL = containerURL.appendingPathComponent(baseCompilerFilename(for: targetRulesFilename))
-        // The base JSON is parsed once at the call site, which also compares
-        // the parsed rule count against the .count sidecar. Here we only check
-        // the sidecars and the outer array shape so multi-megabyte JSON and
-        // advanced rule files are not deserialized during validation.
         guard let countText = try? String(contentsOf: countURL, encoding: .utf8),
-              let count = Int(countText.trimmingCharacters(in: .whitespacesAndNewlines)),
-              count >= 0,
+              let count = Int(countText.trimmingCharacters(in: .whitespacesAndNewlines)), count >= 0,
               looksLikeJSONArrayFile(at: baseURL),
               isReadableRegularFile(at: advancedURL),
-              // Written last, so it also marks the cache complete.
-              (try? String(contentsOf: compilerURL, encoding: .utf8)) == SafariVersionDetection.compilerIdentity
-        else { return false }
+              (try? String(contentsOf: compilerURL, encoding: .utf8)) == SafariVersionDetection.compilerIdentity else { return false }
         return true
     }
 
-    /// Cheap structural check: a non-empty file whose first non-whitespace byte is
-    /// "[" and last non-whitespace byte is "]". Catches truncated or empty caches
-    /// without parsing the whole array.
     private static func looksLikeJSONArrayFile(at url: URL) -> Bool {
         guard let handle = try? FileHandle(forReadingFrom: url) else { return false }
         defer { try? handle.close() }
@@ -674,182 +474,90 @@ public enum ContentBlockerIncrementalCache {
         let window: UInt64 = 64
         try? handle.seek(toOffset: 0)
         guard let head = try? handle.read(upToCount: Int(min(window, size))),
-              let first = head.first(where: { !isJSONWhitespace($0) }),
-              first == UInt8(ascii: "[")
-        else { return false }
-        let tailStart = size > window ? size - window : 0
-        try? handle.seek(toOffset: tailStart)
-        guard let tail = try? handle.readToEnd(),
-              let last = tail.last(where: { !isJSONWhitespace($0) })
-        else { return false }
-        return last == UInt8(ascii: "]")
+              head.first(where: { !isJSONWhitespace($0) }) == UInt8(ascii: "[") else { return false }
+        try? handle.seek(toOffset: size > window ? size - window : 0)
+        guard let tail = try? handle.readToEnd() else { return false }
+        return tail.last(where: { !isJSONWhitespace($0) }) == UInt8(ascii: "]")
     }
 
-    static func isJSONWhitespace(_ byte: UInt8) -> Bool {
-        byte == 0x20 || byte == 0x0A || byte == 0x0D || byte == 0x09
+    static func isJSONWhitespace(_ byte: UInt8) -> Bool { byte == 0x20 || byte == 0x0A || byte == 0x0D || byte == 0x09 }
+
+    public static func loadCachedAdvancedRules(targetRulesFilename: String, groupIdentifier: String, containerURL explicitContainerURL: URL? = nil) -> String? {
+        guard let containerURL = resolvedContainerURL(groupIdentifier: groupIdentifier, override: explicitContainerURL),
+              hasCoherentBaseRulesCache(targetRulesFilename: targetRulesFilename, groupIdentifier: groupIdentifier, containerURL: containerURL) else { return nil }
+        return try? String(contentsOf: containerURL.appendingPathComponent(baseAdvancedRulesFilename(for: targetRulesFilename)), encoding: .utf8)
     }
 
-    public static func loadCachedAdvancedRules(
-        targetRulesFilename: String,
-        groupIdentifier: String,
-        containerURL explicitContainerURL: URL? = nil
-    ) -> String? {
-        guard let containerURL = explicitContainerURL ?? FileManager.default.containerURL(
-            forSecurityApplicationGroupIdentifier: groupIdentifier
-        ) else {
-            return nil
-        }
-        // Only a cache this engine wrote: AdGuard-era advanced rules must not
-        // reach the new runtime.
-        guard hasCoherentBaseRulesCache(
-            targetRulesFilename: targetRulesFilename, groupIdentifier: groupIdentifier, containerURL: containerURL
-        ) else { return nil }
-        let advancedURL = containerURL.appendingPathComponent(baseAdvancedRulesFilename(for: targetRulesFilename))
-        return try? String(contentsOf: advancedURL, encoding: .utf8)
-    }
-
-    /// Per-list site scope changes the compiled output without touching
-    /// the list file, so they must be part of the signature.
     private static func siteScopeMarker(for filter: FilterList) -> String {
         FilterListSiteExclusion.scopeMarker(excluding: filter.appliedExcludedSites, including: filter.appliedSelectedSites)
     }
 
-    private static func localFileFingerprint(for filter: FilterList, containerURL: URL) -> String {
+    static func localFileFingerprint(for filter: FilterList, containerURL: URL) -> String {
         let primaryURL = containerURL.appendingPathComponent(localFilename(for: filter))
-        if let fingerprint = fileFingerprint(at: primaryURL) {
-            return "p|\(fingerprint)"
+        return CompilationScope.reading("list-file-signature|\(primaryURL.path)") { fileFingerprint(at: primaryURL).map { "p|\($0)" } ?? "missing" }
+    }
+
+    static func removeInputSignature(targetRulesFilename: String, groupIdentifier: String, containerURL explicitContainerURL: URL? = nil) {
+        if let url = stateFileURL(targetRulesFilename: targetRulesFilename, groupIdentifier: groupIdentifier, containerURL: explicitContainerURL) {
+            try? FileManager.default.removeItem(at: url)
         }
-        return "missing"
     }
 
     private static func fileFingerprint(at url: URL) -> String? {
-        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
-        guard let attrs = try? FileManager.default.attributesOfItem(atPath: url.path) else {
-            return nil
-        }
-
+        guard FileManager.default.fileExists(atPath: url.path),
+              let attrs = try? FileManager.default.attributesOfItem(atPath: url.path) else { return nil }
         let size = (attrs[.size] as? NSNumber)?.int64Value ?? 0
-        let modDate = (attrs[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
-        let modMicros = Int64(modDate * 1_000_000)
+        let modMicros = Int64(((attrs[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0) * 1_000_000)
         return "\(size)|\(modMicros)"
     }
 
-    private static func stateFileURL(
-        targetRulesFilename: String,
-        groupIdentifier: String,
-        containerURL explicitContainerURL: URL? = nil
-    ) -> URL? {
-        guard let containerURL = explicitContainerURL ?? FileManager.default.containerURL(
-            forSecurityApplicationGroupIdentifier: groupIdentifier
-        ) else {
-            return nil
-        }
-        return containerURL.appendingPathComponent("\(targetRulesFilename).incremental-state.json")
+    private static func stateFileURL(targetRulesFilename: String, groupIdentifier: String, containerURL explicitContainerURL: URL? = nil) -> URL? {
+        resolvedContainerURL(groupIdentifier: groupIdentifier, override: explicitContainerURL)?
+            .appendingPathComponent("\(targetRulesFilename).incremental-state.json")
     }
 
     public static func localFilename(for filter: FilterList) -> String {
-        if filter.isCustom {
-            return "custom-\(filter.id.uuidString).txt"
-        }
-        guard isSafeFilenameComponent(filter.name) else {
-            // Restored/corrupt non-custom metadata must not turn into a path.
-            return "filter-\(filter.id.uuidString).txt"
-        }
-        return "\(filter.name).txt"
+        if filter.isCustom { return "custom-\(filter.id.uuidString).txt" }
+        return isSafeFilenameComponent(filter.name) ? "\(filter.name).txt" : "filter-\(filter.id.uuidString).txt"
     }
 
-    /// Removes every downloaded source artifact owned by a filter. Missing files
-    /// are already a successful cleanup, including files removed concurrently.
     @discardableResult
-    public static func removeFilterCacheFiles(
-        for filter: FilterList,
-        containerURL: URL,
-        fileManager: FileManager = .default
-    ) throws -> [URL] {
+    public static func removeFilterCacheFiles(for filter: FilterList, containerURL: URL, fileManager: FileManager = .default) throws -> [URL] {
         let filename = localFilename(for: filter)
-        let urls = [
-            containerURL.appendingPathComponent(filename),
-            containerURL.appendingPathComponent("diff-baseline-\(filename)")
-        ]
-
+        let urls = [containerURL.appendingPathComponent(filename), containerURL.appendingPathComponent("diff-baseline-\(filename)")]
         var firstError: Error?
         for url in urls {
-            do {
-                try fileManager.removeItem(at: url)
-            } catch {
-                if (error as NSError).code != NSFileNoSuchFileError && firstError == nil {
-                    firstError = error
-                }
-            }
+            do { try fileManager.removeItem(at: url) }
+            catch where (error as NSError).code != NSFileNoSuchFileError { if firstError == nil { firstError = error } }
+            catch {}
         }
-        if let firstError {
-            throw firstError
-        }
+        if let firstError { throw firstError }
         return urls
     }
 
     private static func isSafeFilenameComponent(_ name: String) -> Bool {
-        !name.isEmpty
-            && name != "."
-            && name != ".."
-            && !name.contains("/")
-            && !name.contains("\\")
-            && !name.contains("\0")
+        !name.isEmpty && name != "." && name != ".." && !name.contains("/") && !name.contains("\\") && !name.contains("\0")
     }
 
-    public static func existingLocalFileURL(
-        for filter: FilterList,
-        containerURL: URL
-    ) -> URL? {
+    public static func existingLocalFileURL(for filter: FilterList, containerURL: URL) -> URL? {
         let url = containerURL.appendingPathComponent(localFilename(for: filter))
         return FileManager.default.fileExists(atPath: url.path) ? url : nil
     }
 
-    /// Returns a legacy name-based cache/baseline path only when the name is a
-    /// single safe filename component inside the expected app-group directory.
-    /// Current ID-based paths must continue to use `localFilename(for:)`.
-    public static func safeLegacyFileURL(
-        name: String,
-        containerURL: URL,
-        prefix: String = ""
-    ) -> URL? {
-        guard !name.isEmpty,
-              !name.contains("/"),
-              !name.contains("\\"),
-              !name.contains("\0"),
-              name != ".",
-              name != ".."
-        else { return nil }
-
+    public static func safeLegacyFileURL(name: String, containerURL: URL, prefix: String = "") -> URL? {
+        guard isSafeFilenameComponent(name) else { return nil }
         let expectedDirectory = containerURL.standardizedFileURL.resolvingSymlinksInPath()
-        let candidate = containerURL
-            .appendingPathComponent("\(prefix)\(name).txt", isDirectory: false)
-            .standardizedFileURL
-            .resolvingSymlinksInPath()
-        let expectedPath = expectedDirectory.path.hasSuffix("/")
-            ? expectedDirectory.path
-            : expectedDirectory.path + "/"
-        guard candidate.path.hasPrefix(expectedPath) else { return nil }
-        return candidate
+        let candidate = containerURL.appendingPathComponent("\(prefix)\(name).txt", isDirectory: false).standardizedFileURL.resolvingSymlinksInPath()
+        let expectedPath = expectedDirectory.path.hasSuffix("/") ? expectedDirectory.path : expectedDirectory.path + "/"
+        return candidate.path.hasPrefix(expectedPath) ? candidate : nil
     }
 
     public static func baseRulesFilename(for targetRulesFilename: String) -> String {
-        if targetRulesFilename.lowercased().hasSuffix(".json") {
-            let stem = targetRulesFilename.dropLast(5)
-            return "\(stem).base.json"
-        }
-        return "\(targetRulesFilename).base"
+        targetRulesFilename.lowercased().hasSuffix(".json") ? "\(targetRulesFilename.dropLast(5)).base.json" : "\(targetRulesFilename).base"
     }
 
-    /// The compiler identity (SafariVersionDetection.compilerIdentity) that
-    /// produced the base cache.
-    public static func baseCompilerFilename(for targetRulesFilename: String) -> String {
-        "\(baseRulesFilename(for: targetRulesFilename)).compiler"
-    }
-
-    public static func baseAdvancedRulesFilename(for targetRulesFilename: String) -> String {
-        "\(baseRulesFilename(for: targetRulesFilename)).advanced.txt"
-    }
+    public static func baseCompilerFilename(for targetRulesFilename: String) -> String { "\(baseRulesFilename(for: targetRulesFilename)).compiler" }
+    public static func baseAdvancedRulesFilename(for targetRulesFilename: String) -> String { "\(baseRulesFilename(for: targetRulesFilename)).advanced.txt" }
 }
 
 /// User-selected scope is an additional restriction, never a replacement for script metadata.
@@ -885,10 +593,17 @@ public enum HostMatcher {
         return matchesASCIIDomain(hostUTF8, hostCount: hostUTF8.count, domain: domainUTF8, domainCount: domainUTF8.count)
     }
 
+    /// Trims whitespace and trailing DNS root dots ("example.com." == "example.com").
+    private static func trimHost(_ host: String) -> Substring {
+        var trimmed = RuleText.trimmed(host, newlines: true)
+        while trimmed.utf8.last == UInt8(ascii: ".") { trimmed.removeLast() }
+        return trimmed
+    }
+
     /// Zero-allocation exact or dot-boundary subdomain match against a single domain.
     public static func matches(host: String, domain: String) -> Bool {
-        let trimmedHost = RuleText.trimmed(host, newlines: true)
-        let trimmedDomain = RuleText.trimmed(domain, newlines: true)
+        let trimmedHost = trimHost(host)
+        let trimmedDomain = trimHost(domain)
         let hostUTF8 = trimmedHost.utf8
         let domainUTF8 = trimmedDomain.utf8
         guard !hostUTF8.isEmpty, !domainUTF8.isEmpty else { return false }
@@ -900,7 +615,7 @@ public enum HostMatcher {
 
     public static func isHostDisabled(host: String, disabledSites: [String]) -> Bool {
         guard !disabledSites.isEmpty else { return false }
-        let trimmedHost = RuleText.trimmed(host, newlines: true)
+        let trimmedHost = trimHost(host)
         guard !trimmedHost.isEmpty else { return false }
 
         let hostUTF8 = trimmedHost.utf8

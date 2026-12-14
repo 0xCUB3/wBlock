@@ -10,34 +10,29 @@ struct ZapperTests {
         print("PASS: zapper suite")
     }
 
-    private static func check(_ condition: Bool, _ message: String) {
-        guard condition else { fputs("FAIL: \(message)\n", stderr); exit(1) }
-    }
-
-    @MainActor
-    private static func withTempDir<T>(_ name: String, _ body: @MainActor (URL) async throws -> T) async throws -> T {
+    private static func check(_ condition: Bool, _ message: String) { guard condition else { fputs("FAIL: \(message)\n", stderr); exit(1) } }
+    private static func makeTempDir(_ name: String) throws -> URL {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("wblock-\(name)-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: dir) }
-        return try await body(dir)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true); return dir
     }
-
+    @MainActor private static func withTempDir<T>(_ name: String, _ body: @MainActor (URL) async throws -> T) async throws -> T {
+        let dir = try makeTempDir(name); defer { try? FileManager.default.removeItem(at: dir) }; return try await body(dir)
+    }
     private static func withTempDirSync<T>(_ name: String, _ body: (URL) throws -> T) throws -> T {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("wblock-\(name)-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: dir) }
-        return try body(dir)
+        let dir = try makeTempDir(name); defer { try? FileManager.default.removeItem(at: dir) }; return try body(dir)
     }
 
     private static func testNativeRuleGenerator() {
-        let generated = ZapperContentBlockerRuleGenerator.generatedRules(from: [
-            "www.clubic.com": ["div.sc-1mdokif-0.fwJpDj", "form.sc-179azgf-0.boJzlO", "div.sc-1mdokif-0.fwJpDj", "   "],
-            "": [".ignored"]
+        let generated = ZapperContentBlockerRuleGenerator.generatedRules(from: ["www.clubic.com": ["div.sc-1mdokif-0.fwJpDj", "form.sc-179azgf-0.boJzlO", "div.sc-1mdokif-0.fwJpDj", "   "], "": [".ignored"]])
+        check(generated == ["clubic.com##div.sc-1mdokif-0.fwJpDj", "clubic.com##form.sc-179azgf-0.boJzlO"]
+              && ZapperContentBlockerRuleGenerator.generatedRules(from: ["www.example.com": []]).isEmpty, "generated rules: \(generated)")
+        let injected = ZapperContentBlockerRuleGenerator.generatedRules(from: [
+            "game.example": [".banner", "div:has(> .ad):not(.keep)", ".banner\n#%#alert(1)", "+js(set-constant, a, b)", "iframe:remove()",
+                             "body:has-text(/secret/)", "body:style(color: red)", "body{remove:true}", "." + String(repeating: "a", count: ZapperContentBlockerRuleGenerator.maxSelectorLength)],
+            "a.example,b.example": [".x"], "~a.example": [".x"], "a.*": [".x"], "*": [".x"],
         ])
-        check(generated == ["clubic.com##div.sc-1mdokif-0.fwJpDj", "clubic.com##form.sc-179azgf-0.boJzlO"],
-              "generated rules mismatch: \(generated)")
-        check(ZapperContentBlockerRuleGenerator.generatedRules(from: ["www.example.com": []]).isEmpty,
-              "empty selector lists must produce no rules")
+        check(injected == ["game.example##.banner", "game.example##div:has(> .ad):not(.keep)"], "only plain CSS hides on plain hostnames: \(injected)")
+        check(ZapperContentBlockerRuleGenerator.generatedRules(from: ["example.com": ["#fee-notice"]], excludingDisabledHosts: ["shop.example.com", "unrelated.example"]) == ["example.com,~shop.example.com###fee-notice"], "disabled subdomain excluded")
     }
 
     @MainActor
@@ -117,6 +112,15 @@ struct ZapperTests {
             check(await app.applyZapperRuleDelta(forHost: deltaHost, added: [], removed: [".b", ".c", ".a"]) == [], "delta empties host")
             _ = await browser.synchronizeZapperRules(forHost: deltaHost, rules: [])
             check(!browser.getZapperDomains().contains(deltaHost), "empty host with no pending deletions is dropped")
+
+            // Delta with repeats preserves order, deduplicates, and caps length/count.
+            let repeatHost = "delta-repeat.example"
+            await app.setZapperRules(forHost: repeatHost, rules: [".a", ".b", ".c"])
+            check(await app.applyZapperRuleDelta(forHost: repeatHost, added: [".d", ".b", ".d", ".c", "." + String(repeating: "x", count: 600)], removed: [".c", ".a", ".c"]) == [".b", ".d", ".c"],
+                  "delta repeat dedup, order, and length cap")
+            let overCap = (0..<(ZapperContentBlockerRuleGenerator.maxSelectorsPerHost + 25)).map { "#s-\($0)" }
+            let capped = await app.applyZapperRuleDelta(forHost: "cap.example", added: overCap, removed: [])
+            check(capped?.count == ZapperContentBlockerRuleGenerator.maxSelectorsPerHost, "zapper delta must enforce per-host cap")
 
             // www.youtube.com and youtube.com unify to one canonical Zapper domain.
             await app.setZapperRules(forHost: "www.youtube.com", rules: [".yt-banner"])
@@ -269,6 +273,20 @@ struct ZapperTests {
                 filters: [adsFilter], orderedSelectedFilters: [adsFilter], targetInfo: zapperTarget, allTargets: [zapperTarget],
                 disabledSites: ["tightened-a.example", "tightened-b.example"], extraRulesText: nil, groupIdentifier: group, containerURL: container)
             check(tightened.truncatedRuleCount == 0, "zapper-inflated count must not fail or truncate a fitting plan")
+
+            // Replacing a list mid-CompilationScope keeps one shared plan across blockers.
+            let replacedScope = CompilationScope()
+            try CompilationScope.$current.withValue(replacedScope) {
+                let early = try planInputs(targets[0])
+                try "||ads.example^\n||ads-replaced.example^\nexample.com##.ad\n".write(
+                    to: container.appendingPathComponent(ContentBlockerIncrementalCache.localFilename(for: adsFilter)),
+                    atomically: true, encoding: .utf8)
+                let late = try planInputs(targets[1])
+                check(ObjectIdentifier(early.plan) == ObjectIdentifier(late.plan)
+                      && early.requestJSON == late.requestJSON && early.fingerprints == late.fingerprints,
+                      "list replaced mid-apply must stay on one shared plan")
+            }
+            check(replacedScope.entryCount == 1, "replaced list must keep one CompilationScope entry")
 
             // Scoped extraRulesBySlot packs slot 5 directly, supports scan/incremental edits, and measureBlockers matches compiled output.
             for t in targets {

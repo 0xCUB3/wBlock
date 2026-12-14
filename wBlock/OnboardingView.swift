@@ -291,10 +291,7 @@ struct OnboardingView: View {
         } message: { backup in
             Text(backup.restoreConfirmation)
         }
-        .alert("Backup", isPresented: Binding(
-            get: { backupRestoreError != nil },
-            set: { if !$0 { backupRestoreError = nil } }
-        )) {
+        .alert("Backup", isPresented: Binding(isPresented: $backupRestoreError)) {
             Button("OK", role: .cancel) { backupRestoreError = nil }
         } message: {
             Text(backupRestoreError ?? "")
@@ -341,61 +338,35 @@ struct OnboardingView: View {
         )
     }
 
-    private var currentStepIndex: Int {
-        activeOnboardingSteps.firstIndex(of: step) ?? 0
-    }
+    private var currentStepIndex: Int { activeOnboardingSteps.firstIndex(of: step) ?? 0 }
 
-    private var onboardingCardRadius: CGFloat {
-        #if os(iOS)
-        20
-        #else
-        18
-        #endif
-    }
+    #if os(iOS)
+    private let onboardingCardRadius: CGFloat = 20
+    private var onboardingCardFill: some ShapeStyle { Material.regularMaterial }
+    #else
+    private let onboardingCardRadius: CGFloat = 18
+    private var onboardingCardFill: some ShapeStyle { Color.groupFill }
+    #endif
 
-    private var onboardingCardFill: some ShapeStyle {
-        #if os(macOS)
-        Color.groupFill
-        #else
-        Material.regularMaterial
-        #endif
-    }
-
-    private var onboardingDividerLeadingInset: CGFloat {
-        12 + IconBadge.defaultSize + 12
-    }
+    private var onboardingDividerLeadingInset: CGFloat { 12 + IconBadge.defaultSize + 12 }
 
     private var onboardingHeader: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .firstTextBaseline, spacing: 12) {
-                Image(systemName: "shield.lefthalf.filled")
-                    .font(.title2)
-                    .foregroundStyle(Color.accentColor)
-                    .symbolRenderingMode(.hierarchical)
-
-                Text("Set up wBlock")
-                    .font(.title2.bold())
-
-                Spacer()
-
-                stepCounterText
-            }
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
+            Image(systemName: "shield.lefthalf.filled")
+                .font(.title2)
+                .foregroundStyle(Color.accentColor)
+                .symbolRenderingMode(.hierarchical)
+            Text("Set up wBlock").font(.title2.bold())
+            Spacer()
+            stepCounterText
         }
     }
 
     @ViewBuilder
     private var stepCounterText: some View {
-        let label = Text(
-            LocalizedStrings.format(
-                "%d/%d",
-                comment: "Onboarding step counter",
-                currentStepIndex + 1,
-                activeOnboardingSteps.count
-            )
-        )
-        .font(.caption.monospacedDigit())
-        .foregroundStyle(.secondary)
-
+        let label = Text(LocalizedStrings.format("%d/%d", comment: "Onboarding step counter", currentStepIndex + 1, activeOnboardingSteps.count))
+            .font(.caption.monospacedDigit())
+            .foregroundStyle(.secondary)
         if #available(iOS 16.0, macOS 13.0, *) {
             label
                 .contentTransition(.numericText())
@@ -409,20 +380,13 @@ struct OnboardingView: View {
     @ViewBuilder
     private var stepContent: some View {
         switch step {
-        case .quickReview:
-            quickReviewStep
-        case .extras:
-            extrasStep
-        case .regional:
-            regionalStep
-        case .annoyances:
-            annoyancesStep
-        case .userscripts:
-            userscriptsStep
-        case .sync:
-            syncStep
-        case .setup:
-            setupStep
+        case .quickReview: quickReviewStep
+        case .extras: extrasStep
+        case .regional: regionalStep
+        case .annoyances: annoyancesStep
+        case .userscripts: userscriptsStep
+        case .sync: syncStep
+        case .setup: setupStep
         }
     }
 
@@ -540,34 +504,21 @@ struct OnboardingView: View {
         }
     }
 
-    private func enterAdvancedOnboarding() {
-        let next = OnboardingFlowReducer.reduce(flowState, event: .chooseAdvanced)
-        withMotion(.fade, reduceMotion: reduceMotion) {
-            chosenMode = next.mode
-            step = next.step
-        }
-    }
-
-    private func advanceToNextStep() {
-        let next = OnboardingFlowReducer.reduce(flowState, event: .advance)
+    private func applyFlowEvent(_ event: OnboardingFlowEvent) {
+        let next = OnboardingFlowReducer.reduce(flowState, event: event)
         guard next.step != step || next.mode != chosenMode else { return }
         withMotion(.fade, reduceMotion: reduceMotion) {
             chosenMode = next.mode
             step = next.step
-        }
-    }
-
-    private func retreatToPreviousStep() {
-        let next = OnboardingFlowReducer.reduce(flowState, event: .retreat)
-        guard next.step != step || next.mode != chosenMode else { return }
-        withMotion(.fade, reduceMotion: reduceMotion) {
-            chosenMode = next.mode
-            step = next.step
-            if next.mode == .basic && !next.hasAdvancedOnlySelections {
+            if event == .retreat && next.mode == .basic && !next.hasAdvancedOnlySelections {
                 pruneAdvancedOnlySelections()
             }
         }
     }
+
+    private func enterAdvancedOnboarding() { applyFlowEvent(.chooseAdvanced) }
+    private func advanceToNextStep() { applyFlowEvent(.advance) }
+    private func retreatToPreviousStep() { applyFlowEvent(.retreat) }
 
     private func pruneAdvancedOnlySelections() {
         selectedAnnoyances.formIntersection(Set(AnnoyanceChoice.basicPrimaryChoices()))
@@ -639,44 +590,17 @@ struct OnboardingView: View {
                 VStack(spacing: 0) {
                     ForEach(Array(primaryAnnoyances.enumerated()), id: \.element.id) { index, choice in
                         let isOn = selectedAnnoyances.contains(choice)
-                        HStack(spacing: 12) {
-                            IconBadge(
-                                systemName: choice.symbolName,
-                                tint: choice.tint,
-                                isOn: isOn
-                            )
-                            VStack(alignment: .leading, spacing: 2) {
-                                HStack(spacing: 6) {
-                                    Text(LocalizedStringKey(choice.title))
-                                        .font(.subheadline.weight(.medium))
-                                    if choice == .cookies {
-                                        Text("Recommended")
-                                            .font(.caption)
-                                            .foregroundStyle(.secondary)
-                                    }
+                        onboardingSwitchRow(symbolName: choice.symbolName, tint: choice.tint, isOn: isOn) { enabled in
+                            if enabled { selectedAnnoyances.insert(choice) } else { selectedAnnoyances.remove(choice) }
+                        } content: {
+                            HStack(spacing: 6) {
+                                Text(LocalizedStringKey(choice.title)).font(.subheadline.weight(.medium))
+                                if choice == .cookies {
+                                    Text("Recommended").font(.caption).foregroundStyle(.secondary)
                                 }
-                                Text(choice.subtitle)
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(2)
                             }
-                            Spacer(minLength: 8)
-                            Toggle("", isOn: Binding(
-                                get: { isOn },
-                                set: { enabled in
-                                    if enabled { selectedAnnoyances.insert(choice) }
-                                    else { selectedAnnoyances.remove(choice) }
-                                }
-                            ))
-                            .labelsHidden()
-                            .toggleStyle(.switch)
-                            #if os(macOS)
-                            .controlSize(.small)
-                            #endif
-                            .fixedSize()
+                            Text(choice.subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(2)
                         }
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 9)
                         if index < primaryAnnoyances.count - 1 {
                             Divider().padding(.leading, onboardingDividerLeadingInset)
                         }
@@ -697,8 +621,7 @@ struct OnboardingView: View {
     private var extrasStep: some View {
         let featuredExtras = scriptItems(featured: true)
         return VStack(alignment: .leading, spacing: 12) {
-            Text("Extras")
-                .font(.title2.bold())
+            Text("Extras").font(.title2.bold())
             Text("Choose extra features. You can change these later.")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
@@ -718,47 +641,39 @@ struct OnboardingView: View {
         }
     }
 
-    private func standardExtraRow(for script: OnboardingUserScriptItem) -> some View {
-        let isOn = selectedUserscripts.contains(script.id)
-        let languageCaption: String = !script.languageCodes.isEmpty
-            ? script.languageCodes
-                .map { RegionalLanguageOption(code: $0).nativeName }
-                .joined(separator: ", ")
-            : ""
-
-        return HStack(spacing: 12) {
-            IconBadge(
-                systemName: script.symbolName,
-                tint: script.tint,
-                isOn: isOn
-            )
-            VStack(alignment: .leading, spacing: 2) {
-                Text(script.name)
-                    .font(.subheadline.weight(.medium))
-                if !languageCaption.isEmpty {
-                    Text(languageCaption)
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(.secondary)
-                }
-                Text(script.description)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2)
-            }
+    private func onboardingSwitchRow<Content: View>(
+        symbolName: String, tint: Color, isOn: Bool,
+        setOn: @escaping (Bool) -> Void, @ViewBuilder content: () -> Content
+    ) -> some View {
+        HStack(spacing: 12) {
+            IconBadge(systemName: symbolName, tint: tint, isOn: isOn)
+            VStack(alignment: .leading, spacing: 2) { content() }
             Spacer(minLength: 8)
-            Toggle("", isOn: Binding(
-                get: { isOn },
-                set: { setUserscript(script, enabled: $0) }
-            ))
-            .labelsHidden()
-            .toggleStyle(.switch)
-            #if os(macOS)
-            .controlSize(.small)
-            #endif
-            .fixedSize()
+            Toggle("", isOn: Binding(get: { isOn }, set: setOn))
+                .labelsHidden()
+                .toggleStyle(.switch)
+                #if os(macOS)
+                .controlSize(.small)
+                #endif
+                .fixedSize()
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 9)
+    }
+
+    private func standardExtraRow(for script: OnboardingUserScriptItem) -> some View {
+        let languageCaption = script.languageCodes.map { RegionalLanguageOption(code: $0).nativeName }.joined(separator: ", ")
+        return onboardingSwitchRow(
+            symbolName: script.symbolName, tint: script.tint,
+            isOn: selectedUserscripts.contains(script.id),
+            setOn: { setUserscript(script, enabled: $0) }
+        ) {
+            Text(script.name).font(.subheadline.weight(.medium))
+            if !languageCaption.isEmpty {
+                Text(languageCaption).font(.caption.weight(.medium)).foregroundStyle(.secondary)
+            }
+            Text(script.description).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+        }
     }
 
     private var languagePickerOptions: [RegionalLanguageOption] {
@@ -960,46 +875,16 @@ struct OnboardingView: View {
                 }
 
                 VStack(alignment: .leading, spacing: 10) {
-                    HStack(alignment: .top, spacing: 10) {
-                        Text("1.")
-                            .font(.subheadline)
-                            .fontWeight(.medium)
-                            .foregroundStyle(.secondary)
-                            .frame(width: 20, alignment: .trailing)
-
-                        VStack(alignment: .leading, spacing: 2) {
-                            #if os(macOS)
-                            Text("Safari → Settings → Extensions")
-                                .font(.subheadline)
-                                .fontWeight(.medium)
-                            Text("Enable all 5 Content Blocker extensions")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                            #else
-                            Text("Settings → Apps → Safari → Extensions")
-                                .font(.subheadline)
-                                .fontWeight(.medium)
-                            Text("Enable all 5 Content Blocker extensions")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                            #endif
-                        }
-
-                        Spacer()
-
-                        Toggle("", isOn: contentBlockerSetupBinding)
-                            .labelsHidden()
-                            #if os(macOS)
-                            .toggleStyle(.checkbox)
-                            #else
-                            .toggleStyle(.switch)
-                            #endif
-                            .disabled(isRefreshingContentBlockers)
+                    setupChecklistRow(number: "1.", isOn: contentBlockerSetupBinding, disabled: isRefreshingContentBlockers) {
+                        #if os(macOS)
+                        Text("Safari → Settings → Extensions").font(.subheadline.weight(.medium))
+                        #else
+                        Text("Settings → Apps → Safari → Extensions").font(.subheadline.weight(.medium))
+                        #endif
+                        Text("Enable all 5 Content Blocker extensions").font(.caption).foregroundStyle(.secondary)
                     }
 
                     if !detectedContentBlockerStates.isEmpty {
-                        // All five on one line where they fit (the Mac sheet, #932, #944);
-                        // otherwise two tight rows. A grid spread the chips apart.
                         Group {
                             if #available(iOS 16.0, macOS 13.0, *) {
                                 ViewThatFits(in: .horizontal) {
@@ -1013,47 +898,19 @@ struct OnboardingView: View {
                         .padding(.leading, 30)
                     }
 
-                    Divider()
-                        .padding(.leading, 30)
+                    Divider().padding(.leading, 30)
 
-                    HStack(alignment: .top, spacing: 10) {
-                        Text("2.")
-                            .font(.subheadline)
-                            .fontWeight(.medium)
-                            .foregroundStyle(.secondary)
-                            .frame(width: 20, alignment: .trailing)
-
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Enable 'wBlock Scripts' → Always Allow on Every Website")
-                                .font(.subheadline)
-                                .fontWeight(.medium)
-
-                            Text(
-                                hasAttemptedScriptsEnable && detectedScriptsExtensionEnabled == false && !hasEnabledAdvanced
-                                    ? "wBlock Scripts must be enabled and set to 'Always Allow on Every Website' for userscripts and advanced blocking."
-                                    : "Required for userscripts, advanced ad blocking, and cleaner features"
-                            )
+                    let scriptsError = hasAttemptedScriptsEnable && detectedScriptsExtensionEnabled == false && !hasEnabledAdvanced
+                    setupChecklistRow(number: "2.", isOn: advancedSetupBinding, disabled: isRefreshingScriptsExtensionState) {
+                        Text("Enable 'wBlock Scripts' → Always Allow on Every Website").font(.subheadline.weight(.medium))
+                        Text(scriptsError
+                            ? "wBlock Scripts must be enabled and set to 'Always Allow on Every Website' for userscripts and advanced blocking."
+                            : "Required for userscripts, advanced ad blocking, and cleaner features")
                             .font(.caption)
-                            .foregroundStyle(
-                                hasAttemptedScriptsEnable && detectedScriptsExtensionEnabled == false && !hasEnabledAdvanced
-                                    ? .red : .secondary
-                            )
-
-                            Text("To use wBlock in Private Browsing, enable Allow in Private Browsing for wBlock Scripts and all 5 content blockers.")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-
-                        Spacer()
-
-                        Toggle("", isOn: advancedSetupBinding)
-                            .labelsHidden()
-                            #if os(macOS)
-                            .toggleStyle(.checkbox)
-                            #else
-                            .toggleStyle(.switch)
-                            #endif
-                            .disabled(isRefreshingScriptsExtensionState)
+                            .foregroundStyle(scriptsError ? .red : .secondary)
+                        Text("To use wBlock in Private Browsing, enable Allow in Private Browsing for wBlock Scripts and all 5 content blockers.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
                     }
                 }
             }
@@ -1073,6 +930,27 @@ struct OnboardingView: View {
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 4)
             #endif
+        }
+    }
+
+    private func setupChecklistRow<Content: View>(
+        number: String, isOn: Binding<Bool>, disabled: Bool, @ViewBuilder content: () -> Content
+    ) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            Text(number)
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(.secondary)
+                .frame(width: 20, alignment: .trailing)
+            VStack(alignment: .leading, spacing: 2) { content() }
+            Spacer()
+            Toggle("", isOn: isOn)
+                .labelsHidden()
+                #if os(macOS)
+                .toggleStyle(.checkbox)
+                #else
+                .toggleStyle(.switch)
+                #endif
+                .disabled(disabled)
         }
     }
 
@@ -1266,35 +1144,35 @@ struct OnboardingView: View {
         return String(localized: "No description provided by the script metadata.")
     }
 
+    private var defaultNonBetaScripts: [UserScript] {
+        userScriptManager.userScripts.filter { userScriptManager.isDefaultUserScript($0) && !userScriptManager.isBeta(for: $0) }
+    }
+
     private func seedSelectedUserscriptsIfNeeded() {
-        guard !hasSeededUserscriptSelection else { return }
-
-        let defaultScripts = userScriptManager.userScripts.filter {
-            userScriptManager.isDefaultUserScript($0) && !userScriptManager.isBeta(for: $0)
-        }
-        guard !defaultScripts.isEmpty else { return }
-
-        selectedUserscripts = Set(defaultScripts.filter(\.isEnabled).map { $0.id.uuidString })
+        guard !hasSeededUserscriptSelection, !defaultNonBetaScripts.isEmpty else { return }
+        selectedUserscripts = Set(defaultNonBetaScripts.filter(\.isEnabled).map { $0.id.uuidString })
         hasSeededUserscriptSelection = true
         syncBaselineUserscriptSelection()
     }
 
     private func syncBaselineUserscriptSelection() {
-        let defaultScripts = userScriptManager.userScripts.filter {
-            userScriptManager.isDefaultUserScript($0) && !userScriptManager.isBeta(for: $0)
-        }
+        let defaultScripts = defaultNonBetaScripts
         guard !defaultScripts.isEmpty else { return }
-
         var visibleDefaultIDs = Set<String>()
         var visibleBaselineIDs = Set<String>()
         for script in defaultScripts where visibleScript(script, featured: false) {
             visibleDefaultIDs.insert(script.id.uuidString)
             if userScriptManager.isEnabledByDefault(script) { visibleBaselineIDs.insert(script.id.uuidString) }
         }
-
         selectedUserscripts = selectedUserscripts.intersection(visibleDefaultIDs)
-        selectedUserscripts.formUnion(visibleBaselineIDs.subtracting(manuallyDeselectedBaselineUserscripts))
-        selectedUserscripts.formUnion(manuallySelectedUserscripts.intersection(visibleDefaultIDs))
+            .union(visibleBaselineIDs.subtracting(manuallyDeselectedBaselineUserscripts))
+            .union(manuallySelectedUserscripts.intersection(visibleDefaultIDs))
+    }
+
+    private func finishOnboarding() {
+        dismiss()
+        NotificationCenter.default.post(name: .wBlockSelectTabRequest, object: 0)
+        NotificationCenter.default.post(name: .wBlockScrollFiltersToTopRequest, object: nil)
     }
 
     func applySettings() async {
@@ -1313,21 +1191,14 @@ struct OnboardingView: View {
         UserDefaults.standard.set(chosenMode.rawValue, forKey: AppMode.storageKey)
 
         if !restoredFromBackup {
-            if wantsCloudSync && startsFreshInICloud {
-                CloudSyncManager.shared.enableReplacingRemote()
-            } else {
-                CloudSyncManager.shared.setEnabled(wantsCloudSync)
-            }
+            if wantsCloudSync && startsFreshInICloud { CloudSyncManager.shared.enableReplacingRemote() }
+            else { CloudSyncManager.shared.setEnabled(wantsCloudSync) }
         }
         filterManager.markFreshInstallMigrationsComplete(preservingPendingHandover: restoredFromBackup)
         guard await dataManager.setHasCompletedOnboarding(true) else { return }
         restoredFromBackup = false
 
-        // Dismiss onboarding onto Filters, where the apply runs; a restart
-        // from Settings would otherwise leave the user there (#1087).
-        dismiss()
-        NotificationCenter.default.post(name: .wBlockSelectTabRequest, object: 0)
-        NotificationCenter.default.post(name: .wBlockScrollFiltersToTopRequest, object: nil)
+        finishOnboarding()
         if applyToSafari {
             filterManager.checkAndEnableFilters(forceReload: true, announcesOutcome: true)
         }
@@ -1419,61 +1290,40 @@ struct OnboardingView: View {
         UserDefaults.standard.set(chosenMode.rawValue, forKey: AppMode.storageKey)
         filterManager.markFreshInstallMigrationsComplete(preservingPendingHandover: false)
         guard await dataManager.setHasCompletedOnboarding(true) else { return }
-        dismiss()
-        NotificationCenter.default.post(name: .wBlockSelectTabRequest, object: 0)
-        NotificationCenter.default.post(name: .wBlockScrollFiltersToTopRequest, object: nil)
+        finishOnboarding()
+    }
+
+    private func resetRegionalFilters() {
+        regionalFilters = []
+        if !hasManuallyEditedRegionalSelection { selectedRegionalFilters.removeAll() }
     }
 
     private func updateRegionalRecommendations(for languages: Set<String>) {
         guard !filterManager.filterLists.isEmpty else { return }
-        guard !languages.isEmpty else {
-            regionalFilters = []
-            if !hasManuallyEditedRegionalSelection {
-                selectedRegionalFilters.removeAll()
-            }
-            return
-        }
+        guard !languages.isEmpty else { resetRegionalFilters(); return }
 
-        let languages = RegionalLanguageOption.expanding(languages)
-        let foreignFilters = filterManager.filterLists.filter { $0.category == .foreign }
-        let matchingFilters = foreignFilters.compactMap { filter -> FilterList? in
-            let filterLanguages = resolvedLanguages(for: filter)
-            guard !filterLanguages.isEmpty && !filterLanguages.isDisjoint(with: languages) else { return nil }
-            var hydrated = filter
-            if hydrated.languages.isEmpty {
-                hydrated.languages = Array(filterLanguages).sorted()
+        let expanded = RegionalLanguageOption.expanding(languages)
+        let matchingFilters = filterManager.filterLists
+            .filter { $0.category == .foreign }
+            .compactMap { filter -> FilterList? in
+                let filterLanguages = resolvedLanguages(for: filter)
+                guard !filterLanguages.isEmpty && !filterLanguages.isDisjoint(with: expanded) else { return nil }
+                var hydrated = filter
+                if hydrated.languages.isEmpty { hydrated.languages = Array(filterLanguages).sorted() }
+                if hydrated.trustLevel?.isEmpty != false { hydrated.trustLevel = resolvedTrustLevel(for: filter) }
+                return hydrated
             }
-            return hydrated
-        }
+        guard !matchingFilters.isEmpty else { resetRegionalFilters(); return }
 
-        guard !matchingFilters.isEmpty else {
-            regionalFilters = []
-            if !hasManuallyEditedRegionalSelection {
-                selectedRegionalFilters.removeAll()
-            }
-            return
-        }
-
-        let hydratedMatches = matchingFilters.map { filter -> FilterList in
-            var hydrated = filter
-            if hydrated.trustLevel == nil || hydrated.trustLevel?.isEmpty == true {
-                hydrated.trustLevel = resolvedTrustLevel(for: filter)
-            }
-            return hydrated
-        }
-        // Show every matching list; only the recommended ones are marked and preselected.
-        let buckets = ForeignFilterOrganizer.recommendationBuckets(from: hydratedMatches)
+        let buckets = ForeignFilterOrganizer.recommendationBuckets(from: matchingFilters)
         let primary = buckets.recommended
-
         regionalFilters = primary + buckets.optional
 
-        let matchingIDs = Set(matchingFilters.map { $0.id })
+        let matchingIDs = Set(matchingFilters.map(\.id))
         if hasManuallyEditedRegionalSelection {
-            selectedRegionalFilters = selectedRegionalFilters.intersection(matchingIDs)
-        } else if !primary.isEmpty {
-            selectedRegionalFilters = Set(primary.map { $0.id })
+            selectedRegionalFilters.formIntersection(matchingIDs)
         } else {
-            selectedRegionalFilters.removeAll()
+            selectedRegionalFilters = Set(primary.map(\.id))
         }
     }
 
@@ -1538,6 +1388,13 @@ struct OnboardingView: View {
         return values.isEmpty ? nil : values
     }
 
+    private func setBackupRestoreError(_ formatKey: String, comment: String, error: Error) {
+        backupRestoreError = String.localizedStringWithFormat(
+            NSLocalizedString(formatKey, comment: comment),
+            error.localizedDescription
+        )
+    }
+
     private func handleBackupImportResult(_ result: Result<[URL], Error>) {
         switch result {
         case .success(let urls):
@@ -1545,23 +1402,15 @@ struct OnboardingView: View {
             Task { @MainActor in
                 do {
                     try url.withSecurityScopedAccess { accessibleURL in
-                        let data = try Data(contentsOf: accessibleURL)
-                        let backup = try BackupManager.importData(from: data)
-                        pendingBackup = backup
+                        pendingBackup = try BackupManager.importData(from: Data(contentsOf: accessibleURL))
                         showingRestoreBackupConfirmation = true
                     }
                 } catch {
-                    backupRestoreError = String.localizedStringWithFormat(
-                        NSLocalizedString("Failed to read backup: %@", comment: "Backup import read failure"),
-                        error.localizedDescription
-                    )
+                    setBackupRestoreError("Failed to read backup: %@", comment: "Backup import read failure", error: error)
                 }
             }
         case .failure(let error):
-            backupRestoreError = String.localizedStringWithFormat(
-                NSLocalizedString("Import failed: %@", comment: "Backup import failure"),
-                error.localizedDescription
-            )
+            setBackupRestoreError("Import failed: %@", comment: "Backup import failure", error: error)
         }
     }
 
@@ -1572,10 +1421,7 @@ struct OnboardingView: View {
         do {
             try await BackupManager.restoreBackup(backup, filterManager: filterManager)
         } catch {
-            backupRestoreError = String.localizedStringWithFormat(
-                NSLocalizedString("Import failed: %@", comment: "Backup import failure"),
-                error.localizedDescription
-            )
+            setBackupRestoreError("Import failed: %@", comment: "Backup import failure", error: error)
             return
         }
         restoredFromBackup = true

@@ -11,38 +11,19 @@ import wBlockCoreService
 // Consolidated catalog, setup, migrations, presentation, duplicates, basic mode,
 // apply baseline/progress, Safari setup query isolation, and AdGuard syntax highlighter suite.
 
-private func fail(_ message: String) -> Never {
-    fputs("FAIL: \(message)\n", stderr)
-    exit(1)
-}
-
-private func expect(_ condition: Bool, _ message: String) {
-    if !condition { fail(message) }
-}
-
+private func fail(_ message: String) -> Never { fputs("FAIL: \(message)\n", stderr); exit(1) }
+private func expect(_ condition: Bool, _ message: String) { if !condition { fail(message) } }
 private func expectEqual<T: Equatable>(_ actual: T, _ expected: T, _ message: String) {
     if actual != expected { fail("\(message)\nactual: \(actual)\nexpected: \(expected)") }
 }
-
 private final class TestCatalogLoader: FilterListLoader {
-    let container: URL
-    init(container: URL) { self.container = container }
+    let container: URL; init(container: URL) { self.container = container }
     override func getSharedContainerURL() -> URL? { container }
 }
-
 private final class SafariQueryProbe: @unchecked Sendable {
-    private let lock = NSLock()
-    private var calls = 0
-    private var offMainCalls = 0
-    func record() {
-        lock.lock(); defer { lock.unlock() }
-        calls += 1
-        if !Thread.isMainThread { offMainCalls += 1 }
-    }
-    func verify(expected: Int) -> Bool {
-        lock.lock(); defer { lock.unlock() }
-        return calls == expected && offMainCalls == 0
-    }
+    private let lock = NSLock(); private var calls = 0, offMainCalls = 0
+    func record() { lock.withLock { calls += 1; if !Thread.isMainThread { offMainCalls += 1 } } }
+    func verify(expected: Int) -> Bool { lock.withLock { calls == expected && offMainCalls == 0 } }
 }
 
 @main
@@ -96,6 +77,10 @@ struct CatalogAndAppPresentationSuite {
         let named = FilterList(name: "🔒 Mine", url: URL(string: "https://example.com/mine.txt")!, category: .custom, isCustom: true, hasUserProvidedName: true)
         expectEqual(FilterListSetup.hydrate([locked, named], defaults: defaults).map(\.name), ["Privacy Essentials", "🔒 Mine"], "emoji strip policy")
         expectEqual(FilterListContentProcessing.parseMetadata(from: "! Title: 🔒 Privacy Essentials 2\n").title, "Privacy Essentials 2", "metadata emoji strip")
+        for hidden in [FilterListCategory.all, .scripts, .scriptOther] {
+            var bad = inline; bad.category = hidden
+            expectEqual(FilterListSetup.hydrate([bad], defaults: defaults).map(\.category), [.custom], "hidden custom category normalizes to Custom")
+        }
     }
 
     // MARK: - 2. ForeignFilterGroups & Regional Fallbacks
@@ -254,20 +239,13 @@ struct CatalogAndAppPresentationSuite {
         let loader = TestCatalogLoader(container: container)
 
         for (url, trusted) in [
-            ("https://filters.adtidy.org/extension/chromium/filters/2.txt", true),
-            ("https://filters.adtidy.org/extension/ublock/filters/2_without_easylist.txt", true),
-            ("https://filters.adtidy.org/extension/ublock/filters/4.txt", true),
-            ("https://filters.adtidy.org/ios/filters/20.txt", true),
-            ("https://filters.adtidy.org/ios/filters/101.txt", false),
-            ("https://raw.githubusercontent.com/AdguardTeam/FiltersRegistry/master/platforms/extension/safari/filters/17_optimized.txt", true),
-            ("https://raw.githubusercontent.com/AdguardTeam/AdguardFilters/master/BaseFilter/sections/general.txt", true),
-            ("https://filters.adtidy.org/extension/chromium/filters/101.txt", false),
-            ("https://raw.githubusercontent.com/AdguardTeam/FiltersRegistry/master/platforms/extension/safari/filters/118_optimized.txt", false),
-            ("https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/filters.txt", true),
-            ("https://cdn.jsdelivr.net/gh/uBlockOrigin/uAssetsCDN@main/filters/filters.txt", true),
-            ("http://ublockorigin.github.io/uAssets/filters/filters.txt", false),
-            ("https://raw.githubusercontent.com/uBlockOrigin/../other/repo/main/list.txt", false),
-            ("https://raw.githubusercontent.com/uBlockOrigin/%2e%2e/other/repo/main/list.txt", false),
+            ("https://filters.adtidy.org/extension/chromium/filters/2.txt", true), ("https://filters.adtidy.org/extension/ublock/filters/2_without_easylist.txt", true),
+            ("https://filters.adtidy.org/extension/ublock/filters/4.txt", true), ("https://filters.adtidy.org/ios/filters/20.txt", true),
+            ("https://filters.adtidy.org/ios/filters/101.txt", false), ("https://raw.githubusercontent.com/AdguardTeam/FiltersRegistry/master/platforms/extension/safari/filters/17_optimized.txt", true),
+            ("https://raw.githubusercontent.com/AdguardTeam/AdguardFilters/master/BaseFilter/sections/general.txt", true), ("https://filters.adtidy.org/extension/chromium/filters/101.txt", false),
+            ("https://raw.githubusercontent.com/AdguardTeam/FiltersRegistry/master/platforms/extension/safari/filters/118_optimized.txt", false), ("https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/filters.txt", true),
+            ("https://cdn.jsdelivr.net/gh/uBlockOrigin/uAssetsCDN@main/filters/filters.txt", true), ("http://ublockorigin.github.io/uAssets/filters/filters.txt", false),
+            ("https://raw.githubusercontent.com/uBlockOrigin/../other/repo/main/list.txt", false), ("https://raw.githubusercontent.com/uBlockOrigin/%2e%2e/other/repo/main/list.txt", false),
             ("https://cdn.jsdelivr.net/gh/uBlockOrigin/../other/repo/list.txt", false),
         ] { expectEqual(FilterList(name: "t", url: URL(string: url)!, category: .ads).isTrustedSource, trusted, "trust \(url)") }
 
@@ -508,6 +486,10 @@ struct CatalogAndAppPresentationSuite {
         let renamed = FilterList(id: x.id, name: "renamed", url: x.url, category: .ads)
         let res = ApplyFilterConfiguration.acknowledging(a.id, in: [renamed, a].map(ApplyFilterConfiguration.init), baseline: [x, gone].map(ApplyFilterConfiguration.init))
         expect(res.map(\.id) == [x.id, a.id, gone.id] && res[0].name == "x", "unrelated edits stay pending")
+        let titled = FilterList(id: a.id, name: "header title", url: a.url, category: .ads)
+        expectEqual(ApplyFilterConfiguration.adopting([gone, titled, x], in: [x, a, b]), [x, a].map(ApplyFilterConfiguration.init), "adopted baseline keeps current order and ignores header title")
+        let userRenamed = FilterList(id: x.id, name: "mine", url: x.url, category: .ads, hasUserProvidedName: true)
+        expect(ApplyFilterConfiguration.adopting([x], in: [userRenamed]) != [ApplyFilterConfiguration(userRenamed)], "user rename stays pending")
     }
 
     // MARK: - 7. ApplyProgressPresentation
@@ -740,23 +722,18 @@ struct CatalogAndAppPresentationSuite {
             let actual = hl.tokenize(input)
             expect(actual.count == expected.count && zip(actual, expected).allSatisfy { $0.0.token == $0.1.0 && $0.0.str == $0.1.1 }, "tokenize \(input.debugDescription)")
         }
-        check("@@|https://example.org/unified/someJsFile.js$domain=domain.one.com|domaintwo.com", [(.exception, "@@"), (.plain, "|https://example.org/unified/someJsFile.js"), (.modifier, "$domain=domain.one.com|domaintwo.com")])
-        check("||example.com/assets/Cookie.$stylesheet,script", [(.urlBlocking, "||"), (.plain, "example.com/assets/Cookie."), (.modifier, "$stylesheet,script")])
-        check("@@||example.org^", [(.exception, "@@"), (.plain, "||example.org^")])
-        check("example.com.it#@##some-sdk", [(.plain, "example.com.it"), (.elementHiding, "#@#"), (.plain, "#some-sdk")])
-        check("example.com#@#.cookie-confirm", [(.plain, "example.com"), (.elementHiding, "#@#"), (.plain, ".cookie-confirm")])
-        check("/example.org/", [(.regexPattern, "/example.org/")])
-        for c in ["!comment", "!", "!!", "! comment", "!#comment", "!+comment", "! ####", "#", "# #", "#comment", "# comment", "#+comment", "# ####"] {
-            check(c, [(.comment, c)])
-        }
-        check("##", [(.elementHiding, "##")])
-        check("example.com#%#//scriptlet('foo')", [(.scriptlet, "example.com#%#//scriptlet('foo')")])
-        check("example.com#$#body { background: #333; }", [(.plain, "example.com"), (.elementHiding, "#$#"), (.plain, "body { background: #333; }")])
-        check("||example.org^$~script,~image", [(.urlBlocking, "||"), (.plain, "example.org^"), (.modifier, "$~script,~image")])
-        check(" !", [(.plain, " !")])
-        check("#########################", [(.elementHiding, "########################"), (.plain, "#")])
-        check("$$$$$", [(.htmlFiltering, "$$$$$")])
-        check("", []); expectEqual(hl.highlight("").length, 0, "empty highlight")
+        for (input, expected) in [
+            ("@@|https://example.org/unified/someJsFile.js$domain=domain.one.com|domaintwo.com", [(.exception, "@@"), (.plain, "|https://example.org/unified/someJsFile.js"), (.modifier, "$domain=domain.one.com|domaintwo.com")]),
+            ("||example.com/assets/Cookie.$stylesheet,script", [(.urlBlocking, "||"), (.plain, "example.com/assets/Cookie."), (.modifier, "$stylesheet,script")]),
+            ("@@||example.org^", [(.exception, "@@"), (.plain, "||example.org^")]), ("example.com.it#@##some-sdk", [(.plain, "example.com.it"), (.elementHiding, "#@#"), (.plain, "#some-sdk")]),
+            ("example.com#@#.cookie-confirm", [(.plain, "example.com"), (.elementHiding, "#@#"), (.plain, ".cookie-confirm")]), ("/example.org/", [(.regexPattern, "/example.org/")]),
+            ("##", [(.elementHiding, "##")]), ("example.com#%#//scriptlet('foo')", [(.scriptlet, "example.com#%#//scriptlet('foo')")]),
+            ("example.com#$#body { background: #333; }", [(.plain, "example.com"), (.elementHiding, "#$#"), (.plain, "body { background: #333; }")]),
+            ("||example.org^$~script,~image", [(.urlBlocking, "||"), (.plain, "example.org^"), (.modifier, "$~script,~image")]),
+            (" !", [(.plain, " !")]), ("#########################", [(.elementHiding, "########################"), (.plain, "#")]), ("$$$$$", [(.htmlFiltering, "$$$$$")]), ("", []),
+        ] as [(String, [(AdGuardSyntaxHighlighter.TokenType, String)])] { check(input, expected) }
+        for c in ["!comment", "!", "!!", "! comment", "!#comment", "!+comment", "! ####", "#", "# #", "#comment", "# comment", "#+comment", "# ####"] { check(c, [(.comment, c)]) }
+        expectEqual(hl.highlight("").length, 0, "empty highlight")
 
         let crlf = "! comment\r\n[Section]\r\n||ads.example.com^$script\r\nexample.com##.ad\r\n/ads\\/banner/\r\n//\r\n/\r\n"
         check(crlf, [

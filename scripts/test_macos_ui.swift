@@ -6,68 +6,34 @@ import SwiftUI
 // ListDisplayOrder + StableSnapshot sync, AppTabView selection isolation,
 // MainWindowFrameRestorer, and SwipeBackNavigation.
 
-private func fail(_ message: String) -> Never {
-    fputs("FAIL: \(message)\n", stderr)
-    exit(1)
-}
-
-private func expect(_ condition: Bool, _ message: String) {
-    if !condition { fail(message) }
-}
-
-private extension NSView {
-    var allDescendants: [NSView] { [self] + subviews.flatMap(\.allDescendants) }
-}
-
-@MainActor private func pumpRunLoop(_ seconds: TimeInterval = 0.2) {
-    RunLoop.main.run(until: Date().addingTimeInterval(seconds))
-}
-
+private func fail(_ message: String) -> Never { fputs("FAIL: \(message)\n", stderr); exit(1) }
+private func expect(_ condition: Bool, _ message: String) { if !condition { fail(message) } }
+private extension NSView { var allDescendants: [NSView] { [self] + subviews.flatMap(\.allDescendants) } }
+@MainActor private func pumpRunLoop(_ seconds: TimeInterval = 0.2) { RunLoop.main.run(until: Date().addingTimeInterval(seconds)) }
 @MainActor private func settle(_ host: NSView) async throws {
-    host.layoutSubtreeIfNeeded()
-    try await Task.sleep(nanoseconds: 80_000_000)
-    host.layoutSubtreeIfNeeded()
+    host.layoutSubtreeIfNeeded(); try await Task.sleep(nanoseconds: 80_000_000); host.layoutSubtreeIfNeeded()
 }
-
-// MARK: - DragInfo Fixture
 
 @MainActor private final class DragInfo: NSObject, NSDraggingInfo {
-    var draggingDestinationWindow: NSWindow?
-    var draggingSourceOperationMask: NSDragOperation = .move
-    var draggingLocation = NSPoint.zero
-    var draggedImageLocation = NSPoint.zero
+    var draggingDestinationWindow: NSWindow?; var draggingSourceOperationMask: NSDragOperation = .move
+    var draggingLocation = NSPoint.zero; var draggedImageLocation = NSPoint.zero
     nonisolated var draggedImage: NSImage? { nil }
-    let draggingPasteboard = NSPasteboard.withUniqueName()
-    var draggingSource: Any?
-    var draggingSequenceNumber = 1
-    var draggingFormation = NSDraggingFormation.none
-    var animatesToDestination = false
+    let draggingPasteboard = NSPasteboard.withUniqueName(); var draggingSource: Any?; var draggingSequenceNumber = 1
+    var draggingFormation = NSDraggingFormation.none; var animatesToDestination = false
     let draggingItem = NSDraggingItem(pasteboardWriter: NSPasteboardItem())
-    var numberOfValidItemsForDrop = 1
-    var springLoadingHighlight = NSSpringLoadingHighlight.none
+    var numberOfValidItemsForDrop = 1; var springLoadingHighlight = NSSpringLoadingHighlight.none
     func slideDraggedImage(to screenPoint: NSPoint) {}
     nonisolated override func namesOfPromisedFilesDropped(atDestination dropDestination: URL) -> [String]? { nil }
     func resetSpringLoading() {}
-    func enumerateDraggingItems(options: NSDraggingItemEnumerationOptions, for view: NSView?, classes: [AnyClass],
-                                searchOptions: [NSPasteboard.ReadingOptionKey: Any],
-                                using block: (NSDraggingItem, Int, UnsafeMutablePointer<ObjCBool>) -> Void) {
-        var stop = ObjCBool(false)
-        block(draggingItem, 0, &stop)
+    func enumerateDraggingItems(options: NSDraggingItemEnumerationOptions, for view: NSView?, classes: [AnyClass], searchOptions: [NSPasteboard.ReadingOptionKey: Any], using block: (NSDraggingItem, Int, UnsafeMutablePointer<ObjCBool>) -> Void) {
+        var stop = ObjCBool(false); block(draggingItem, 0, &stop)
     }
-    func setID(_ id: UUID) {
-        draggingPasteboard.clearContents()
-        draggingPasteboard.setString(id.uuidString, forType: MacReorderableList.Coordinator.dragType)
-    }
+    func setID(_ id: UUID) { draggingPasteboard.clearContents(); draggingPasteboard.setString(id.uuidString, forType: MacReorderableList.Coordinator.dragType) }
 }
-
-// MARK: - Popover Fixtures
 
 private struct PopoverItem: Identifiable { let id: Int }
 private final class PopoverModel: ObservableObject { @Published var selected: PopoverItem? }
-private final class PopoverBox {
-    var buttons: [Int: NSView] = [:]
-    let rowIDs = (0..<8).map { _ in UUID() }
-}
+private final class PopoverBox { var buttons: [Int: NSView] = [:]; let rowIDs = (0..<8).map { _ in UUID() } }
 private struct AnchorMarker: NSViewRepresentable {
     let id: Int; let box: PopoverBox
     func makeNSView(context: Context) -> NSView { let v = NSView(); box.buttons[id] = v; return v }
@@ -78,12 +44,9 @@ private struct PopoverFixture: View {
     var body: some View {
         HStack(spacing: 120) {
             ForEach([1, 2], id: \.self) { id in
-                Button("Info \(id)") { model.selected = PopoverItem(id: id) }
-                    .background(AnchorMarker(id: id, box: box)).infoPopoverAnchor(id)
+                Button("Info \(id)") { model.selected = PopoverItem(id: id) }.background(AnchorMarker(id: id, box: box)).infoPopoverAnchor(id)
             }
-        }
-        .padding(40)
-        .infoPresentation(item: $model.selected) { Text("Info \($0.id)").frame(width: 160, height: 80) }
+        }.padding(40).infoPresentation(item: $model.selected) { Text("Info \($0.id)").frame(width: 160, height: 80) }
     }
 }
 private struct ClippedPopoverFixture: View {
@@ -97,8 +60,7 @@ private struct ClippedPopoverFixture: View {
                         .buttonStyle(.plain).background(AnchorMarker(id: idx, box: box)).infoPopoverAnchor(idx)
                 }.padding(16).frame(height: 70)
             }
-        })], header: AnyView(EmptyView()), onMove: { _ in false })
-            .scrollingUnderToolbar()
+        })], header: AnyView(EmptyView()), onMove: { _ in false }).scrollingUnderToolbar()
             .infoPresentation(item: $model.selected) { _ in Text("Details").frame(width: 420, height: 640) }
     }
 }
@@ -108,43 +70,27 @@ private struct NameAnchoredRowFixture: View {
         VStack {
             Spacer()
             HStack {
-                VStack(alignment: .leading) {
-                    Text("Wide Filter Row").infoPopoverAnchor(1, capturesClicks: false)
-                    Text("Secondary description spanning across the row")
-                }
-                Spacer(minLength: 0)
-                Toggle("", isOn: .constant(true)).labelsHidden()
+                VStack(alignment: .leading) { Text("Wide Filter Row").infoPopoverAnchor(1, capturesClicks: false); Text("Secondary description spanning across the row") }
+                Spacer(minLength: 0); Toggle("", isOn: .constant(true)).labelsHidden()
             }.padding(.horizontal, 32)
             Spacer()
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .infoPresentation(item: $model.selected) { _ in Text("Filter Info").frame(width: 460, height: 640) }
+        }.frame(maxWidth: .infinity, maxHeight: .infinity).infoPresentation(item: $model.selected) { _ in Text("Filter Info").frame(width: 460, height: 640) }
     }
 }
 private struct HeaderPopoverFixture: View {
     @ObservedObject var model: PopoverModel
     var body: some View {
-        MacReorderableList(
-            sections: [MacListSection(id: "s1", header: AnyView(Text("Ads")), rows: [MacListRow(UUID()) { Text("Row").padding(16) }])],
-            header: AnyView(HStack {
-                Button("Safari Rules") { model.selected = PopoverItem(id: 99) }.buttonStyle(.plain).padding(12).infoPopoverAnchor(99)
-            }.padding(.vertical, 16)),
-            onMove: { _ in false }
-        )
-        .scrollingUnderToolbar()
-        .infoPresentation(item: $model.selected, arrowEdge: .bottom) { _ in Text("Safari Rule Capacity").frame(width: 340, height: 420) }
+        MacReorderableList(sections: [MacListSection(id: "s1", header: AnyView(Text("Ads")), rows: [MacListRow(UUID()) { Text("Row").padding(16) }])],
+                           header: AnyView(HStack { Button("Safari Rules") { model.selected = PopoverItem(id: 99) }.buttonStyle(.plain).padding(12).infoPopoverAnchor(99) }.padding(.vertical, 16)),
+                           onMove: { _ in false }).scrollingUnderToolbar()
+            .infoPresentation(item: $model.selected, arrowEdge: .bottom) { _ in Text("Safari Rule Capacity").frame(width: 340, height: 420) }
     }
 }
 
-// MARK: - Tab & Swipe-Back Fixtures
-
-@MainActor private final class TabCounts {
-    var parents = 0; var pages: [String: Int] = [:]; var values: [String: Int] = [:]; var identities: [String: UUID] = [:]
-}
+@MainActor private final class TabCounts { var parents = 0; var pages: [String: Int] = [:]; var values: [String: Int] = [:]; var identities: [String: UUID] = [:] }
 @MainActor private final class TabContentModel: ObservableObject { @Published var value = 0 }
 private struct TabPage: View {
-    let name: String; let value: Int; let counts: TabCounts
-    @State private var identity = UUID()
+    let name: String; let value: Int; let counts: TabCounts; @State private var identity = UUID()
     var body: some View {
         let _ = { counts.pages[name, default: 0] += 1; counts.values[name] = value; counts.identities[name] = identity }()
         Text("\(name) \(value)")
@@ -154,27 +100,21 @@ private struct TabFixture: View {
     @State var selection: AppTabSelection; @ObservedObject var model: TabContentModel; let counts: TabCounts
     var body: some View {
         let _ = { counts.parents += 1 }()
-        AppTabView(selection: selection,
-                   filters: TabPage(name: "Filters", value: model.value, counts: counts),
-                   userscripts: TabPage(name: "Userscripts", value: model.value, counts: counts),
-                   settings: TabPage(name: "Settings", value: model.value, counts: counts))
+        AppTabView(selection: selection, filters: TabPage(name: "Filters", value: model.value, counts: counts),
+                   userscripts: TabPage(name: "Userscripts", value: model.value, counts: counts), settings: TabPage(name: "Settings", value: model.value, counts: counts))
     }
 }
-
 private final class NavModel: ObservableObject { @Published var pushed = false }
 private struct SwipeBackFixtureView: View {
     @ObservedObject var model: NavModel
     var body: some View {
         NavigationStack {
-            Form {
-                Section("Websites") { Text("Site Settings"); Text("Element Zapper") }
-                Section("Advanced") { Text("View Logs"); Text("Background Diagnostics") }
-            }
-            .formStyle(.grouped).swipeBackRootCompat()
-            .navigationDestination(isPresented: $model.pushed) {
-                Form { Section("Site Settings") { Text("example.com"); Text("improving.duckduckgo.com") } }
-                    .formStyle(.grouped).navigationTitle("Site Settings").swipeBackNavigationCompat()
-            }
+            Form { Section("Websites") { Text("Site Settings"); Text("Element Zapper") }; Section("Advanced") { Text("View Logs"); Text("Background Diagnostics") } }
+                .formStyle(.grouped).swipeBackRootCompat()
+                .navigationDestination(isPresented: $model.pushed) {
+                    Form { Section("Site Settings") { Text("example.com"); Text("improving.duckduckgo.com") } }
+                        .formStyle(.grouped).navigationTitle("Site Settings").swipeBackNavigationCompat()
+                }
         }
     }
 }
@@ -182,30 +122,16 @@ private struct SwipeBackFixtureView: View {
 @main @MainActor
 struct MacOSUISuite {
     private static func runAsync(_ body: @escaping @MainActor () async throws -> Void) throws {
-        var done = false
-        var thrown: Error?
-        Task { @MainActor in
-            do { try await body() } catch { thrown = error }
-            done = true
-        }
+        var done = false, thrown: Error?
+        Task { @MainActor in do { try await body() } catch { thrown = error }; done = true }
         while !done { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
         if let thrown { throw thrown }
     }
 
     static func main() throws {
         NSApplication.shared.setActivationPolicy(.prohibited)
-
-        try runAsync {
-            try await testNativeListReordering()
-            try await testNativeListHeaderHeightsAndCentering()
-            await testListDisplayOrderSync()
-        }
-        testInfoPopoverState()
-        testPopoverWindowShield()
-        testTabSelectionIsolation()
-        testMainWindowFrameRestore()
-        testSwipeBackNavigation()
-
+        try runAsync { try await testNativeListReordering(); try await testNativeListHeaderHeightsAndCentering(); await testListDisplayOrderSync() }
+        testInfoPopoverState(); testPopoverWindowShield(); testTabSelectionIsolation(); testMainWindowFrameRestore(); testSwipeBackNavigation()
         print("PASS: macOS UI suite (8 sections)")
     }
 
@@ -790,75 +716,55 @@ struct MacOSUISuite {
         expect(!MainWindowFrameRestorer().adopt(panel), "ignores NSPanel")
     }
 
-    // MARK: - 8. SwipeBackNavigation
-
     private static func testSwipeBackNavigation() {
         var s = SwipeBackGestureState()
-        expect(s.handleScroll(phase: .began, hasMomentum: true, dx: 24, dy: 0, swipeEnabled: true, reduceMotion: false) == .passThrough && s.mode == .idle, "ignores momentum")
-        expect(s.handleScroll(phase: .began, hasMomentum: false, dx: 2, dy: 3, swipeEnabled: true, reduceMotion: false) == .passThrough && s.mode == .pendingAxis(dx: 2, dy: 3), "pending axis")
-        expect(s.handleScroll(phase: .changed, hasMomentum: false, dx: 1, dy: 10, swipeEnabled: true, reduceMotion: false) == .passThrough && s.mode == .idle, "vertical rejects")
-        expect(s.handleScroll(phase: .began, hasMomentum: false, dx: -12, dy: 0, swipeEnabled: true, reduceMotion: false) == .passThrough && s.mode == .idle, "leftward rejects")
-        expect(s.handleScroll(phase: .began, hasMomentum: false, dx: 12, dy: 0, swipeEnabled: false, reduceMotion: false) == .passThrough && s.mode == .idle, "disabled rejects")
-
-        expect(s.handleScroll(phase: .began, hasMomentum: false, dx: 10, dy: 1, swipeEnabled: true, reduceMotion: false) == .startTracking && s.isActiveTracking, "fast flick tracks")
-        expect(s.handleTrackUpdate(amount: 0.4, phase: .changed, isComplete: false) == .update(progress: 0.4)
-               && s.handleTrackUpdate(amount: 1.0, phase: .changed, isComplete: false) == .update(progress: 1.0)
-               && s.handleTrackUpdate(amount: 0.996, phase: .ended, isComplete: false) == .commit(stop: true)
-               && s.mode == .committing && s.handleTrackUpdate(amount: 1.0, phase: [], isComplete: true) == .ignore, "commit once")
+        func scroll(_ phase: NSEvent.Phase, momentum: Bool = false, dx: CGFloat = 0, dy: CGFloat = 0, enabled: Bool = true, rm: Bool = false) -> SwipeBackGestureState.ScrollOutcome {
+            s.handleScroll(phase: phase, hasMomentum: momentum, dx: dx, dy: dy, swipeEnabled: enabled, reduceMotion: rm)
+        }
+        func track(_ amount: CGFloat, _ phase: NSEvent.Phase, complete: Bool = false) -> SwipeBackGestureState.TrackAction {
+            s.handleTrackUpdate(amount: amount, phase: phase, isComplete: complete)
+        }
+        expect(scroll(.began, momentum: true, dx: 24) == .passThrough && s.mode == .idle
+               && scroll(.began, dx: 2, dy: 3) == .passThrough && s.mode == .pendingAxis(dx: 2, dy: 3)
+               && scroll(.changed, dx: 1, dy: 10) == .passThrough && s.mode == .idle
+               && scroll(.began, dx: -12) == .passThrough && s.mode == .idle
+               && scroll(.began, dx: 12, enabled: false) == .passThrough && s.mode == .idle, "swipe rejection gates")
+        expect(scroll(.began, dx: 10, dy: 1) == .startTracking && s.isActiveTracking
+               && track(0.4, .changed) == .update(progress: 0.4) && track(1.0, .changed) == .update(progress: 1.0)
+               && track(0.996, .ended) == .commit(stop: true) && s.mode == .committing && track(1.0, [], complete: true) == .ignore, "commit once")
         s.finishCommit(); expect(s.mode == .idle, "finishCommit")
-
-        expect(s.handleScroll(phase: .mayBegin, hasMomentum: false, dx: 0, dy: 0, swipeEnabled: true, reduceMotion: false) == .passThrough
-               && s.handleScroll(phase: .changed, hasMomentum: false, dx: 9, dy: 0, swipeEnabled: true, reduceMotion: false) == .startTracking
-               && s.handleTrackUpdate(amount: -0.35, phase: .changed, isComplete: false) == .update(progress: 0.35)
-               && s.handleTrackUpdate(amount: 0.0, phase: [], isComplete: true) == .cancel(stop: false) && s.mode == .idle, "cancel settles")
-
-        expect(s.handleScroll(phase: .began, hasMomentum: false, dx: 12, dy: 0, swipeEnabled: true, reduceMotion: true) == .startTracking
-               && s.handleTrackUpdate(amount: 0.4, phase: .changed, isComplete: false) == .update(progress: 0)
-               && s.handleTrackUpdate(amount: 0.4, phase: .ended, isComplete: false) == .commit(stop: true), "reduce motion commits")
+        expect(scroll(.mayBegin) == .passThrough && scroll(.changed, dx: 9) == .startTracking
+               && track(-0.35, .changed) == .update(progress: 0.35) && track(0.0, [], complete: true) == .cancel(stop: false) && s.mode == .idle, "cancel settles")
+        expect(scroll(.began, dx: 12, rm: true) == .startTracking && track(0.4, .changed) == .update(progress: 0) && track(0.4, .ended) == .commit(stop: true), "reduce motion commits")
         s.finishCommit()
-        expect(s.handleScroll(phase: .began, hasMomentum: false, dx: 12, dy: 0, swipeEnabled: true, reduceMotion: true) == .startTracking
-               && s.handleTrackUpdate(amount: 0.15, phase: .ended, isComplete: false) == .cancel(stop: true) && s.mode == .idle, "reduce motion below threshold cancels")
+        expect(scroll(.began, dx: 12, rm: true) == .startTracking && track(0.15, .ended) == .cancel(stop: true) && s.mode == .idle, "reduce motion below threshold cancels")
 
-        // Live interactive overlay
-        let model = NavModel()
-        let host = NSHostingView(rootView: SwipeBackFixtureView(model: model))
+        let model = NavModel(), host = NSHostingView(rootView: SwipeBackFixtureView(model: model))
         let win = NSWindow(contentRect: NSRect(x: 200, y: 200, width: 640, height: 420), styleMask: [.titled, .resizable], backing: .buffered, defer: false)
         win.appearance = NSAppearance(named: .darkAqua); win.contentView = host; win.makeKeyAndOrderFront(nil)
         defer { win.orderOut(nil); win.contentView = nil }
         pumpRunLoop(0.3)
-
-        let rootMon = host.allDescendants.compactMap { $0 as? SwipeBackRootSnapshotView }.first!
-        rootMon.captureCurrentContent()
+        host.allDescendants.compactMap { $0 as? SwipeBackRootSnapshotView }.first!.captureCurrentContent()
         expect(abs((SwipeBackSnapshotCache.shared.snapshot(for: win)?.size.width ?? 0) - host.bounds.width) < 1, "root snapshot cached")
-
         model.pushed = true; pumpRunLoop(0.35)
         let backMon = host.allDescendants.compactMap { $0 as? SwipeBackMonitorView }.first!
         backMon.beginTestingInteractiveSwipe(reduceMotion: false)
-        let overlay = backMon.overlayView!
+        let overlay = backMon.overlayView!, w = overlay.bounds.width
         expect(overlay.superview === host && overlay.underlayLayer.contents != nil && overlay.foregroundContentLayer.contents != nil && overlay.foregroundLayer.backgroundColor != nil, "overlay layers")
-
-        let w = overlay.bounds.width
         backMon.applyTrackUpdate(amount: 0.4, phase: .changed, isComplete: false)
         expect(abs(overlay.foregroundLayer.position.x - w * 0.4) < 0.5 && abs(overlay.underlayLayer.position.x - (-w * 0.25 * 0.6)) < 0.5 && model.pushed, "1:1 tracking & parallax")
-
-        backMon.applyTrackUpdate(amount: 0.2, phase: .ended, isComplete: false)
-        backMon.applyTrackUpdate(amount: 0.0, phase: [], isComplete: true)
+        backMon.applyTrackUpdate(amount: 0.2, phase: .ended, isComplete: false); backMon.applyTrackUpdate(amount: 0.0, phase: [], isComplete: true)
         expect(backMon.overlayView == nil && overlay.superview == nil && model.pushed, "cancel removes overlay")
-
-        win.setContentSize(NSSize(width: 760, height: 460)); pumpRunLoop(0.15)
-        backMon.beginTestingInteractiveSwipe(reduceMotion: false)
+        win.setContentSize(NSSize(width: 760, height: 460)); pumpRunLoop(0.15); backMon.beginTestingInteractiveSwipe(reduceMotion: false)
         expect(backMon.overlayView?.underlayLayer.contents == nil, "mismatched snapshot skipped")
         backMon.applyTrackUpdate(amount: 0.0, phase: .cancelled, isComplete: true)
-
-        win.setContentSize(NSSize(width: 640, height: 420)); pumpRunLoop(0.15)
-        backMon.beginTestingInteractiveSwipe(reduceMotion: false)
+        win.setContentSize(NSSize(width: 640, height: 420)); pumpRunLoop(0.15); backMon.beginTestingInteractiveSwipe(reduceMotion: false)
         expect(backMon.overlayView?.underlayLayer.contents != nil, "restored size uses snapshot")
         var stop: ObjCBool = false
         backMon.applyTrackUpdate(amount: 0.55, phase: .changed, isComplete: false, stop: &stop); expect(!stop.boolValue && model.pushed, "mid-drag no stop")
         backMon.applyTrackUpdate(amount: 0.996, phase: .ended, isComplete: false, stop: &stop); expect(stop.boolValue, "tail snap stops")
         pumpRunLoop(0.35)
         expect(!model.pushed && host.subviews.allSatisfy { !($0 is SwipeBackTransitionOverlayView) } && SwipeBackSnapshotCache.shared.snapshot(for: win) == nil, "commit pops & cleans up")
-
         model.pushed = true; pumpRunLoop(0.35)
         let rmMon = host.allDescendants.compactMap { $0 as? SwipeBackMonitorView }.first!
         rmMon.beginTestingInteractiveSwipe(reduceMotion: true); expect(rmMon.overlayView == nil, "RM no overlay")

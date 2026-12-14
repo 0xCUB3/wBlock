@@ -8,23 +8,33 @@ import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import vm from "node:vm";
 import {
-  BACKGROUND_FILES,
-  createSuite,
-  deferred,
-  makeBackgroundHarness,
-  readRepo,
-  resDir,
-  settle,
-  sleep,
-  withMockEnv,
+  BACKGROUND_FILES, createSuite, deferred, makeBackgroundHarness, readRepo, resDir, settle, sleep, withMockEnv,
 } from "./helpers/extension-harness.mjs";
 
 const suite = createSuite("background DNR, GPC, action-state, shut-out tab, and $popup checks");
 const { check } = suite;
-
 const canonicalSource = readRepo("extension-src", "background.js");
 const bundleSource = readRepo("wBlock Scripts (iOS)", "Resources", "background.js");
 const emptyPayload = { payload: { css: [], procedural: [], scriptlets: [], engineTimestamp: 1 } };
+const mkRP = (id, param, condition = { urlFilter: `^${param}=` }, priority = 1) => ({
+  id, priority, action: { type: "redirect", redirect: { transform: { queryTransform: { removeParams: [param] } } } }, condition,
+});
+const mkAllow = (id, condition = {}, priority = 10000) => ({ id, priority, action: { type: "allow" }, condition });
+const mkExtRedir = (id, extensionPath, priority = 15000, condition = {}) => ({ id, priority, action: { type: "redirect", redirect: { extensionPath } }, condition });
+const rpPage = (version, rules, extra = {}) => (m) => ({
+  ok: true, version, count: rules.length, rules: m.offset === 0 ? rules : [], ruleIdBase: 1500000, ruleIdLimit: 1650000, ...extra,
+});
+const paged = (version, list) => (m) => ({
+  ok: true, version, count: list.length, rules: list.slice(m.offset, m.offset + (m.limit || 250)), ruleIdBase: 1500000, ruleIdLimit: 1650000,
+});
+const mkStartupResp = (extra = {}) => ({
+  ok: true,
+  dynamicScripts: { userScriptsActive: false, zapperActive: false, zapperHosts: [], zapperPaused: false, hasAnyZapperHostState: false },
+  noAutoplay: { active: false }, globalPrivacyControl: { enabled: false },
+  removeParamDNR: { ok: true, version: "rp-combo", count: 1, rules: [], unchanged: true, ruleIdBase: 1500000, ruleIdLimit: 1650000 },
+  blockedCountDNR: { ok: true, enabled: false, version: "", count: 0, rules: [], unchanged: true },
+  ...extra,
+});
 
 // 1. RemoveParam DNR compatibility, capacity, atomicity, isolation, and Safari 17 regexSubstitution.
 {
@@ -33,20 +43,20 @@ const emptyPayload = { payload: { css: [], procedural: [], scriptlets: [], engin
       source,
       nativeHandler: (m) => (m.action === "getCleanPageURL" ? { ok: true, cleanUrl: "https://docs.example/?keep=1" } : emptyPayload),
     });
-    const res = await st.onMessage({ action: "wblock:getCleanURL", url: "https://docs.example/?utm_new=x&keep=1" });
-    check(`[${label}] wblock:getCleanURL uses native source selectors`, res.cleanUrl === "https://docs.example/?keep=1");
+    const sender = { tab: { id: 7, url: "https://docs.example/?utm_new=x&keep=1" }, frameId: 0, url: "https://docs.example/?utm_new=x&keep=1" };
+    const res = await st.onMessage({ action: "wblock:getCleanURL", url: "https://docs.example/?utm_new=x&keep=1" }, sender);
+    const cross = await st.onMessage({ action: "wblock:getCleanURL", url: "https://other.example/?utm_new=x" }, sender);
+    check(`[${label}] wblock:getCleanURL uses native source selectors and rejects cross-origin URLs`,
+      res.cleanUrl === "https://docs.example/?keep=1" && cross.cleanUrl === "https://other.example/?utm_new=x");
   }
 
   // Legacy Safari rule downgrades & atomic replacement
   const legacyRules = [
-    { id: 1500000, priority: 20000, action: { type: "allow" }, condition: { requestDomains: ["disabled.example"], resourceTypes: ["main_frame"] } },
-    { id: 1500001, priority: 1, action: { type: "redirect", redirect: { transform: { queryTransform: { removeParams: ["utm"] } } } }, condition: { initiatorDomains: ["page.example"], urlFilter: "^utm=" } },
-    { id: 1500002, priority: 1, action: { type: "redirect", redirect: { transform: { queryTransform: { removeParams: ["id"] } } } }, condition: { requestDomains: ["target.example"], urlFilter: "^id=" } },
+    mkAllow(1500000, { requestDomains: ["disabled.example"], resourceTypes: ["main_frame"] }, 20000),
+    mkRP(1500001, "utm", { initiatorDomains: ["page.example"], urlFilter: "^utm=" }),
+    mkRP(1500002, "id", { requestDomains: ["target.example"], urlFilter: "^id=" }),
   ];
-  const leg = makeBackgroundHarness({
-    source: canonicalSource, dnrLimit: null,
-    removeParamHandler: (m) => ({ ok: true, version: "legacy", count: legacyRules.length, rules: m.offset === 0 ? legacyRules : [], ruleIdBase: 1500000, ruleIdLimit: 1650000 }),
-  });
+  const leg = makeBackgroundHarness({ source: canonicalSource, dnrLimit: null, removeParamHandler: rpPage("legacy", legacyRules) });
   await settle(20);
   const up = leg.dnrUpdates[0];
   check("old Safari DNR uses one atomic replacement with host URL filters and drops initiator rules",
@@ -56,131 +66,91 @@ const emptyPayload = { payload: { css: [], procedural: [], scriptlets: [], engin
       && up.addRules.some((r) => r.id === 1500002 && r.condition.urlFilter === "||target.example^*^id="));
 
   for (const [label, source] of [["canonical", canonicalSource], ["bundle", bundleSource]]) {
-    const excRules = [
-      { id: 1500000, priority: 10000, action: { type: "allow" }, condition: { excludedRequestDomains: ["exception.example"], urlFilter: "^p=" } },
-      { id: 1500001, priority: 1, action: { type: "redirect", redirect: { transform: { queryTransform: { removeParams: ["p"] } } } }, condition: { urlFilter: "^p=" } },
-    ];
-    const st = makeBackgroundHarness({
-      source, dnrLimit: null,
-      removeParamHandler: (m) => ({ ok: true, version: "legacy-exc", count: excRules.length, rules: m.offset === 0 ? excRules : [], ruleIdBase: 1500000, ruleIdLimit: 1650000 }),
-    });
+    const excRules = [mkAllow(1500000, { excludedRequestDomains: ["exception.example"], urlFilter: "^p=" }), mkRP(1500001, "p")];
+    const st = makeBackgroundHarness({ source, dnrLimit: null, removeParamHandler: rpPage("legacy-exc", excRules) });
     await settle(20);
     check(`[${label}] old Safari never widens redirects by dropping unsupported exception`, st.dnrUpdates[0]?.addRules?.length === 0);
   }
 
   // Capacity bounds: 5000 fallback vs 30000 modern, protective priority, protective overflow
-  const manyRules = Array.from({ length: 5100 }, (_, i) => ({
-    id: 1500000 + i, priority: 1,
-    action: { type: "redirect", redirect: { transform: { queryTransform: { removeParams: ["p"] } } } },
-    condition: { urlFilter: "^p=", resourceTypes: ["main_frame"] },
-  }));
-  const paged = (ver, list) => (m) => ({
-    ok: true, version: ver, count: list.length,
-    rules: list.slice(m.offset, m.offset + (m.limit || 250)), ruleIdBase: 1500000, ruleIdLimit: 1650000,
-  });
+  const manyRules = Array.from({ length: 5100 }, (_, i) => mkRP(1500000 + i, "p", { urlFilter: "^p=", resourceTypes: ["main_frame"] }));
   const capLegacy = makeBackgroundHarness({ source: canonicalSource, dnrLimit: null, removeParamHandler: paged("legacy-cap", manyRules) });
   const capModern = makeBackgroundHarness({ source: canonicalSource, dnrLimit: 30000, removeParamHandler: paged("modern-cap", manyRules) });
   await settle(40);
   check("fallback capacity caps at 5000 while modern runtime keeps 5100",
     capLegacy.dnrUpdates[0]?.addRules?.length === 5000 && capModern.dnrUpdates[0]?.addRules?.length === 5100);
 
-  const redirects6 = Array.from({ length: 6 }, (_, i) => ({
-    id: 1500100 + i, priority: 1,
-    action: { type: "redirect", redirect: { transform: { queryTransform: { removeParams: ["p"] } } } },
-    condition: { urlFilter: `^p${i}=`, resourceTypes: ["main_frame"] },
-  }));
-  const protective2 = [
-    { id: 1500000, priority: 20000, action: { type: "allow" }, condition: { urlFilter: "||disabled.example^" } },
-    { id: 1500001, priority: 10000, action: { type: "allow" }, condition: { urlFilter: "||exception.example^" } },
-  ];
+  const redirects6 = Array.from({ length: 6 }, (_, i) => mkRP(1500100 + i, "p", { urlFilter: `^p${i}=`, resourceTypes: ["main_frame"] }));
+  const protective2 = [mkAllow(1500000, { urlFilter: "||disabled.example^" }, 20000), mkAllow(1500001, { urlFilter: "||exception.example^" })];
   const protFirst = makeBackgroundHarness({ source: canonicalSource, dnrLimit: 5, removeParamHandler: paged("prot-first", [...redirects6, ...protective2]) });
-  const protective6 = Array.from({ length: 6 }, (_, i) => ({ id: 1500000 + i, priority: 10000, action: { type: "allow" }, condition: { urlFilter: `||p${i}.example^` } }));
+  const protective6 = Array.from({ length: 6 }, (_, i) => mkAllow(1500000 + i, { urlFilter: `||p${i}.example^` }));
   const protOver = makeBackgroundHarness({ source: canonicalSource, dnrLimit: 5, removeParamHandler: paged("prot-over", protective6) });
   await settle(20);
   check("capacity prioritizes protective allow rules and disables on protective overflow",
-    protFirst.dnrUpdates[0]?.addRules?.length === 5
-      && protFirst.dnrUpdates[0].addRules.slice(0, 2).every((r) => r.action.type === "allow")
+    protFirst.dnrUpdates[0]?.addRules?.length === 5 && protFirst.dnrUpdates[0].addRules.slice(0, 2).every((r) => r.action.type === "allow")
       && protOver.dnrUpdates[0]?.addRules?.length === 0);
 
   // Mixed-generation chunks, count mismatch, and failed atomic replacement
-  const chunk250 = Array.from({ length: 250 }, (_, i) => ({ id: 1500000 + i, action: { type: "allow" }, condition: {} }));
+  const chunk250 = Array.from({ length: 250 }, (_, i) => mkAllow(1500000 + i));
   const mixedGen = makeBackgroundHarness({
     source: canonicalSource,
     removeParamHandler: (m) => m.offset === 0
       ? { ok: true, version: "v1", count: 251, rules: chunk250, ruleIdBase: 1500000, ruleIdLimit: 1650000 }
-      : { ok: true, version: "v2", count: 251, rules: [{ id: 1500250, action: { type: "allow" }, condition: {} }], ruleIdBase: 1500000, ruleIdLimit: 1650000 },
+      : { ok: true, version: "v2", count: 251, rules: [mkAllow(1500250)], ruleIdBase: 1500000, ruleIdLimit: 1650000 },
   });
   const shortCount = makeBackgroundHarness({
     source: canonicalSource,
-    removeParamHandler: () => ({ ok: true, version: "short", count: 2, rules: [{ id: 1500000, action: { type: "allow" }, condition: {} }], ruleIdBase: 1500000, ruleIdLimit: 1650000 }),
+    removeParamHandler: () => ({ ok: true, version: "short", count: 2, rules: [mkAllow(1500000)], ruleIdBase: 1500000, ruleIdLimit: 1650000 }),
   });
   const failedReplace = makeBackgroundHarness({
-    source: canonicalSource,
-    dynamicRules: [{ id: 1500000, action: { type: "redirect" }, condition: {} }],
+    source: canonicalSource, dynamicRules: [{ id: 1500000, action: { type: "redirect" }, condition: {} }],
     dnrUpdateHandler: async () => { throw new Error("validation failed"); },
-    removeParamHandler: (m) => ({
-      ok: true, version: "replacement", count: 1,
-      rules: m.offset === 0 ? [{ id: 1500000, priority: 1, action: { type: "allow" }, condition: { urlFilter: "||new.example^" } }] : [],
-      ruleIdBase: 1500000, ruleIdLimit: 1650000,
-    }),
+    removeParamHandler: rpPage("replacement", [mkAllow(1500000, { urlFilter: "||new.example^" }, 1)]),
   });
   await settle(20);
-  check("mixed-generation and short-count chunks are rejected before install",
-    mixedGen.dnrUpdates.length === 0 && shortCount.dnrUpdates.length === 0);
+  check("mixed-generation and short-count chunks are rejected before install", mixedGen.dnrUpdates.length === 0 && shortCount.dnrUpdates.length === 0);
   check("failed atomic replacement sends one remove+add and does not persist version marker",
-    failedReplace.dnrUpdates.length === 1
-      && failedReplace.dnrUpdates[0].removeRuleIds?.[0] === 1500000
-      && failedReplace.dnrUpdates[0].addRules?.[0]?.id === 1500000
-      && failedReplace.storage.wblockRemoveParamDNRVersion === undefined);
+    failedReplace.dnrUpdates.length === 1 && failedReplace.dnrUpdates[0].removeRuleIds?.[0] === 1500000
+      && failedReplace.dnrUpdates[0].addRules?.[0]?.id === 1500000 && failedReplace.storage.wblockRemoveParamDNRVersion === undefined);
 
   // Bad regex / rejected redirect isolation (preflight vs install)
   for (const rejectAtInstall of [false, true]) {
-    const rules = [
-      { id: 1500000, priority: 4, action: { type: "redirect", redirect: { transform: { queryTransform: { removeParams: ["fbclid"] } } } }, condition: { urlFilter: "^fbclid=" } },
-      { id: 1500001, priority: 4, action: { type: "redirect", redirect: { transform: { queryTransform: { removeParams: ["x"] } } } }, condition: { regexFilter: "(?=unsupported)" } },
-    ];
+    const rules = [mkRP(1500000, "fbclid", { urlFilter: "^fbclid=" }, 4), mkRP(1500001, "x", { regexFilter: "(?=unsupported)" }, 4)];
     const st = makeBackgroundHarness({
-      source: canonicalSource,
-      removeParamHandler: () => ({ ok: true, version: "rejected-rule", count: 2, rules }),
+      source: canonicalSource, removeParamHandler: () => ({ ok: true, version: "rejected-rule", count: 2, rules }),
       dnrRegexSupported: async () => ({ isSupported: rejectAtInstall }),
-      dnrUpdateHandler: async (u) => {
-        if (rejectAtInstall && u.addRules?.some((r) => r.id === 1500001)) throw new Error("Rule with id 1500001 is invalid.");
-      },
+      dnrUpdateHandler: async (u) => { if (rejectAtInstall && u.addRules?.some((r) => r.id === 1500001)) throw new Error("Rule with id 1500001 is invalid."); },
     });
     await settle(20);
     check(`unsupported redirect is isolated (${rejectAtInstall ? "install" : "preflight"}) and verified count persisted`,
-      st.dnrUpdates.at(-1)?.addRules?.length === 1 && st.dnrUpdates.at(-1).addRules[0].id === 1500000
-        && st.storage.wblockRemoveParamDNRVersion?.count === 1);
+      st.dnrUpdates.at(-1)?.addRules?.length === 1 && st.dnrUpdates.at(-1).addRules[0].id === 1500000 && st.storage.wblockRemoveParamDNRVersion?.count === 1);
   }
 
   // Safari 17+ regexSubstitution + requireCapturing preflight vs Safari 16.4
   const transformRules = [
     { id: 1500000, priority: 11000, action: { type: "redirect", redirect: { regexSubstitution: "https://kittygr.am/\\1" } }, condition: { regexFilter: "^https:\\/\\/(?:www\\.)?instagram\\.com\\/(.*)", resourceTypes: ["main_frame"] } },
-    { id: 1500001, priority: 12000, action: { type: "allow" }, condition: { regexFilter: "^https:\\/\\/(?:www\\.)?instagram\\.com\\/specificpath", resourceTypes: ["main_frame"] } },
-    { id: 1500002, priority: 4, action: { type: "redirect", redirect: { transform: { queryTransform: { removeParams: ["fbclid"] } } } }, condition: { urlFilter: "^fbclid=" } },
+    mkAllow(1500001, { regexFilter: "^https:\\/\\/(?:www\\.)?instagram\\.com\\/specificpath", resourceTypes: ["main_frame"] }, 12000),
+    mkRP(1500002, "fbclid", { urlFilter: "^fbclid=" }, 4),
   ];
   await withMockEnv(async (env) => {
     env.setUserAgent("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15");
     for (const [label, source] of [["canonical", canonicalSource], ["bundle", bundleSource]]) {
       const regexCalls = [];
       const st = makeBackgroundHarness({
-        source,
-        dnrRegexSupported: async (opts) => { regexCalls.push(opts); return { isSupported: true }; },
+        source, dnrRegexSupported: async (opts) => { regexCalls.push(opts); return { isSupported: true }; },
         removeParamHandler: () => ({ ok: true, version: "uritransform-s17", count: transformRules.length, rules: transformRules }),
       });
       await settle(20);
       const installed = st.dnrUpdates.at(-1)?.addRules || [];
-      const subCall = regexCalls.find((c) => c.regex.includes("(.*)"));
-      const allowCall = regexCalls.find((c) => c.regex.includes("specificpath"));
-      const statusMsg = st.nativeMessages.find((m) => m?.action === "reportRedirectDNRStatus");
       check(`[${label}] Safari 17 installs regexSubstitution with requireCapturing:true and 0 extensionPath redirects`,
         installed.length === 3 && installed.some((r) => r.action?.redirect?.regexSubstitution === "https://kittygr.am/\\1")
-          && subCall?.requireCapturing === true && !allowCall?.requireCapturing && statusMsg?.installedRedirects === 0);
+          && regexCalls.find((c) => c.regex.includes("(.*)"))?.requireCapturing === true
+          && !regexCalls.find((c) => c.regex.includes("specificpath"))?.requireCapturing
+          && st.nativeMessages.find((m) => m?.action === "reportRedirectDNRStatus")?.installedRedirects === 0);
     }
 
     const badCap = makeBackgroundHarness({
-      source: canonicalSource,
-      dnrRegexSupported: async (opts) => ({ isSupported: !opts.requireCapturing }),
+      source: canonicalSource, dnrRegexSupported: async (opts) => ({ isSupported: !opts.requireCapturing }),
       removeParamHandler: () => ({ ok: true, version: "uritransform-bad-capture", count: transformRules.length, rules: transformRules }),
     });
     await settle(20);
@@ -189,10 +159,7 @@ const emptyPayload = { payload: { css: [], procedural: [], scriptlets: [], engin
       badCapInstalled.length === 2 && !badCapInstalled.some((r) => r.action?.redirect?.regexSubstitution));
 
     env.setUserAgent("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.4 Safari/605.1.15");
-    const s16 = makeBackgroundHarness({
-      source: canonicalSource,
-      removeParamHandler: () => ({ ok: true, version: "uritransform-s16", count: transformRules.length, rules: transformRules }),
-    });
+    const s16 = makeBackgroundHarness({ source: canonicalSource, removeParamHandler: () => ({ ok: true, version: "uritransform-s16", count: transformRules.length, rules: transformRules }) });
     await settle(20);
     const s16Installed = s16.dnrUpdates.at(-1)?.addRules || [];
     check("Safari 16.4 skips regexSubstitution while keeping other rules",
@@ -202,16 +169,11 @@ const emptyPayload = { payload: { css: [], procedural: [], scriptlets: [], engin
 
 // 2. Redirect DNR status reporting & throttling.
 {
-  const twoRedirects = [
-    { id: 1500000, priority: 15000, action: { type: "redirect", redirect: { extensionPath: "/redirects/noopjs.js" } }, condition: {} },
-    { id: 1500001, priority: 15100, action: { type: "redirect", redirect: { extensionPath: "/redirects/noop.html" } }, condition: {} },
-  ];
+  const twoRedirects = [mkExtRedir(1500000, "/redirects/noopjs.js", 15000), mkExtRedir(1500001, "/redirects/noop.html", 15100)];
   const allOrigins = (allowed) => ({ '{"origins":["*://*/*"]}': allowed });
+  const twoHandler = () => ({ ok: true, version: "test", count: 2, rules: twoRedirects, ruleIdBase: 1500000, ruleIdLimit: 1650000 });
 
-  const first = makeBackgroundHarness({
-    source: canonicalSource, permissions: allOrigins(true), isAllowedIncognito: false,
-    removeParamHandler: () => ({ ok: true, version: "test", count: 2, rules: twoRedirects, ruleIdBase: 1500000, ruleIdLimit: 1650000 }),
-  });
+  const first = makeBackgroundHarness({ source: canonicalSource, permissions: allOrigins(true), isAllowedIncognito: false, removeParamHandler: twoHandler });
   await settle(20);
   const rpt1 = first.nativeMessages.find((m) => m?.action === "reportRedirectDNRStatus");
   check("first install sends and persists redirect DNR status report",
@@ -219,16 +181,9 @@ const emptyPayload = { payload: { css: [], procedural: [], scriptlets: [], engin
       && first.storage.wblockRedirectDNRStatusReportV2?.installedRedirects === 2);
 
   const prev = { version: "test", installedRedirects: 2, hostAccess: true, privateAccess: false, at: Date.now() - 5 * 3600 * 1000 };
-  const throttled = makeBackgroundHarness({
-    source: canonicalSource, permissions: allOrigins(true), isAllowedIncognito: false, dynamicRules: twoRedirects,
-    storage: { wblockRemoveParamDNRVersion: { version: "test", count: 2 }, wblockRedirectDNRStatusReportV2: prev },
-    removeParamHandler: () => ({ ok: true, version: "test", count: 2, rules: twoRedirects, ruleIdBase: 1500000, ruleIdLimit: 1650000 }),
-  });
-  const changed = makeBackgroundHarness({
-    source: canonicalSource, permissions: allOrigins(false), isAllowedIncognito: false, dynamicRules: twoRedirects,
-    storage: { wblockRemoveParamDNRVersion: { version: "test", count: 2 }, wblockRedirectDNRStatusReportV2: prev },
-    removeParamHandler: () => ({ ok: true, version: "test", count: 2, rules: twoRedirects, ruleIdBase: 1500000, ruleIdLimit: 1650000 }),
-  });
+  const baseSt = { source: canonicalSource, isAllowedIncognito: false, dynamicRules: twoRedirects, storage: { wblockRemoveParamDNRVersion: { version: "test", count: 2 }, wblockRedirectDNRStatusReportV2: prev }, removeParamHandler: twoHandler };
+  const throttled = makeBackgroundHarness({ ...baseSt, permissions: allOrigins(true) });
+  const changed = makeBackgroundHarness({ ...baseSt, permissions: allOrigins(false) });
   await settle(20);
   check("unchanged status within 6h throttles; changed hostAccess re-reports",
     !throttled.nativeMessages.some((m) => m?.action === "reportRedirectDNRStatus")
@@ -249,12 +204,7 @@ const emptyPayload = { payload: { css: [], procedural: [], scriptlets: [], engin
     source: canonicalSource, permissions: allOrigins(true), isAllowedIncognito: true,
     removeParamHandler: () => ({
       ok: true, version: "test", count: 4, ruleIdBase: 1500000, ruleIdLimit: 1650000,
-      rules: [
-        twoRedirects[0],
-        { id: 1500001, priority: 15100, action: { type: "redirect", redirect: { transform: { queryTransform: { removeParams: ["ref"] } } } }, condition: {} },
-        { id: 1500002, priority: 15000, action: { type: "redirect", redirect: { extensionPath: "/redirects/noop.html" } }, condition: {} },
-        { id: 1500003, priority: 1, action: { type: "allow" }, condition: {} },
-      ],
+      rules: [twoRedirects[0], mkRP(1500001, "ref", {}, 15100), mkExtRedir(1500002, "/redirects/noop.html"), mkAllow(1500003, {}, 1)],
     }),
   });
   await settle(20);
@@ -263,11 +213,10 @@ const emptyPayload = { payload: { css: [], procedural: [], scriptlets: [], engin
 
   for (const ack of [{ ok: false }, undefined]) {
     let reply = ack;
-    const redir = { id: 1500000, priority: 15000, action: { type: "redirect", redirect: { extensionPath: "/redirects/noopmp4.mp4" } }, condition: { domains: ["open.spotify.com"], resourceTypes: ["media"] } };
+    const redir = mkExtRedir(1500000, "/redirects/noopmp4.mp4", 15000, { domains: ["open.spotify.com"], resourceTypes: ["media"] });
     const opts = {
       source: canonicalSource, permissions: allOrigins(true), isAllowedIncognito: true, dynamicRules: [redir], passAllNative: true,
-      nativeHandler: (m) => m.action === "getRemoveParamDNRRules"
-        ? { ok: true, version: "ack-test", count: 1, rules: [redir] }
+      nativeHandler: (m) => m.action === "getRemoveParamDNRRules" ? { ok: true, version: "ack-test", count: 1, rules: [redir] }
         : m.action === "reportRedirectDNRStatus" ? reply : emptyPayload,
     };
     const failed = makeBackgroundHarness({ ...opts, storage: { wblockRedirectDNRStatusReport: { installedRedirects: 1, hostAccess: true, privateAccess: true, at: Date.now() } } });
@@ -276,10 +225,8 @@ const emptyPayload = { payload: { css: [], procedural: [], scriptlets: [], engin
     const retry = makeBackgroundHarness({ ...opts, storage: failed.storage });
     await settle(20);
     check(`unacknowledged status (${JSON.stringify(ack)}) is not cached and retries on next startup`,
-      failed.nativeMessages.some((m) => m.action === "reportRedirectDNRStatus")
-        && !failed.storage.wblockRedirectDNRStatusReportV2
-        && retry.nativeMessages.some((m) => m.action === "reportRedirectDNRStatus")
-        && !!retry.storage.wblockRedirectDNRStatusReportV2);
+      failed.nativeMessages.some((m) => m.action === "reportRedirectDNRStatus") && !failed.storage.wblockRedirectDNRStatusReportV2
+        && retry.nativeMessages.some((m) => m.action === "reportRedirectDNRStatus") && !!retry.storage.wblockRedirectDNRStatusReportV2);
   }
 }
 
@@ -563,68 +510,29 @@ const emptyPayload = { payload: { css: [], procedural: [], scriptlets: [], engin
 
     // 3e. Combined getExtensionStartupState collapses startup IPCs and skips getDynamicRules()
     await withMockEnv(async () => {
-      const rpRule = makeRule(1500000);
-      const startupHandler = (m) => {
-        if (m.action === "getExtensionStartupState") {
-          return {
-            ok: true,
-            dynamicScripts: { userScriptsActive: false, zapperActive: false, zapperHosts: [], zapperPaused: false, hasAnyZapperHostState: false },
-            noAutoplay: { active: false },
-            globalPrivacyControl: { enabled: false },
-            removeParamDNR: { ok: true, version: "rp-combo", count: 1, rules: [], unchanged: true, ruleIdBase: 1500000, ruleIdLimit: 1650000 },
-            blockedCountDNR: { ok: true, enabled: false, version: "", count: 0, rules: [], unchanged: true },
-          };
-        }
-        return fallbackDnrReply(m);
-      };
       const hCombo = makeBackgroundHarness({
-        source,
-        passAllNative: true,
-        dynamicRules: [rpRule],
+        source, passAllNative: true, dynamicRules: [makeRule(1500000)],
         storage: {
           "wblock.zapperHasRules.v1": false,
-          wblockRemoveParamDNRVersion: {
-            version: "rp-combo",
-            count: 1,
-            countVersion: "false:",
-            countCount: 0,
-            runtimeKey: "30000:18.4",
-            installedRedirects: 0,
-          },
-          wblockRedirectDNRStatusReportV2: {
-            version: "rp-combo",
-            installedRedirects: 0,
-            hostAccess: true,
-            privateAccess: false,
-            at: Date.now(),
-          },
+          wblockRemoveParamDNRVersion: { version: "rp-combo", count: 1, countVersion: "false:", countCount: 0, runtimeKey: "30000:18.4", installedRedirects: 0 },
+          wblockRedirectDNRStatusReportV2: { version: "rp-combo", installedRedirects: 0, hostAccess: true, privateAccess: false, at: Date.now() },
         },
-        nativeHandler: startupHandler,
+        nativeHandler: (m) => m.action === "getExtensionStartupState" ? mkStartupResp() : fallbackDnrReply(m),
       });
       await settle(25);
       const startupReqs = hCombo.nativeMessages.filter((m) => m.action === "getExtensionStartupState");
-      const splitStartupActions = new Set([
-        "getDynamicScriptsState",
-        "getNoAutoplayState",
-        "getGlobalPrivacyControlState",
-        "getRemoveParamDNRRules",
-        "getBlockedCountDNRRules",
-      ]);
-      const splitReqs = hCombo.nativeMessages.filter((m) => splitStartupActions.has(m.action));
+      const splitActions = new Set(["getDynamicScriptsState", "getNoAutoplayState", "getGlobalPrivacyControlState", "getRemoveParamDNRRules", "getBlockedCountDNRRules"]);
       check(`[${label}] getExtensionStartupState collapses startup syncs into 1 IPC with 0 unfiltered getDynamicRules calls`,
-        startupReqs.length === 1
-          && startupReqs[0].knownRemoveParamVersion === "rp-combo"
-          && startupReqs[0].knownBlockedCountVersion === "false:"
-          && splitReqs.length === 0
-          && hCombo.getDynamicRulesCalls.filter((a) => a.length === 0).length === 0
-          && hCombo.storageCalls.set === 0);
+        startupReqs.length === 1 && startupReqs[0].knownRemoveParamVersion === "rp-combo" && startupReqs[0].knownBlockedCountVersion === "false:"
+          && hCombo.nativeMessages.filter((m) => splitActions.has(m.action)).length === 0
+          && hCombo.getDynamicRulesCalls.filter((a) => a.length === 0).length === 0 && hCombo.storageCalls.set === 0);
     });
 
     // 3f. Dedicated disabled-site DNR slice fast swap, re-enable removal, quota fallback, and protection invariant
     await withMockEnv(async (env) => {
       const makeDisabledRules = (sites) => sites.flatMap((host, i) => [
-        { id: 1650000 + i * 2, priority: 20000, action: { type: "allow" }, condition: { requestDomains: [host], resourceTypes: ["main_frame", "sub_frame"] } },
-        { id: 1650001 + i * 2, priority: 20000, action: { type: "allow" }, condition: { domains: [host] } },
+        mkAllow(1650000 + i * 2, { requestDomains: [host], resourceTypes: ["main_frame", "sub_frame"] }, 20000),
+        mkAllow(1650001 + i * 2, { domains: [host] }, 20000),
       ]);
       const rpRules = Array.from({ length: 300 }, (_, i) => makeRule(1500000 + i));
       const bcRules = [makeCountRule(1660000), makeCountRule(1660001)];
@@ -640,16 +548,13 @@ const emptyPayload = { payload: { css: [], procedural: [], scriptlets: [], engin
         if (m.action === "getBlockedCountDNRRules") return page(m, "bc-v1", bcRules, { enabled: true });
         return fallbackDnrReply(m);
       };
-      const hDS = makeBackgroundHarness({
-        source, passAllNative: true, permissions: { '{"origins":["*://*/*"]}': true }, isAllowedIncognito: true, nativeHandler: sliceHandler,
-      });
+      const hDS = makeBackgroundHarness({ source, passAllNative: true, permissions: { '{"origins":["*://*/*"]}': true }, isAllowedIncognito: true, nativeHandler: sliceHandler });
       await settle(25);
       check(`[${label}] initial install writes disabledVersion/disabledIDs and all 3 slices`,
         hDS.storage.wblockRemoveParamDNRVersion?.disabledVersion === "ds-v1" && hDS.storage.wblockRemoveParamDNRVersion?.disabledCount === 2
           && hDS.storage.wblockRemoveParamDNRVersion?.disabledIDs === "1650000,1650001"
           && sliceCount(hDS, 1650000, 1660000) === 2 && sliceCount(hDS, 1500000, 1650000) === 300 && sliceCount(hDS, 1660000, 1700000) === 2);
 
-      // Toggle site: fast swap touches only [1650000, 1660000)
       dsVer = "ds-v2"; dsRules = makeDisabledRules(["one.example", "two.example"]);
       hDS.resetCounters(); env.advanceMs(61_000); await triggerMsg(hDS);
       check(`[${label}] site-toggle fast swap updates only disabled-site slice with 0 unfiltered getDynamicRules`,
@@ -660,7 +565,6 @@ const emptyPayload = { payload: { css: [], procedural: [], scriptlets: [], engin
           && sliceCount(hDS, 1650000, 1660000) === 4 && sliceCount(hDS, 1500000, 1650000) === 300 && sliceCount(hDS, 1660000, 1700000) === 2
           && hDS.storage.wblockRemoveParamDNRVersion?.disabledIDs === "1650000,1650003");
 
-      // Re-enable all sites: removes previous disabled-site IDs without touching base/counters
       dsVer = "ds-v3"; dsRules = [];
       hDS.resetCounters(); env.advanceMs(61_000); await triggerMsg(hDS);
       check(`[${label}] re-enabling last disabled site clears disabled slice without touching base or counters`,
@@ -670,7 +574,6 @@ const emptyPayload = { payload: { css: [], procedural: [], scriptlets: [], engin
           && sliceCount(hDS, 1650000, 1660000) === 0 && sliceCount(hDS, 1500000, 1650000) === 300 && sliceCount(hDS, 1660000, 1700000) === 2
           && hDS.storage.wblockRemoveParamDNRVersion?.disabledIDs === "");
 
-      // Fast swap error falls back cleanly to full reconcile; rejected allow clears rp & counter rules
       dsVer = "ds-v4"; dsRules = makeDisabledRules(["fallback.example"]);
       let failFastSwapOnce = true;
       const hFallback = makeBackgroundHarness({
@@ -690,7 +593,6 @@ const emptyPayload = { payload: { css: [], procedural: [], scriptlets: [], engin
       check(`[${label}] rejected disabled-site allow rule clears rp and counter rules`,
         hRejectedDS.getInstalledRules().length === 0 && !hRejectedDS.storage.wblockRemoveParamDNRVersion);
 
-      // getExtensionStartupState with disabledSitesDNR collapses all 3 DNR slices into 1 IPC
       const hStartupDS = makeBackgroundHarness({
         source, passAllNative: true, dynamicRules: [...rpRules.slice(0, 1), ...makeDisabledRules(["startup.example"])],
         storage: {
@@ -699,18 +601,13 @@ const emptyPayload = { payload: { css: [], procedural: [], scriptlets: [], engin
             disabledIDs: "1650000,1650001", countVersion: "false:", countCount: 0, runtimeKey: "30000:18.4", installedRedirects: 0 },
           wblockRedirectDNRStatusReportV2: { version: "rp-combo", installedRedirects: 0, hostAccess: true, privateAccess: false, at: Date.now() },
         },
-        nativeHandler: (m) => m.action === "getExtensionStartupState" ? {
-          ok: true, dynamicScripts: { userScriptsActive: false, zapperActive: false, zapperHosts: [], zapperPaused: false, hasAnyZapperHostState: false },
-          noAutoplay: { active: false }, globalPrivacyControl: { enabled: false },
-          removeParamDNR: { ok: true, version: "rp-combo", count: 1, rules: [], unchanged: true, ruleIdBase: 1500000, ruleIdLimit: 1650000 },
+        nativeHandler: (m) => m.action === "getExtensionStartupState" ? mkStartupResp({
           disabledSitesDNR: { ok: true, version: "ds-combo", count: 2, rules: [], unchanged: true, ruleIdBase: 1650000, ruleIdLimit: 1660000 },
-          blockedCountDNR: { ok: true, enabled: false, version: "", count: 0, rules: [], unchanged: true },
-        } : fallbackDnrReply(m),
+        }) : fallbackDnrReply(m),
       });
       await settle(25);
-      const startupDSReq = hStartupDS.nativeMessages.find((m) => m.action === "getExtensionStartupState");
       check(`[${label}] getExtensionStartupState passes knownDisabledSitesVersion with 0 split IPCs`,
-        startupDSReq?.knownDisabledSitesVersion === "ds-combo"
+        hStartupDS.nativeMessages.find((m) => m.action === "getExtensionStartupState")?.knownDisabledSitesVersion === "ds-combo"
           && !hStartupDS.nativeMessages.some((m) => m.action === "getDisabledSitesDNRRules")
           && hStartupDS.getDynamicRulesCalls.filter((a) => a.length === 0).length === 0);
     });
@@ -954,6 +851,60 @@ for (const [label, source] of [['source', canonicalSource], ['bundle', bundleSou
   await play();
   assert.deepEqual(calls, [['hd2160', 'hd2160'], ['hd1080', 'hd1080']]);
   check(`[${label}] YouTube presets follow network cost, fall back and apply once per video`, true);
+}
+
+// 9. Scanner hardening: GPC/CSP priority 19000 (HJA3C9JQ), scoped DNR allow fallback & retry cap & summary log
+//    (TG2L4EZP/U4U7GN03/NOJS8MY1), diagnostic privacy (PGUDI2ZP), redirect-guard localStorage/debug hardening (M2T5F1WJ).
+{
+  const cspRules = JSON.parse(readRepo("wBlock Scripts (iOS)", "Resources", "rules", "csp_strip_rules.json"));
+  const gpcPri = makeBackgroundHarness({ source: canonicalSource, nativeHandler: (m) => (m.action === "getGlobalPrivacyControlState" ? { enabled: true } : undefined) });
+  await settle(20);
+  check("GPC and YouTube CSP strip rules use priority 19000 above list exceptions (HJA3C9JQ)",
+    gpcPri.dnrUpdates.flatMap((u) => u.addRules || []).find((r) => r.id === 1700000)?.priority === 19000
+      && cspRules.find((r) => r.id === 1)?.priority === 19000);
+
+  const mixedRules = [
+    mkAllow(1500001, { regexFilter: "(bad", urlFilter: "^x=" }, 100),
+    mkRP(1500002, "a", { urlFilter: "^a=" }, 50),
+    mkRP(1500003, "b", { urlFilter: "^b=" }, 500),
+    mkRP(1500004, "c", { urlFilter: "caf\u00e9" }, 500),
+  ];
+  const scopedDnr = makeBackgroundHarness({
+    source: canonicalSource, dnrRegexSupported: ({ regex }) => ({ isSupported: regex !== "(bad" }), removeParamHandler: rpPage("scoped", mixedRules),
+  });
+  await settle(25);
+  const installedIds = scopedDnr.getInstalledRules().map((r) => r.id);
+  const badBatch = Array.from({ length: 40 }, (_, i) => mkRP(1500100 + i, "p", { urlFilter: `^p${i}=` }));
+  const halveDnr = makeBackgroundHarness({
+    source: canonicalSource, removeParamHandler: rpPage("halve", badBatch),
+    dnrUpdateHandler: async (u) => { if (u.addRules?.length > 10) throw new Error(`Invalid rule with id ${u.addRules[0].id}`); },
+  });
+  await settle(25);
+  const rejectLogs = halveDnr.nativeMessages.filter((m) => m.action === "logExtensionDiagnostic" && m.fields?.event === "dnr_rule_rejected");
+  check("DNR preserves higher-priority redirects, filters non-ASCII, halves past 16 rejections, and aggregates logs (TG2L4EZP/U4U7GN03/NOJS8MY1)",
+    installedIds.length === 1 && installedIds[0] === 1500003 && halveDnr.dnrUpdates.length < 25 && rejectLogs.length === 1);
+
+  const privDiag = makeBackgroundHarness({ source: canonicalSource, tabs: [{ id: 1, url: "safari-extension://secret-host/private-path", active: true }] });
+  await settle(20);
+  const supDiag = privDiag.nativeMessages.find((m) => m.action === "logExtensionDiagnostic" && m.fields?.event === "support_decision");
+  check("support_decision diagnostic omits url and host (PGUDI2ZP)",
+    supDiag?.fields?.protocol === "safari-extension:" && !("url" in supDiag.fields) && !("host" in supDiag.fields));
+
+  const rgSrc = readRepo("wBlock Scripts (iOS)", "Resources", "redirect-guard.js");
+  let navHandler = null, blocked = false;
+  const rgCtx = vm.createContext({
+    location: { protocol: "https:", hostname: "site.example", pathname: "/", href: "https://site.example/" },
+    localStorage: { getItem: () => "1", setItem() {}, removeItem() {} },
+    navigation: { addEventListener: (_t, fn) => { navHandler = fn; } },
+    document: { documentElement: null, body: null, addEventListener() {}, querySelectorAll: () => [], createTextNode: () => ({}), createElement: () => ({ setAttribute() {}, appendChild() {}, addEventListener() {}, attachShadow: () => ({ appendChild() {}, querySelector: () => null }), style: {} }) },
+    MutationObserver: class { observe() {} }, addEventListener() {}, URL, Object, Date, Math, performance: { now: () => 1000 },
+  });
+  rgCtx.window = rgCtx.top = rgCtx.globalThis = rgCtx;
+  vm.runInContext(rgSrc, rgCtx);
+  navHandler?.({ destination: { url: "https://evil.example/" }, navigationType: "push", userInitiated: false, cancelable: true, preventDefault: () => { blocked = true; } });
+  check("redirect-guard ignores localStorage trusted flag and removes debug bypasses (M2T5F1WJ)",
+    blocked && rgCtx.__wblockRedirectGuardDebug.state().trusted === false
+      && !("trustSite" in rgCtx.__wblockRedirectGuardDebug) && !("allowPending" in rgCtx.__wblockRedirectGuardDebug));
 }
 
 suite.finish();
