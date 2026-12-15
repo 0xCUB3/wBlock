@@ -1,4 +1,8 @@
 import SwiftUI
+#if os(iOS)
+import ObjectiveC.runtime
+import UIKit
+#endif
 
 @MainActor
 final class AppTabSelection: ObservableObject {
@@ -15,6 +19,9 @@ struct AppTabView<Filters: View, Userscripts: View, Settings: View, Accessory: V
     var tabBarIdentity: String = "advanced"
     var isBottomAccessoryEnabled: Bool = false
     let bottomAccessory: () -> Accessory
+    #if os(iOS)
+    @State private var tabReselectToken = 0
+    #endif
 
     init(
         selection: AppTabSelection,
@@ -91,45 +98,61 @@ struct AppTabView<Filters: View, Userscripts: View, Settings: View, Accessory: V
     @ViewBuilder
     private var iosTabs: some View {
         if #available(iOS 18.0, *) {
-            TabView(selection: $selection.value) {
+            TabView(selection: iosSelectionBinding) {
                 Tab("Filters", systemImage: "shield.lefthalf.filled", value: 0) {
                     NavigationStack {
                         filters
-                            .background(tabBarLayoutReconciler)
+                            .background(tabBarControllerBridge(tabIndex: 0))
                             .modifier(legacyTabBottomAccessory)
                     }
                 }
                 Tab(secondTabTitle, systemImage: "puzzlepiece.extension", value: 1) {
                     NavigationStack {
                         userscripts
-                            .background(tabBarLayoutReconciler)
+                            .background(tabBarControllerBridge(tabIndex: 1))
                             .modifier(legacyTabBottomAccessory)
                     }
                 }
                 Tab("Settings", systemImage: "gear", value: 2) {
                     NavigationStack {
                         settings
-                            .background(tabBarLayoutReconciler)
+                            .background(tabBarControllerBridge(tabIndex: 2))
                             .modifier(legacyTabBottomAccessory)
                     }
                 }
             }
         } else {
-            TabView(selection: $selection.value) {
+            TabView(selection: iosSelectionBinding) {
                 filters
+                    .background(tabBarControllerBridge(tabIndex: 0))
                     .modifier(legacyTabBottomAccessory)
                     .tag(0)
                     .tabItem { Label("Filters", systemImage: "shield.lefthalf.filled") }
                 userscripts
+                    .background(tabBarControllerBridge(tabIndex: 1))
                     .modifier(legacyTabBottomAccessory)
                     .tag(1)
                     .tabItem { Label(secondTabTitle, systemImage: "puzzlepiece.extension") }
                 settings
+                    .background(tabBarControllerBridge(tabIndex: 2))
                     .modifier(legacyTabBottomAccessory)
                     .tag(2)
                     .tabItem { Label("Settings", systemImage: "gear") }
             }
         }
+    }
+
+    private var iosSelectionBinding: Binding<Int> {
+        Binding(
+            get: { selection.value },
+            set: { newValue in
+                if newValue == selection.value {
+                    tabReselectToken &+= 1
+                } else {
+                    selection.value = newValue
+                }
+            }
+        )
     }
 
     private var legacyTabBottomAccessory: LegacyTabBottomAccessory<Accessory> {
@@ -139,12 +162,15 @@ struct AppTabView<Filters: View, Userscripts: View, Settings: View, Accessory: V
         )
     }
 
-    @available(iOS 18.0, *)
-    private var tabBarLayoutReconciler: some View {
-        FloatingTabBarLayoutReconciler()
-            .frame(width: 0, height: 0)
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
+    private func tabBarControllerBridge(tabIndex: Int) -> some View {
+        TabBarControllerBridge(
+            tabIndex: tabIndex,
+            selectedTab: selection.value,
+            reselectToken: tabReselectToken
+        )
+        .frame(width: 0, height: 0)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
     #endif
 
@@ -198,26 +224,36 @@ extension AppTabView where Accessory == EmptyView {
 }
 
 #if os(iOS)
-/// Reconciles iPadOS 18+ floating tab bar safe-area integration on initial
-/// launch. SwiftUI's `TabHostingController` is initially laid out by
-/// `UITabBarController` before its child `NavigationStack` registers, leaving
-/// `safeAreaInsets.top` inflated by the floating tab bar height (pushing both
-/// the navigation toolbar and scroll content down until `didBecomeActive`
-/// triggers a bar layout pass). Toggling `setTabBarHidden` once without
-/// animation before the first frame forces `UITabBarController` to recompute
-/// its integrated bar layout immediately (#1168).
-@available(iOS 18.0, *)
-private struct FloatingTabBarLayoutReconciler: UIViewControllerRepresentable {
-    func makeUIViewController(context: Context) -> ReconcilerViewController {
-        ReconcilerViewController()
+/// Bridges `UITabBarController` for two behaviors SwiftUI does not handle:
+/// 1. On iPadOS 18+, reconciles floating tab bar safe-area integration on initial
+///    launch (#1168).
+/// 2. On iOS/iPadOS, scrolls the active tab's root scroll view to the top when
+///    the user taps the already-selected tab bar item.
+private struct TabBarControllerBridge: UIViewControllerRepresentable {
+    let tabIndex: Int
+    let selectedTab: Int
+    let reselectToken: Int
+
+    func makeUIViewController(context: Context) -> BridgeViewController {
+        BridgeViewController()
     }
 
-    func updateUIViewController(_ uiViewController: ReconcilerViewController, context: Context) {
+    func updateUIViewController(_ uiViewController: BridgeViewController, context: Context) {
+        uiViewController.attachIfNeeded()
         uiViewController.reconcileIfNeeded()
+        if tabIndex == selectedTab, reselectToken != uiViewController.lastReselectToken {
+            uiViewController.lastReselectToken = reselectToken
+            if reselectToken > 0 {
+                uiViewController.handleSwiftUIRetap()
+            }
+        } else {
+            uiViewController.lastReselectToken = reselectToken
+        }
     }
 
-    final class ReconcilerViewController: UIViewController {
+    final class BridgeViewController: UIViewController {
         private var didReconcile = false
+        var lastReselectToken = 0
 
         override func loadView() {
             let emptyView = UIView(frame: .zero)
@@ -228,22 +264,37 @@ private struct FloatingTabBarLayoutReconciler: UIViewControllerRepresentable {
 
         override func viewWillAppear(_ animated: Bool) {
             super.viewWillAppear(animated)
+            attachIfNeeded()
             reconcileIfNeeded()
         }
 
         override func viewDidLayoutSubviews() {
             super.viewDidLayoutSubviews()
+            attachIfNeeded()
             reconcileIfNeeded()
         }
 
         override func viewDidAppear(_ animated: Bool) {
             super.viewDidAppear(animated)
+            attachIfNeeded()
             reconcileIfNeeded()
             didReconcile = true
         }
 
+        func attachIfNeeded() {
+            guard let tabBarController else { return }
+            TabBarReselectCoordinator.installIfNeeded(on: tabBarController)
+        }
+
+        func handleSwiftUIRetap() {
+            guard let tabBarController else { return }
+            TabBarReselectCoordinator.installIfNeeded(on: tabBarController)
+                .handleSwiftUIRetap()
+        }
+
         func reconcileIfNeeded() {
-            guard !didReconcile,
+            guard #available(iOS 18.0, *),
+                  !didReconcile,
                   let tabBarController = tabBarController,
                   let selected = tabBarController.selectedViewController,
                   !tabBarController.isTabBarHidden,
@@ -259,6 +310,159 @@ private struct FloatingTabBarLayoutReconciler: UIViewControllerRepresentable {
                 tabBarController.view.layoutIfNeeded()
             }
         }
+    }
+}
+
+@MainActor
+private final class TabBarReselectCoordinator: NSObject, UIGestureRecognizerDelegate {
+    private static var associatedKey: UInt8 = 0
+
+    private weak var tabBarController: UITabBarController?
+    private var selectedIndexOnTouch = NSNotFound
+    private var navDepthOnTouch = 0
+    private var hadPresentedModalOnTouch = false
+    private var lastScrollTriggerTime: CFTimeInterval = 0
+
+    @discardableResult
+    static func installIfNeeded(on tabBarController: UITabBarController) -> TabBarReselectCoordinator {
+        if let existing = objc_getAssociatedObject(tabBarController, &associatedKey) as? TabBarReselectCoordinator {
+            return existing
+        }
+        let coordinator = TabBarReselectCoordinator(tabBarController: tabBarController)
+        objc_setAssociatedObject(tabBarController, &associatedKey, coordinator, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+        return coordinator
+    }
+
+    private init(tabBarController: UITabBarController) {
+        self.tabBarController = tabBarController
+        super.init()
+        let tap = UITapGestureRecognizer(target: self, action: #selector(handleTabBarTap(_:)))
+        tap.cancelsTouchesInView = false
+        tap.delaysTouchesBegan = false
+        tap.delaysTouchesEnded = false
+        tap.delegate = self
+        tabBarController.tabBar.addGestureRecognizer(tap)
+    }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+        true
+    }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        guard let tabBarController, !tabBarController.tabBar.isHidden else { return false }
+        let tabBar = tabBarController.tabBar
+        guard tabBar.bounds.contains(touch.location(in: tabBar)),
+              !Self.isInsideTextInput(touch.view)
+        else { return false }
+        selectedIndexOnTouch = tabBarController.selectedIndex
+        navDepthOnTouch = Self.navigationController(in: tabBarController.selectedViewController)?.viewControllers.count ?? 0
+        hadPresentedModalOnTouch = tabBarController.selectedViewController?.presentedViewController != nil
+        return true
+    }
+
+    @objc private func handleTabBarTap(_ recognizer: UITapGestureRecognizer) {
+        guard recognizer.state == .ended, let tabBarController else { return }
+        let touchedIndex = selectedIndexOnTouch
+        let touchedDepth = navDepthOnTouch
+        let touchedModal = hadPresentedModalOnTouch
+        DispatchQueue.main.async { [weak self, weak tabBarController] in
+            guard let self, let tabBarController,
+                  tabBarController.selectedIndex == touchedIndex,
+                  !touchedModal,
+                  tabBarController.selectedViewController?.presentedViewController == nil,
+                  touchedDepth <= 1
+            else { return }
+            let currentNav = Self.navigationController(in: tabBarController.selectedViewController)
+            guard (currentNav?.viewControllers.count ?? 0) <= 1,
+                  currentNav?.transitionCoordinator == nil
+            else { return }
+            self.triggerScrollToTop(in: tabBarController)
+        }
+    }
+
+    func handleSwiftUIRetap() {
+        guard let tabBarController,
+              tabBarController.selectedViewController?.presentedViewController == nil
+        else { return }
+        let currentNav = Self.navigationController(in: tabBarController.selectedViewController)
+        guard (currentNav?.viewControllers.count ?? 0) <= 1,
+              currentNav?.transitionCoordinator == nil
+        else { return }
+        triggerScrollToTop(in: tabBarController)
+    }
+
+    private func triggerScrollToTop(in tabBarController: UITabBarController) {
+        let now = CACurrentMediaTime()
+        guard now - lastScrollTriggerTime > 0.2 else { return }
+        lastScrollTriggerTime = now
+
+        guard let selected = tabBarController.selectedViewController else { return }
+        let nav = Self.navigationController(in: selected)
+        let rootVC = nav?.topViewController ?? selected
+        guard let rootView = rootVC.view,
+              let scrollView = Self.primaryScrollView(in: rootView)
+        else { return }
+
+        // Offset past collapsed nav bar height when prefersLargeTitles is active
+        // so the large title expands back smoothly instead of stopping inline.
+        let topInset = scrollView.adjustedContentInset.top
+        let largeTitleExtra: CGFloat
+        if let navBar = nav?.navigationBar,
+           navBar.prefersLargeTitles,
+           rootVC.navigationItem.largeTitleDisplayMode != .never,
+           navBar.bounds.height < 64 {
+            largeTitleExtra = 52
+        } else {
+            largeTitleExtra = 0
+        }
+        let targetY = -(topInset + largeTitleExtra)
+        if scrollView.contentOffset.y > targetY + 0.5 {
+            scrollView.setContentOffset(CGPoint(x: scrollView.contentOffset.x, y: targetY), animated: true)
+        }
+    }
+
+    private static func isInsideTextInput(_ view: UIView?) -> Bool {
+        var current = view
+        while let v = current {
+            if v is UITextField || v is UITextView || v is UISearchBar { return true }
+            current = v.superview
+        }
+        return false
+    }
+
+    private static func navigationController(in viewController: UIViewController?) -> UINavigationController? {
+        guard let viewController else { return nil }
+        if let nav = viewController as? UINavigationController { return nav }
+        for child in viewController.children {
+            if let nav = navigationController(in: child) { return nav }
+        }
+        return nil
+    }
+
+    private static func primaryScrollView(in rootView: UIView) -> UIScrollView? {
+        var best: UIScrollView?
+        var bestArea: CGFloat = 0
+        var queue: [UIView] = [rootView]
+        var index = 0
+        while index < queue.count {
+            let view = queue[index]
+            index += 1
+            if view.isHidden || view.alpha < 0.01 || view is UITabBar || view is UINavigationBar {
+                continue
+            }
+            if let scrollView = view as? UIScrollView,
+               scrollView.isScrollEnabled,
+               scrollView.scrollsToTop,
+               scrollView.contentOffset.y > -scrollView.adjustedContentInset.top + 0.5 {
+                let area = scrollView.bounds.width * scrollView.bounds.height
+                if area > bestArea {
+                    bestArea = area
+                    best = scrollView
+                }
+            }
+            queue.append(contentsOf: view.subviews)
+        }
+        return best
     }
 }
 
