@@ -252,8 +252,8 @@ struct ProtectionHero: View {
                         subtitleView
                     }
                 }
-                .frame(maxWidth: .infinity)
-                .contentShape(Rectangle())
+                .padding(.horizontal, 12)
+                .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
             }
             .buttonStyle(.plain)
             .noFocusRingCompat()
