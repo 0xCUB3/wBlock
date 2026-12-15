@@ -280,7 +280,7 @@ struct ApplyChangesProgressView: View {
                         }
                         .buttonStyle(.bordered)
                         .controlSize(.small)
-                        .disabled(filterManager.isLoading)
+                        .disabled(filterManager.isReloadBusy)
                         .accessibilityLabel(
                             String.localizedStringWithFormat(
                                 NSLocalizedString(

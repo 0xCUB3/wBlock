@@ -135,6 +135,9 @@ class AppFilterManager: ObservableObject {
     private var autoUpdateOwnsProgressSheet = false
     /// Set only after the current apply has reached a successful terminal state.
     var lastApplySucceeded = false
+    /// True when the last failed run came from a paused-to-active resume, so
+    /// Retry / Try Again re-runs resume instead of reloading against paused outputs.
+    var retryFailedReloadsShouldResume = false
 
     // Internal counters used for apply-run summary/progress math.
     var sourceRulesCount: Int = 0
@@ -647,6 +650,8 @@ class AppFilterManager: ObservableObject {
         BlockingPauseStore.setPausedComponents([])
         pausedComponents = []
         isBlockingPaused = false
+        retryFailedReloadsShouldResume = false
+        failedReloadTargets = []
         UserScriptManager.invalidateDocumentStartExecutionCache()
         isLoading = true
         statusDescription = LocalizedStrings.text("Resetting…", comment: "Filter manager reset status")
@@ -1356,9 +1361,32 @@ class AppFilterManager: ObservableObject {
         }
     }
 
+    @discardableResult
+    func retryPausedResumeIfNeeded() -> Bool {
+        guard ApplyRetryPolicy.shouldResumeOnRetry(
+            failedDuringResume: retryFailedReloadsShouldResume,
+            pausedComponents: BlockingPauseStore.pausedComponents()
+        ) else { return false }
+        showingApplyProgressSheet = true
+        showingNoUpdatesAlert = false
+        isLoading = true
+        applyProgressViewModel.beginProgressRun()
+        Task {
+            await ensureManagersReady()
+            let resumed = await self.setPausedComponents([])
+            if !resumed, !self.isApplyInFlight, self.isLoading {
+                self.showingApplyProgressSheet = false
+                self.isLoading = false
+                self.applyProgressViewModel.cancelProgressRun()
+            }
+        }
+        return true
+    }
+
     func forceApplyChanges(checkForUpdates: Bool = false) {
-        guard !isLoading, !isApplyInFlight, !isAutoUpdateRunning else { return }
+        guard !isReloadBusy else { return }
         clearFailedUpgradeRebuildSignature()
+        if retryPausedResumeIfNeeded() { return }
         isLoading = true
         showingNoUpdatesAlert = false
         statusDescription = checkForUpdates

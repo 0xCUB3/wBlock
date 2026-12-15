@@ -703,6 +703,12 @@ struct CatalogAndAppPresentationSuite {
         expect(PauseBlockingCopy.message(for: .all, appMode: .basic, isMacOS: true) == "All blocking features are paused. Adjust individual components in Settings."
                && PauseBlockingCopy.message(for: [.filters], appMode: .basic, isMacOS: false) == "Content Filtering is paused."
                && PauseBlockingCopy.pausedSummary(for: [.userScripts]) == "Userscripts & Userstyles are paused.", "PauseBlockingCopy")
+        expect(ApplyRetryPolicy.shouldResumeOnRetry(failedDuringResume: true, pausedComponents: .all)
+               && ApplyRetryPolicy.shouldResumeOnRetry(failedDuringResume: true, pausedComponents: [.filters])
+               && !ApplyRetryPolicy.shouldResumeOnRetry(failedDuringResume: true, pausedComponents: [])
+               && !ApplyRetryPolicy.shouldResumeOnRetry(failedDuringResume: false, pausedComponents: [])
+               && !ApplyRetryPolicy.shouldResumeOnRetry(failedDuringResume: false, pausedComponents: [.userScripts])
+               && !ApplyRetryPolicy.shouldResumeOnRetry(failedDuringResume: false, pausedComponents: [.filters]), "ApplyRetryPolicy")
 
         var h = SafariExtensionHysteresis()
         h.record(blockerStates: [true, true, false, true, true], rawScriptsEnabled: true, isScriptsStateKnowable: true); expect(!h.isWelded, "degraded no weld")

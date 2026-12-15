@@ -45,3 +45,15 @@ extension ApplyFilterConfiguration {
         }
     }
 }
+
+enum ApplyRetryPolicy {
+    /// Returns true when tapping Retry or Try Again after a failed run must
+    /// re-run `resumeBlocking()` instead of reloading targets against a paused
+    /// state that was rolled back to empty rules.
+    static func shouldResumeOnRetry(
+        failedDuringResume: Bool,
+        pausedComponents: BlockingPauseComponents
+    ) -> Bool {
+        failedDuringResume && !pausedComponents.isEmpty
+    }
+}

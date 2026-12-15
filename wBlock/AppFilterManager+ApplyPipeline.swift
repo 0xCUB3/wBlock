@@ -1104,6 +1104,8 @@ extension AppFilterManager {
             cancelQueuedBasicAutoApply()
         }
         hasError = false
+        failedReloadTargets = []
+        retryFailedReloadsShouldResume = false
         pausedComponents = normalized
         isBlockingPaused = true
 
@@ -1190,23 +1192,31 @@ extension AppFilterManager {
                 ZapperRuleManager.notifySafariRulesChanged()
                 pausedComponents = []
                 isBlockingPaused = false
+                retryFailedReloadsShouldResume = false
                 statusDescription = LocalizedStrings.text("Blocking resumed", comment: "Apply pipeline resume status")
             } else {
                 let failureDescription = statusDescription
+                let failureReloadTargets = failedReloadTargets
+                let failureState = applyProgressViewModel.state
+                let failureSheetWasVisible = showingApplyProgressSheet
                 BlockingPauseStore.setPausedComponents(priorPaused)
                 UserScriptManager.invalidateDocumentStartExecutionCache()
                 ZapperRuleManager.notifySafariRulesChanged()
                 if wasContentBlockingPaused {
                     _ = await clearAllExtensionsAndEngine(ignoringCancellation: true)
+                    await clearRuleCountsAndSave()
                 } else if priorPaused.contains(.filters) || priorPaused.contains(.elementZapper) {
                     if !Task.isCancelled && !ApplyCancellation.isCancelled {
                         await applyChangesUnlocked(allowUserInteraction: false, prepareState: false, skipPreApplyUpdates: true, allowPausedResume: false)
                     }
                     if !lastApplySucceeded {
                         _ = await clearAllExtensionsAndEngine(ignoringCancellation: true)
+                        await clearRuleCountsAndSave()
                         markNonSelectionChangesPending(persist: false)
                     }
                 }
+                failedReloadTargets = failureReloadTargets
+                retryFailedReloadsShouldResume = !priorPaused.isEmpty
                 lastApplySucceeded = false
                 hasError = true
                 pausedComponents = priorPaused
@@ -1214,6 +1224,18 @@ extension AppFilterManager {
                 statusDescription = failureDescription.isEmpty
                     ? LocalizedStrings.text("Failed to resume blocking.", comment: "Apply pipeline resume failure status")
                     : failureDescription
+                if applyProgressViewModel.state != failureState {
+                    if failureState.mode == .failed {
+                        applyProgressViewModel.markFailed(
+                            message: failureState.failureMessage.isEmpty ? statusDescription : failureState.failureMessage
+                        )
+                    } else {
+                        let warning = failureState.resultWarning.isEmpty ? statusDescription : failureState.resultWarning
+                        applyProgressViewModel.markFinished(statusMessage: statusDescription, resultWarning: warning)
+                        applyProgressViewModel.updateIsLoading(false)
+                    }
+                }
+                showingApplyProgressSheet = failureSheetWasVisible
             }
         }
         let resumed = started && lastApplySucceeded && !BlockingPauseStore.isPaused()
@@ -1228,6 +1250,7 @@ extension AppFilterManager {
         captureApplySnapshot()
         // A retry offered by an earlier run must not outlive the run that replaces its rules.
         failedReloadTargets = []
+        retryFailedReloadsShouldResume = false
         lastApplySucceeded = false
         isLoading = true
         hasError = false
@@ -1285,7 +1308,8 @@ extension AppFilterManager {
 
     func retryFailedReloads() {
         let targets = failedReloadTargets
-        guard !targets.isEmpty, !isLoading, !isApplyInFlight else { return }
+        guard !targets.isEmpty, !isReloadBusy else { return }
+        if retryPausedResumeIfNeeded() { return }
         showingApplyProgressSheet = true
         isLoading = true
         applyProgressViewModel.announcesOutcome = true
