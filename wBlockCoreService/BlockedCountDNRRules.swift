@@ -357,8 +357,9 @@ extension RemoveParamDNRRuleGenerator {
     // MARK: - Storage
 
     static func saveBlockedCountRules(_ rules: [DeclarativeRule], containerURL: URL) throws {
-        try FilterArtifactStorage.write(
+        try writeRuleFile(
             encodeRules(rules),
+            count: rules.count,
             to: containerURL.appendingPathComponent(blockedCountRulesFilename)
         )
     }

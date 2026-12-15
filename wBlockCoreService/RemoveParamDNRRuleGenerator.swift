@@ -488,7 +488,7 @@ public enum RemoveParamDNRRuleGenerator {
         func reuseIfCurrent() throws -> Summary? {
             guard let current = savedGeneration(containerURL: containerURL), current.inputKey == inputKey,
                   rulesFilesExist(containerURL: containerURL) else { return nil }
-            try writeDisabledSiteRulesIfChanged(disabledRulesData, containerURL: containerURL)
+            try writeDisabledSiteRulesIfChanged(disabledRulesData, count: disabledRules.count, containerURL: containerURL)
             let carveOuts = saveRedirectCarveOutLines(current.carveOutLines, version: current.summary.version, containerURL: containerURL)
             return current.summary.with(disabledSiteAllowRules: disabledRules.count, redirectCarveOuts: carveOuts)
         }
@@ -519,9 +519,9 @@ public enum RemoveParamDNRRuleGenerator {
             if let reused = try reuseIfCurrent() { return (reused, false) }
             try? FileManager.default.removeItem(at: containerURL.appendingPathComponent(generationStateFilename))
             try FilterArtifactStorage.write(pageRulesData, to: containerURL.appendingPathComponent(pageRulesFilename))
-            try FilterArtifactStorage.write(generated.data, to: containerURL.appendingPathComponent(rulesFilename))
-            try FilterArtifactStorage.write(blockedCountData, to: containerURL.appendingPathComponent(blockedCountRulesFilename))
-            try writeDisabledSiteRulesIfChanged(disabledRulesData, containerURL: containerURL)
+            try writeRuleFile(generated.data, count: generated.rules.count, version: generated.summary.version, to: containerURL.appendingPathComponent(rulesFilename))
+            try writeRuleFile(blockedCountData, count: blockedCountRules.count, to: containerURL.appendingPathComponent(blockedCountRulesFilename))
+            try writeDisabledSiteRulesIfChanged(disabledRulesData, count: disabledRules.count, containerURL: containerURL)
             let carveOuts = saveRedirectCarveOutLines(carveOutLines, version: generated.summary.version, containerURL: containerURL)
             let baseSummary = generated.summary.with(disabledSiteAllowRules: 0, redirectCarveOuts: carveOuts)
             saveGeneration(SavedGeneration(schema: generationSchema, inputKey: inputKey, summary: baseSummary, carveOutLines: carveOutLines), containerURL: containerURL)
@@ -561,16 +561,16 @@ public enum RemoveParamDNRRuleGenerator {
             timeout: saveLockTimeoutSeconds,
             suspension: suspension
         ) {
-            try writeDisabledSiteRulesIfChanged(disabledRulesData, containerURL: containerURL)
+            try writeDisabledSiteRulesIfChanged(disabledRulesData, count: disabledRules.count, containerURL: containerURL)
             let needsBaseMigration = savedGeneration(containerURL: containerURL) == nil
                 && [rulesFilename, blockedCountRulesFilename].contains { hasNonEmptyRuleFile(at: containerURL.appendingPathComponent($0)) }
             return (disabledRules.count, needsBaseMigration)
         }
     }
 
-    private static func writeDisabledSiteRulesIfChanged(_ data: Data, containerURL: URL) throws {
+    private static func writeDisabledSiteRulesIfChanged(_ data: Data, count: Int, containerURL: URL) throws {
         let url = containerURL.appendingPathComponent(disabledSiteRulesFilename)
-        if (try? Data(contentsOf: url)) != data { try FilterArtifactStorage.write(data, to: url) }
+        if (try? Data(contentsOf: url)) != data { try writeRuleFile(data, count: count, to: url) }
     }
 
     private static func hasNonEmptyRuleFile(at url: URL) -> Bool {
@@ -871,26 +871,16 @@ public enum RemoveParamDNRRuleGenerator {
     }
 
     static func clearSavedRules(containerURL: URL) throws -> Summary {
-        generationLock.lock()
-        defer { generationLock.unlock() }
-        let rules: [DeclarativeRule] = []
-        let lockURL = containerURL.appendingPathComponent(saveLockFilename, isDirectory: false)
-        try FileLock.withLock(at: lockURL, timeout: saveLockTimeoutSeconds) {
-            try saveRules(rules, containerURL: containerURL)
-            try FilterArtifactStorage.write(emptyRulesData, to: containerURL.appendingPathComponent(disabledSiteRulesFilename))
+        generationLock.lock(); defer { generationLock.unlock() }
+        try FileLock.withLock(at: containerURL.appendingPathComponent(saveLockFilename, isDirectory: false), timeout: saveLockTimeoutSeconds) {
+            try saveRules([], containerURL: containerURL)
+            try writeRuleFile(emptyRulesData, count: 0, version: emptyRulesVersion, to: containerURL.appendingPathComponent(disabledSiteRulesFilename))
             try FilterArtifactStorage.write(emptyRulesData, to: containerURL.appendingPathComponent(pageRulesFilename))
             _ = saveRedirectCarveOutLines([], version: "", containerURL: containerURL)
             try saveBlockedCountRules([], containerURL: containerURL)
             try? FileManager.default.removeItem(at: containerURL.appendingPathComponent(generationStateFilename))
         }
-        return Summary(
-            generatedRules: 0,
-            removeParamRules: 0,
-            exceptionRules: 0,
-            skippedRules: 0,
-            disabledSiteAllowRules: 0,
-            version: emptyRulesVersion
-        )
+        return Summary(generatedRules: 0, removeParamRules: 0, exceptionRules: 0, skippedRules: 0, disabledSiteAllowRules: 0, version: emptyRulesVersion)
     }
 
     public static func emptyRulesPayload(offset: Int, limit: Int, knownVersion: String? = nil) -> [String: Any] {
@@ -959,157 +949,144 @@ public enum RemoveParamDNRRuleGenerator {
             knownVersion: nil, version: header.version, enabled: enabled, maxLimit: maxLimit
         )
         if safeOffset == 0, let count = header.count, knownVersion == (enabled.map { "\($0):\(header.version)" } ?? header.version) {
-            payload["count"] = count
-            payload["unchanged"] = true
-            return payload
+            payload["count"] = count; payload["unchanged"] = true; return payload
         }
         if header.count == 0 { return payload }
-        guard let (resolvedHeader, json) = cache.parsedRules(at: url, header: header, rawData: rawData) else {
-            if enabled != nil { return ["ok": false, "error": "Failed to decode saved \(label) DNR rules"] }
-            return ["ok": false, "error": "Failed to decode saved \(label) DNR rules", "version": header.version,
-                    "offset": safeOffset, "limit": safeLimit, "count": 0, "rules": [] as [[String: Any]]]
+        func decodeError(_ version: String) -> [String: Any] {
+            enabled != nil ? ["ok": false, "error": "Failed to decode saved \(label) DNR rules"]
+                : ["ok": false, "error": "Failed to decode saved \(label) DNR rules", "version": version,
+                   "offset": safeOffset, "limit": safeLimit, "count": 0, "rules": [] as [[String: Any]]]
         }
-        var end = min(json.count, safeOffset + safeLimit)
-        if let domainBudget {
-            var domains = 0, index = safeOffset
-            while index < end {
-                let ruleDomains = ((json[index]["condition"] as? [String: Any])?["requestDomains"] as? [Any])?.count ?? 1
-                if index > safeOffset, domains + ruleDomains > domainBudget { break }
-                domains += ruleDomains
-                index += 1
+        guard let (resolvedHeader, ranges, data) = cache.ruleIndex(at: url, header: header, rawData: rawData) else { return decodeError(header.version) }
+        let maxEnd = min(ranges.count, safeOffset + safeLimit)
+        var page: [[String: Any]] = [], cursor = safeOffset, domains = 0, stoppedEarly = false
+        while cursor < maxEnd, !stoppedEarly {
+            var batchEnd = domainBudget == nil ? maxEnd : cursor, batchBytes = 0
+            while batchEnd < maxEnd && (batchEnd == cursor || batchBytes < 256 * 1024) {
+                batchBytes += ranges[batchEnd].count; batchEnd += 1
             }
-            end = index
+            guard let batch = parseRuleSlice(in: data, ranges: ranges[cursor..<batchEnd]) else {
+                cache.clearParsed(matching: resolvedHeader); return decodeError(resolvedHeader.version)
+            }
+            if let domainBudget {
+                for rule in batch {
+                    let ruleDomains = ((rule["condition"] as? [String: Any])?["requestDomains"] as? [Any])?.count ?? 1
+                    if !page.isEmpty, domains + ruleDomains > domainBudget { stoppedEarly = true; break }
+                    domains += ruleDomains; page.append(rule)
+                }
+            } else { page = batch }
+            cursor = batchEnd
         }
-        if end >= json.count { cache.clearParsed(matching: resolvedHeader) }
-        payload["version"] = resolvedHeader.version
-        payload["count"] = json.count
-        payload["rules"] = safeOffset < end ? Array(json[safeOffset..<end]) : [] as [[String: Any]]
+        if safeOffset + page.count >= ranges.count { cache.clearParsed(matching: resolvedHeader) }
+        payload["version"] = resolvedHeader.version; payload["count"] = ranges.count; payload["rules"] = page
         return payload
     }
 
+    private static func parseRuleSlice(in data: Data, ranges: ArraySlice<Range<Int>>) -> [[String: Any]]? {
+        guard let first = ranges.first, let last = ranges.last else { return [] }
+        return autoreleasepool {
+            var slice = Data(capacity: (last.upperBound - first.lowerBound) + 2)
+            slice.append(0x5B); slice.append(data[first.lowerBound..<last.upperBound]); slice.append(0x5D)
+            guard let decoded = (try? JSONSerialization.jsonObject(with: slice)) as? [[String: Any]],
+                  decoded.count == ranges.count else { return nil }
+            return decoded
+        }
+    }
+
     static func savedRulesCount(containerURL: URL?) -> Int {
-        guard let url = containerURL?.appendingPathComponent(rulesFilename) else { return 0 }
-        return rulesCache.loadHeader(at: url)?.header.count ?? 0
+        containerURL.flatMap { rulesCache.loadHeader(at: $0.appendingPathComponent(rulesFilename))?.header.count } ?? 0
+    }
+
+    static func writeRuleFile(_ data: Data, count: Int, version: String? = nil, to url: URL) throws {
+        try FilterArtifactStorage.write(data, to: url)
+        SavedRuleFileCache.writeSidecar(for: url, version: version ?? sha256Hex(data: data), count: count)
     }
 
     private static func saveRules(_ rules: [DeclarativeRule], containerURL: URL) throws {
-        let data = try encodeRules(rules)
-        let url = containerURL.appendingPathComponent(rulesFilename)
-        try FilterArtifactStorage.write(data, to: url)
+        try writeRuleFile(try encodeRules(rules), count: rules.count, to: containerURL.appendingPathComponent(rulesFilename))
     }
 
     /// Caches lightweight file metadata (version + rule count) across checks and
-    /// retains parsed Foundation rule objects only while paging through chunks.
+    /// retains only rule byte ranges while paging through slices.
     final class SavedRuleFileCache: @unchecked Sendable {
-        struct FileStamp: Equatable {
-            /// Atomic writes replace the file, so its number tells rewrites apart
-            /// even when the timestamp and size match.
-            let fileNumber: Int
-            let modified: Date
-            let size: Int
-        }
-
-        struct Header: Equatable {
-            let stamp: FileStamp
-            let version: String
-            let count: Int?
-        }
-
-        private struct Parsed {
-            let header: Header
-            let rules: [[String: Any]]
-        }
+        /// Atomic writes replace the file, so `fileNumber` tells rewrites apart even when timestamp and size match.
+        struct FileStamp: Equatable { let fileNumber: Int; let modified: Date; let size: Int }
+        struct Header: Equatable { let stamp: FileStamp; let version: String; let count: Int? }
+        private struct RuleIndex { let header: Header; let ranges: [Range<Int>] }
 
         private let lock = NSLock()
         private var header: Header?
-        private var parsed: Parsed?
+        private var index: RuleIndex?
+        private func withLock<T>(_ body: () -> T) -> T { lock.lock(); defer { lock.unlock() }; return body() }
+        var hasCachedParsedRules: Bool { withLock { index != nil } }
 
-        var hasCachedParsedRules: Bool {
-            lock.lock()
-            defer { lock.unlock() }
-            return parsed != nil
+        static func writeSidecar(for url: URL, version: String, count: Int) {
+            guard let stamp = fileStamp(at: url) else { return }
+            let payload = "\(stamp.fileNumber)\n\(stamp.modified.timeIntervalSinceReferenceDate.bitPattern)\n\(stamp.size)\n\(version)\n\(count)\n"
+            try? FilterArtifactStorage.write(Data(payload.utf8), to: url.appendingPathExtension("meta"))
+        }
+
+        private static func readSidecar(for url: URL, matching stamp: FileStamp) -> Header? {
+            guard let data = try? Data(contentsOf: url.appendingPathExtension("meta")), data.count <= 512,
+                  let text = String(data: data, encoding: .utf8) else { return nil }
+            let parts = text.split(separator: "\n", omittingEmptySubsequences: false)
+            guard parts.count >= 5, Int(parts[0]) == stamp.fileNumber,
+                  UInt64(parts[1]) == stamp.modified.timeIntervalSinceReferenceDate.bitPattern,
+                  Int(parts[2]) == stamp.size, !parts[3].isEmpty, let count = Int(parts[4]), count >= 0
+            else { return nil }
+            return Header(stamp: stamp, version: String(parts[3]), count: count)
         }
 
         private static func fileStamp(at url: URL) -> FileStamp? {
-            guard let attributes = try? FileManager.default.attributesOfItem(atPath: url.path),
-                  let fileNumber = (attributes[.systemFileNumber] as? NSNumber)?.intValue,
-                  let modified = attributes[.modificationDate] as? Date,
-                  let size = (attributes[.size] as? NSNumber)?.intValue
-            else { return nil }
+            guard let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
+                  let fileNumber = (attrs[.systemFileNumber] as? NSNumber)?.intValue,
+                  let modified = attrs[.modificationDate] as? Date,
+                  let size = (attrs[.size] as? NSNumber)?.intValue else { return nil }
             return FileStamp(fileNumber: fileNumber, modified: modified, size: size)
         }
 
         func loadHeader(at url: URL) -> (header: Header, rawData: Data?)? {
-            guard let stamp = Self.fileStamp(at: url) else {
-                lock.lock(); header = nil; parsed = nil; lock.unlock()
-                return nil
-            }
-            lock.lock()
-            if let cached = header, cached.stamp == stamp { lock.unlock(); return (cached, nil) }
-            lock.unlock()
-
-            guard let data = try? Data(contentsOf: url, options: .mappedIfSafe) else { return nil }
-            let nextHeader = Header(
-                stamp: stamp,
-                version: RemoveParamDNRRuleGenerator.sha256Hex(data: data),
-                count: ContentBlockerRuleArray.count(data)
-            )
-            lock.lock()
-            header = nextHeader
-            if parsed?.header != nextHeader { parsed = nil }
-            lock.unlock()
-            return (nextHeader, data)
-        }
-
-        func parsedRules(at url: URL, header: Header, rawData: Data?) -> (header: Header, rules: [[String: Any]])? {
-            lock.lock()
-            if let cached = parsed, cached.header == header {
-                let rules = cached.rules; lock.unlock(); return (header, rules)
-            }
-            lock.unlock()
-
-            let resolvedHeader: Header
-            let data: Data
-            if let rawData {
-                resolvedHeader = header; data = rawData
+            guard let stamp = Self.fileStamp(at: url) else { withLock { header = nil; index = nil }; return nil }
+            if let cached = withLock({ header?.stamp == stamp ? header : nil }) { return (cached, nil) }
+            let nextHeader: Header, rawData: Data?
+            if let sidecar = Self.readSidecar(for: url, matching: stamp) {
+                nextHeader = sidecar; rawData = nil
             } else {
-                guard let diskData = try? Data(contentsOf: url, options: .mappedIfSafe) else {
-                    lock.lock()
-                    if self.header == header { self.header = nil; self.parsed = nil }
-                    lock.unlock()
-                    return nil
-                }
-                let diskVersion = RemoveParamDNRRuleGenerator.sha256Hex(data: diskData)
-                resolvedHeader = diskVersion == header.version ? header : Header(
-                    stamp: Self.fileStamp(at: url) ?? header.stamp,
-                    version: diskVersion,
-                    count: ContentBlockerRuleArray.count(diskData)
-                )
-                data = diskData
+                guard let data = try? Data(contentsOf: url, options: .mappedIfSafe) else { return nil }
+                nextHeader = Header(stamp: stamp, version: RemoveParamDNRRuleGenerator.sha256Hex(data: data), count: ContentBlockerRuleArray.count(data))
+                rawData = data
             }
-            guard let rules = (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]] else { return nil }
-            lock.lock()
-            if resolvedHeader.version != header.version {
-                if resolvedHeader.stamp != header.stamp {
-                    self.header = resolvedHeader
-                    parsed = Parsed(header: resolvedHeader, rules: rules)
-                } else if self.header == header {
-                    self.header = nil; parsed = nil
-                }
-            } else if self.header == header {
-                parsed = Parsed(header: header, rules: rules)
-            }
-            lock.unlock()
-            return (resolvedHeader, rules)
+            withLock { header = nextHeader; if index?.header != nextHeader { index = nil } }
+            return (nextHeader, rawData)
         }
 
-        func clearParsed(matching header: Header) {
-            lock.lock()
-            if parsed?.header == header {
-                parsed = nil
+        func ruleIndex(at url: URL, header: Header, rawData: Data?) -> (header: Header, ranges: [Range<Int>], data: Data)? {
+            let cachedRanges = withLock { index?.header == header ? index?.ranges : nil }
+            let data: Data, stampMatches: Bool
+            if let rawData {
+                data = rawData; stampMatches = true
+            } else {
+                let stampBefore = Self.fileStamp(at: url)
+                guard let diskData = try? Data(contentsOf: url, options: .mappedIfSafe) else {
+                    withLock { if self.header == header { self.header = nil; self.index = nil } }; return nil
+                }
+                data = diskData
+                stampMatches = stampBefore == header.stamp && Self.fileStamp(at: url) == header.stamp
             }
-            lock.unlock()
+            if let cachedRanges, stampMatches { return (header, cachedRanges, data) }
+            guard let ranges = ContentBlockerRuleArray.objectRanges(in: data) else { return nil }
+            let resolvedHeader = (stampMatches && header.count == ranges.count) ? header
+                : Header(stamp: Self.fileStamp(at: url) ?? header.stamp, version: RemoveParamDNRRuleGenerator.sha256Hex(data: data), count: ranges.count)
+            withLock {
+                if resolvedHeader.version != header.version {
+                    if resolvedHeader.stamp != header.stamp { self.header = resolvedHeader; index = RuleIndex(header: resolvedHeader, ranges: ranges) }
+                    else if self.header == header { self.header = nil; index = nil }
+                } else if self.header == header { index = RuleIndex(header: header, ranges: ranges) }
+            }
+            return (resolvedHeader, ranges, data)
         }
+
+        func clearParsed(matching header: Header) { withLock { if index?.header == header { index = nil } } }
     }
 
     private static let rulesCache = SavedRuleFileCache()

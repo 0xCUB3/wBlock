@@ -1093,12 +1093,16 @@ public class ProtobufDataManager: ObservableObject {
         didSet {
             if appData != oldValue {
                 appDataRevision &+= 1
+                if appData.userScripts != oldValue.userScripts {
+                    userScriptsRevision &+= 1
+                }
             }
             seenUserScriptIDs.formUnion(appData.userScripts.map(\.id))
         }
     }
     @Published private(set) var autoUpdateState = Wblock_Data_AutoUpdateMetadata()
     private(set) var appDataRevision: UInt64 = 0
+    private(set) var userScriptsRevision: UInt64 = 0
     /// All userscript IDs ever observed in `appData` in this process; one absent on disk was deleted elsewhere.
     private(set) var seenUserScriptIDs = Set<String>()
 

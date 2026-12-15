@@ -210,9 +210,14 @@ final class UserScriptPayloadDataCache: @unchecked Sendable {
 
     private let cache = NSCache<NSString, Entry>()
 
-    init(countLimit: Int = 2, totalCostLimit: Int = 8 * 1024 * 1024) {
-        cache.countLimit = countLimit
-        cache.totalCostLimit = totalCostLimit
+    #if os(iOS)
+    private static let defaultLimits = (count: 1, bytes: 2 * 1024 * 1024)
+    #else
+    private static let defaultLimits = (count: 2, bytes: 8 * 1024 * 1024)
+    #endif
+
+    init(countLimit: Int = defaultLimits.count, totalCostLimit: Int = defaultLimits.bytes) {
+        cache.countLimit = countLimit; cache.totalCostLimit = totalCostLimit
     }
 
     func data(for key: String, source: String, prepare: (String) -> String? = { $0 }) -> Data? {
@@ -593,38 +598,22 @@ public struct UserScript: Identifiable, Codable, Hashable, Sendable {
         let grants = Set(grant.map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() })
         return !grants.contains("none") && (grants.contains("gm_xmlhttprequest") || grants.contains("gm.xmlhttprequest"))
     }
-    private final class ConnectMetadata {
-        let source: String
-        let entries: [String]
-        init(source: String, entries: [String]) { self.source = source; self.entries = entries }
-    }
-    private static let connectMetadataCache: NSCache<NSString, ConnectMetadata> = {
-        let cache = NSCache<NSString, ConnectMetadata>()
-        cache.countLimit = 128
-        cache.totalCostLimit = 32 * 1024 * 1024
-        return cache
-    }()
-    public var connect: [String] {
-        let key = id.uuidString as NSString
-        if let cached = Self.connectMetadataCache.object(forKey: key), cached.source == content {
-            return cached.entries
-        }
-        var values: [String] = []
-        var inMetadata = false
-        var declared = false
+    private var parsedConnect: [String]?
+    public var connect: [String] { parsedConnect ?? Self.parseConnectEntries(from: content) }
+
+    private static func parseConnectEntries(from content: String) -> [String] {
+        var values: [String] = [], inMetadata = false, declared = false
         content.enumerateLines { line, stop in
             let trimmed = line.trimmingCharacters(in: .whitespaces)
             if trimmed == "// ==UserScript==" { inMetadata = true; return }
             if trimmed == "// ==/UserScript==" { stop = true; return }
             guard inMetadata else { return }
-            let parts = trimmed.split(maxSplits: 2, whereSeparator: { $0.isWhitespace })
+            let parts = trimmed.split(maxSplits: 2, whereSeparator: \.isWhitespace)
             guard parts.count >= 2, parts[0] == "//", parts[1] == "@connect" else { return }
             declared = true
             if parts.count == 3 { values.append(String(parts[2])) }
         }
-        let entries = declared ? values : ["self"]
-        Self.connectMetadataCache.setObject(ConnectMetadata(source: content, entries: entries), forKey: key, cost: content.utf8.count)
-        return entries
+        return declared ? values : ["self"]
     }
     public var require: [String] = []
     public var resource: [UserScriptResource] = []
@@ -637,18 +626,14 @@ public struct UserScript: Identifiable, Codable, Hashable, Sendable {
     public var isLocal: Bool = true
     public var updateURL: String?
     public var downloadURL: String?
-    public var content: String = ""
+    public var content: String = "" { didSet { parsedConnect = nil } }
     /// Derived CSS is process-local and deliberately excluded from Codable/protobuf/cloud.
     /// Hydration populates it from a validated sidecar; runtime consumes it without compiling.
     public var compiledStyleBody: String? {
         get { Self.compiledStyleBodies.object(forKey: compiledStyleCacheKey)?.body }
         set {
-            let key = compiledStyleCacheKey
-            if let newValue {
-                Self.compiledStyleBodies.setObject(CompiledStyleBodyBox(newValue), forKey: key)
-            } else {
-                Self.compiledStyleBodies.removeObject(forKey: key)
-            }
+            if let newValue { Self.compiledStyleBodies.setObject(CompiledStyleBodyBox(newValue), forKey: compiledStyleCacheKey) }
+            else { Self.compiledStyleBodies.removeObject(forKey: compiledStyleCacheKey) }
         }
     }
     public var lastUpdated: Date?
@@ -1179,6 +1164,7 @@ public struct UserScript: Identifiable, Codable, Hashable, Sendable {
         require.removeAll(keepingCapacity: true)
         resource.removeAll(keepingCapacity: true)
         noframes = false
+        parsedConnect = nil
         updateURL = nil
         downloadURL = nil
         isUserStyle = false
@@ -1208,6 +1194,8 @@ public struct UserScript: Identifiable, Codable, Hashable, Sendable {
         var bareDescription: String?
         var seenGrants = Set<String>()
         var seenRequires = Set<String>()
+        var connectValues: [String] = []
+        var declaredConnect = false
 
         var inMetadataBlock = false
 
@@ -1223,9 +1211,9 @@ public struct UserScript: Identifiable, Codable, Hashable, Sendable {
                 break
             }
 
-            if inMetadataBlock && trimmedLine.hasPrefix("// @") {
-                let metadataLine = trimmedLine.dropFirst(3).trimmingCharacters(in: .whitespaces)
-                guard !metadataLine.isEmpty else { continue }
+            if inMetadataBlock && trimmedLine.hasPrefix("//") && trimmedLine.dropFirst(2).first?.isWhitespace == true {
+                let metadataLine = trimmedLine.dropFirst(2).trimmingCharacters(in: .whitespaces)
+                guard metadataLine.hasPrefix("@") else { continue }
 
                 let components = metadataLine.split(
                     maxSplits: 1,
@@ -1289,6 +1277,9 @@ public struct UserScript: Identifiable, Codable, Hashable, Sendable {
                     if seenGrants.insert(value).inserted {
                         self.grant.append(value)
                     }
+                case "@connect" where key == "@connect":
+                    declaredConnect = true
+                    if !value.isEmpty { connectValues.append(value) }
                 case "@require":
                     if seenRequires.insert(value).inserted {
                         self.require.append(value)
@@ -1332,12 +1323,14 @@ public struct UserScript: Identifiable, Codable, Hashable, Sendable {
             ?? self.description
         if let metadataAuthorOverride { author = metadataAuthorOverride }
         if let metadataHomepageOverride { homepage = metadataHomepageOverride }
+        self.parsedConnect = declaredConnect ? connectValues : ["self"]
     }
 
     /// Populates metadata-backed fields from a parsed UserCSS style. The remaining
     /// fields were already reset by `parseMetadata()`.
     private mutating func applyUserStyleMetadata(_ style: UserStyleSupport.ParsedStyle) {
         isUserStyle = true
+        parsedConnect = ["self"]
         if let styleName = style.name {
             let cleaned = styleName.removingEmoji
             if !cleaned.isEmpty { name = cleaned }
