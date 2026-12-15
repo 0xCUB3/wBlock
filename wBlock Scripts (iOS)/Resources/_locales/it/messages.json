@@ -3,7 +3,7 @@
     "message": "wBlock su questo sito"
   },
   "context_menu_zap_element": {
-    "message": "Zappa elemento",
+    "message": "Zapper elementi",
     "description": "Right-click context menu item that activates the Element Zapper on the clicked element."
   },
   "extension_name": {

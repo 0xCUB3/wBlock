@@ -212,8 +212,21 @@ for (const [label, bgPath] of BACKGROUND_FILES) {
 
     h.executed.length = 0; h.tabMessages.length = 0;
     await h.clickContextMenu({ menuItemId: "wblock-zap-element", frameId: 2, frameUrl: "https://inner.example/" }, { id: 12, url: "https://site.example/cdn-cgi/challenge-platform/h/b" });
-    check(`[${label}] Zap Element context menu injects picker on normal tabs and skips Cloudflare challenge tabs`,
-      ctxOk && h.executed.length === 0 && h.tabMessages.length === 0);
+    const skippedCloudflare = h.executed.length === 0 && h.tabMessages.length === 0;
+    const menuItem = h.contextMenus.items.get("wblock-zap-element");
+    const createsBeforeRepeat = h.contextMenus.createCalls.length;
+    await Promise.all(h.events.onStartup.emit());
+    await Promise.all(h.events.onInstalled.emit());
+    await settle(20);
+    check(`[${label}] Element Zapper context menu avoids selection duplication, updates in place, and skips Cloudflare tabs`,
+      ctxOk && skippedCloudflare
+        && menuItem?.title === "Element Zapper"
+        && !menuItem?.contexts?.includes("selection")
+        && !menuItem?.contexts?.includes("editable")
+        && menuItem?.contexts?.includes("page")
+        && h.contextMenus.items.size === 1
+        && h.contextMenus.createCalls.length === createsBeforeRepeat
+        && h.contextMenus.updateCalls.length >= 2);
   }
 
   // 5b. Cross-Site Redirect Protection MAIN-world document_start registration

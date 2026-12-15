@@ -2897,12 +2897,27 @@
   const zapContextMenus = browser.contextMenus ?? browser.menus;
   if (zapContextMenus) {
     const ZAP_MENU_ID = "wblock-zap-element";
-    Promise.resolve(zapContextMenus.removeAll()).then(() => zapContextMenus.create({
-      id: ZAP_MENU_ID,
-      title: browser.i18n.getMessage("context_menu_zap_element") || "Zap Element",
-      contexts: ["page", "selection", "link", "image", "video", "audio", "frame"],
-      documentUrlPatterns: ["http://*/*", "https://*/*"]
-    })).catch(error => console.warn("[wBlock] Zap Element menu setup failed:", error));
+    let zapMenuSync = Promise.resolve();
+    const syncZapContextMenu = () => {
+      const props = {
+        title: browser.i18n?.getMessage?.("context_menu_zap_element") || "Element Zapper",
+        contexts: ["page", "link", "image", "video", "audio", "frame"],
+        documentUrlPatterns: ["http://*/*", "https://*/*"]
+      };
+      zapMenuSync = zapMenuSync.then(async () => {
+        if (typeof zapContextMenus.update === "function") {
+          try {
+            await zapContextMenus.update(ZAP_MENU_ID, props);
+            return;
+          } catch (_) {}
+        }
+        await zapContextMenus.removeAll();
+        await zapContextMenus.create({ id: ZAP_MENU_ID, ...props });
+      }).catch(error => console.warn("[wBlock] Element Zapper menu setup failed:", error));
+    };
+    syncZapContextMenu();
+    browser.runtime.onInstalled?.addListener(syncZapContextMenu);
+    browser.runtime.onStartup?.addListener(syncZapContextMenu);
     zapContextMenus.onClicked.addListener(async (info, tab) => {
       if (info.menuItemId !== ZAP_MENU_ID || typeof tab?.id !== "number") return;
       if (isCloudflareChallengeURL(info.frameUrl) || isCloudflareChallengeURL(tab.url)) return;

@@ -169,6 +169,8 @@ export function makeBackgroundHarness({
   const unrefInterval = (fn, ms, ...a) => { const id = setInterval(fn, ms, ...a); id.unref?.(); return id; };
   const actionStates = new Map();
   const actionState = (id) => (actionStates.get(id) ?? actionStates.set(id, {}).get(id));
+  const contextMenuItems = new Map();
+  const contextMenuLog = { createCalls: [], updateCalls: [], removeAllCalls: 0, items: contextMenuItems };
 
   const events = {
     onInstalled: makeEvent(onListenerAdd), onStartup: makeEvent(onListenerAdd),
@@ -181,7 +183,7 @@ export function makeBackgroundHarness({
     storage: storeObj.data, storageCalls: storeObj.calls, nativeMessages: [], cssInserted: [], executed: [],
     tabQueries: 0, tabMessages: [], tabsCreated: [], tabsRemoved: [], tabUpdates: [],
     dnrUpdates: [], getDynamicRulesCalls: [], getRegisteredScriptsCalls: [], isRegexSupportedCalls: 0,
-    onMessage: null, messageListener: null, nativePortMessage: null, dnrLimit, timers, events, actionState,
+    onMessage: null, messageListener: null, nativePortMessage: null, dnrLimit, timers, events, actionState, contextMenus: contextMenuLog,
     getInstalledRules: () => installedRules.slice(),
     setInstalledRules: (rules) => { installedRules = rules.slice(); },
     getRegistered: () => registeredScripts.slice(),
@@ -237,7 +239,20 @@ export function makeBackgroundHarness({
       update: async (tabId, props) => { state.tabUpdates.push({ tabId, props }); },
       onUpdated: events.onTabUpdated, onActivated: events.onTabActivated, onCreated: events.onTabCreated, onRemoved: events.onTabRemoved,
     },
-    contextMenus: { removeAll: async () => {}, create: async () => {}, onClicked: events.onContextMenuClicked },
+    contextMenus: {
+      removeAll: async () => { contextMenuLog.removeAllCalls += 1; contextMenuItems.clear(); },
+      create: async (props) => {
+        if (contextMenuItems.has(props.id)) throw new Error(`duplicate menu id: ${props.id}`);
+        contextMenuLog.createCalls.push(props);
+        contextMenuItems.set(props.id, { ...props });
+      },
+      update: async (id, props) => {
+        if (!contextMenuItems.has(id)) throw new Error(`menu item not found: ${id}`);
+        contextMenuLog.updateCalls.push({ id, ...props });
+        contextMenuItems.set(id, { ...contextMenuItems.get(id), ...props });
+      },
+      onClicked: events.onContextMenuClicked,
+    },
     scripting: {
       executeScript: async (inj) => { state.executed.push(inj); return executeScript(inj); },
       insertCSS: async (inj) => { const r = await insertCSS(inj); state.cssInserted.push(inj); return r; },

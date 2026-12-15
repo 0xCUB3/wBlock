@@ -3,7 +3,7 @@
     "message": "wBlock على هذا الموقع"
   },
   "context_menu_zap_element": {
-    "message": "إخفاء عنصر",
+    "message": "أداة إخفاء العناصر",
     "description": "Right-click context menu item that activates the Element Zapper on the clicked element."
   },
   "extension_name": {

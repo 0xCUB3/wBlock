@@ -3,7 +3,7 @@
     "message": "wBlock en este sitio"
   },
   "context_menu_zap_element": {
-    "message": "Ocultar elemento",
+    "message": "Ocultador de elementos",
     "description": "Right-click context menu item that activates the Element Zapper on the clicked element."
   },
   "extension_name": {

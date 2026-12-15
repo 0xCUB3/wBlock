@@ -3,7 +3,7 @@
     "message": "在此网站上启用 wBlock"
   },
   "context_menu_zap_element": {
-    "message": "清除元素",
+    "message": "元素清除器",
     "description": "Right-click context menu item that activates the Element Zapper on the clicked element."
   },
   "extension_name": {

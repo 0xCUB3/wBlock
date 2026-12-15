@@ -3,7 +3,7 @@
     "message": "wBlock на этом сайте"
   },
   "context_menu_zap_element": {
-    "message": "Скрыть элемент",
+    "message": "Скрытие элементов",
     "description": "Right-click context menu item that activates the Element Zapper on the clicked element."
   },
   "extension_name": {

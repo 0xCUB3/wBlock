@@ -3,7 +3,7 @@
     "message": "이 사이트에서 wBlock 사용"
   },
   "context_menu_zap_element": {
-    "message": "요소 제거",
+    "message": "요소 제거기",
     "description": "Right-click context menu item that activates the Element Zapper on the clicked element."
   },
   "extension_name": {

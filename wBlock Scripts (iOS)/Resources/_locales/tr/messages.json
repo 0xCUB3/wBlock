@@ -3,7 +3,7 @@
     "message": "Bu sitede wBlock"
   },
   "context_menu_zap_element": {
-    "message": "Öğeyi zapla",
+    "message": "Öğe Zaplayıcı",
     "description": "Right-click context menu item that activates the Element Zapper on the clicked element."
   },
   "extension_name": {
