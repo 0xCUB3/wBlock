@@ -627,145 +627,78 @@ public class UserScriptManager: ObservableObject {
     }
 
     public func ensureResourceContent(forScriptId scriptId: UUID, resourceName: String) async -> String? {
-        guard let index = indexOfUserScript(withId: scriptId) else {
-            return nil
-        }
+        guard let index = indexOfUserScript(withId: scriptId) else { return nil }
+        let script = userScripts[index]
+        if let cached = script.resourceContents[resourceName], !cached.isEmpty { return cached }
 
-        // 1) In-memory cache
-        if let cached = self.userScripts[index].resourceContents[resourceName], !cached.isEmpty {
-            return cached
-        }
-
-        // 2) Disk cache
-        let diskResources = readUserScriptResources(self.userScripts[index])
+        let diskResources = readUserScriptResources(script)
         if let diskResources {
             guard Self.resourceCacheFitsLimits(diskResources) else {
-                logger.error("Ignoring oversized @resource cache for script \(self.userScripts[index].name)")
-                removeUserScriptResourcesFile(self.userScripts[index])
+                logger.error("Ignoring oversized @resource cache for script \(script.name)")
+                removeUserScriptResourcesFile(script)
                 return nil
             }
-            if let diskValue = diskResources[resourceName], !diskValue.isEmpty {
-                return diskValue
-            }
+            if let diskValue = diskResources[resourceName], !diskValue.isEmpty { return diskValue }
         }
 
-        // 3) Download on-demand by parsing metadata
-        let content = self.userScripts[index].content
-        let script = self.userScripts[index]
-        guard let resourceURLString = self.extractResourceURL(forResourceName: resourceName, from: content),
-            let url = self.resolveMetadataURL(resourceURLString, relativeTo: script)
-        else {
-            self.logger.error(
-                "❌ Missing @resource URL for '\(resourceName)' in script \(self.userScripts[index].name)"
-            )
+        guard let resourceURLString = extractResourceURL(forResourceName: resourceName, from: script.content),
+              let url = resolveMetadataURL(resourceURLString, relativeTo: script) else {
+            logger.error("❌ Missing @resource URL for '\(resourceName)' in script \(script.name)")
             return nil
         }
-
-        let existingResources = diskResources ?? self.userScripts[index].resourceContents
-        guard existingResources.count < Self.maximumResourcesPerScript else {
+        guard (diskResources ?? script.resourceContents).count < Self.maximumResourcesPerScript else {
             logger.error("Refusing @resource '\(resourceName)': per-script resource count limit reached")
             return nil
         }
 
         do {
-            self.logger.info(
-                "📥 Downloading on-demand @resource '\(resourceName)' from \(resourceURLString)"
-            )
-
-            let (responseData, response) = try await self.downloadData(
-                from: url,
-                maximumBytes: Self.maximumResourceBytes
-            )
-
-            if let resourceText = self.decodedTextResource(
-                from: responseData,
-                response: response,
-                sourceURL: url
-            ), self.isDDoSProtectionPage(resourceText) {
-                self.logger.error(
-                    "❌ Received DDoS protection page for on-demand @resource: \(resourceURLString)"
-                )
+            logger.info("📥 Downloading on-demand @resource '\(resourceName)' from \(resourceURLString)")
+            let (responseData, response) = try await downloadData(from: url, maximumBytes: Self.maximumResourceBytes)
+            if let resourceText = decodedTextResource(from: responseData, response: response, sourceURL: url),
+               isDDoSProtectionPage(resourceText) {
+                logger.error("❌ Received DDoS protection page for on-demand @resource: \(resourceURLString)")
                 return nil
             }
-
-            let resourceContent = self.encodedResourcePayload(
-                from: responseData,
-                response: response,
-                sourceURL: url
-            )
-
-            guard let currentIndex = self.indexOfUserScript(withId: scriptId) else {
-                return nil
-            }
-            var updatedResources = self.readUserScriptResources(self.userScripts[currentIndex]) ?? self.userScripts[currentIndex].resourceContents
+            let resourceContent = encodedResourcePayload(from: responseData, response: response, sourceURL: url)
+            guard let currentIndex = indexOfUserScript(withId: scriptId) else { return nil }
+            var updatedResources = readUserScriptResources(userScripts[currentIndex]) ?? userScripts[currentIndex].resourceContents
             updatedResources[resourceName] = resourceContent
             guard Self.resourceCacheFitsLimits(updatedResources) else {
-                self.logger.error(
-                    "Refusing @resource '\(resourceName)': per-script storage limit reached"
-                )
+                logger.error("Refusing @resource '\(resourceName)': per-script storage limit reached")
                 return nil
             }
-
-            var updatedScript = self.userScripts[currentIndex]
+            var updatedScript = userScripts[currentIndex]
             updatedScript.resourceContents = updatedResources
-            _ = self.writeUserScriptResources(updatedScript)
-            if !self.isReadOnlyExtension {
-                self.userScripts[currentIndex].resourceContents = updatedResources
-            }
+            _ = writeUserScriptResources(updatedScript)
+            if !isReadOnlyExtension { userScripts[currentIndex].resourceContents = updatedResources }
             return resourceContent
         } catch {
-            self.logger.error(
-                "❌ Failed to download on-demand @resource '\(resourceName)' from \(resourceURLString): \(error)"
-            )
+            logger.error("❌ Failed to download on-demand @resource '\(resourceName)' from \(resourceURLString): \(error)")
             return nil
         }
     }
 
-    private func userScriptResourcesFileName(for userScript: UserScript) -> String {
-        "\(userScript.id.uuidString).resources.json"
-    }
-
-    private func readUserScriptResources(_ userScript: UserScript) -> [String: String]? {
-        Self.readUserScriptResourcesOffMain(userScript)
-    }
-
+    private func userScriptResourcesFileName(for userScript: UserScript) -> String { "\(userScript.id.uuidString).resources.json" }
+    private func readUserScriptResources(_ userScript: UserScript) -> [String: String]? { Self.readUserScriptResourcesOffMain(userScript) }
     private func removeUserScriptResourcesFile(_ userScript: UserScript) {
-        try? UserScriptFileStorage.remove(
-            fileNames: [userScriptResourcesFileName(for: userScript)],
-            directories: [groupScriptsDirectoryURL, fallbackScriptsDirectoryURL].compactMap { $0 }
-        )
+        try? UserScriptFileStorage.remove(fileNames: [userScriptResourcesFileName(for: userScript)], directories: [groupScriptsDirectoryURL, fallbackScriptsDirectoryURL].compactMap { $0 })
     }
-
-    private var writableScriptsDirectories: [URL] {
-        [groupScriptsDirectoryURL ?? fallbackScriptsDirectoryURL].compactMap { $0 }
-    }
+    private var writableScriptsDirectories: [URL] { [groupScriptsDirectoryURL ?? fallbackScriptsDirectoryURL].compactMap { $0 } }
 
     @discardableResult
     private func writeUserScriptResources(_ userScript: UserScript) -> Bool {
-        if userScript.resourceContents.isEmpty {
-            removeUserScriptResourcesFile(userScript)
-            return true
-        }
-
+        if userScript.resourceContents.isEmpty { removeUserScriptResourcesFile(userScript); return true }
         do {
             let data = try JSONEncoder().encode(userScript.resourceContents)
             var success = false
             let fileName = userScriptResourcesFileName(for: userScript)
-            writableScriptsDirectories.forEach { dirURL in
+            for dirURL in writableScriptsDirectories {
                 let fileURL = dirURL.appendingPathComponent(fileName)
-                do {
-                    try data.write(to: fileURL, options: .atomic)
-                    success = true
-                    logger.info("💾 Wrote userscript resources to: \(fileURL.path)")
-                } catch {
-                    logger.error("❌ Failed to write userscript resources to \(fileURL.path): \(error)")
-                }
+                do { try data.write(to: fileURL, options: .atomic); success = true; logger.info("💾 Wrote userscript resources to: \(fileURL.path)") }
+                catch { logger.error("❌ Failed to write userscript resources to \(fileURL.path): \(error)") }
             }
             return success
-        } catch {
-            logger.error("❌ Failed to encode userscript resources for \(userScript.name): \(error)")
-            return false
-        }
+        } catch { logger.error("❌ Failed to encode userscript resources for \(userScript.name): \(error)"); return false }
     }
 
     private func isDDoSProtectionPage(_ content: String) -> Bool {
@@ -823,10 +756,7 @@ public class UserScriptManager: ObservableObject {
     /// extension manager against the same temporary container.
     nonisolated(unsafe) public static var scriptsDirectoryOverrideForTesting: URL?
 
-    public static func makeIsolatedForTesting(
-        dataManager: ProtobufDataManager,
-        isReadOnlyExtension: Bool = false
-    ) -> UserScriptManager {
+    public static func makeIsolatedForTesting(dataManager: ProtobufDataManager, isReadOnlyExtension: Bool = false) -> UserScriptManager {
         UserScriptManager(dataManager: dataManager, isReadOnlyExtension: isReadOnlyExtension)
     }
 
@@ -942,10 +872,7 @@ public class UserScriptManager: ObservableObject {
         )
     }
 
-    private init(
-        dataManager: ProtobufDataManager = .shared,
-        isReadOnlyExtension: Bool = UserScriptManager.isRunningInAppExtension
-    ) {
+    private init(dataManager: ProtobufDataManager = .shared, isReadOnlyExtension: Bool = UserScriptManager.isRunningInAppExtension) {
         self.dataManager = dataManager
         self.isReadOnlyExtension = isReadOnlyExtension
         var task: Task<Void, Never>?
@@ -954,7 +881,8 @@ public class UserScriptManager: ObservableObject {
             guard let self else { return }
             await dataManager.waitUntilLoaded()
             if self.isReadOnlyExtension {
-                await self.loadUserScripts()
+                _ = await dataManager.refreshFromDiskIfModified(forceRead: false)
+                await self.hydrateForExecution()
                 self.isReady = true
                 return
             }
@@ -1016,20 +944,11 @@ public class UserScriptManager: ObservableObject {
         await waitUntilReady()
         var skipDataRefresh = alreadyRefreshedDataManager === dataManager
         while true {
-            if let inFlight = activeExecutionRefreshTask {
-                await inFlight.value
-                skipDataRefresh = false
-            }
-            if !skipDataRefresh {
-                _ = await dataManager.refreshFromDiskIfModified()
-            }
+            if let inFlight = activeExecutionRefreshTask { await inFlight.value; skipDataRefresh = false }
+            if !skipDataRefresh { _ = await dataManager.refreshFromDiskIfModified() }
             skipDataRefresh = false
-            let dataRevision = dataManager.userScriptsRevision
             let directoryPaths = Self.scriptsDirectoryPaths()
-            if let lastExecutionRefreshState,
-               lastExecutionRefreshState.matches(dataRevision: dataRevision, directoryPaths: directoryPaths) {
-                return
-            }
+            if lastExecutionRefreshState?.matches(dataRevision: dataManager.userScriptsRevision, directoryPaths: directoryPaths) == true { return }
             if activeExecutionRefreshTask != nil { continue }
             let task = Task { @MainActor [weak self] in
                 guard let self else { return }
@@ -1050,9 +969,8 @@ public class UserScriptManager: ObservableObject {
         let diskScripts = dataManager.getUserScripts(includePersistedContent: true)
         let refreshState = Self.captureExecutionRefreshState(dataRevision: dataRevision, directoryPaths: directoryPaths, scripts: diskScripts)
         let hydratedScripts = await hydrateUserScriptsFromDisk(diskScripts, includeResources: false, hydrateDisabled: false)
-        let generationAfterAwait = userScriptsChangeGeneration
         if !areUserScriptsEqual(userScripts, hydratedScripts) { userScripts = hydratedScripts }
-        if generationAfterAwait == generationBeforeHydrate, dataManager.userScriptsRevision == refreshState.dataRevision {
+        if userScriptsChangeGeneration == generationBeforeHydrate, dataManager.userScriptsRevision == refreshState.dataRevision {
             lastExecutionRefreshState = refreshState
         }
     }
@@ -1114,17 +1032,12 @@ public class UserScriptManager: ObservableObject {
     }
 
     private final class CachedHydration {
-        let fingerprint: HydrationFingerprint
-        let hydrated: UserScript
-        init(fingerprint: HydrationFingerprint, hydrated: UserScript) {
-            self.fingerprint = fingerprint
-            self.hydrated = hydrated
-        }
+        let fingerprint: HydrationFingerprint; let hydrated: UserScript
+        init(_ fingerprint: HydrationFingerprint, _ hydrated: UserScript) { self.fingerprint = fingerprint; self.hydrated = hydrated }
     }
 
     nonisolated(unsafe) private static let hydrationCache: NSCache<NSUUID, CachedHydration> = {
-        let cache = NSCache<NSUUID, CachedHydration>()
-        cache.countLimit = 32
+        let cache = NSCache<NSUUID, CachedHydration>(); cache.countLimit = 32
         #if os(iOS)
         cache.totalCostLimit = 4 * 1024 * 1024
         #else
@@ -1136,27 +1049,16 @@ public class UserScriptManager: ObservableObject {
     nonisolated private static func hydrationFingerprint(for script: UserScript, content: String) -> HydrationFingerprint {
         var record = script; record.content = ""; record.resourceContents = [:]
         var copy = content
-        let (byteCount, digest) = copy.withUTF8 { buffer in
-            (buffer.count, Data(SHA256.hash(data: UnsafeRawBufferPointer(buffer))))
-        }
+        let (byteCount, digest) = copy.withUTF8 { ($0.count, Data(SHA256.hash(data: UnsafeRawBufferPointer($0)))) }
         return HydrationFingerprint(record: record, contentByteCount: byteCount, contentDigest: digest)
     }
 
     nonisolated private static func hydrateUserScriptFromDisk(_ script: UserScript) -> UserScript {
         guard let content = readUserScriptContentOffMain(script) else { return script }
-        let fingerprint = hydrationFingerprint(for: script, content: content)
-        let key = script.id as NSUUID
-        if let cached = hydrationCache.object(forKey: key), cached.fingerprint == fingerprint {
-            return cached.hydrated
-        }
+        let fingerprint = hydrationFingerprint(for: script, content: content), key = script.id as NSUUID
+        if let cached = hydrationCache.object(forKey: key), cached.fingerprint == fingerprint { return cached.hydrated }
         let hydrated = hydrateUserScript(script, content: content)
-        if script.isEnabled {
-            hydrationCache.setObject(
-                CachedHydration(fingerprint: fingerprint, hydrated: hydrated),
-                forKey: key,
-                cost: fingerprint.contentByteCount
-            )
-        }
+        if script.isEnabled { hydrationCache.setObject(CachedHydration(fingerprint, hydrated), forKey: key, cost: fingerprint.contentByteCount) }
         return hydrated
     }
 
@@ -1523,10 +1425,6 @@ public class UserScriptManager: ObservableObject {
     private func loadUserScripts() async {
         logger.info("📖 Loading userscripts from ProtobufDataManager...")
         _ = await dataManager.refreshFromDiskIfModified(forceRead: false)
-        if isReadOnlyExtension {
-            await hydrateForExecution()
-            return
-        }
         userScripts = dataManager.getUserScripts(includePersistedContent: true)
         logger.info("📖 Loaded \(self.userScripts.count) userscripts from ProtobufDataManager")
         // Only a store that was read cleanly (never after a default fallback) is a complete list of scripts to keep.

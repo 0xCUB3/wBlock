@@ -217,8 +217,7 @@ final class UserScriptPayloadDataCache: @unchecked Sendable {
     #endif
 
     init(countLimit: Int = defaultLimits.count, totalCostLimit: Int = defaultLimits.bytes) {
-        cache.countLimit = countLimit
-        cache.totalCostLimit = totalCostLimit
+        cache.countLimit = countLimit; cache.totalCostLimit = totalCostLimit
     }
 
     func data(for key: String, source: String, prepare: (String) -> String? = { $0 }) -> Data? {
@@ -600,20 +599,16 @@ public struct UserScript: Identifiable, Codable, Hashable, Sendable {
         return !grants.contains("none") && (grants.contains("gm_xmlhttprequest") || grants.contains("gm.xmlhttprequest"))
     }
     private var parsedConnect: [String]?
-    public var connect: [String] {
-        parsedConnect ?? Self.parseConnectEntries(from: content)
-    }
+    public var connect: [String] { parsedConnect ?? Self.parseConnectEntries(from: content) }
 
     private static func parseConnectEntries(from content: String) -> [String] {
-        var values: [String] = []
-        var inMetadata = false
-        var declared = false
+        var values: [String] = [], inMetadata = false, declared = false
         content.enumerateLines { line, stop in
             let trimmed = line.trimmingCharacters(in: .whitespaces)
             if trimmed == "// ==UserScript==" { inMetadata = true; return }
             if trimmed == "// ==/UserScript==" { stop = true; return }
             guard inMetadata else { return }
-            let parts = trimmed.split(maxSplits: 2, whereSeparator: { $0.isWhitespace })
+            let parts = trimmed.split(maxSplits: 2, whereSeparator: \.isWhitespace)
             guard parts.count >= 2, parts[0] == "//", parts[1] == "@connect" else { return }
             declared = true
             if parts.count == 3 { values.append(String(parts[2])) }
@@ -631,20 +626,14 @@ public struct UserScript: Identifiable, Codable, Hashable, Sendable {
     public var isLocal: Bool = true
     public var updateURL: String?
     public var downloadURL: String?
-    public var content: String = "" {
-        didSet { parsedConnect = nil }
-    }
+    public var content: String = "" { didSet { parsedConnect = nil } }
     /// Derived CSS is process-local and deliberately excluded from Codable/protobuf/cloud.
     /// Hydration populates it from a validated sidecar; runtime consumes it without compiling.
     public var compiledStyleBody: String? {
         get { Self.compiledStyleBodies.object(forKey: compiledStyleCacheKey)?.body }
         set {
-            let key = compiledStyleCacheKey
-            if let newValue {
-                Self.compiledStyleBodies.setObject(CompiledStyleBodyBox(newValue), forKey: key)
-            } else {
-                Self.compiledStyleBodies.removeObject(forKey: key)
-            }
+            if let newValue { Self.compiledStyleBodies.setObject(CompiledStyleBodyBox(newValue), forKey: compiledStyleCacheKey) }
+            else { Self.compiledStyleBodies.removeObject(forKey: compiledStyleCacheKey) }
         }
     }
     public var lastUpdated: Date?
@@ -1290,9 +1279,7 @@ public struct UserScript: Identifiable, Codable, Hashable, Sendable {
                     }
                 case "@connect" where key == "@connect":
                     declaredConnect = true
-                    if !value.isEmpty {
-                        connectValues.append(value)
-                    }
+                    if !value.isEmpty { connectValues.append(value) }
                 case "@require":
                     if seenRequires.insert(value).inserted {
                         self.require.append(value)
