@@ -196,8 +196,24 @@ struct DNRRulesSuite {
         expect(cache.loadHeader(at: raceFile) != nil, "initial header")
         let cachedHdr = cache.loadHeader(at: raceFile)!; expect(cachedHdr.rawData == nil, "cached header omits rawData")
         try FilterArtifactStorage.write(rData2, to: raceFile)
-        let reparsed = cache.parsedRules(at: raceFile, header: cachedHdr.header, rawData: nil)
-        expect(reparsed?.header.version == DigestSupport.sha256Hex(rData2) && reparsed?.rules.count == rV2.count, "detects concurrent rewrite")
+        let reparsed = cache.ruleIndex(at: raceFile, header: cachedHdr.header, rawData: nil)
+        expect(reparsed?.header.version == DigestSupport.sha256Hex(rData2) && reparsed?.ranges.count == rV2.count, "detects concurrent rewrite")
+
+        let sidecarDir = root.appendingPathComponent("sidecar", isDirectory: true)
+        try FileManager.default.createDirectory(at: sidecarDir, withIntermediateDirectories: true)
+        let noSidecarURL = sidecarDir.appendingPathComponent("no-sidecar.json")
+        try FilterArtifactStorage.write(rData2, to: noSidecarURL)
+        expect(G.SavedRuleFileCache().loadHeader(at: noSidecarURL)?.header.count == rV2.count
+               && !FileManager.default.fileExists(atPath: noSidecarURL.appendingPathExtension("meta").path),
+               "cold loadHeader without sidecar stays read-only")
+
+        let sidecarDir2 = sidecarDir.appendingPathComponent("with-meta", isDirectory: true)
+        try FileManager.default.createDirectory(at: sidecarDir2, withIntermediateDirectories: true)
+        let rpURL = sidecarDir2.appendingPathComponent(G.rulesFilename)
+        try G.writeRuleFile(rData2, count: rV2.count, to: rpURL)
+        let freshCache = G.SavedRuleFileCache()
+        let sidecarHdr = freshCache.loadHeader(at: rpURL)
+        expect(sidecarHdr?.header.count == rV2.count && sidecarHdr?.rawData == nil, "cold loadHeader reads sidecar without full-file mmap")
     }
 
     private static func testBlockedCountRules() throws {
@@ -251,6 +267,18 @@ struct DNRRulesSuite {
         expect((loadBC(coldDir, known: "true:\(ver)")["unchanged"] as? Bool) == true && !G.hasCachedParsedBlockedCountRules, "cold hit skips parse")
         expect((loadBC(coldDir, limit: 1)["rules"] as? [[String: Any]])?.count == 1 && G.hasCachedParsedBlockedCountRules, "page 0 caches")
         expect((loadBC(coldDir, offset: 1, limit: rules.count)["rules"] as? [[String: Any]])?.count == rules.count - 1 && !G.hasCachedParsedBlockedCountRules, "final page clears")
+        let budgetDir = root.appendingPathComponent("budget", isDirectory: true)
+        try FileManager.default.createDirectory(at: budgetDir, withIntermediateDirectories: true)
+        let budgetRules: [Rule] = (0..<25).map { i in
+            var cond = G.RuleCondition()
+            cond.requestDomains = (0..<1_000).map { "d\(i)-\($0).example" }
+            return Rule(id: G.blockedCountRuleIDBase + i, priority: G.blockedCountPriority, action: G.RuleAction(type: "block", redirect: nil), condition: cond)
+        }
+        try G.saveBlockedCountRules(budgetRules, containerURL: budgetDir)
+        let budgetP0 = loadBC(budgetDir, limit: 1_000)
+        expect((budgetP0["rules"] as? [[String: Any]])?.count == 20 && (budgetP0["count"] as? Int) == 25 && G.hasCachedParsedBlockedCountRules, "multi-batch domainBudget caps page at 20,000 domains")
+        let budgetP1 = loadBC(budgetDir, offset: 20, limit: 1_000)
+        expect((budgetP1["rules"] as? [[String: Any]])?.count == 5 && !G.hasCachedParsedBlockedCountRules, "remaining domainBudget page clears cache")
         try FilterArtifactStorage.write(Data("{not-json".utf8), to: coldDir.appendingPathComponent(G.blockedCountRulesFilename))
         expect(loadBC(coldDir)["ok"] as? Bool == false && loadBC(nil)["ok"] as? Bool == false, "corrupt/unavailable counters fail closed")
     }

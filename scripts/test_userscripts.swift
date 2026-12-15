@@ -368,6 +368,9 @@ struct UserScriptsSuite {
         // @connect & GMRedirectPolicyDelegate & allowsGMXMLHttpRequest
         var connectScript = UserScript(name: "connect", content: "// ==UserScript==\n// @connect example.org\n//\t@connect\tlocalhost\n// ==/UserScript==\n// @connect *")
         expectEqual(connectScript.connect, ["example.org", "localhost"], "connect metadata")
+        var parsedConnectScript = connectScript
+        parsedConnectScript.parseMetadata()
+        expectEqual(parsedConnectScript.connect, ["example.org", "localhost"], "connect parsed in parseMetadata")
         expectEqual(UserScript(name: "legacy").connect, ["self"], "missing connect defaults to self")
         connectScript.content = "// ==UserScript==\n// @connect *\n// ==/UserScript=="
         expectEqual(connectScript.connect, ["*"], "connect cache invalidation")
@@ -1135,6 +1138,31 @@ struct UserScriptsSuite {
             expect(ext.isUserScript(scriptA, disabledOnHost: "classroom.google.com"), "parent covers subdomain")
             expect(await send(["action": "setUserScriptSiteDisabledState", "scriptId": scriptA.id.uuidString, "host": "classroom.google.com", "disabled": false])["ok"] as? Bool == true, "enable subdomain")
             expect(!ext.isUserScript(scriptA, disabledOnHost: "classroom.google.com"), "enabling subdomain clears covering parent (#1220)")
+
+            // Extension read-only mode, userScriptsRevision stability, coalesced refresh, and lazy resources
+            let roStore = ProtobufDataManager.makeIsolatedForTesting(dataDirectoryURL: data)
+            await roStore.loadData()
+            let roExt = UserScriptManager.makeIsolatedForTesting(dataManager: roStore, isReadOnlyExtension: true)
+            await roExt.waitUntilReady()
+            expect(roExt.userScripts.count == app.userScripts.count, "read-only extension loads existing scripts without adding defaults")
+            let revBeforeSiteToggle = roStore.userScriptsRevision
+            _ = await roStore.setFilterDisabledDomains(["unrelated.example"])
+            expectEqual(roStore.userScriptsRevision, revBeforeSiteToggle, "unrelated appData change does not bump userScriptsRevision")
+            try probeSource("v5").write(to: scripts.appendingPathComponent("\(scriptA.id.uuidString).user.js"), atomically: true, encoding: .utf8)
+            await withTaskGroup(of: Void.self) { group in
+                for _ in 0..<4 { group.addTask { await roExt.refreshFromDiskForExecution() } }
+            }
+            expect(roExt.userScript(withId: scriptA.id)?.content.contains("v5") == true, "concurrent refreshFromDiskForExecution coalesces cleanly")
+            let resScript = makeLocalUS("Res Probe", content: "// ==UserScript==\n// @name Res Probe\n// @match *://example.com/*\n// @resource helper https://example.com/helper.css\n// ==/UserScript==\nwindow.__res = 1;", enabled: true)
+            _ = await roStore.updateUserScript(resScript)
+            try resScript.content.write(to: scripts.appendingPathComponent("\(resScript.id.uuidString).user.js"), atomically: true, encoding: .utf8)
+            try JSONEncoder().encode(["helper": "body { color: red; }"]).write(to: scripts.appendingPathComponent("\(resScript.id.uuidString).resources.json"), options: .atomic)
+            await roExt.refreshFromDiskForExecution()
+            expect(roExt.userScript(withId: resScript.id)?.resourceContents.isEmpty == true, "refreshFromDiskForExecution skips eager resourceContents")
+            let payloadRevBefore = roExt.payloadMutationRevision
+            let lazyRes = await roExt.ensureResourceContent(forScriptId: resScript.id, resourceName: "helper")
+            expectEqual(lazyRes, "body { color: red; }", "ensureResourceContent reads resource lazily")
+            expectEqual(roExt.payloadMutationRevision, payloadRevBefore, "lazy resource read preserves payloadMutationRevision")
         }
     }
 }

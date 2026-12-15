@@ -19,6 +19,11 @@ actor UserScriptStorageManager {
     private let maximumKeysPerScript = 1024
     private let maximumStorageBytesPerScript = 5 * 1024 * 1024
     private let maximumStorageFileBytes = 25 * 1024 * 1024
+    #if os(iOS)
+    private let maximumCachedStorageBytes = 1 * 1024 * 1024
+    #else
+    private let maximumCachedStorageBytes = 25 * 1024 * 1024
+    #endif
     // The same limits popupBlockerHosts in userscript-injector.js applies when it reads a host list.
     private let maximumHostListLength = 65536
     private let maximumHostListEntries = 2000
@@ -39,7 +44,9 @@ actor UserScriptStorageManager {
 
     func snapshot(for scriptID: String) async -> [String: String] {
         guard let canonicalID = UUID(uuidString: scriptID)?.uuidString else { return [:] }
-        await refreshFromDiskIfModified()
+        if let uncached = await loadStorageFromDiskIfModified() {
+            return uncached[canonicalID] ?? [:]
+        }
         return cachedStorage[canonicalID] ?? [:]
     }
 
@@ -146,9 +153,7 @@ actor UserScriptStorageManager {
                 try removeItemIfExists(at: storageFileURL)
                 try removeItemIfExists(at: versionFileURL)
             }
-            cachedStorage = [:]
-            lastLoadedModificationDate = nil
-            lastLoadedVersion = 0
+            updateCache(nil)
             return (true, nil)
         } catch {
             return (false, error.localizedDescription)
@@ -233,23 +238,24 @@ actor UserScriptStorageManager {
         try fileManager.removeItem(at: url)
     }
 
-    @discardableResult
-    private func refreshFromDiskIfModified(forceRead: Bool = false) async -> Bool {
+    private func updateCache(_ storage: [String: [String: String]]?, version: Int64 = 0, modified: Date? = nil) {
+        cachedStorage = storage ?? [:]
+        lastLoadedModificationDate = storage == nil ? nil : modified
+        lastLoadedVersion = storage == nil ? 0 : version
+    }
+
+    private func loadStorageFromDiskIfModified() async -> [String: [String: String]]? {
         let currentModDate = modificationDate(for: storageFileURL)
         let currentVersion = dataVersion(for: versionFileURL)
 
-        if !forceRead,
-           currentModDate == lastLoadedModificationDate,
+        if currentModDate == lastLoadedModificationDate,
            currentVersion == lastLoadedVersion {
-            return false
+            return nil
         }
 
         guard let currentModDate else {
-            let didChange = !cachedStorage.isEmpty || lastLoadedVersion != 0
-            cachedStorage = [:]
-            lastLoadedModificationDate = nil
-            lastLoadedVersion = 0
-            return didChange
+            updateCache(nil)
+            return nil
         }
 
         do {
@@ -258,16 +264,17 @@ actor UserScriptStorageManager {
                 throw NSError(domain: "UserScriptStorageManager", code: 1, userInfo: [NSLocalizedDescriptionKey: "Userscript storage is too large"])
             }
             let decoded = try decodeStorage(from: rawData)
-            let didChange = decoded != cachedStorage
-            cachedStorage = decoded
-            lastLoadedModificationDate = currentModDate
-            lastLoadedVersion = currentVersion
-            return didChange
+            guard rawData.count <= maximumCachedStorageBytes else {
+                updateCache(nil)
+                return decoded
+            }
+            updateCache(decoded, version: currentVersion, modified: currentModDate)
+            return nil
         } catch {
             #if DEBUG
             Logger(subsystem: "com.skula.wBlock", category: "UserScriptStorage").error("Failed to refresh userscript storage from disk: \(error.localizedDescription)")
             #endif
-            return false
+            return nil
         }
     }
 
@@ -329,10 +336,9 @@ actor UserScriptStorageManager {
             }
             let currentVersion = dataVersion(for: versionFileURL)
 
+            let retainCache = updatedRawData.count <= maximumCachedStorageBytes
             if persistedRawData == updatedRawData {
-                cachedStorage = storage
-                lastLoadedModificationDate = modificationDate(for: storageFileURL)
-                lastLoadedVersion = currentVersion
+                updateCache(retainCache ? storage : nil, version: currentVersion, modified: retainCache ? modificationDate(for: storageFileURL) : nil)
                 return
             }
 
@@ -340,9 +346,7 @@ actor UserScriptStorageManager {
             let nextVersion = currentVersion + 1
             try writeDataVersion(nextVersion, to: versionFileURL)
 
-            cachedStorage = storage
-            lastLoadedModificationDate = modificationDate(for: storageFileURL)
-            lastLoadedVersion = nextVersion
+            updateCache(retainCache ? storage : nil, version: nextVersion, modified: retainCache ? modificationDate(for: storageFileURL) : nil)
         }
     }
 }

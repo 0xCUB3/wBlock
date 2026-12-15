@@ -214,6 +214,9 @@ public class UserScriptManager: ObservableObject {
     @Published public private(set) var tubeCleanerFeatures = TubeCleanerDeArrowPreference.features()
     @Published public private(set) var playerCleanerFeatures = PlayerCleanerPreference.features()
 
+    private static let isRunningInAppExtension: Bool =
+        Bundle.main.bundleURL.pathExtension == "appex" || Bundle.main.object(forInfoDictionaryKey: "NSExtension") != nil
+    private let isReadOnlyExtension: Bool
     private let sharedContainerIdentifier = GroupIdentifier.shared.value
     private let dataManager: ProtobufDataManager
     private let logger = Logger(subsystem: "com.skula.wBlock", category: "UserScriptManager")
@@ -224,6 +227,7 @@ public class UserScriptManager: ObservableObject {
     private var dataManagerSyncTask: Task<Void, Never>?
     private var userScriptsChangeGeneration: UInt64 = 0
     private var lastExecutionRefreshState: ExecutionRefreshState?
+    private var activeExecutionRefreshTask: Task<Void, Never>?
     private var activePersistCount: Int = 0
     private var isPersistInFlight = false
     private var persistWaiters: [CheckedContinuation<Void, Never>] = []
@@ -633,14 +637,14 @@ public class UserScriptManager: ObservableObject {
         }
 
         // 2) Disk cache
-        if let diskResources = readUserScriptResources(self.userScripts[index]) {
+        let diskResources = readUserScriptResources(self.userScripts[index])
+        if let diskResources {
             guard Self.resourceCacheFitsLimits(diskResources) else {
                 logger.error("Ignoring oversized @resource cache for script \(self.userScripts[index].name)")
                 removeUserScriptResourcesFile(self.userScripts[index])
                 return nil
             }
             if let diskValue = diskResources[resourceName], !diskValue.isEmpty {
-                self.userScripts[index].resourceContents = diskResources
                 return diskValue
             }
         }
@@ -657,7 +661,7 @@ public class UserScriptManager: ObservableObject {
             return nil
         }
 
-        let existingResources = self.userScripts[index].resourceContents
+        let existingResources = diskResources ?? self.userScripts[index].resourceContents
         guard existingResources.count < Self.maximumResourcesPerScript else {
             logger.error("Refusing @resource '\(resourceName)': per-script resource count limit reached")
             return nil
@@ -693,7 +697,7 @@ public class UserScriptManager: ObservableObject {
             guard let currentIndex = self.indexOfUserScript(withId: scriptId) else {
                 return nil
             }
-            var updatedResources = self.userScripts[currentIndex].resourceContents
+            var updatedResources = self.readUserScriptResources(self.userScripts[currentIndex]) ?? self.userScripts[currentIndex].resourceContents
             updatedResources[resourceName] = resourceContent
             guard Self.resourceCacheFitsLimits(updatedResources) else {
                 self.logger.error(
@@ -702,8 +706,12 @@ public class UserScriptManager: ObservableObject {
                 return nil
             }
 
-            self.userScripts[currentIndex].resourceContents = updatedResources
-            _ = self.writeUserScriptResources(self.userScripts[currentIndex])
+            var updatedScript = self.userScripts[currentIndex]
+            updatedScript.resourceContents = updatedResources
+            _ = self.writeUserScriptResources(updatedScript)
+            if !self.isReadOnlyExtension {
+                self.userScripts[currentIndex].resourceContents = updatedResources
+            }
             return resourceContent
         } catch {
             self.logger.error(
@@ -815,8 +823,11 @@ public class UserScriptManager: ObservableObject {
     /// extension manager against the same temporary container.
     nonisolated(unsafe) public static var scriptsDirectoryOverrideForTesting: URL?
 
-    public static func makeIsolatedForTesting(dataManager: ProtobufDataManager) -> UserScriptManager {
-        UserScriptManager(dataManager: dataManager)
+    public static func makeIsolatedForTesting(
+        dataManager: ProtobufDataManager,
+        isReadOnlyExtension: Bool = false
+    ) -> UserScriptManager {
+        UserScriptManager(dataManager: dataManager, isReadOnlyExtension: isReadOnlyExtension)
     }
 
     /// Skips the default-script downloads that start after launch. They reach the
@@ -828,6 +839,7 @@ public class UserScriptManager: ObservableObject {
     #endif
 
     private static var startsDownloadsAtLaunch: Bool {
+        guard !isRunningInAppExtension else { return false }
         #if DEBUG
         return !skipsStartupDownloadsForTesting
         #else
@@ -930,13 +942,22 @@ public class UserScriptManager: ObservableObject {
         )
     }
 
-    private init(dataManager: ProtobufDataManager = .shared) {
+    private init(
+        dataManager: ProtobufDataManager = .shared,
+        isReadOnlyExtension: Bool = UserScriptManager.isRunningInAppExtension
+    ) {
         self.dataManager = dataManager
+        self.isReadOnlyExtension = isReadOnlyExtension
         var task: Task<Void, Never>?
         task = Task { @MainActor [weak self] in
             defer { if let self, let task, self.initialLoadTask == task { self.initialLoadTask = nil } }
             guard let self else { return }
             await dataManager.waitUntilLoaded()
+            if self.isReadOnlyExtension {
+                await self.loadUserScripts()
+                self.isReady = true
+                return
+            }
             self.userScripts = dataManager.getUserScripts(includePersistedContent: true)
             await self.setup()
             dataManager.$appData.map(\.userScripts).removeDuplicates()
@@ -993,20 +1014,45 @@ public class UserScriptManager: ObservableObject {
 
     public func refreshFromDiskForExecution(alreadyRefreshedDataManager: ProtobufDataManager? = nil) async {
         await waitUntilReady()
-        let didRefreshData = (alreadyRefreshedDataManager === dataManager) ? false : await dataManager.refreshFromDiskIfModified()
-        let dataRevision = dataManager.appDataRevision
-        let directoryPaths = Self.scriptsDirectoryPaths()
-        if !didRefreshData, let lastExecutionRefreshState, lastExecutionRefreshState.matches(dataRevision: dataRevision, directoryPaths: directoryPaths) {
+        var skipDataRefresh = alreadyRefreshedDataManager === dataManager
+        while true {
+            if let inFlight = activeExecutionRefreshTask {
+                await inFlight.value
+                skipDataRefresh = false
+            }
+            if !skipDataRefresh {
+                _ = await dataManager.refreshFromDiskIfModified()
+            }
+            skipDataRefresh = false
+            let dataRevision = dataManager.userScriptsRevision
+            let directoryPaths = Self.scriptsDirectoryPaths()
+            if let lastExecutionRefreshState,
+               lastExecutionRefreshState.matches(dataRevision: dataRevision, directoryPaths: directoryPaths) {
+                return
+            }
+            if activeExecutionRefreshTask != nil { continue }
+            let task = Task { @MainActor [weak self] in
+                guard let self else { return }
+                defer { self.activeExecutionRefreshTask = nil }
+                await self.hydrateForExecution(directoryPaths: directoryPaths)
+            }
+            activeExecutionRefreshTask = task
+            await task.value
             return
         }
+    }
+
+    private func hydrateForExecution(directoryPaths: [String]? = nil) async {
+        let directoryPaths = directoryPaths ?? Self.scriptsDirectoryPaths()
+        let dataRevision = dataManager.userScriptsRevision
         lastExecutionRefreshState = nil
         let generationBeforeHydrate = userScriptsChangeGeneration
         let diskScripts = dataManager.getUserScripts(includePersistedContent: true)
         let refreshState = Self.captureExecutionRefreshState(dataRevision: dataRevision, directoryPaths: directoryPaths, scripts: diskScripts)
-        let hydratedScripts = await hydrateUserScriptsFromDisk(diskScripts, includeResources: true, hydrateDisabled: false)
+        let hydratedScripts = await hydrateUserScriptsFromDisk(diskScripts, includeResources: false, hydrateDisabled: false)
         let generationAfterAwait = userScriptsChangeGeneration
         if !areUserScriptsEqual(userScripts, hydratedScripts) { userScripts = hydratedScripts }
-        if generationAfterAwait == generationBeforeHydrate, dataManager.appDataRevision == refreshState.dataRevision {
+        if generationAfterAwait == generationBeforeHydrate, dataManager.userScriptsRevision == refreshState.dataRevision {
             lastExecutionRefreshState = refreshState
         }
     }
@@ -1039,7 +1085,7 @@ public class UserScriptManager: ObservableObject {
         guard !Task.isCancelled, generation == dataManagerSyncGeneration, activePersistCount == 0 else { return }
         let newUserScripts = dataManager.getUserScripts()
         if newUserScripts.isEmpty && !userScripts.isEmpty { return }
-        var updatedScripts = await hydrateUserScriptsFromDisk(newUserScripts, includeResources: true, hydrateDisabled: false)
+        var updatedScripts = await hydrateUserScriptsFromDisk(newUserScripts, includeResources: false, hydrateDisabled: false)
         guard !Task.isCancelled, generation == dataManagerSyncGeneration, activePersistCount == 0 else { return }
         applyLatestUserScriptIntents(to: &updatedScripts)
         if !areUserScriptsEqual(userScripts, updatedScripts) { userScripts = updatedScripts }
@@ -1051,18 +1097,15 @@ public class UserScriptManager: ObservableObject {
 
     nonisolated private static func hydrateUserScriptsFromDiskOffMain(_ userScripts: [UserScript], includeResources: Bool, hydrateDisabled: Bool) -> [UserScript] {
         var scripts = userScripts
-        var activeIDs = Set<UUID>(minimumCapacity: scripts.count)
         for i in scripts.indices {
             if !hydrateDisabled && !scripts[i].isEnabled {
                 scripts[i].content = ""; scripts[i].resourceContents = [:]; continue
             }
-            activeIDs.insert(scripts[i].id)
             scripts[i] = hydrateUserScriptFromDisk(scripts[i])
             if includeResources, let resources = readUserScriptResourcesOffMain(scripts[i]) {
                 scripts[i].resourceContents = resources
             }
         }
-        pruneHydrationCache(retaining: activeIDs)
         return scripts
     }
 
@@ -1070,29 +1113,50 @@ public class UserScriptManager: ObservableObject {
         let record: UserScript; let contentByteCount: Int; let contentDigest: Data
     }
 
-    nonisolated private static let hydrationCacheLock = NSLock()
-    nonisolated(unsafe) private static var hydrationCache: [UUID: (fingerprint: HydrationFingerprint, hydrated: UserScript)] = [:]
-
-    nonisolated private static func pruneHydrationCache(retaining activeIDs: Set<UUID>) {
-        hydrationCacheLock.lock(); defer { hydrationCacheLock.unlock() }
-        if !hydrationCache.isEmpty { hydrationCache = hydrationCache.filter { activeIDs.contains($0.key) } }
+    private final class CachedHydration {
+        let fingerprint: HydrationFingerprint
+        let hydrated: UserScript
+        init(fingerprint: HydrationFingerprint, hydrated: UserScript) {
+            self.fingerprint = fingerprint
+            self.hydrated = hydrated
+        }
     }
+
+    nonisolated(unsafe) private static let hydrationCache: NSCache<NSUUID, CachedHydration> = {
+        let cache = NSCache<NSUUID, CachedHydration>()
+        cache.countLimit = 32
+        #if os(iOS)
+        cache.totalCostLimit = 4 * 1024 * 1024
+        #else
+        cache.totalCostLimit = 16 * 1024 * 1024
+        #endif
+        return cache
+    }()
 
     nonisolated private static func hydrationFingerprint(for script: UserScript, content: String) -> HydrationFingerprint {
         var record = script; record.content = ""; record.resourceContents = [:]
-        let utf8 = Data(content.utf8)
-        return HydrationFingerprint(record: record, contentByteCount: utf8.count, contentDigest: Data(SHA256.hash(data: utf8)))
+        var copy = content
+        let (byteCount, digest) = copy.withUTF8 { buffer in
+            (buffer.count, Data(SHA256.hash(data: UnsafeRawBufferPointer(buffer))))
+        }
+        return HydrationFingerprint(record: record, contentByteCount: byteCount, contentDigest: digest)
     }
 
     nonisolated private static func hydrateUserScriptFromDisk(_ script: UserScript) -> UserScript {
         guard let content = readUserScriptContentOffMain(script) else { return script }
         let fingerprint = hydrationFingerprint(for: script, content: content)
-        hydrationCacheLock.lock()
-        let cached = hydrationCache[script.id]
-        hydrationCacheLock.unlock()
-        if let cached, cached.fingerprint == fingerprint { return cached.hydrated }
+        let key = script.id as NSUUID
+        if let cached = hydrationCache.object(forKey: key), cached.fingerprint == fingerprint {
+            return cached.hydrated
+        }
         let hydrated = hydrateUserScript(script, content: content)
-        hydrationCacheLock.lock(); hydrationCache[script.id] = (fingerprint, hydrated); hydrationCacheLock.unlock()
+        if script.isEnabled {
+            hydrationCache.setObject(
+                CachedHydration(fingerprint: fingerprint, hydrated: hydrated),
+                forKey: key,
+                cost: fingerprint.contentByteCount
+            )
+        }
         return hydrated
     }
 
@@ -1459,6 +1523,10 @@ public class UserScriptManager: ObservableObject {
     private func loadUserScripts() async {
         logger.info("📖 Loading userscripts from ProtobufDataManager...")
         _ = await dataManager.refreshFromDiskIfModified(forceRead: false)
+        if isReadOnlyExtension {
+            await hydrateForExecution()
+            return
+        }
         userScripts = dataManager.getUserScripts(includePersistedContent: true)
         logger.info("📖 Loaded \(self.userScripts.count) userscripts from ProtobufDataManager")
         // Only a store that was read cleanly (never after a default fallback) is a complete list of scripts to keep.
@@ -1497,7 +1565,7 @@ public class UserScriptManager: ObservableObject {
         if userScripts.isEmpty {
             await loadDefaultUserScripts()
         } else {
-            userScripts = await hydrateUserScriptsFromDisk(userScripts, includeResources: true, hydrateDisabled: false)
+            userScripts = await hydrateUserScriptsFromDisk(userScripts, includeResources: false, hydrateDisabled: false)
         }
 
         await shrinkOversizedPersistedPatternsIfNeeded()
@@ -1582,7 +1650,6 @@ public class UserScriptManager: ObservableObject {
                   let url = script.url, BuiltInUserScripts.protectedURLs.contains(url.absoluteString) else { continue }
             if script.content.isEmpty, let diskContent = readUserScriptContent(script), !diskContent.isEmpty {
                 userScripts[index].replaceContentAndParseMetadata(diskContent)
-                if let resources = readUserScriptResources(script) { userScripts[index].resourceContents = resources }
                 continue
             }
             if script.content.isEmpty { await downloadUserScriptInBackground(for: scriptID, from: url) }
@@ -1623,7 +1690,7 @@ public class UserScriptManager: ObservableObject {
     }
 
     public func prefetchDefaultUserScriptMetadataIfNeeded() {
-        guard metadataPrefetchTask == nil else { return }
+        guard !isReadOnlyExtension, metadataPrefetchTask == nil else { return }
 
         let candidateIDs = userScripts
             .filter { shouldPrefetchMetadata(for: $0) }
@@ -3141,17 +3208,11 @@ public class UserScriptManager: ObservableObject {
                   userScripts.indices.contains(currentIndex)
             else { return false }
             userScripts[currentIndex] = hydrated
-            if let resources = readUserScriptResources(hydrated) {
-                userScripts[currentIndex].resourceContents = resources
-            }
             return true
         }
 
         if let diskContent = readUserScriptContent(script), !diskContent.isEmpty {
             userScripts[index].replaceContentAndParseMetadata(diskContent)
-            if let resources = readUserScriptResources(script) {
-                userScripts[index].resourceContents = resources
-            }
             return true
         }
 
@@ -3200,9 +3261,6 @@ public class UserScriptManager: ObservableObject {
                !diskContent.isEmpty
             {
                 userScripts[index].replaceContentAndParseMetadata(diskContent)
-                if let resources = readUserScriptResources(userScripts[index]) {
-                    userScripts[index].resourceContents = resources
-                }
                 continue
             }
 

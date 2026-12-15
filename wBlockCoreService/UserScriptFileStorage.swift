@@ -8,9 +8,20 @@ enum UserScriptFileStorage {
         let value: Any
         init(_ identity: [Int64], _ value: Any) { self.identity = identity; self.value = value }
     }
+    #if os(iOS)
+    private static let maxCachedEntryBytes = 256 * 1024
+    private static let totalCacheCostLimit = 1 * 1024 * 1024
+    private static let cacheCountLimit = 8
+    #else
+    private static let maxCachedEntryBytes = 4 * 1024 * 1024
+    private static let totalCacheCostLimit = 8 * 1024 * 1024
+    private static let cacheCountLimit = 64
+    #endif
+
     private static let reads: NSCache<NSURL, CachedRead> = {
         let cache = NSCache<NSURL, CachedRead>()
-        cache.totalCostLimit = 32 * 1024 * 1024
+        cache.countLimit = cacheCountLimit
+        cache.totalCostLimit = totalCacheCostLimit
         return cache
     }()
 
@@ -74,7 +85,7 @@ enum UserScriptFileStorage {
             } else {
                 guard let data = try? Data(contentsOf: file), let decoded = decode(data) else { continue }
                 value = decoded
-                if identity(file) == stamp {
+                if data.count <= maxCachedEntryBytes, identity(file) == stamp {
                     reads.setObject(CachedRead(stamp, value), forKey: file as NSURL, cost: data.count)
                 }
             }
