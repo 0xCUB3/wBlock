@@ -21,6 +21,48 @@ private func monospacedRedirectField(
         .siteEntryField()
 }
 
+private func redirectPriorityRow(
+    text: Binding<String>,
+    defaultPriority: Int,
+    onSubmit: @escaping () -> Void = {}
+) -> some View {
+    HStack(spacing: 12) {
+        VStack(alignment: .leading, spacing: 2) {
+            Text("Priority")
+            Text("Higher numbers run first (1–999).")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+        Spacer(minLength: 8)
+        TextField("Priority", text: text, prompt: Text(verbatim: "\(defaultPriority)"))
+            .labelsHidden()
+            .multilineTextAlignment(.trailing)
+            .font(.system(.body, design: .monospaced))
+            .disableAutocorrection(true)
+            #if os(iOS)
+            .textFieldStyle(.plain)
+            .keyboardType(.numberPad)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(Color.groupFill, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            #else
+            .textFieldStyle(.roundedBorder)
+            #endif
+            .frame(width: 72)
+            .onSubmit(onSubmit)
+    }
+}
+
+private extension RegexRedirectPreference.KeywordPosition {
+    var localizedTitle: LocalizedStringKey {
+        switch self {
+        case .prefix: return "Prefix"
+        case .suffix: return "Suffix"
+        case .both: return "Both"
+        }
+    }
+}
+
 /// Manages user-defined regex URL redirects backed by Safari DNR `regexSubstitution` (#1176, #1191).
 struct RegexRedirectsView: View {
     private enum SyncStatus: Equatable {
@@ -218,6 +260,17 @@ struct RegexRedirectsView: View {
                 if let exclude = rule.normalizedExcludePattern {
                     ruleSubline(icon: "nosign", text: exclude)
                 }
+                if rule.effectivePriority != RegexRedirectPreference.defaultPriority {
+                    HStack(spacing: 4) {
+                        Image(systemName: "arrow.up.arrow.down").font(.caption2).foregroundStyle(.tertiary)
+                        Text(String.localizedStringWithFormat(
+                            NSLocalizedString("Priority %d", comment: "Redirect rule priority"),
+                            rule.effectivePriority
+                        ))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    }
+                }
             }
             Spacer(minLength: 8)
             HStack(spacing: 4) {
@@ -363,6 +416,13 @@ private struct AddRegexRedirectSheet: View {
         }
     }
 
+    enum SearchMode: String, CaseIterable, Identifiable {
+        case defaultEngine
+        case keyword
+
+        var id: String { rawValue }
+    }
+
     let existingRules: [RegexRedirectPreference.Rule]
     let onAdd: ([RegexRedirectPreference.Rule]) -> Void
 
@@ -371,11 +431,22 @@ private struct AddRegexRedirectSheet: View {
     @State private var patternInput = ""
     @State private var replacementInput = ""
     @State private var excludePatternInput = ""
+    @State private var customPriorityInput = ""
     @State private var isDocumentOnly = true
+    @State private var searchMode: SearchMode = .defaultEngine
     @State private var selectedSearchEngine: RegexRedirectPreference.SafariSearchEngine = .google
     @State private var searchURLInput = ""
+    @State private var searchPriorityInput = ""
+    @State private var keywordInput = ""
+    @State private var keywordPosition: RegexRedirectPreference.KeywordPosition = .prefix
+    @State private var keywordURLInput = ""
+    @State private var keywordPriorityInput = ""
     @State private var pendingAdd: [RegexRedirectPreference.Rule]?
     @State private var selectedPresetIDs: Set<String> = []
+
+    private var customPriorityError: String? {
+        RegexRedirectPreference.priorityValidationError(customPriorityInput)
+    }
 
     private var customValidationError: String? {
         let trimmedPattern = patternInput.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -385,22 +456,27 @@ private struct AddRegexRedirectSheet: View {
         return RegexRedirectPreference.validationError(
             pattern: trimmedPattern,
             replacement: trimmedReplacement,
-            excludePattern: trimmedExclude
+            excludePattern: trimmedExclude,
+            isDocumentOnly: isDocumentOnly
         )
     }
 
     private var canSubmitCustom: Bool {
-        RegexRedirectPreference.validationError(
-            pattern: patternInput,
-            replacement: replacementInput,
-            excludePattern: excludePatternInput
-        ) == nil
+        RegexRedirectPreference.priorityValidationError(customPriorityInput) == nil
+            && RegexRedirectPreference.validationError(
+                pattern: patternInput,
+                replacement: replacementInput,
+                excludePattern: excludePatternInput,
+                isDocumentOnly: isDocumentOnly
+            ) == nil
     }
 
     private var searchEngineCandidateRule: RegexRedirectPreference.Rule? {
-        RegexRedirectPreference.makeSearchEngineRule(
+        guard RegexRedirectPreference.priorityValidationError(searchPriorityInput) == nil else { return nil }
+        return RegexRedirectPreference.makeSearchEngineRule(
             engine: selectedSearchEngine,
-            destinationTemplate: searchURLInput
+            destinationTemplate: searchURLInput,
+            priority: RegexRedirectPreference.parsedPriority(searchPriorityInput)
         )
     }
 
@@ -410,6 +486,9 @@ private struct AddRegexRedirectSheet: View {
     }
 
     private var searchEngineValidationError: String? {
+        if let priorityError = RegexRedirectPreference.priorityValidationError(searchPriorityInput) {
+            return priorityError
+        }
         let trimmed = searchURLInput.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty { return nil }
         if let error = RegexRedirectPreference.searchEngineValidationError(
@@ -428,10 +507,55 @@ private struct AddRegexRedirectSheet: View {
         searchEngineCandidateRule != nil && !isDuplicateSearchEngineRule
     }
 
+    private var keywordSearchCandidateRule: RegexRedirectPreference.Rule? {
+        guard RegexRedirectPreference.priorityValidationError(keywordPriorityInput) == nil else { return nil }
+        return RegexRedirectPreference.makeKeywordSearchRule(
+            engine: selectedSearchEngine,
+            keyword: keywordInput,
+            position: keywordPosition,
+            destinationTemplate: keywordURLInput,
+            priority: RegexRedirectPreference.parsedPriority(
+                keywordPriorityInput,
+                fallback: RegexRedirectPreference.keywordSearchDefaultPriority
+            )
+        )
+    }
+
+    private var isDuplicateKeywordSearchRule: Bool {
+        guard let candidate = keywordSearchCandidateRule else { return false }
+        return existingRules.contains { $0.matchesDefinition(of: candidate) }
+    }
+
+    private var keywordSearchValidationError: String? {
+        if let priorityError = RegexRedirectPreference.priorityValidationError(keywordPriorityInput) {
+            return priorityError
+        }
+        let trimmedKeyword = keywordInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedURL = keywordURLInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmedKeyword.isEmpty && trimmedURL.isEmpty { return nil }
+        if let error = RegexRedirectPreference.keywordSearchValidationError(
+            engine: selectedSearchEngine,
+            keyword: trimmedKeyword,
+            position: keywordPosition,
+            destinationTemplate: trimmedURL
+        ) {
+            return error
+        }
+        if isDuplicateKeywordSearchRule {
+            return "This keyword search redirect is already added."
+        }
+        return nil
+    }
+
+    private var canSubmitKeywordSearch: Bool {
+        keywordSearchCandidateRule != nil && !isDuplicateKeywordSearchRule
+    }
+
     private var isSubmitDisabled: Bool {
         switch mode {
         case .custom: return !canSubmitCustom
-        case .searchEngine: return !canSubmitSearchEngine
+        case .searchEngine:
+            return searchMode == .defaultEngine ? !canSubmitSearchEngine : !canSubmitKeywordSearch
         case .presets: return selectedPresetIDs.isEmpty
         }
     }
@@ -498,12 +622,29 @@ private struct AddRegexRedirectSheet: View {
                         .foregroundStyle(.secondary)
                 }
             }
+            redirectPriorityRow(
+                text: $customPriorityInput,
+                defaultPriority: RegexRedirectPreference.defaultPriority
+            ) {
+                if canSubmitCustom { submit() }
+            }
+        } footer: {
+            if let customPriorityError {
+                AddContentNote(error: customPriorityError)
+            }
         }
     }
 
     @ViewBuilder
     private var searchEngineForm: some View {
         Section {
+            Picker("Search redirect type", selection: $searchMode) {
+                Text("Default Engine").tag(SearchMode.defaultEngine)
+                Text("Keyword Search").tag(SearchMode.keyword)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+
             Picker(selection: $selectedSearchEngine) {
                 ForEach(RegexRedirectPreference.SafariSearchEngine.allCases) { engine in
                     Text(engine.displayName).tag(engine)
@@ -513,60 +654,165 @@ private struct AddRegexRedirectSheet: View {
             }
             .pickerStyle(.menu)
 
-            TextField(
-                "Search URL",
-                text: $searchURLInput,
-                prompt: Text("https://searx.example/search?q=%s")
-            )
-            .labelsHidden()
-            .font(.system(.body, design: .monospaced))
-            .siteEntryField()
-            .onSubmit {
-                if canSubmitSearchEngine { submit() }
+            if searchMode == .defaultEngine {
+                TextField(
+                    "Search URL",
+                    text: $searchURLInput,
+                    prompt: Text("https://searx.example/search?q=%s")
+                )
+                .labelsHidden()
+                .font(.system(.body, design: .monospaced))
+                .siteEntryField()
+                .onSubmit {
+                    if canSubmitSearchEngine { submit() }
+                }
+
+                redirectPriorityRow(
+                    text: $searchPriorityInput,
+                    defaultPriority: RegexRedirectPreference.defaultPriority
+                ) {
+                    if canSubmitSearchEngine { submit() }
+                }
+            } else {
+                TextField("Keyword", text: $keywordInput, prompt: Text("Keyword (e.g. wiki)"))
+                    .labelsHidden()
+                    .font(.system(.body, design: .monospaced))
+                    .disableAutocorrection(true)
+                    #if os(iOS)
+                    .textFieldStyle(.plain)
+                    .textInputAutocapitalization(.never)
+                    .padding(12)
+                    .background(Color.groupFill, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    #else
+                    .textFieldStyle(.roundedBorder)
+                    #endif
+
+                Picker(selection: $keywordPosition) {
+                    ForEach(RegexRedirectPreference.KeywordPosition.allCases) { position in
+                        Text(position.localizedTitle).tag(position)
+                    }
+                } label: {
+                    Text("Keyword position")
+                }
+                .pickerStyle(.menu)
+
+                TextField(
+                    "Search URL",
+                    text: $keywordURLInput,
+                    prompt: Text("https://en.wikipedia.org/wiki/Special:Search?search=%s")
+                )
+                .labelsHidden()
+                .font(.system(.body, design: .monospaced))
+                .siteEntryField()
+                .onSubmit {
+                    if canSubmitKeywordSearch { submit() }
+                }
+
+                redirectPriorityRow(
+                    text: $keywordPriorityInput,
+                    defaultPriority: RegexRedirectPreference.keywordSearchDefaultPriority
+                ) {
+                    if canSubmitKeywordSearch { submit() }
+                }
             }
         } header: {
             Text("Safari Address Bar")
         } footer: {
-            AddContentNote(
-                text: "Redirects Safari address-bar searches to your chosen engine while still letting you visit the default engine directly. Use %s for the query, and turn off Search Engine Suggestions in Safari settings to stop typed queries from reaching the default engine.",
-                error: searchEngineValidationError
-            )
+            if searchMode == .defaultEngine {
+                AddContentNote(
+                    text: "Redirects Safari address-bar searches to your chosen engine while still letting you visit the default engine directly. Use %s for the query, and turn off Search Engine Suggestions in Safari settings to stop typed queries from reaching the default engine.",
+                    error: searchEngineValidationError
+                )
+            } else {
+                AddContentNote(
+                    text: "Redirects Safari address-bar searches that begin or end with the keyword (for example, wiki query or query wiki). Keyword rules default to priority 10 so they take precedence over a general search-engine redirect.",
+                    error: keywordSearchValidationError
+                )
+            }
         }
 
-        Section {
-            ForEach(RegexRedirectPreference.searchEngineTemplates) { template in
-                let isSelected = searchURLInput.trimmingCharacters(in: .whitespacesAndNewlines) == template.urlTemplate
-                Button {
-                    Haptics.play(.toggle)
-                    searchURLInput = template.urlTemplate
-                } label: {
-                    HStack(spacing: 12) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(template.title)
-                                .font(.body)
-                                .foregroundStyle(.primary)
-                            Text(verbatim: template.urlTemplate)
-                                .font(.system(.caption, design: .monospaced))
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                                .truncationMode(.middle)
+        if searchMode == .defaultEngine {
+            Section {
+                ForEach(RegexRedirectPreference.searchEngineTemplates) { template in
+                    let isSelected = searchURLInput.trimmingCharacters(in: .whitespacesAndNewlines) == template.urlTemplate
+                    Button {
+                        Haptics.play(.toggle)
+                        searchURLInput = template.urlTemplate
+                    } label: {
+                        HStack(spacing: 12) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(template.title)
+                                    .font(.body)
+                                    .foregroundStyle(.primary)
+                                Text(verbatim: template.urlTemplate)
+                                    .font(.system(.caption, design: .monospaced))
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                            }
+                            Spacer(minLength: 8)
+                            if isSelected {
+                                Image(systemName: "checkmark")
+                                    .font(.body.weight(.semibold))
+                                    .foregroundStyle(Color.accentColor)
+                                    .accessibilityHidden(true)
+                            }
                         }
-                        Spacer(minLength: 8)
-                        if isSelected {
-                            Image(systemName: "checkmark")
-                                .font(.body.weight(.semibold))
-                                .foregroundStyle(Color.accentColor)
-                                .accessibilityHidden(true)
-                        }
+                        .contentShape(Rectangle())
                     }
-                    .contentShape(Rectangle())
+                    .buttonStyle(.plain)
                 }
-                .buttonStyle(.plain)
+            } header: {
+                Text("Quick Fill")
+            } footer: {
+                Text("Pick an engine to fill the URL, or enter your own instance such as SearXNG.")
             }
-        } header: {
-            Text("Quick Fill")
-        } footer: {
-            Text("Pick an engine to fill the URL, or enter your own instance such as SearXNG.")
+        } else {
+            Section {
+                ForEach(RegexRedirectPreference.keywordSearchTemplates) { template in
+                    let isSelected = keywordInput.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == template.keyword
+                        && keywordURLInput.trimmingCharacters(in: .whitespacesAndNewlines) == template.urlTemplate
+                    Button {
+                        Haptics.play(.toggle)
+                        keywordInput = template.keyword
+                        keywordURLInput = template.urlTemplate
+                    } label: {
+                        HStack(spacing: 12) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                HStack(spacing: 6) {
+                                    Text(template.title)
+                                        .font(.body)
+                                        .foregroundStyle(.primary)
+                                    Text(verbatim: template.keyword)
+                                        .font(.system(.caption, design: .monospaced))
+                                        .foregroundStyle(.secondary)
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 1)
+                                        .background(Color.secondary.opacity(0.12), in: Capsule())
+                                }
+                                Text(verbatim: template.urlTemplate)
+                                    .font(.system(.caption, design: .monospaced))
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                            }
+                            Spacer(minLength: 8)
+                            if isSelected {
+                                Image(systemName: "checkmark")
+                                    .font(.body.weight(.semibold))
+                                    .foregroundStyle(Color.accentColor)
+                                    .accessibilityHidden(true)
+                            }
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            } header: {
+                Text("Quick Fill")
+            } footer: {
+                Text("Pick a site to fill the keyword and search URL, or enter your own.")
+            }
         }
     }
 
@@ -619,12 +865,19 @@ private struct AddRegexRedirectSheet: View {
                 replacement: replacementInput.trimmingCharacters(in: .whitespacesAndNewlines),
                 excludePattern: excludePatternInput,
                 isEnabled: true,
-                isDocumentOnly: isDocumentOnly
+                isDocumentOnly: isDocumentOnly,
+                priority: RegexRedirectPreference.parsedPriority(customPriorityInput)
             )
             added = [newRule]
         case .searchEngine:
-            guard canSubmitSearchEngine, let newRule = searchEngineCandidateRule else { return }
-            added = [newRule]
+            switch searchMode {
+            case .defaultEngine:
+                guard canSubmitSearchEngine, let newRule = searchEngineCandidateRule else { return }
+                added = [newRule]
+            case .keyword:
+                guard canSubmitKeywordSearch, let newRule = keywordSearchCandidateRule else { return }
+                added = [newRule]
+            }
         case .presets:
             added = RegexRedirectPreference.presets.compactMap { preset -> RegexRedirectPreference.Rule? in
                 guard selectedPresetIDs.contains(preset.id),
@@ -649,6 +902,7 @@ private struct RegexRedirectRuleEditorSheet: View {
     @State private var pattern: String
     @State private var replacement: String
     @State private var excludePattern: String
+    @State private var priorityInput: String
     @State private var isDocumentOnly: Bool
     @State private var pendingEdit: RegexRedirectPreference.Rule?
     private let existingRules: [RegexRedirectPreference.Rule]
@@ -662,14 +916,19 @@ private struct RegexRedirectRuleEditorSheet: View {
         _pattern = State(initialValue: rule.pattern)
         _replacement = State(initialValue: rule.replacement)
         _excludePattern = State(initialValue: rule.excludePattern ?? "")
+        _priorityInput = State(initialValue: rule.priority.map(String.init) ?? "")
         _isDocumentOnly = State(initialValue: rule.isDocumentOnly)
     }
 
     private var error: String? {
-        RegexRedirectPreference.validationError(
+        if let priorityError = RegexRedirectPreference.priorityValidationError(priorityInput) {
+            return priorityError
+        }
+        return RegexRedirectPreference.validationError(
             pattern: pattern,
             replacement: replacement,
-            excludePattern: excludePattern
+            excludePattern: excludePattern,
+            isDocumentOnly: isDocumentOnly
         )
     }
 
@@ -686,6 +945,7 @@ private struct RegexRedirectRuleEditorSheet: View {
                 let trimmedExclude = excludePattern.trimmingCharacters(in: .whitespacesAndNewlines)
                 updated.excludePattern = trimmedExclude.isEmpty ? nil : trimmedExclude
                 updated.isDocumentOnly = isDocumentOnly
+                updated.priority = RegexRedirectPreference.parsedPriority(priorityInput)
                 if RegexRedirectPreference.hasMatchConflict([updated], existing: existingRules) {
                     pendingEdit = updated
                 } else {
@@ -699,6 +959,10 @@ private struct RegexRedirectRuleEditorSheet: View {
                     monospacedRedirectField("Redirect to", text: $replacement, prompt: "Redirect to")
                     monospacedRedirectField("Exclude pattern", text: $excludePattern, prompt: "Exclude pattern (optional)")
                     Toggle("Pages only", isOn: $isDocumentOnly).settingsSwitch()
+                    redirectPriorityRow(
+                        text: $priorityInput,
+                        defaultPriority: RegexRedirectPreference.defaultPriority
+                    )
                     if let error {
                         Text(error).font(.caption).foregroundStyle(.red)
                     }
@@ -706,7 +970,7 @@ private struct RegexRedirectRuleEditorSheet: View {
             }
         }
         #if os(macOS)
-        .frame(minWidth: 440, minHeight: 320)
+        .frame(minWidth: 440, minHeight: 360)
         #endif
         .redirectWarning($pendingEdit, confirm: save)
     }

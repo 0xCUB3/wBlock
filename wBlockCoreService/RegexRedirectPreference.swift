@@ -3,6 +3,31 @@ import Foundation
 /// User-defined regex URL redirects compiled into Safari DNR `regexSubstitution` rules (#1176).
 public enum RegexRedirectPreference {
     public static let storageKey = "regexRedirectRules"
+    public static let defaultPriority = 1
+    public static let minPriority = 1
+    public static let maxPriority = 999
+    public static let keywordSearchDefaultPriority = 10
+    private static let maxKeywordLength = 64
+
+    public static func normalizedPriority(_ value: Int) -> Int {
+        min(max(value, minPriority), maxPriority)
+    }
+
+    public static func priorityValidationError(_ raw: String) -> String? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        guard let value = Int(trimmed), (minPriority...maxPriority).contains(value) else {
+            return "Priority must be a whole number from \(minPriority) to \(maxPriority)."
+        }
+        return nil
+    }
+
+    public static func parsedPriority(_ raw: String, fallback: Int? = nil) -> Int? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return fallback.map(normalizedPriority) }
+        guard let value = Int(trimmed), (minPriority...maxPriority).contains(value) else { return nil }
+        return value == defaultPriority && fallback == nil ? nil : value
+    }
 
     public struct Rule: Codable, Equatable, Identifiable, Sendable {
         public var id: UUID
@@ -13,6 +38,8 @@ public enum RegexRedirectPreference {
         public var isEnabled: Bool
         /// True limits matching to top-level navigations (`main_frame`); false matches all request types.
         public var isDocumentOnly: Bool
+        /// Optional user priority (`1...999`; defaults to `1`). Higher values win when multiple rules match.
+        public var priority: Int?
 
         public init(
             id: UUID = UUID(),
@@ -20,7 +47,8 @@ public enum RegexRedirectPreference {
             replacement: String,
             excludePattern: String? = nil,
             isEnabled: Bool = true,
-            isDocumentOnly: Bool = true
+            isDocumentOnly: Bool = true,
+            priority: Int? = nil
         ) {
             self.id = id
             self.pattern = pattern
@@ -29,6 +57,11 @@ public enum RegexRedirectPreference {
             self.excludePattern = trimmedExclude?.isEmpty == false ? trimmedExclude : nil
             self.isEnabled = isEnabled
             self.isDocumentOnly = isDocumentOnly
+            self.priority = priority.map(RegexRedirectPreference.normalizedPriority)
+        }
+
+        public var effectivePriority: Int {
+            priority.map(RegexRedirectPreference.normalizedPriority) ?? RegexRedirectPreference.defaultPriority
         }
 
         public var normalizedExcludePattern: String? {
@@ -43,6 +76,7 @@ public enum RegexRedirectPreference {
                     == other.replacement.trimmingCharacters(in: .whitespacesAndNewlines)
                 && normalizedExcludePattern == other.normalizedExcludePattern
                 && isDocumentOnly == other.isDocumentOnly
+                && effectivePriority == other.effectivePriority
         }
 
         /// True for rules targeting Safari's default address-bar search URLs.
@@ -50,8 +84,7 @@ public enum RegexRedirectPreference {
         /// first search ("A problem repeatedly occurred"), so these run via
         /// `tabs.onUpdated` -> `tabs.update` in `background.js` instead.
         public var isSafariAddressBarSearchRedirect: Bool {
-            let trimmed = pattern.trimmingCharacters(in: .whitespacesAndNewlines)
-            return isDocumentOnly && SafariSearchEngine.allCases.contains { $0.addressBarPattern == trimmed }
+            isDocumentOnly && RegexRedirectPreference.isSafariAddressBarSearchPattern(pattern)
         }
     }
 
@@ -131,21 +164,100 @@ public enum RegexRedirectPreference {
             }
         }
 
-        /// Regex matching Safari address-bar searches without matching direct visits.
-        /// Capture group 1 (`$1`) holds the URL-encoded query.
-        public var addressBarPattern: String {
+        private var addressBarSpec: (prefix: String, queryParam: String, marker: String, hostToken: String, markerTokens: [String]) {
             switch self {
-            case .google: return Self.addressBarQueryPattern(prefix: #"^https?://www\.google\.(?:com|cn|com\.hk)/search\?"#, queryParam: "q", marker: "client=safari")
-            case .duckduckgo: return Self.addressBarQueryPattern(prefix: #"^https?://duckduckgo\.com/\?"#, queryParam: "q", marker: #"t=(?:iphone|ipad|osx)"#)
-            case .bing: return Self.addressBarQueryPattern(prefix: #"^https?://www\.bing\.com/search\?"#, queryParam: "q", marker: #"form=(?:APIPH1|APIPA1|APMCS1)"#)
-            case .yahoo: return Self.addressBarQueryPattern(prefix: #"^https?://(?:[a-z0-9-]+\.)?search\.yahoo\.(?:com|co\.jp)/search\?"#, queryParam: "p", marker: #"fr=(?:iphone|ipad|aaplw|applep1|applpd|appsfch2)"#)
-            case .ecosia: return Self.addressBarQueryPattern(prefix: #"^https?://www\.ecosia\.org/search\?"#, queryParam: "q", marker: #"tts=st_asaf_(?:iphone|ipad|macos)"#)
+            case .google:
+                return (
+                    prefix: #"^https?://www\.google\.(?:com|cn|com\.hk)/search\?"#,
+                    queryParam: "q",
+                    marker: "client=safari",
+                    hostToken: "google.",
+                    markerTokens: ["client=safari"]
+                )
+            case .duckduckgo:
+                return (
+                    prefix: #"^https?://duckduckgo\.com/\?"#,
+                    queryParam: "q",
+                    marker: #"t=(?:iphone|ipad|osx)"#,
+                    hostToken: "duckduckgo.com",
+                    markerTokens: ["t=(?:iphone|ipad|osx)", "t=iphone", "t=ipad", "t=osx"]
+                )
+            case .bing:
+                return (
+                    prefix: #"^https?://www\.bing\.com/search\?"#,
+                    queryParam: "q",
+                    marker: #"form=(?:APIPH1|APIPA1|APMCS1)"#,
+                    hostToken: "bing.com",
+                    markerTokens: ["form=(?:apiph1|apipa1|apmcs1)", "form=apiph1", "form=apipa1", "form=apmcs1"]
+                )
+            case .yahoo:
+                return (
+                    prefix: #"^https?://(?:[a-z0-9-]+\.)?search\.yahoo\.(?:com|co\.jp)/search\?"#,
+                    queryParam: "p",
+                    marker: #"fr=(?:iphone|ipad|aaplw|applep1|applpd|appsfch2)"#,
+                    hostToken: "search.yahoo.",
+                    markerTokens: ["fr=(?:iphone|ipad|aaplw|applep1|applpd|appsfch2)", "fr=iphone", "fr=ipad", "fr=aaplw", "fr=applep1", "fr=applpd", "fr=appsfch2"]
+                )
+            case .ecosia:
+                return (
+                    prefix: #"^https?://www\.ecosia\.org/search\?"#,
+                    queryParam: "q",
+                    marker: #"tts=st_asaf_(?:iphone|ipad|macos)"#,
+                    hostToken: "ecosia.org",
+                    markerTokens: ["tts=st_asaf_"]
+                )
             }
         }
 
-        private static func addressBarQueryPattern(prefix: String, queryParam: String, marker: String) -> String {
-            "\(prefix)(?:.*&)?\(marker)&(?:.*&)?\(queryParam)=([^&]+)(?:&.*)?$|\(prefix)(?:.*&)?\(queryParam)=([^&]+)&(?:.*&)?\(marker)(?:&.*)?$"
+        /// Regex matching Safari address-bar searches without matching direct visits.
+        /// Capture group 1 (`$1`) holds the URL-encoded query.
+        public var addressBarPattern: String {
+            let spec = addressBarSpec
+            return Self.addressBarQueryPattern(prefix: spec.prefix, queryParam: spec.queryParam, marker: spec.marker, valuePattern: "([^&]+)")
         }
+
+        /// Regex matching Safari address-bar searches carrying a keyword prefix, suffix, or either.
+        /// Capture group 1 (`$1`) holds the remaining URL-encoded search query.
+        public func keywordAddressBarPattern(keyword: String, position: KeywordPosition) -> String? {
+            guard let token = RegexRedirectPreference.keywordRegexToken(for: keyword) else { return nil }
+            let spec = addressBarSpec
+            let space = #"(?:\+|%20)"#
+            let prefixPattern = Self.addressBarQueryPattern(
+                prefix: spec.prefix,
+                queryParam: spec.queryParam,
+                marker: spec.marker,
+                valuePattern: "\(token)\(space)([^&]+)"
+            )
+            let suffixPattern = Self.addressBarQueryPattern(
+                prefix: spec.prefix,
+                queryParam: spec.queryParam,
+                marker: spec.marker,
+                valuePattern: "([^&]+)\(space)\(token)"
+            )
+            switch position {
+            case .prefix: return prefixPattern
+            case .suffix: return suffixPattern
+            case .both: return "\(prefixPattern)|\(suffixPattern)"
+            }
+        }
+
+        fileprivate func matchesAddressBarPattern(normalizedLowercasedBody: String) -> Bool {
+            let spec = addressBarSpec
+            guard normalizedLowercasedBody.contains(spec.hostToken) else { return false }
+            return spec.markerTokens.contains { normalizedLowercasedBody.contains($0) }
+        }
+
+        private static func addressBarQueryPattern(prefix: String, queryParam: String, marker: String, valuePattern: String) -> String {
+            "\(prefix)(?:.*&)?\(marker)&(?:.*&)?\(queryParam)=\(valuePattern)(?:&.*)?$|\(prefix)(?:.*&)?\(queryParam)=\(valuePattern)&(?:.*&)?\(marker)(?:&.*)?$"
+        }
+    }
+
+    public enum KeywordPosition: String, CaseIterable, Identifiable, Sendable {
+        case prefix
+        case suffix
+        case both
+
+        public var id: String { rawValue }
     }
 
     public struct SearchEngineTemplate: Equatable, Identifiable, Sendable {
@@ -160,12 +272,75 @@ public enum RegexRedirectPreference {
         }
     }
 
+    public struct KeywordSearchTemplate: Equatable, Identifiable, Sendable {
+        public let id: String
+        public let title: String
+        public let keyword: String
+        public let urlTemplate: String
+
+        public init(id: String, title: String, keyword: String, urlTemplate: String) {
+            self.id = id
+            self.title = title
+            self.keyword = keyword
+            self.urlTemplate = urlTemplate
+        }
+    }
+
     public static let searchEngineTemplates: [SearchEngineTemplate] = [
         SearchEngineTemplate(id: "kagi", title: "Kagi", urlTemplate: "https://kagi.com/search?q=%s"),
         SearchEngineTemplate(id: "brave", title: "Brave Search", urlTemplate: "https://search.brave.com/search?q=%s"),
         SearchEngineTemplate(id: "startpage", title: "Startpage", urlTemplate: "https://www.startpage.com/sp/search?query=%s"),
         SearchEngineTemplate(id: "qwant", title: "Qwant", urlTemplate: "https://www.qwant.com/?q=%s"),
     ]
+
+    public static let keywordSearchTemplates: [KeywordSearchTemplate] = [
+        KeywordSearchTemplate(id: "wikipedia", title: "Wikipedia", keyword: "wiki", urlTemplate: "https://en.wikipedia.org/wiki/Special:Search?search=%s"),
+        KeywordSearchTemplate(id: "youtube", title: "YouTube", keyword: "yt", urlTemplate: "https://www.youtube.com/results?search_query=%s"),
+        KeywordSearchTemplate(id: "github", title: "GitHub", keyword: "gh", urlTemplate: "https://github.com/search?q=%s"),
+        KeywordSearchTemplate(id: "reddit", title: "Reddit", keyword: "r", urlTemplate: "https://www.reddit.com/search/?q=%s"),
+        KeywordSearchTemplate(id: "google", title: "Google", keyword: "g", urlTemplate: "https://www.google.com/search?q=%s"),
+        KeywordSearchTemplate(id: "duckduckgo", title: "DuckDuckGo", keyword: "ddg", urlTemplate: "https://duckduckgo.com/?q=%s"),
+    ]
+
+    public static func isSafariAddressBarSearchPattern(_ rawPattern: String) -> Bool {
+        guard let unwrapped = unwrapRegexLiteral(from: rawPattern) else { return false }
+        let normalized = unwrapped.body.lowercased().replacingOccurrences(of: "\\", with: "")
+        return SafariSearchEngine.allCases.contains { $0.matchesAddressBarPattern(normalizedLowercasedBody: normalized) }
+    }
+
+    /// Encodes a keyword into an ASCII regex fragment matching Safari's URL-encoded query value.
+    static func keywordRegexToken(for rawKeyword: String) -> String? {
+        let trimmed = rawKeyword.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              trimmed.count <= maxKeywordLength,
+              trimmed.rangeOfCharacter(from: .whitespacesAndNewlines) == nil,
+              trimmed.rangeOfCharacter(from: .controlCharacters) == nil
+        else { return nil }
+
+        var token = ""
+        for scalar in trimmed.unicodeScalars {
+            let value = scalar.value
+            if (0x41...0x5A).contains(value) || (0x61...0x7A).contains(value) || (0x30...0x39).contains(value)
+                || value == 0x2D || value == 0x5F || value == 0x7E {
+                token.append(Character(scalar))
+            } else if value == 0x2E {
+                token.append(#"\."#)
+            } else if value < 0x80 {
+                let hex = String(format: "%%%02X", value)
+                if value == 0x2B || value == 0x26 || value == 0x23 || value == 0x25 {
+                    token.append(hex)
+                } else {
+                    let escaped = NSRegularExpression.escapedPattern(for: String(scalar))
+                    token.append("(?:\(escaped)|\(hex))")
+                }
+            } else {
+                for byte in String(scalar).utf8 {
+                    token.append(String(format: "%%%02X", byte))
+                }
+            }
+        }
+        return token.isEmpty ? nil : token
+    }
 
     /// Rewrites a custom search engine URL template containing `%s`, `{searchTerms}`,
     /// or `$1` into a `RegexRedirectPreference.Rule` replacement string.
@@ -183,6 +358,46 @@ public enum RegexRedirectPreference {
     /// Safari default engine, returning a user-facing error message or nil when valid.
     public static func searchEngineValidationError(
         engine: SafariSearchEngine,
+        destinationTemplate: String
+    ) -> String? {
+        searchDestinationValidationError(
+            engine: engine,
+            pattern: engine.addressBarPattern,
+            destinationTemplate: destinationTemplate
+        )
+    }
+
+    /// Validates a keyword search redirect configuration, returning a user-facing
+    /// error message or nil when valid.
+    public static func keywordSearchValidationError(
+        engine: SafariSearchEngine,
+        keyword: String,
+        position: KeywordPosition,
+        destinationTemplate: String
+    ) -> String? {
+        let trimmedKeyword = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedKeyword.isEmpty else { return "Enter a keyword." }
+        guard trimmedKeyword.rangeOfCharacter(from: .whitespacesAndNewlines) == nil,
+              trimmedKeyword.rangeOfCharacter(from: .controlCharacters) == nil
+        else {
+            return "Keyword cannot contain spaces."
+        }
+        guard trimmedKeyword.count <= maxKeywordLength else {
+            return "Keyword must be \(maxKeywordLength) characters or fewer."
+        }
+        guard let pattern = engine.keywordAddressBarPattern(keyword: trimmedKeyword, position: position) else {
+            return "Enter a valid keyword."
+        }
+        return searchDestinationValidationError(
+            engine: engine,
+            pattern: pattern,
+            destinationTemplate: destinationTemplate
+        )
+    }
+
+    private static func searchDestinationValidationError(
+        engine: SafariSearchEngine,
+        pattern: String,
         destinationTemplate: String
     ) -> String? {
         let trimmed = destinationTemplate.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -206,25 +421,29 @@ public enum RegexRedirectPreference {
         guard let host = components.host, !host.isEmpty else {
             return "Enter a valid search URL."
         }
-        if let parsed = parsedRegexFilters(from: engine.addressBarPattern) {
-            let options: NSRegularExpression.Options = parsed.isCaseSensitive ? [] : [.caseInsensitive]
-            let range = NSRange(sampleURL.startIndex..., in: sampleURL)
-            let loops = parsed.filters.contains { filter in
-                guard let regex = try? NSRegularExpression(pattern: filter, options: options) else { return false }
-                return regex.firstMatch(in: sampleURL, range: range) != nil
-            }
-            if loops {
-                return "Destination URL matches the same Safari search rule and would loop."
+        let loopPatterns = pattern == engine.addressBarPattern ? [engine.addressBarPattern] : [engine.addressBarPattern, pattern]
+        let range = NSRange(sampleURL.startIndex..., in: sampleURL)
+        for checkPattern in loopPatterns {
+            if let parsed = parsedSafariAddressBarRegexFilters(from: checkPattern) {
+                let options: NSRegularExpression.Options = parsed.isCaseSensitive ? [] : [.caseInsensitive]
+                let loops = parsed.filters.contains { filter in
+                    guard let regex = try? NSRegularExpression(pattern: filter, options: options) else { return false }
+                    return regex.firstMatch(in: sampleURL, range: range) != nil
+                }
+                if loops {
+                    return "Destination URL matches the same Safari search rule and would loop."
+                }
             }
         }
-        return validationError(pattern: engine.addressBarPattern, replacement: replacement)
+        return validationError(pattern: pattern, replacement: replacement, isDocumentOnly: true)
     }
 
     /// Builds a document-only `Rule` that redirects Safari address-bar searches
     /// for `engine` to `destinationTemplate` before the request leaves Safari.
     public static func makeSearchEngineRule(
         engine: SafariSearchEngine,
-        destinationTemplate: String
+        destinationTemplate: String,
+        priority: Int? = nil
     ) -> Rule? {
         guard searchEngineValidationError(engine: engine, destinationTemplate: destinationTemplate) == nil,
               let replacement = searchEngineReplacement(from: destinationTemplate)
@@ -234,7 +453,37 @@ public enum RegexRedirectPreference {
             replacement: replacement,
             excludePattern: nil,
             isEnabled: true,
-            isDocumentOnly: true
+            isDocumentOnly: true,
+            priority: priority
+        )
+    }
+
+    /// Builds a document-only `Rule` that redirects Safari address-bar searches
+    /// containing `keyword` at `position` to `destinationTemplate`, defaulting to
+    /// a higher priority than general search-engine redirects.
+    public static func makeKeywordSearchRule(
+        engine: SafariSearchEngine,
+        keyword: String,
+        position: KeywordPosition,
+        destinationTemplate: String,
+        priority: Int? = keywordSearchDefaultPriority
+    ) -> Rule? {
+        guard keywordSearchValidationError(
+                  engine: engine,
+                  keyword: keyword,
+                  position: position,
+                  destinationTemplate: destinationTemplate
+              ) == nil,
+              let pattern = engine.keywordAddressBarPattern(keyword: keyword, position: position),
+              let replacement = searchEngineReplacement(from: destinationTemplate)
+        else { return nil }
+        return Rule(
+            pattern: pattern,
+            replacement: replacement,
+            excludePattern: nil,
+            isEnabled: true,
+            isDocumentOnly: true,
+            priority: priority
         )
     }
 
@@ -249,17 +498,23 @@ public enum RegexRedirectPreference {
     }
 
     public static func safariAddressBarRedirectEntries(from rules: [Rule]) -> [[String: Any]] {
-        rules.compactMap { rule in
+        let ordered = rules.enumerated().sorted { lhs, rhs in
+            let lp = lhs.element.effectivePriority
+            let rp = rhs.element.effectivePriority
+            return lp != rp ? lp > rp : lhs.offset < rhs.offset
+        }.map(\.element)
+
+        return ordered.compactMap { rule in
             guard rule.isEnabled,
                   rule.isSafariAddressBarSearchRedirect,
-                  let parsed = parsedRegexFilters(from: rule.pattern),
+                  let parsed = parsedSafariAddressBarRegexFilters(from: rule.pattern),
                   !parsed.filters.isEmpty
             else { return nil }
             let replacement = rule.replacement.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !replacement.isEmpty else { return nil }
             var excludePatterns: [String] = []
-            if let rawExclude = rule.normalizedExcludePattern,
-               let parsedExclude = parsedRegexFilters(from: rawExclude) {
+            if let rawExclude = rule.normalizedExcludePattern {
+                guard let parsedExclude = parsedSafariAddressBarRegexFilters(from: rawExclude) else { return nil }
                 excludePatterns = parsedExclude.filters
             }
             return [
@@ -267,6 +522,7 @@ public enum RegexRedirectPreference {
                 "isCaseSensitive": parsed.isCaseSensitive,
                 "replacement": replacement,
                 "excludePatterns": excludePatterns,
+                "priority": rule.effectivePriority,
             ]
         }
     }
@@ -292,21 +548,117 @@ public enum RegexRedirectPreference {
     public static func validationError(
         pattern: String,
         replacement: String,
-        excludePattern: String? = nil
+        excludePattern: String? = nil,
+        isDocumentOnly: Bool = true
     ) -> String? {
         let trimmedPattern = pattern.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedReplacement = replacement.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedPattern.isEmpty else { return "Enter a regular expression pattern." }
-        if case let .failure(error) = compileSafariDNRRegex(from: trimmedPattern, isExclude: false) {
+        let useSafariSearchCompiler = isDocumentOnly && isSafariAddressBarSearchPattern(trimmedPattern)
+        if useSafariSearchCompiler {
+            if case let .failure(error) = compileSafariAddressBarRegex(from: trimmedPattern, isExclude: false) {
+                return error.message
+            }
+        } else if case let .failure(error) = compileSafariDNRRegex(from: trimmedPattern, isExclude: false) {
             return error.message
         }
         guard !trimmedReplacement.isEmpty else { return "Enter a destination URL." }
         let trimmedExclude = excludePattern?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        if !trimmedExclude.isEmpty,
-           case let .failure(error) = compileSafariDNRRegex(from: trimmedExclude, isExclude: true) {
-            return error.message
+        if !trimmedExclude.isEmpty {
+            let result = useSafariSearchCompiler
+                ? compileSafariAddressBarRegex(from: trimmedExclude, isExclude: true)
+                : compileSafariDNRRegex(from: trimmedExclude, isExclude: true)
+            if case let .failure(error) = result {
+                return error.message
+            }
         }
         return nil
+    }
+
+    static func parsedSafariAddressBarRegexFilters(from rawPattern: String) -> (filters: [String], isCaseSensitive: Bool)? {
+        guard case let .success(result) = compileSafariAddressBarRegex(from: rawPattern) else { return nil }
+        return result
+    }
+
+    private static func compileSafariAddressBarRegex(
+        from rawPattern: String,
+        isExclude: Bool = false
+    ) -> Result<(filters: [String], isCaseSensitive: Bool), CompileFailure> {
+        let invalidMessage = isExclude ? "Invalid exclude regular expression." : "Invalid regular expression."
+        guard rawPattern.utf8.count <= maxPatternLength else {
+            return .failure(CompileFailure(message: "Safari redirects only support patterns up to \(maxPatternLength) characters."))
+        }
+        guard let unwrapped = unwrapRegexLiteral(from: rawPattern) else {
+            return .failure(CompileFailure(message: invalidMessage))
+        }
+        if containsUnsupportedLookaround(unwrapped.body) {
+            return .failure(CompileFailure(
+                message: isExclude
+                    ? "Safari redirects do not support lookaheads or lookbehinds."
+                    : "Safari redirects do not support lookaheads or lookbehinds. Use the exclude pattern field instead."
+            ))
+        }
+        guard unwrapped.body.allSatisfy(\.isASCII) else {
+            return .failure(CompileFailure(message: "Safari redirects only support ASCII characters in patterns."))
+        }
+        guard let branches = splitTopLevelAlternations(unwrapped.body),
+              !branches.isEmpty,
+              branches.count <= maxExpandedBranches,
+              branches.allSatisfy({ !$0.isEmpty && (try? NSRegularExpression(pattern: $0)) != nil })
+        else {
+            return .failure(CompileFailure(message: invalidMessage))
+        }
+        var seen = Set<String>()
+        return .success((branches.filter { seen.insert($0).inserted }, unwrapped.isCaseSensitive))
+    }
+
+    /// Splits top-level `|` alternations so each branch keeps capture group `$1`
+    /// independently when executed via JavaScript `RegExp` in `background.js`.
+    private static func splitTopLevelAlternations(_ pattern: String) -> [String]? {
+        var branches: [String] = []
+        var current = ""
+        var escaped = false
+        var inCharClass = false
+        var classStart = 0
+        var parenDepth = 0
+        let chars = Array(pattern)
+        var i = 0
+
+        while i < chars.count {
+            let ch = chars[i]
+            if escaped {
+                current.append(ch)
+                escaped = false
+            } else if ch == "\\" {
+                current.append(ch)
+                escaped = true
+            } else if inCharClass {
+                current.append(ch)
+                if ch == "]" && i > classStart {
+                    inCharClass = false
+                }
+            } else if ch == "[" {
+                inCharClass = true
+                classStart = (i + 1 < chars.count && chars[i + 1] == "^") ? i + 2 : i + 1
+                current.append(ch)
+            } else if ch == "(" {
+                parenDepth += 1
+                current.append(ch)
+            } else if ch == ")" {
+                guard parenDepth > 0 else { return nil }
+                parenDepth -= 1
+                current.append(ch)
+            } else if ch == "|" && parenDepth == 0 {
+                branches.append(current)
+                current = ""
+            } else {
+                current.append(ch)
+            }
+            i += 1
+        }
+        guard !escaped, !inCharClass, parenDepth == 0 else { return nil }
+        branches.append(current)
+        return branches
     }
 
     private struct CompileFailure: Error {

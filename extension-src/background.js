@@ -2295,12 +2295,13 @@
   const compileSearchRedirects = raw => {
     if (!Array.isArray(raw)) return [];
     const compileList = (list, flags) => (Array.isArray(list) ? list : []).flatMap(p => { try { return [new RegExp(p, flags)]; } catch { return []; } });
-    return raw.flatMap(entry => {
+    return raw.flatMap((entry, index) => {
       if (!entry || !Array.isArray(entry.patterns) || typeof entry.replacement !== "string" || !entry.replacement) return [];
       const flags = entry.isCaseSensitive ? "" : "i";
       const patterns = compileList(entry.patterns, flags);
-      return patterns.length ? [{ patterns, excludes: compileList(entry.excludePatterns, flags), replacement: entry.replacement }] : [];
-    });
+      const priority = Number.isFinite(Number(entry.priority)) ? Number(entry.priority) : 1;
+      return patterns.length ? [{ patterns, excludes: compileList(entry.excludePatterns, flags), replacement: entry.replacement, priority, index }] : [];
+    }).sort((a, b) => (b.priority - a.priority) || (a.index - b.index));
   };
   const updateSearchRedirects = raw => {
     compiledSearchRedirects = compileSearchRedirects(raw);

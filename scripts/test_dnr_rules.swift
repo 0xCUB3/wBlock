@@ -640,6 +640,89 @@ struct DNRRulesSuite {
                 expect(!patterns.contains { rxMatch(try! NSRegularExpression(pattern: $0, options: [.caseInsensitive]), u) }, "\(engine.rawValue) skip \(u)")
             }
         }
+
+        // Per-rule priority for DNR regex redirects & Safari address-bar search redirects (#1270)
+        expect(RegexRedirectPreference.priorityValidationError("") == nil
+               && RegexRedirectPreference.priorityValidationError("1") == nil
+               && RegexRedirectPreference.priorityValidationError("999") == nil
+               && RegexRedirectPreference.priorityValidationError("0") != nil
+               && RegexRedirectPreference.priorityValidationError("-1") != nil
+               && RegexRedirectPreference.priorityValidationError("1000") != nil
+               && RegexRedirectPreference.priorityValidationError("abc") != nil
+               && RegexRedirectPreference.parsedPriority("") == nil
+               && RegexRedirectPreference.parsedPriority("", fallback: 10) == 10
+               && RegexRedirectPreference.parsedPriority("1") == nil
+               && RegexRedirectPreference.parsedPriority("1", fallback: 10) == 1
+               && RegexRedirectPreference.parsedPriority("25") == 25, "priority parsing and validation")
+        expect(legacyRule[0].priority == nil && legacyRule[0].effectivePriority == 1, "legacy rule defaults to priority 1")
+        let lowPrio = RegexRedirectPreference.Rule(pattern: #"^https://prio\.example/(.*)$"#, replacement: "https://low.example/$1", excludePattern: #"^https://prio\.example/keep"#, priority: 1)
+        let highPrio = RegexRedirectPreference.Rule(pattern: #"^https://prio\.example/special/(.*)$"#, replacement: "https://high.example/$1", priority: 10)
+        let maxPrio = RegexRedirectPreference.Rule(pattern: #"^https://max\.example/(.*)$"#, replacement: "https://dst.example/$1", excludePattern: #"^https://max\.example/skip"#, priority: 999)
+        var sameAsLow = lowPrio; sameAsLow.id = UUID(); sameAsLow.priority = nil
+        var diffPrio = lowPrio; diffPrio.id = UUID(); diffPrio.priority = 5
+        expect(lowPrio.matchesDefinition(of: sameAsLow) && !lowPrio.matchesDefinition(of: diffPrio), "matchesDefinition compares effectivePriority")
+        let prioGen = G.generateRules(from: "", redirectSources: ["||ads.example/tag.js$script,redirect=noopjs"], regexRedirects: [lowPrio, highPrio, maxPrio], disabledSites: ["off.example"])
+        let lowRedir = prioGen.rules.first { $0.action.redirect?.regexSubstitution == #"https://low.example/\1"# }!
+        let lowAllow = prioGen.rules.first { $0.action.type == "allow" && $0.condition.regexFilter == #"^https://prio\.example/keep"# }!
+        let highRedir = prioGen.rules.first { $0.action.redirect?.regexSubstitution == #"https://high.example/\1"# }!
+        let maxRedir = prioGen.rules.first { $0.action.redirect?.regexSubstitution == #"https://dst.example/\1"# }!
+        let maxAllow = prioGen.rules.first { $0.action.type == "allow" && $0.condition.regexFilter == #"^https://max\.example/skip"# }!
+        let standInPrio = prioGen.rules.first { $0.action.redirect?.extensionPath != nil }!
+        let disPrio = prioGen.rules.first { $0.priority == 20_000 }!
+        expect(lowRedir.priority < lowAllow.priority && lowAllow.priority < highRedir.priority
+               && highRedir.priority < maxRedir.priority && maxRedir.priority < maxAllow.priority
+               && maxAllow.priority < standInPrio.priority && standInPrio.priority < disPrio.priority, "DNR per-rule priority ladder")
+
+        // Keyword search templates and generator (#1270)
+        expect(RegexRedirectPreference.keywordSearchValidationError(engine: .google, keyword: "", position: .prefix, destinationTemplate: "https://en.wikipedia.org/wiki/Special:Search?search=%s") != nil
+               && RegexRedirectPreference.keywordSearchValidationError(engine: .google, keyword: "two words", position: .prefix, destinationTemplate: "https://en.wikipedia.org/wiki/Special:Search?search=%s") != nil
+               && RegexRedirectPreference.keywordSearchValidationError(engine: .google, keyword: String(repeating: "a", count: 65), position: .prefix, destinationTemplate: "https://en.wikipedia.org/wiki/Special:Search?search=%s") != nil
+               && RegexRedirectPreference.keywordSearchValidationError(engine: .google, keyword: "wiki", position: .prefix, destinationTemplate: "https://www.google.com/search?client=safari&q=%s") != nil
+               && RegexRedirectPreference.keywordSearchValidationError(engine: .google, keyword: "g", position: .prefix, destinationTemplate: "https://www.google.com/search?q=%s") == nil, "keyword search validation")
+        for t in RegexRedirectPreference.keywordSearchTemplates {
+            for engine in RegexRedirectPreference.SafariSearchEngine.allCases {
+                for pos in RegexRedirectPreference.KeywordPosition.allCases {
+                    expect(RegexRedirectPreference.makeKeywordSearchRule(engine: engine, keyword: t.keyword, position: pos, destinationTemplate: t.urlTemplate) != nil, "keyword template \(t.id) \(engine.rawValue) \(pos.rawValue)")
+                }
+            }
+        }
+        let generalGoogle = RegexRedirectPreference.makeSearchEngineRule(engine: .google, destinationTemplate: "https://kagi.com/search?q=%s")!
+        let wikiBoth = RegexRedirectPreference.makeKeywordSearchRule(engine: .google, keyword: "wiki", position: .both, destinationTemplate: "https://en.wikipedia.org/wiki/Special:Search?search=%s")!
+        expect(wikiBoth.effectivePriority == RegexRedirectPreference.keywordSearchDefaultPriority
+               && wikiBoth.effectivePriority > generalGoogle.effectivePriority
+               && wikiBoth.isSafariAddressBarSearchRedirect
+               && G.generateRules(from: "", regexRedirects: [generalGoogle, wikiBoth]).rules.isEmpty, "keyword rule priority & DNR bypass")
+        expect(!RegexRedirectPreference.hasMatchConflict([wikiBoth], existing: [generalGoogle]), "keyword rule does not conflict with general search redirect")
+        let orderedSearch = RegexRedirectPreference.safariAddressBarRedirectEntries(from: [generalGoogle, wikiBoth])
+        expect(orderedSearch.count == 2
+               && (orderedSearch[0]["priority"] as? Int) == 10
+               && (orderedSearch[0]["replacement"] as? String) == "https://en.wikipedia.org/wiki/Special:Search?search=$1"
+               && (orderedSearch[1]["priority"] as? Int) == 1
+               && (orderedSearch[1]["replacement"] as? String) == "https://kagi.com/search?q=$1", "search redirects sorted by priority descending")
+        let wikiPatterns = orderedSearch[0]["patterns"] as? [String] ?? []
+        func applySearch(_ patterns: [String], replacement: String, url: String) -> String? {
+            for p in patterns {
+                let rx = try! NSRegularExpression(pattern: p, options: [.caseInsensitive])
+                if rxMatch(rx, url) {
+                    return rx.stringByReplacingMatches(in: url, range: NSRange(url.startIndex..., in: url), withTemplate: replacement)
+                }
+            }
+            return nil
+        }
+        expectEqual(applySearch(wikiPatterns, replacement: wikiBoth.replacement, url: "https://www.google.com/search?client=safari&rls=en&q=wiki+Entry+Name&ie=UTF-8"), "https://en.wikipedia.org/wiki/Special:Search?search=Entry+Name", "keyword prefix match")
+        expectEqual(applySearch(wikiPatterns, replacement: wikiBoth.replacement, url: "https://www.google.com/search?q=Entry+Name+wiki&client=safari"), "https://en.wikipedia.org/wiki/Special:Search?search=Entry+Name", "keyword suffix match")
+        expectEqual(applySearch(wikiPatterns, replacement: wikiBoth.replacement, url: "https://www.google.com/search?client=safari&q=WIKI%20Entry%20Name"), "https://en.wikipedia.org/wiki/Special:Search?search=Entry%20Name", "keyword case-insensitive %20 match")
+        expect(applySearch(wikiPatterns, replacement: wikiBoth.replacement, url: "https://www.google.com/search?client=safari&q=wiki") == nil
+               && applySearch(wikiPatterns, replacement: wikiBoth.replacement, url: "https://www.google.com/search?client=safari&q=wikipedia+Entry") == nil
+               && applySearch(wikiPatterns, replacement: wikiBoth.replacement, url: "https://www.google.com/search?client=safari&q=Entry+wiki+Name") == nil
+               && applySearch(wikiPatterns, replacement: wikiBoth.replacement, url: "https://www.google.com/search?q=wiki+Entry+Name") == nil, "keyword non-matches")
+        let bangRule = RegexRedirectPreference.makeKeywordSearchRule(engine: .yahoo, keyword: "!w", position: .both, destinationTemplate: "https://en.wikipedia.org/wiki/Special:Search?search=%s")!
+        let bangPatterns = RegexRedirectPreference.safariAddressBarRedirectEntries(from: [bangRule])[0]["patterns"] as? [String] ?? []
+        expectEqual(applySearch(bangPatterns, replacement: bangRule.replacement, url: "https://search.yahoo.com/search?p=%21w+Swift&fr=aaplw"), "https://en.wikipedia.org/wiki/Special:Search?search=Swift", "Yahoo percent-encoded bang prefix")
+        expectEqual(applySearch(bangPatterns, replacement: bangRule.replacement, url: "https://search.yahoo.co.jp/search?fr=iphone&p=Swift+!w"), "https://en.wikipedia.org/wiki/Special:Search?search=Swift", "Yahoo literal bang suffix")
+        let unicodeRule = RegexRedirectPreference.makeKeywordSearchRule(engine: .duckduckgo, keyword: "维基", position: .prefix, destinationTemplate: "https://zh.wikipedia.org/wiki/Special:Search?search=%s")!
+        let unicodePatterns = RegexRedirectPreference.safariAddressBarRedirectEntries(from: [unicodeRule])[0]["patterns"] as? [String] ?? []
+        expectEqual(applySearch(unicodePatterns, replacement: unicodeRule.replacement, url: "https://duckduckgo.com/?q=%E7%BB%B4%E5%9F%BA+Safari&t=osx"), "https://zh.wikipedia.org/wiki/Special:Search?search=Safari", "non-ASCII keyword match")
         verifyWebKitCompilesRegexFilters(webkitRules)
 
         // No bare TLD collision blowup on host-less $redirect

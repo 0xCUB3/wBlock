@@ -907,4 +907,44 @@ for (const [label, source] of [['source', canonicalSource], ['bundle', bundleSou
       && !("trustSite" in rgCtx.__wblockRedirectGuardDebug) && !("allowPending" in rgCtx.__wblockRedirectGuardDebug));
 }
 
+// 10. Safari address-bar search redirects respect per-rule priority (keyword rules beat general search redirect, #1270).
+for (const [label, source] of [["extension-src", canonicalSource], ["bundle", bundleSource]]) {
+  const searchRedirects = [
+    {
+      patterns: [
+        "^https?://www\\.google\\.(?:com|cn|com\\.hk)/search\\?(?:.*&)?client=safari&(?:.*&)?q=([^&]+)(?:&.*)?$",
+        "^https?://www\\.google\\.(?:com|cn|com\\.hk)/search\\?(?:.*&)?q=([^&]+)&(?:.*&)?client=safari(?:&.*)?$",
+      ],
+      isCaseSensitive: false,
+      replacement: "https://kagi.com/search?q=$1",
+      excludePatterns: [],
+      priority: 1,
+    },
+    {
+      patterns: [
+        "^https?://www\\.google\\.(?:com|cn|com\\.hk)/search\\?(?:.*&)?client=safari&(?:.*&)?q=wiki(?:\\+|%20)([^&]+)(?:&.*)?$",
+        "^https?://www\\.google\\.(?:com|cn|com\\.hk)/search\\?(?:.*&)?q=([^&]+)(?:\\+|%20)wiki&(?:.*&)?client=safari(?:&.*)?$",
+      ],
+      isCaseSensitive: false,
+      replacement: "https://en.wikipedia.org/wiki/Special:Search?search=$1",
+      excludePatterns: [],
+      priority: 10,
+    },
+  ];
+  const h = makeBackgroundHarness({
+    source,
+    removeParamHandler: (m) => rpPage("sr-prio", [], { ...(m.offset === 0 ? { searchRedirects } : {}) })(m),
+  });
+  await settle(25);
+  h.events.onTabUpdated.emit(10, { url: "https://www.google.com/search?client=safari&rls=en&q=wiki+Swift&ie=UTF-8" }, { id: 10, url: "https://www.google.com/search?client=safari&rls=en&q=wiki+Swift&ie=UTF-8" });
+  h.events.onTabUpdated.emit(11, { url: "https://www.google.com/search?q=Swift+wiki&client=safari" }, { id: 11, url: "https://www.google.com/search?q=Swift+wiki&client=safari" });
+  h.events.onTabUpdated.emit(12, { url: "https://www.google.com/search?client=safari&q=hello+world" }, { id: 12, url: "https://www.google.com/search?client=safari&q=hello+world" });
+  await settle(25);
+  const byTab = new Map(h.tabUpdates.map((u) => [u.tabId, u.props?.url]));
+  check(`[${label}] searchRedirects sort by priority so keyword search beats general engine redirect (#1270)`,
+    byTab.get(10) === "https://en.wikipedia.org/wiki/Special:Search?search=Swift"
+      && byTab.get(11) === "https://en.wikipedia.org/wiki/Special:Search?search=Swift"
+      && byTab.get(12) === "https://kagi.com/search?q=hello+world");
+}
+
 suite.finish();

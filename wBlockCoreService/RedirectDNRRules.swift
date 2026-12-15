@@ -32,6 +32,11 @@ extension RemoveParamDNRRuleGenerator {
     //   12_000  `@@$uritransform` (`allow`) — cancels normal `$uritransform`
     //           without cancelling `$redirect` stand-ins.
     //   13_000  `$uritransform,important` — overrides normal `@@$uritransform`.
+    //   13_002..14_999  user Regex Redirects (priority 1..999): each level `p`
+    //           gets `13_002 + 2 * (p - 1)` for its redirect and `+ 1` for its
+    //           own exclude `allow`, so higher-priority user rules beat lower
+    //           ones (and their excludes) while staying below `$redirect`
+    //           stand-ins (`15_000`) and disabled-site `allow` (`20_000`).
     //   15_000  `$redirect` stand-ins (and `$removeparam,important`) — match
     //           uBO's precedence where resource replacements outrank transforms.
     //   15_050  narrower `@@` blocking exceptions (`allow`) — stop a broader
@@ -44,6 +49,7 @@ extension RemoveParamDNRRuleGenerator {
     static let uriTransformPriority = 11_000
     static let uriTransformExceptionPriority = 12_000
     static let importantURITransformPriority = 13_000
+    static let regexRedirectBasePriority = 13_002
     static let redirectPriority = 15_000
     static let redirectExceptionPriority = 15_050
     static let importantRedirectPriority = 15_100
@@ -1154,6 +1160,9 @@ extension RemoveParamDNRRuleGenerator {
               let substitution = RegexRedirectPreference.normalizedSubstitution(from: rule.replacement)
         else { return [] }
 
+        let ruleRedirectPriority = regexRedirectBasePriority + 2 * (rule.effectivePriority - RegexRedirectPreference.minPriority)
+        let ruleExcludePriority = ruleRedirectPriority + 1
+
         func makeRule(filter: String, caseSensitive: Bool, priority: Int, action: RuleAction) -> DeclarativeRule {
             var cond = RuleCondition()
             cond.regexFilter = filter
@@ -1166,12 +1175,12 @@ extension RemoveParamDNRRuleGenerator {
         if let rawExclude = rule.normalizedExcludePattern {
             guard let parsedExclude = RegexRedirectPreference.parsedRegexFilters(from: rawExclude) else { return [] }
             allowRules = parsedExclude.filters.map {
-                makeRule(filter: $0, caseSensitive: parsedExclude.isCaseSensitive, priority: uriTransformExceptionPriority, action: RuleAction(type: "allow", redirect: nil))
+                makeRule(filter: $0, caseSensitive: parsedExclude.isCaseSensitive, priority: ruleExcludePriority, action: RuleAction(type: "allow", redirect: nil))
             }
         }
         let redirectAction = RuleAction(type: "redirect", redirect: Redirect(regexSubstitution: substitution))
         let redirectRules = parsed.filters.map {
-            makeRule(filter: $0, caseSensitive: parsed.isCaseSensitive, priority: uriTransformPriority, action: redirectAction)
+            makeRule(filter: $0, caseSensitive: parsed.isCaseSensitive, priority: ruleRedirectPriority, action: redirectAction)
         }
         return redirectRules + allowRules
     }
