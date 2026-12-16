@@ -1163,6 +1163,14 @@ struct UserScriptsSuite {
             let lazyRes = await roExt.ensureResourceContent(forScriptId: resScript.id, resourceName: "helper")
             expectEqual(lazyRes, "body { color: red; }", "ensureResourceContent reads resource lazily")
             expectEqual(roExt.payloadMutationRevision, payloadRevBefore, "lazy resource read preserves payloadMutationRevision")
+
+            // @grant none without @inject-into promotes to page world so document-start scripts like vaft can warm-start (#1274)
+            let vaftLike = makeLocalUS("Grant None Page Probe", content: "// ==UserScript==\n// @name Grant None Page Probe\n// @match *://*.twitch.tv/*\n// @run-at document-start\n// @grant none\n// ==/UserScript==\nwindow.__vaftLike = 1;", enabled: true)
+            _ = await appData.updateUserScript(vaftLike)
+            try vaftLike.content.write(to: scripts.appendingPathComponent("\(vaftLike.id.uuidString).user.js"), atomically: true, encoding: .utf8)
+            let twitchResp = await send(["action": "getUserScripts", "url": "https://www.twitch.tv/test", "isTopFrame": true, "includeContent": true])
+            let twitchDesc = (twitchResp["userScripts"] as? [[String: Any]] ?? []).first { $0["id"] as? String == vaftLike.id.uuidString }
+            expectEqual(twitchDesc?["injectInto"] as? String, "page", "@grant none promotes auto to page world (#1274)")
         }
     }
 }

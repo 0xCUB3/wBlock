@@ -1215,14 +1215,15 @@ public enum WebExtensionRequestHandler {
     @MainActor
     private static func userScriptDescriptor(_ script: UserScript, payloadRevision: UInt64, contentDigest: String? = nil) -> [String: Any] {
         let resourceNames = (!script.resourceContents.isEmpty ? Array(script.resourceContents.keys) : Array(Set(script.resource.map(\.name)))).sorted()
-        let hasUnsafeWindowGrant = script.grant.contains { $0.caseInsensitiveCompare("unsafeWindow") == .orderedSame }
+        let prefersPageWorld = script.grant.contains { $0.caseInsensitiveCompare("unsafeWindow") == .orderedSame }
+            || (!script.grant.isEmpty && script.grant.allSatisfy { $0.caseInsensitiveCompare("none") == .orderedSame })
         var descriptor: [String: Any] = [
             "id": script.id.uuidString, "name": script.name,
             "namespace": cachedNamespace(for: script, payloadRevision: payloadRevision),
             "version": script.version, "description": script.description,
             "sourceURL": script.url?.absoluteString ?? "", "isLocal": script.isLocal, "isEnabled": script.isEnabled,
             "runAt": script.runAt, "noframes": script.noframes,
-            "injectInto": (script.injectInto == "auto" && hasUnsafeWindowGrant) ? "page" : script.injectInto,
+            "injectInto": (script.injectInto == "auto" && prefersPageWorld) ? "page" : script.injectInto,
             "grant": script.grant, "connect": script.connect, "require": script.require,
             "resourceURLs": script.resource.map { "\($0.name)=\($0.url)" },
             "matches": script.matches, "excludeMatches": script.excludeMatches,
