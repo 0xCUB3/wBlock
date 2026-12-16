@@ -348,6 +348,11 @@ struct BasicFiltersView: View {
 
                     coreTrioSection
                 }
+                .background {
+                    Color.clear
+                        .contentShape(Rectangle())
+                        .onTapGesture {}
+                }
                 .background(ListRowHeightSync(invalidationKey: heroRowLayoutKey, isVisible: isHeroVisible))
                 .unifiedTabCardSectionRow()
             }
@@ -446,45 +451,51 @@ struct BasicFiltersView: View {
         let state = bundle.state(in: filterManager.filterLists)
         let tileShape = RoundedRectangle(cornerRadius: DesignRadius.tile, style: .continuous)
 
+        let label = VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .center) {
+                CoreTileBadge(
+                    bundle: core,
+                    state: state,
+                    size: IconBadge.defaultSize,
+                    ringPhase: ringPhase(for: bundle),
+                    showsFailedDot: hasFailed(for: bundle)
+                )
+                Spacer(minLength: 4)
+                RowDisclosureChevron()
+            }
+
+            VStack(alignment: .leading, spacing: 2) {
+                // fixedSize(horizontal: true) lets ViewThatFits fall back to
+                // stacked rows whenever a long localized title (Russian,
+                // Polish, French) would otherwise truncate on one line.
+                Text(core.localizedTitle)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .infoPopoverAnchor(bundle.id, capturesClicks: false)
+
+                Text(state.accessibilityLabel)
+                    .font(.caption2.weight(.medium))
+                    .foregroundStyle(state == .partlyOn ? Color.orange : Color.secondary)
+                    .lineLimit(1)
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(tileShape.fill(cardBackground))
+        .contentShape(tileShape)
+
         return Button {
             peekBundle = bundle
         } label: {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(alignment: .center) {
-                    CoreTileBadge(
-                        bundle: core,
-                        state: state,
-                        size: IconBadge.defaultSize,
-                        ringPhase: ringPhase(for: bundle),
-                        showsFailedDot: hasFailed(for: bundle)
-                    )
-                    Spacer(minLength: 4)
-                    RowDisclosureChevron()
-                }
-
-                VStack(alignment: .leading, spacing: 2) {
-                    // fixedSize(horizontal: true) lets ViewThatFits fall back to
-                    // stacked rows whenever a long localized title (Russian,
-                    // Polish, French) would otherwise truncate on one line.
-                    Text(core.localizedTitle)
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-                        .fixedSize(horizontal: true, vertical: false)
-                        .infoPopoverAnchor(bundle.id, capturesClicks: false)
-
-                    Text(state.accessibilityLabel)
-                        .font(.caption2.weight(.medium))
-                        .foregroundStyle(state == .partlyOn ? Color.orange : Color.secondary)
-                        .lineLimit(1)
-                }
-            }
-            .padding(12)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(tileShape.fill(cardBackground))
-            .contentShape(tileShape)
+            label
         }
+        #if os(iOS)
+        .buttonStyle(.borderless)
+        #else
         .buttonStyle(.plain)
+        #endif
         .noFocusRingCompat()
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(core.localizedTitle))

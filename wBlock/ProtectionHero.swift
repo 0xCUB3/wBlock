@@ -229,33 +229,13 @@ struct ProtectionHero: View {
     var body: some View {
         VStack(spacing: 10) {
             Button(action: onTapHero) {
-                VStack(spacing: 8) {
-                    ExtensionStatusRing(
-                        arcStates: arcStates,
-                        isWelded: isWelded,
-                        status: status,
-                        weldCelebrationCount: weldCelebrationCount,
-                        applyProgress: applyProgress,
-                        medallionSize: 56
-                    )
-
-                    VStack(spacing: 2) {
-                        HStack(spacing: 4) {
-                            Text(status.title)
-                                .font(.title3.weight(.semibold))
-                                .foregroundStyle(.primary)
-                            Image(systemName: "chevron.right")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(.tertiary)
-                                .accessibilityHidden(true)
-                        }
-                        subtitleView
-                    }
-                }
-                .padding(.horizontal, 12)
-                .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                heroLabel
             }
+            #if os(iOS)
+            .buttonStyle(.borderless)
+            #else
             .buttonStyle(.plain)
+            #endif
             .noFocusRingCompat()
             .accessibilityElement(children: .combine)
             .accessibilityHint(Text("Shows Safari extension status"))
@@ -274,6 +254,43 @@ struct ProtectionHero: View {
         .padding(.bottom, 10)
         .padding(.horizontal, 16)
         .frame(maxWidth: .infinity)
+        #if os(iOS)
+        // Absorb blank-space taps inside the iOS List cell so UIKit/SwiftUI does
+        // not forward them to the nearest Button in the row.
+        .background {
+            Color.clear
+                .contentShape(Rectangle())
+                .onTapGesture {}
+        }
+        #endif
+    }
+
+    private var heroLabel: some View {
+        VStack(spacing: 8) {
+            ExtensionStatusRing(
+                arcStates: arcStates,
+                isWelded: isWelded,
+                status: status,
+                weldCelebrationCount: weldCelebrationCount,
+                applyProgress: applyProgress,
+                medallionSize: 56
+            )
+
+            VStack(spacing: 2) {
+                HStack(spacing: 4) {
+                    Text(status.title)
+                        .font(.title3.weight(.semibold))
+                        .foregroundStyle(.primary)
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.tertiary)
+                        .accessibilityHidden(true)
+                }
+                subtitleView
+            }
+        }
+        .padding(.horizontal, 12)
+        .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 
     @ViewBuilder

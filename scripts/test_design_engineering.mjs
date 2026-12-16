@@ -126,6 +126,10 @@ const check = (name, cond, detail = '') => { if (!cond) failures.push(detail ? `
   check('BasicFiltersView syncs offscreen List row height for hero transitions',
     basicFilters.includes('ListRowHeightSync(invalidationKey: heroRowLayoutKey, isVisible: isHeroVisible)'),
     'Attach ListRowHeightSync to the iOS Hero List row so scrolling back up after an offscreen status change never clips the medallion');
+  check('iOS ProtectionHero and core tiles absorb blank-space List cell taps',
+    hero.includes('.buttonStyle(.borderless)') && hero.includes('Color.clear\n                .contentShape(Rectangle())\n                .onTapGesture {}')
+      && basicFilters.includes('.buttonStyle(.borderless)') && basicFilters.includes('Color.clear\n                        .contentShape(Rectangle())\n                        .onTapGesture {}'),
+    'Keep .buttonStyle(.borderless) and a clear background tap absorber on the iOS Hero List cell so blank-space taps never open status or bundle sheets');
   check('Basic Filters and Extras use "Other" instead of "Also on"',
     !basicFilters.includes('Text("Also on")') && !basicFilters.includes('String(localized: "Also on")')
       && !basicExtras.includes('groupSection(title: "Also on"') && basicFilters.includes('Text("Other")') && basicExtras.includes('groupSection(title: "Other"'),
