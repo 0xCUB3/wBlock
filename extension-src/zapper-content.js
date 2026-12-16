@@ -11,16 +11,16 @@
     const cfHost = typeof location !== 'undefined' && typeof location.hostname === 'string' ? location.hostname : '';
     const cfPath = typeof location !== 'undefined' && typeof location.pathname === 'string' ? location.pathname : '';
     if (cfHost === 'challenges.cloudflare.com' || cfHost.endsWith('.challenges.cloudflare.com') || cfPath.startsWith('/cdn-cgi/challenge')) {
-      return;
+      return null;
     }
   } catch {}
 
   if (typeof browser === 'undefined' || !browser.runtime || !browser.runtime.sendMessage || !browser.runtime.onMessage) {
-    return;
+    return null;
   }
 
   // One copy per document.
-  if (window.__wblockZapperLoaded) return;
+  if (window.__wblockZapperLoaded) return null;
   window.__wblockZapperLoaded = true;
 
   const STYLE_ID = 'wblock-zapper-style';
@@ -356,4 +356,5 @@
   reloadRulesAndApplyCoalesced({ forceNative: false }).then(() => {
     if (state.rules.length > 0 || state.inheritedRules.length > 0) startRuleSyncLoop();
   }).catch(() => {});
+  return null;
 })();

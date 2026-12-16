@@ -11,20 +11,20 @@
     const cfHost = typeof location !== 'undefined' && typeof location.hostname === 'string' ? location.hostname : '';
     const cfPath = typeof location !== 'undefined' && typeof location.pathname === 'string' ? location.pathname : '';
     if (cfHost === 'challenges.cloudflare.com' || cfHost.endsWith('.challenges.cloudflare.com') || cfPath.startsWith('/cdn-cgi/challenge')) {
-      return;
+      return null;
     }
   } catch {}
 
   if (typeof browser === 'undefined' || !browser.runtime || !browser.runtime.onMessage) {
-    return;
+    return null;
   }
 
   const core = globalThis.__wblockZapperCore;
-  if (!core) return;
+  if (!core) return null;
 
   // One copy per document. A second copy would build its own panel and its
   // own click interceptor, which swallows clicks meant for the first panel.
-  if (window.__wblockZapperPickerLoaded) return;
+  if (window.__wblockZapperPickerLoaded) return null;
   window.__wblockZapperPickerLoaded = true;
 
   const {
@@ -868,4 +868,5 @@
       return typeof sendResponse === 'function' ? true : Promise.resolve(payload);
     }
   });
+  return null;
 })();

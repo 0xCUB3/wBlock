@@ -155,12 +155,13 @@
   };
   const frameLeftOrigin = async (target, expectedOrigin) => {
     if (!expectedOrigin) return false;
-    return (await executeInFrame({ target, func: () => location.origin }))?.result !== expectedOrigin;
+    return (await executeInFrame({ target, func: () => { try { return String(location.origin || ''); } catch (_) { return ''; } } }))?.result !== expectedOrigin;
   };
   // Queues scriptlet calls in MAIN world for scriptlets/*.js right after; must not close over outer scope.
+  // Returns a newline-delimited string so polluted page Array/Object prototypes cannot break Safari result serialization.
   const queueScriptletCalls = (calls, expectedOrigin, warm) => {
     try {
-      if (expectedOrigin && location.origin !== expectedOrigin) return [];
+      if (expectedOrigin && location.origin !== expectedOrigin) return '';
       if (warm === null) {
         try { localStorage.removeItem('__wblock_scriptlets_v1'); } catch (_) {}
       } else if (warm && Array.isArray(warm.calls)) {
@@ -176,9 +177,9 @@
         if (!pending.some(item => item.length === args.length && item.every((value, i) => value === args[i]))) pending.push(args);
         if (!needed.includes(name)) needed.push(name);
       }
-      return needed;
+      return needed.join('\n');
     } catch (_) {
-      return [];
+      return '';
     }
   };
   // AdGuard-syntax rules arrive as `adg:<name>`, raw `#%#` scripts as `adg:js`.
@@ -240,7 +241,10 @@
       if (!queued) pending.push(ubo);
       else {
         const requested = [...new Set(ubo.map(([name]) => name))];
-        const names = Array.isArray(queued.result) ? requested.filter(name => queued.result.includes(name)) : requested;
+        const queuedNames = typeof queued.result === 'string'
+          ? (queued.result ? queued.result.split('\n') : [])
+          : (Array.isArray(queued.result) ? queued.result : null);
+        const names = queuedNames ? requested.filter(name => queuedNames.includes(name)) : requested;
         // Ensure dynamic document_start registration finishes before any *-reload scriptlet reloads.
         if (warmRegistration && names.some(name => name.endsWith('-reload'))) await warmRegistration;
         if (names.length > 0) {
@@ -267,7 +271,7 @@
     try { return JSON.stringify(value); } catch { return String(value); }
   };
   const logError = (...args) => console.error(args.map(formatLogValue).join(' '));
-  const SKIPPED_TARGET_PATTERNS = ['permission', 'not allowed', 'denied', 'cannot access', 'not granted', 'not permitted', 'does not have access', 'not found'];
+  const SKIPPED_TARGET_PATTERNS = ['permission', 'not allowed', 'denied', 'cannot access', 'not granted', 'not permitted', 'does not have access', 'not found', 'invalid frame'];
   const isSkippedTarget = error => {
     const message = String((error && error.message) || error || '').toLowerCase();
     return SKIPPED_TARGET_PATTERNS.some(pattern => message.includes(pattern));
@@ -1481,18 +1485,19 @@
   };
   let lastFilterSubscriptionOpenAt = 0;
   function applyYouTubeQuality(height) {
-    if (!/(^|\.)youtube\.com$/.test(location.hostname)) return;
+    if (!/(^|\.)youtube\.com$/.test(location.hostname)) return null;
     const player = document.querySelector('#movie_player, #player .html5-video-player');
-    if (!player?.setPlaybackQualityRange || player.classList.contains('ad-showing')) return;
+    if (!player?.setPlaybackQualityRange || player.classList.contains('ad-showing')) return null;
     const id = player.getVideoData?.()?.video_id;
-    if (!id || player.wBlockQualityVideo === id) return;
+    if (!id || player.wBlockQualityVideo === id) return null;
     const levels = player.getAvailableQualityLevels?.();
     const names = { 2160: 'hd2160', 1440: 'hd1440', 1080: 'hd1080', 720: 'hd720', 480: 'large', 360: 'medium', 240: 'small', 144: 'tiny' };
     const available = Object.keys(names).filter(h => levels?.includes(names[h]));
     const best = available.filter(h => Number(h) <= height).pop() || available[0];
-    if (!best) return;
+    if (!best) return null;
     player.setPlaybackQualityRange(names[best], names[best]);
     player.wBlockQualityVideo = id;
+    return null;
   }
 
   const handleMessages = async (request, sender) => {
@@ -1562,7 +1567,7 @@
       const network = await sendPriorityNativeMessage({ action: 'getYouTubeNetwork', host: hostname });
       if (typeof network?.expensive !== 'boolean') return;
       const height = network.expensive ? prefs.youtubeMobile : prefs.youtubeWifi;
-      if (height) await browser.scripting.executeScript({ target: { tabId: sender.tab.id, frameIds: [0] }, world: 'MAIN', func: applyYouTubeQuality, args: [height] });
+      if (height) await browser.scripting.executeScript({ target: { tabId: sender.tab.id, frameIds: [0] }, world: 'MAIN', func: applyYouTubeQuality, args: [height] }).catch(() => {});
       return;
     }
     if (action === "wblock:noAutoplay:injectGate") {

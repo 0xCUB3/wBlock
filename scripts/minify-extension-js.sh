@@ -142,6 +142,29 @@ npx --yes "esbuild@${ESBUILD_VERSION}" "${ENGINE_JS_DIR}/adguard-scriptlets.mjs"
   --legal-comments=none \
   --log-level=error \
   --outfile="${RES_DIR}/scriptlets/adguard.js"
+# Safari scripting.executeScript rejects undefined completion values with
+# "JavaScript execution returned a result of an unsupported type". Make every
+# bundled AdGuard scriptlet function explicitly return null on all exit paths.
+node - "${RES_DIR}/scriptlets/adguard.js" <<'EOF'
+const fs = require('node:fs');
+const file = process.argv[2];
+let src = fs.readFileSync(file, 'utf8');
+let earlyCount = 0;
+src = src.replace(/(Window\.prototype\.toString\[[^\]]+\]===[^)]+\))return;/g, (_, p) => {
+  earlyCount += 1;
+  return `${p}return null;`;
+});
+let tailCount = 0;
+src = src.replace(/(catch\(([A-Za-z_$][\w$]*)\)\{console\.log\(\2\)\})\}/g, (_, p) => {
+  tailCount += 1;
+  return `${p}return null}`;
+});
+if (earlyCount === 0 || earlyCount !== tailCount) {
+  console.error(`AdGuard scriptlet return-null patch mismatch: early=${earlyCount}, tail=${tailCount}`);
+  process.exit(1);
+}
+fs.writeFileSync(file, src);
+EOF
 for file in "${RES_DIR}"/scriptlets/*.js; do
   node --check "${file}" 2>/dev/null || { error "JS syntax INVALID: scriptlets/$(basename "${file}")"; FAIL=1; }
 done

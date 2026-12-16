@@ -3,8 +3,8 @@
     function noAutoplayGate(token, pageOrigin) {
         'use strict';
 
-        if (pageOrigin && location.origin !== pageOrigin) return;
-        if (window.__wblockNoAutoplayGateActive) return;
+        if (pageOrigin && location.origin !== pageOrigin) return null;
+        if (window.__wblockNoAutoplayGateActive) return null;
         window.__wblockNoAutoplayGateActive = true;
 
         var doc = document;
@@ -216,6 +216,7 @@
         } catch (e) {}
         guardRoot(doc);
         scan(doc.documentElement);
+        return null;
     }
     globalThis.__wblockNoAutoplayGate = noAutoplayGate;
 })();

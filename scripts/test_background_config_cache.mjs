@@ -340,8 +340,10 @@ const loadBg = (opts = {}) => {
     ["empty result", async () => [], null],
     ["permission error throw", async () => { throw new Error("The extension does not have permission to access this page"); }, null],
     ["tab not found throw", async () => { throw new Error("Invalid call to scripting.executeScript(). Tab not found."); }, null],
+    ["invalid frame throw", async () => { throw new Error("JavaScript execution targeted an invalid frame"); }, null],
     ["permission result error", async () => [{ error: "The extension does not have permission to access this page" }], null],
     ["tab not found result error", async () => [{ error: "Invalid call to scripting.executeScript(). Tab not found." }], null],
+    ["invalid frame result error", async () => [{ error: "JavaScript execution targeted an invalid frame" }], null],
     ["unexpected rejection", async () => { throw new Error("Unexpected script injection failure"); }, "Unexpected script injection failure"],
     ["unexpected result error", async () => [{ error: "Unexpected script injection result" }], "Unexpected script injection result"],
   ]) {
@@ -392,6 +394,43 @@ const loadBg = (opts = {}) => {
   const adgState = loadBg({ executeScript: async (inj) => (inj.args?.[0] === adgCalls[1][1] ? [] : [{}]) });
   const adgResp = await adgState.onMessage({ action: "wblock:injectScriptlets", scriptlets: adgCalls }, sender);
   check("AdGuard JS calls report only failed injections", adgResp?.injected === false && JSON.stringify(adgResp.failedScriptlets) === JSON.stringify([adgCalls[1]]));
+
+  {
+    const adgBundle = readRepo("wBlock Scripts (iOS)", "Resources", "scriptlets", "adguard.js");
+    const adgCtx = vm.createContext({ console, Window: { prototype: { toString: {} } } });
+    vm.runInContext(adgBundle, adgCtx);
+    const adgLib = adgCtx.wbeAdguardScriptlets;
+    const mapMatch = adgBundle.match(/=\{((?:(?:"[^"]+"|[A-Za-z0-9_$-]+):[A-Za-z_$][\w$]*,){50,}[^}]+)\}/);
+    const adgNames = mapMatch ? [...mapMatch[1].matchAll(/(?:"([^"]+)"|([A-Za-z0-9_$-]+)):/g)].map((m) => m[1] || m[2]) : [];
+    const seenFns = new Set();
+    let allReturnNull = adgNames.length > 50;
+    for (const name of adgNames) {
+      const fn = adgLib?.getScriptletFunction?.(name);
+      if (typeof fn !== "function" || seenFns.has(fn)) continue;
+      seenFns.add(fn);
+      const src = fn.toString();
+      if (!/Window\.prototype\.toString\[[^\]]+\]===[^)]+\)return null;/.test(src)
+        || !/catch\(([A-Za-z_$][\w$]*)\)\{console\.log\(\1\)\}return null\}$/.test(src)) {
+        allReturnNull = false;
+        break;
+      }
+    }
+    check("all bundled AdGuard scriptlet functions explicitly return null for Safari executeScript",
+      seenFns.size >= 100 && allReturnNull);
+    let queueResultType = null;
+    const queueState = loadBg({
+      executeScript: async (inj) => {
+        if (inj.func && inj.args?.length >= 2) {
+          const out = vm.runInContext(`(${inj.func})(...${JSON.stringify(inj.args)})`, vm.createContext({ location: { origin: "https://injection.example" } }));
+          queueResultType = typeof out;
+          return [{ result: out }];
+        }
+        return [{ result: null }];
+      },
+    });
+    await queueState.onMessage({ action: "wblock:injectScriptlets", scriptlets: [["set-constant", "probe", "1"]] }, sender);
+    check("queueScriptletCalls returns a primitive string immune to page prototype pollution", queueResultType === "string");
+  }
 
   const procRules = ['{"selector":[{"type":"css-selector","arg":"div"},{"type":"has-text","arg":"Ad"}]}'];
   let loadedProc = false;

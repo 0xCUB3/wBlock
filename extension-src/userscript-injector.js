@@ -5,7 +5,7 @@
 try {
     const cfHost = typeof location !== 'undefined' && typeof location.hostname === 'string' ? location.hostname : '';
     const cfPath = typeof location !== 'undefined' && typeof location.pathname === 'string' ? location.pathname : '';
-    if (cfHost === 'challenges.cloudflare.com' || cfHost.endsWith('.challenges.cloudflare.com') || cfPath.startsWith('/cdn-cgi/challenge')) return;
+    if (cfHost === 'challenges.cloudflare.com' || cfHost.endsWith('.challenges.cloudflare.com') || cfPath.startsWith('/cdn-cgi/challenge')) return null;
 } catch (_) {}
 
 // Detach extension event listeners on pagehide so iOS Safari does not leak frames (#861).
@@ -1769,4 +1769,5 @@ ${script.content}
 
     new UserScriptEngine();
 }
+return null;
 })();
