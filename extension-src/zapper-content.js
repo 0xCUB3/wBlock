@@ -30,6 +30,7 @@
   // coarse top-frame fallback for Safari sessions where that port is lost.
   const RULE_SYNC_FALLBACK_INTERVAL_MS = 5 * 60 * 1000;
   const NATIVE_MESSAGE_TIMEOUT_MS = 3500;
+  const ZAPPER_FALLBACK_STORAGE_KEY = 'wblock.zapperPendingFallback.v1';
   const isShareSheet = typeof window.wblockShareDispatch === 'function';
 
   function t(key, substitutions, fallback = '') {
@@ -63,6 +64,49 @@
   let ruleReloadActive = false;
   let ruleReloadForceNative = false;
   let lastSavedSheetSig = '';
+  let asleepFallbackToken = '';
+  let asleepFallbackHost = '';
+  let pendingFallbackDelta = null;
+
+  function configureAsleepFallback({ initialRules, fallbackToken } = {}) {
+    if (Array.isArray(initialRules)) {
+      state.rules = normalizeRules(initialRules);
+    }
+    if (typeof fallbackToken === 'string' && fallbackToken) {
+      asleepFallbackToken = fallbackToken;
+      asleepFallbackHost = state.host || safeHostname();
+      pendingFallbackDelta = null;
+    }
+  }
+
+  function mergeFallbackDelta(base, edit) {
+    const added = new Set(base ? base.added : []);
+    const removed = new Set(base ? base.removed : []);
+    for (const selector of edit.added) { removed.delete(selector); added.add(selector); }
+    for (const selector of edit.removed) { added.delete(selector); removed.add(selector); }
+    return { added: [...added], removed: [...removed] };
+  }
+
+  async function stageFallbackSave(host, rules, delta) {
+    if (!asleepFallbackToken || !host || (asleepFallbackHost && asleepFallbackHost !== host)) return false;
+    if (!browser.storage?.local?.set) return false;
+    const merged = mergeFallbackDelta(pendingFallbackDelta, delta || { added: [], removed: [] });
+    try {
+      await browser.storage.local.set({
+        [ZAPPER_FALLBACK_STORAGE_KEY]: {
+          token: asleepFallbackToken,
+          hostname: host,
+          rules: normalizeRules(rules),
+          added: merged.added,
+          removed: merged.removed,
+        },
+      });
+      pendingFallbackDelta = merged;
+      return true;
+    } catch {
+      return false;
+    }
+  }
 
   function safeHostname() {
     try { return typeof location !== 'undefined' ? (location.hostname || '') : ''; } catch { return ''; }
@@ -104,13 +148,19 @@
 
   async function syncRulesToNative(host, rules, delta = null) {
     if (!host) return null;
-    const payload = { action: 'wblock:zapper:syncRules', hostname: host, rules: normalizeRules(rules) };
+    const normalized = normalizeRules(rules);
+    const payload = { action: 'wblock:zapper:syncRules', hostname: host, rules: normalized };
     if (delta) {
       payload.added = normalizeRules(delta.added);
       payload.removed = normalizeRules(delta.removed);
     }
     const response = await sendWithTimeout(payload, 'Zapper sync timed out.');
-    return response && response.ok === true && Array.isArray(response.rules) ? normalizeRules(response.rules) : null;
+    if (response && response.ok === true && Array.isArray(response.rules)) {
+      pendingFallbackDelta = null;
+      return normalizeRules(response.rules);
+    }
+    if (await stageFallbackSave(host, normalized, delta)) return normalized;
+    return null;
   }
 
   async function fetchRulesFromNative(host) {
@@ -135,12 +185,13 @@
     if (!host) return null;
     const unique = normalizeRules(rules).slice(0, MAX_RULES_PER_SITE);
     const delta = edit ? { added: normalizeRules(edit.added), removed: normalizeRules(edit.removed) } : null;
+    const reconciled = await syncRulesToNative(host, unique, delta);
+    if (!Array.isArray(reconciled)) return null;
     if (delta) {
       for (const s of delta.added) state.zappedHere.add(s);
       for (const s of delta.removed) state.zappedHere.delete(s);
     }
-    const reconciled = await syncRulesToNative(host, unique, delta);
-    return Array.isArray(reconciled) ? reconciled : unique;
+    return reconciled;
   }
 
   function setInlineStyle(id, css) {
@@ -162,9 +213,13 @@
   async function applySavedSheet(selectors, { force = false } = {}) {
     const safeSelectors = selectors.filter(isHideSelector);
     const sig = safeSelectors.join('\u001f');
-    if (!force && sig === lastSavedSheetSig) return;
+    if (!force && sig === lastSavedSheetSig && (sig !== '' || safeSelectors.length === 0)) return true;
     const response = await browser.runtime.sendMessage({ action: 'wblock:zapper:setStyles', selectors: safeSelectors }).catch(() => null);
-    if (response && response.ok === true) lastSavedSheetSig = sig;
+    if (response && response.ok === true) {
+      lastSavedSheetSig = sig;
+      return true;
+    }
+    return false;
   }
 
   async function applyRulesToPage(rules, { forceSheet = false } = {}) {
@@ -181,8 +236,8 @@
     if (isShareSheet) {
       setInlineStyle(STYLE_ID, buildHideCss(activeSaved));
     } else {
-      await applySavedSheet(activeSaved, { force: forceSheet });
-      setInlineStyle(STYLE_ID, buildHideCss(activeSaved.filter((s) => state.zappedHere.has(s))));
+      const sheetApplied = await applySavedSheet(activeSaved, { force: forceSheet });
+      setInlineStyle(STYLE_ID, buildHideCss(sheetApplied ? activeSaved.filter((s) => state.zappedHere.has(s)) : activeSaved));
     }
     setInlineStyle(TEMP_STYLE_ID, buildHideCss(activeTemp));
   }
@@ -273,6 +328,7 @@
     t,
     isHideSelector,
     shouldSuppressZapperRules,
+    configureAsleepFallback,
     saveRulesForHost,
     applyRulesToPage,
     startRuleSyncLoop,

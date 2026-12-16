@@ -357,6 +357,8 @@
   const CONFIG_CACHE_RECORD_KEY = "topFrames";
   const ZAPPER_STATE_DB_NAME = "wblockZapperState";
   const ZAPPER_STATE_STORE = "sites";
+  const ZAPPER_FALLBACK_SESSION_KEY = "__asleepFallbackSession__";
+  const ZAPPER_FALLBACK_STORAGE_KEY = "wblock.zapperPendingFallback.v1";
   const CACHE_KEY_MAX_LENGTH = 8192;
   const fallbackIDBStores = new Map();
   const withIDBStore = (dbName, storeName, mode, fn, fallbackFn) => {
@@ -446,6 +448,24 @@
       rules: normalized,
       meta: { ...meta, ...(settled ? { pendingSync: false, pendingAdded: [], pendingRemoved: [] } : {}), lastSyncAt: Date.now() }
     });
+  };
+  const flushAsleepZapperFallback = async () => {
+    try {
+      const session = await withIDBStore(ZAPPER_STATE_DB_NAME, ZAPPER_STATE_STORE, "readonly", s => s.get(ZAPPER_FALLBACK_SESSION_KEY), m => m.get(ZAPPER_FALLBACK_SESSION_KEY)).catch(() => null);
+      if (!session || typeof session.token !== "string" || !session.token || typeof session.host !== "string" || !session.host) return;
+      await withIDBStore(ZAPPER_STATE_DB_NAME, ZAPPER_STATE_STORE, "readwrite", s => s.delete(ZAPPER_FALLBACK_SESSION_KEY), m => m.delete(ZAPPER_FALLBACK_SESSION_KEY)).catch(() => {});
+      const stored = await browser.storage.local.get(ZAPPER_FALLBACK_STORAGE_KEY).catch(() => null);
+      const raw = stored?.[ZAPPER_FALLBACK_STORAGE_KEY];
+      await browser.storage.local.remove(ZAPPER_FALLBACK_STORAGE_KEY).catch(() => {});
+      if (!raw || typeof raw !== "object" || raw.token !== session.token || raw.hostname !== session.host) return;
+      const added = normalizeZapperRulesList(raw.added).filter(isSafeZapperSelector);
+      const removed = normalizeZapperRulesList(raw.removed).filter(isSafeZapperSelector);
+      const rules = normalizeZapperRulesList(raw.rules).filter(isSafeZapperSelector);
+      if (!added.length && !removed.length) return;
+      const nativeReq = { action: "syncZapperRules", hostname: session.host, rules, added, removed };
+      const response = await sendQueuedNativeMessage(nativeReq).catch(() => null);
+      if (response?.ok === true && Array.isArray(response.rules)) await settleZapperEdit(session.host, nativeReq, response);
+    } catch {}
   };
   const USERSCRIPTS_ACTIVE_CACHE_KEY = "wblock.userScriptsActive.v1";
   const WARM_FILTER_STATE_CACHE_KEY = "wblock.warmFilterState.v1";
@@ -1649,6 +1669,7 @@
       }
     }
     if (action === "wblock:zapper:getRules") {
+      await flushAsleepZapperFallback();
       const hostname = resolveSenderHost(sender, message.hostname);
       if (!hostname) return { ok: false, error: "Missing hostname" };
       const local = await readZapperSiteRecord(hostname);

@@ -13,8 +13,11 @@ const FILTER_UPDATE_POLL_ATTEMPTS = 120;
 const CONFIG_CACHE_DB_NAME = 'wblockConfigCache';
 const ZAPPER_STATE_DB_NAME = 'wblockZapperState';
 const ZAPPER_STATE_STORE = 'sites';
+const ZAPPER_FALLBACK_SESSION_KEY = '__asleepFallbackSession__';
+const ZAPPER_FALLBACK_STORAGE_KEY = 'wblock.zapperPendingFallback.v1';
 const fallbackZapperStore = new Map();
 let resumeInFlight = false;
+let backgroundAsleep = false;
 
 const $ = (id) => document.getElementById(id);
 const errMsg = (error) => String((error && error.message) || error);
@@ -142,10 +145,12 @@ async function writeZapperSiteRecord(siteHost, record) {
 async function sendNativeMessage(message) {
     const response = await browser.runtime.sendMessage({ action: 'wblock:popup:nativeMessage', message });
     if (response === undefined) {
+        backgroundAsleep = true;
         const result = await browser.runtime.sendNativeMessage('application.id', message);
         await deleteConfigCacheDb();
         return result;
     }
+    backgroundAsleep = false;
     if (!response || response.ok !== true) {
         throw new Error((response && response.error) || 'Native message relay failed');
     }
@@ -229,15 +234,94 @@ async function adoptSyncedRules(siteHost, rules, delta) {
     return normalized;
 }
 
+function isSafeZapperSelector(selector) {
+    if (typeof selector !== 'string') return false;
+    const trimmed = selector.trim();
+    return Boolean(trimmed) && trimmed.length <= 512 && !/[{}]|\/\*/.test(trimmed.replace(/\\[^]/g, ''));
+}
+
+function generateFallbackToken() {
+    const bytes = new Uint8Array(16);
+    if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') crypto.getRandomValues(bytes);
+    else for (let i = 0; i < bytes.length; i += 1) bytes[i] = Math.floor(Math.random() * 256);
+    return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+async function readFallbackSession() {
+    try {
+        const raw = await withZapperStateStore('readonly', (store) => (
+            store ? store.get(ZAPPER_FALLBACK_SESSION_KEY) : fallbackZapperStore.get(ZAPPER_FALLBACK_SESSION_KEY)
+        ));
+        return raw && typeof raw === 'object' && typeof raw.token === 'string' && raw.token && typeof raw.host === 'string' && raw.host ? raw : null;
+    } catch {
+        return null;
+    }
+}
+
+async function writeFallbackSession(session) {
+    try {
+        await withZapperStateStore('readwrite', (store) => (
+            store ? store.put(session, ZAPPER_FALLBACK_SESSION_KEY) : fallbackZapperStore.set(ZAPPER_FALLBACK_SESSION_KEY, session)
+        ));
+    } catch {}
+}
+
+async function clearFallbackSession() {
+    try {
+        await withZapperStateStore('readwrite', (store) => (
+            store ? store.delete(ZAPPER_FALLBACK_SESSION_KEY) : fallbackZapperStore.delete(ZAPPER_FALLBACK_SESSION_KEY)
+        ));
+    } catch {}
+}
+
+// When Safari 17.5 leaves the background unloaded after force-quit (#1041),
+// the picker stages edits under a one-time token held in extension IndexedDB.
+let flushAsleepFallbackPromise = null;
+function flushAsleepZapperFallback() {
+    if (flushAsleepFallbackPromise) return flushAsleepFallbackPromise;
+    flushAsleepFallbackPromise = (async () => {
+        const session = await readFallbackSession();
+        if (!session) return;
+        await clearFallbackSession();
+        if (!browser.storage?.local?.get) return;
+        let raw = null;
+        try {
+            raw = (await browser.storage.local.get(ZAPPER_FALLBACK_STORAGE_KEY))?.[ZAPPER_FALLBACK_STORAGE_KEY] || null;
+        } catch {
+            return;
+        }
+        if (browser.storage.local.remove) await browser.storage.local.remove(ZAPPER_FALLBACK_STORAGE_KEY).catch(() => {});
+        if (!raw || typeof raw !== 'object' || raw.token !== session.token || raw.hostname !== session.host) return;
+        const added = normalizeRules(raw.added).filter(isSafeZapperSelector);
+        const removed = normalizeRules(raw.removed).filter(isSafeZapperSelector);
+        const rules = normalizeRules(raw.rules).filter(isSafeZapperSelector);
+        if (!added.length && !removed.length) return;
+        await saveZapperRules(session.host, rules, { added, removed }).catch(() => {});
+    })().finally(() => { flushAsleepFallbackPromise = null; });
+    return flushAsleepFallbackPromise;
+}
+
+async function applyZapperSheetDirectly(tabId, rules) {
+    if (!tabId || !browser.scripting?.insertCSS) return;
+    const css = normalizeRules(rules).filter(isSafeZapperSelector).slice(0, 200)
+        .map((sel) => `${sel} { display: none !important; }`).join('\n');
+    if (!css) return;
+    await browser.scripting.insertCSS({ target: { tabId, frameIds: [TOP_FRAME_ID] }, origin: 'USER', css }).catch(() => {});
+}
+
 async function relayZapperRequest(bgAction, nativeAction, payload, timeoutMessage) {
     try {
-        return await withTimeout(browser.runtime.sendMessage({ action: bgAction, ...payload }), NATIVE_MESSAGE_TIMEOUT_MS, timeoutMessage);
-    } catch {
-        try {
-            return await sendNativeMessage({ action: nativeAction, ...payload });
-        } catch {
-            return null;
+        const response = await withTimeout(browser.runtime.sendMessage({ action: bgAction, ...payload }), NATIVE_MESSAGE_TIMEOUT_MS, timeoutMessage);
+        if (response !== undefined) {
+            backgroundAsleep = false;
+            return response;
         }
+        backgroundAsleep = true;
+    } catch {}
+    try {
+        return await sendNativeMessage({ action: nativeAction, ...payload });
+    } catch {
+        return null;
     }
 }
 
@@ -572,6 +656,13 @@ async function injectZapperContentScript(tabId) {
 async function activateZapperInTab(tabId) {
     // Popup only enables Activate after confirming the site and zapper are active (#1041).
     const message = { type: 'wblock:zapper:activate', verifiedSiteActive: true };
+    if (backgroundAsleep && host) {
+        try { browser.runtime.getBackgroundPage?.()?.catch?.(() => {}); } catch {}
+        const fallbackToken = generateFallbackToken();
+        await writeFallbackSession({ token: fallbackToken, host, createdAt: Date.now() });
+        message.initialRules = currentZapperRules.slice();
+        message.fallbackToken = fallbackToken;
+    }
     const injectedUpfront = await injectZapperContentScript(tabId);
     const send = (frameId = TOP_FRAME_ID) => sendTabMessageWithRetry(tabId, message, {
         validateResponse: isZapperCommandResponse,
@@ -1904,6 +1995,9 @@ async function refreshUi(options = {}) {
         return;
     }
 
+    await flushAsleepZapperFallback();
+    if (stale()) return;
+
     const contentScriptReachablePromise = supportProbe ? Promise.resolve(supportProbe) : probeTabSupport(tab.id);
     const popupStatePromise = fetchPopupState(host, tab.url);
     setStatus(t('popup_status_checking', undefined, 'Checking…'), 'neutral');
@@ -2023,6 +2117,9 @@ async function refreshUi(options = {}) {
     userScriptsSiteDisabled = page.siteDisabled;
     renderPageUserScripts(page.scripts, siteWhitelisted || userScriptsPaused || siteToggleInFlight);
     currentZapperRules = zapperState.rules;
+    if (backgroundAsleep && !siteWhitelisted && !zapperPaused && !zapperRulesDisabled && currentZapperRules.length > 0 && tab?.id) {
+        void applyZapperSheetDirectly(tab.id, currentZapperRules);
+    }
     renderZapperCount(host, currentZapperRules.length);
     const zapperClear = $('zapper-clear');
     if (zapperClear) zapperClear.disabled = zapperPaused || currentZapperRules.length === 0;

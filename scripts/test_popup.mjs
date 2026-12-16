@@ -273,6 +273,13 @@ async function createPopup({ os = "mac", search = "", tabsQuery, tabsGet, tabSen
       case "getSiteFilterDisabledState": return siteStateHook ? siteStateHook(message) : { disabled: filterDisabled, whitelisted, allDisabled: whitelisted || componentsDisabled };
       case "getPageUserScripts": return { siteDisabled: componentsDisabled, userScripts: siteScripts.map((s) => ({ ...s })) };
       case "getZapperRules": return { ok: true, rules: zapperRules.slice(), disabled: componentsDisabled };
+      case "syncZapperRules": {
+        const rem = new Set(message.removed ?? []);
+        zapperRules = zapperRules.filter((r) => !rem.has(r));
+        for (const r of message.added ?? []) if (!zapperRules.includes(r)) zapperRules.push(r);
+        if (message.added === undefined && message.removed === undefined && Array.isArray(message.rules)) zapperRules = [...message.rules];
+        return { ok: true, rules: zapperRules.slice(), disabled: componentsDisabled };
+      }
       case "getNoAutoplayState": return { enabled: !siteAllowed, siteAllowed, globalEnabled: noAutoplayGlobalEnabled };
       case "setNoAutoplayEnabled": noAutoplayGlobalEnabled = message.enabled === true; return { ok: true, enabled: noAutoplayGlobalEnabled };
       case "setNoAutoplaySiteAllowed": noAutoplaySiteAllowedOverride = message.allowed === true; return { ok: true, enabled: !noAutoplaySiteAllowedOverride, siteAllowed: noAutoplaySiteAllowedOverride, globalEnabled: noAutoplayGlobalEnabled };
@@ -318,7 +325,8 @@ async function createPopup({ os = "mac", search = "", tabsQuery, tabsGet, tabSen
       }
       if (message?.action === "wblock:filterUpdate:getStatus") return { ok: true, state: "idle" };
       if (message?.action === "wblock:menu:getCommands") return { ok: true, commands: [] };
-      if (message?.action === "wblock:zapper:getRules") return { ok: true, rules: zapperRules.slice(), disabled: componentsDisabled };
+      if (message?.action === "wblock:zapper:getRules") return relayAsleep ? undefined : { ok: true, rules: zapperRules.slice(), disabled: componentsDisabled };
+      if (message?.action === "wblock:zapper:syncRules") return relayAsleep ? undefined : nativeHandler({ ...message, action: "syncZapperRules" });
       return { ok: true };
     },
     sendNativeMessage: async (_host, message) => {
@@ -640,6 +648,43 @@ async function createPopup({ os = "mac", search = "", tabsQuery, tabsGet, tabSen
   const diag = nativeMessages.slice(diagBefore).find((m) => m.action === "logExtensionDiagnostic" && m.fields?.event === "popup_support_fallback");
   check("lockSiteControls disables nested controls and unsupported diagnostic omits url/host",
     lockedAll && diag?.fields?.protocol === "safari-web-extension:" && !("url" in diag.fields) && !("host" in diag.fields));
+
+  // Asleep background zapper fallback: issues one-time token, flushes verified delta to native, rejects forged tokens (#1041)
+  showTab("https://example.com/page", 9);
+  zapperRules = [];
+  supportBatchedPopupState = true;
+  batchedPopupHook = null;
+  relayAsleep = true;
+  const insertedCss = [];
+  let lastActivateMsg = null;
+  sandbox.browser.scripting = {
+    executeScript: async () => [],
+    insertCSS: async (arg) => { insertedCss.push(arg); },
+  };
+  sandbox.browser.tabs.sendMessage = async (_id, msg) => {
+    if (msg?.type === "wblock:pageSupportProbe") return { ok: true, protocol: "https:", host: "example.com" };
+    if (msg?.type === "wblock:zapper:activate") { lastActivateMsg = msg; return { ok: true, handledBy: "zapper-content" }; }
+    return { ok: true };
+  };
+  await refresh();
+  await vm.runInContext("activateZapperInTab(9)", sandbox);
+  const issuedToken = lastActivateMsg?.fallbackToken || "";
+  const sessionInIdb = idbDatabases.get("wblockZapperState")?.get("sites")?.get("__asleepFallbackSession__");
+  // Forged token must be ignored without touching native
+  storage.set("wblock.zapperPendingFallback.v1", { token: "forged-token", hostname: "example.com", rules: [".evil"], added: [".evil"], removed: [] });
+  await refresh();
+  const forgedRejected = zapperRules.length === 0 && !storage.has("wblock.zapperPendingFallback.v1");
+  // Valid token flushes to native via direct fallback and applies USER CSS
+  await vm.runInContext("activateZapperInTab(9)", sandbox);
+  const validToken = lastActivateMsg?.fallbackToken || "";
+  storage.set("wblock.zapperPendingFallback.v1", { token: validToken, hostname: "example.com", rules: ["#zapped-ad"], added: ["#zapped-ad"], removed: [] });
+  await refresh();
+  relayAsleep = false;
+  check("asleep background zapper stages via IndexedDB token, flushes to native, injects USER CSS, and rejects forged tokens (#1041)",
+    issuedToken.length >= 16 && sessionInIdb?.token === issuedToken && forgedRejected
+      && zapperRules.includes("#zapped-ad") && elements.get("zapper-count").textContent === "1"
+      && !storage.has("wblock.zapperPendingFallback.v1")
+      && insertedCss.some((c) => c.origin === "USER" && c.css.includes("#zapped-ad")));
 }
 
 suite.finish();

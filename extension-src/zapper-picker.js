@@ -34,6 +34,7 @@
     t,
     isHideSelector,
     shouldSuppressZapperRules,
+    configureAsleepFallback,
     saveRulesForHost,
     applyRulesToPage,
     startRuleSyncLoop,
@@ -491,8 +492,20 @@
     if (temporary) {
       coreState.tempRules = coreState.tempRules.concat([normalized]).slice(0, MAX_RULES_PER_SITE);
     } else {
-      coreState.rules = coreState.rules.concat([normalized]).slice(0, MAX_RULES_PER_SITE);
-      coreState.rules = (await trackPendingSave(saveRulesForHost(coreState.host, coreState.rules, { added: [normalized], removed: [] }))) ?? coreState.rules;
+      const prevRules = coreState.rules;
+      const nextRules = prevRules.concat([normalized]).slice(0, MAX_RULES_PER_SITE);
+      coreState.rules = nextRules;
+      const savedRules = await trackPendingSave(saveRulesForHost(coreState.host, nextRules, { added: [normalized], removed: [] }));
+      if (!Array.isArray(savedRules)) {
+        coreState.rules = prevRules;
+        picker.undoStack.pop();
+        if (picker.active) {
+          syncHistoryButtons();
+          showToast(t('zapper_toast_save_failed', undefined, 'Unable to save rule.'));
+        }
+        return false;
+      }
+      coreState.rules = savedRules;
     }
     await applyRulesToPage(coreState.rules);
     if (!picker.active) return true;
@@ -660,12 +673,16 @@
 
   async function activateZapper(options = {}) {
     if (options.verifiedSiteActive === true) coreState.verifiedSiteActive = true;
+    if (typeof configureAsleepFallback === 'function') {
+      configureAsleepFallback({ initialRules: options.initialRules, fallbackToken: options.fallbackToken });
+    }
     if (picker.active) {
       if (options.fromContextMenu === true) preselectContextMenuTarget();
       return true;
     }
     await reloadRulesAndApplyCoalesced({ forceNative: true }).catch(() => {});
     if (await shouldSuppressZapperRules(coreState.host)) return false;
+    if (coreState.rules.length > 0) await applyRulesToPage(coreState.rules).catch(() => {});
 
     ensureUi();
     const cursorStyle = createEl('style', {
@@ -840,6 +857,8 @@
       const done = activateZapper({
         fromContextMenu: message.fromContextMenu === true,
         verifiedSiteActive: message.verifiedSiteActive === true,
+        initialRules: message.initialRules,
+        fallbackToken: message.fallbackToken,
       }).then((activated) => reply(activated !== false), () => reply(false));
       return typeof sendResponse === 'function' ? true : done;
     }

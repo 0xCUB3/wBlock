@@ -434,12 +434,39 @@ for (const [label, dir] of [["extension-src", path.join(repoRoot, "extension-src
 
   const deact = await dispatchCallback({ type: "wblock:zapper:deactivate" });
   const unmounted = !elementsById.has("wblock-zapper-root") && !elementsById.has("wblock-zapper-cursor");
+  const stagedWrites = [];
+  sandbox.browser.storage.local.set = async (items) => { stagedWrites.push(items); };
   sandbox.browser.runtime.sendMessage = async () => undefined;
-  const asleep = await dispatchCallback({ type: "wblock:zapper:activate", verifiedSiteActive: true });
+  const asleepNoToken = await dispatchCallback({ type: "wblock:zapper:activate", verifiedSiteActive: true });
+  const thirdEl = Object.assign(trackEl("DIV"), { id: "fail-slot", isConnected: true });
+  rootEl.appendChild(thirdEl);
+  sandbox.document.elementFromPoint = () => thirdEl;
+  sandbox.document.querySelectorAll = (sel) => (sel === "#fail-slot" ? [thirdEl] : sel === "#promo-slot" ? [secondEl] : []);
+  await new Promise((r) => setTimeout(r, 130));
+  dispatchDocEvent("pointerdown", { target: thirdEl });
+  dispatchDocEvent("keydown", { key: "Enter", shiftKey: false }); await settle();
+  const failedCleanly = stagedWrites.length === 0 && !sandbox.__wblockZapperCore.state.rules.includes("#fail-slot");
+  await dispatchCallback({ type: "wblock:zapper:deactivate" });
+  const asleep = await dispatchCallback({
+    type: "wblock:zapper:activate",
+    verifiedSiteActive: true,
+    initialRules: [".existing-ad"],
+    fallbackToken: "tok-1041",
+  });
+  const initialApplied = (elementsById.get("wblock-zapper-style")?.textContent || "").includes(".existing-ad");
+  await new Promise((r) => setTimeout(r, 130));
+  dispatchDocEvent("pointerdown", { target: thirdEl });
+  dispatchDocEvent("keydown", { key: "Enter", shiftKey: false }); await settle();
+  const staged = stagedWrites.at(-1)?.["wblock.zapperPendingFallback.v1"];
+  const asleepStaged = staged?.token === "tok-1041" && staged?.hostname === "example.com"
+    && JSON.stringify(staged?.added) === '["#fail-slot"]'
+    && (elementsById.get("wblock-zapper-style")?.textContent || "").includes("#fail-slot");
   check(`[${label}] split zapper-picker activates, deactivates, and handles asleep background (#1041)`,
     act.ret === true && act.payload?.ok === true && act.payload.handledBy === "zapper-content" && mounted && cursorMounted
       && allSwallowed && tempHidden && permSaved && deact.ret === true && deact.payload?.ok === true && unmounted
-      && asleep.ret === true && asleep.payload?.ok === true && asleep.payload.handledBy === "zapper-content" && elementsById.has("wblock-zapper-root"));
+      && asleepNoToken.ret === true && failedCleanly
+      && asleep.ret === true && asleep.payload?.ok === true && asleep.payload.handledBy === "zapper-content"
+      && elementsById.has("wblock-zapper-root") && initialApplied && asleepStaged);
 }
 
 suite.finish();
