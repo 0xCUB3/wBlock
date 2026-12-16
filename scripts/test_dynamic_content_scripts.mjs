@@ -15,7 +15,7 @@ const { check } = suite;
 const defaultDynamicState = { userScriptsActive: false, zapperActive: false, zapperHosts: [], zapperPaused: false, hasAnyZapperHostState: false };
 const loadDynamicBg = ({
   source, canRegister = true, dynamicState = defaultDynamicState, storage = {}, tabs = [], initialRegisteredScripts = [],
-  rejectHostMatches = false, rejectMatchOriginAsFallback = false, rejectUserscriptRegister = false, removeParamHandler = null, nativeHandler = null,
+  rejectHostMatches = false, rejectMatchOriginAsFallback = false, rejectUserscriptRegister = false, removeParamHandler = null, nativeHandler = null, onRegister = null,
 }) => {
   let cur = { ...defaultDynamicState, ...dynamicState };
   const h = makeBackgroundHarness({
@@ -23,6 +23,7 @@ const loadDynamicBg = ({
     tabsGet: (id) => tabs.find((t) => t.id === id) || { id, url: "https://example.com/" },
     executeScript: async () => [{ result: false }],
     registerScriptValidator: (s) => {
+      if (onRegister) onRegister(s);
       if (rejectMatchOriginAsFallback && Object.hasOwn(s, "matchOriginAsFallback")) throw new Error("matchOriginAsFallback unsupported");
       if (rejectUserscriptRegister && s.id === "wblock-userscripts") throw new Error("userscript registration failed");
       if (rejectHostMatches && s.id === "wblock-zapper" && !s.matches.includes("<all_urls>")) throw new Error("invalid host pattern");
@@ -329,6 +330,60 @@ for (const [label, bgPath] of BACKGROUND_FILES) {
     check(`[${label}] dnrRulesChanged and paused startup clear persisted warm scriptlets and resync redirect guard`,
       hadWarmInitially && clearedByDnrPort && rgAfterDnr?.excludeMatches?.includes("*://*.news.example/*")
         && clearedOnPausedWake && !hManyRG.getRegistered().some((s) => s.id === "wblock-redirect-guard"));
+  }
+
+  // 5f. Safari 17.4 restart recovery: onStartup re-registers stale dynamic scripts and
+  // wblock:ensureUserscriptInjector self-heals stale registration + falls back when native sync failed (#1275)
+  {
+    const staleUS = {
+      id: "wblock-userscripts",
+      js: ["userscript-injector.js"],
+      matches: ["<all_urls>"],
+      excludeMatches: [
+        "*://challenges.cloudflare.com/*",
+        "*://*.challenges.cloudflare.com/*",
+        "*://*/cdn-cgi/challenge*",
+      ],
+      allFrames: true,
+      runAt: "document_start",
+    };
+    let registerCalls = 0;
+    const h = loadDynamicBg({
+      source,
+      storage: { "wblock.userScriptsActive.v1": true },
+      dynamicState: { userScriptsActive: true },
+      initialRegisteredScripts: [staleUS],
+      tabs: [{ id: 91, url: "https://restart.example/" }],
+      onRegister: (s) => { if (s.id === "wblock-userscripts") registerCalls += 1; },
+    });
+    await settle(20);
+    // Initial wake sees staleUS as matching, so 0 re-registers before onStartup or ensureUserscriptInjector.
+    const sender = { tab: { id: 91, url: "https://restart.example/" }, frameId: 0, url: "https://restart.example/" };
+    h.executed.length = 0;
+    const ensureHeal = await h.onMessage({ action: "wblock:ensureUserscriptInjector" }, sender);
+    await settle(20);
+    const healedByEnsure = ensureHeal?.ok === true && ensureHeal?.injected === true && registerCalls === 1
+      && h.executed.some((c) => c.target?.tabId === 91 && c.files?.includes("userscript-injector.js"));
+
+    registerCalls = 0; h.executed.length = 0;
+    await Promise.all(h.events.onStartup.emit());
+    await settle(25);
+    const reregisteredOnStartup = registerCalls === 1
+      && h.executed.some((c) => c.target?.tabId === 91 && c.files?.includes("userscript-injector.js"));
+
+    // Even when startup native state fails completely, persisted userScriptsActive still injects on demand.
+    const hNativeFail = loadDynamicBg({
+      source,
+      storage: { "wblock.userScriptsActive.v1": true },
+      nativeHandler: (m) => (m.action === "getExtensionStartupState" || m.action === "getDynamicScriptsState" ? { ok: false } : undefined),
+    });
+    await settle(20);
+    const failInit = await hNativeFail.onMessage({ type: "InitContentScript", includeUserScripts: false }, sender);
+    const failEnsure = await hNativeFail.onMessage({ action: "wblock:ensureUserscriptInjector" }, sender);
+    check(`[${label}] Safari 17.4 restart recovery re-registers onStartup, self-heals on ensure, and honors persisted state (#1275)`,
+      healedByEnsure && reregisteredOnStartup
+        && failInit?.userScriptsActive === true && failEnsure?.ok === true && failEnsure?.injected === true
+        && hNativeFail.executed.some((c) => c.target?.tabId === 91 && c.files?.includes("userscript-injector.js")));
   }
 }
 

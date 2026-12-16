@@ -186,8 +186,15 @@
     const configPromise = requestInitialization();
     initializationStatePromise = configPromise.then(stateFromInitResponse);
     const response = await configPromise;
-    if (response?.userScriptsActive === true && !window.wBlockUserscriptInjectorHasRun && /^https?:$/.test(location.protocol) && !isCloudflareChallenge()) {
-      void browser.runtime.sendMessage({ action: "wblock:ensureUserscriptInjector" }).catch(() => {});
+    if (response?.userScriptsActive !== false && !window.wBlockUserscriptInjectorHasRun && /^https?:$/.test(location.protocol) && !isCloudflareChallenge()) {
+      void (async () => {
+        for (const delay of [0, 150, 500, 1500]) {
+          if (delay) await sleep(delay);
+          if (window.wBlockUserscriptInjectorHasRun || isCloudflareChallenge()) return;
+          const reply = await browser.runtime.sendMessage({ action: "wblock:ensureUserscriptInjector" }).catch(() => null);
+          if (reply?.injected === true || reply?.active === false) return;
+        }
+      })();
     }
     if (await initializationStatePromise) {
       if (window.top === window && (response?.disabled === true || response?.paused === true)) {

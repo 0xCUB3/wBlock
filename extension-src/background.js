@@ -1137,7 +1137,21 @@
       : await readNativeRecently({ action: "getNoAutoplayState" }).catch(() => null);
     return typeof response?.active === "boolean" ? response.active : (cachedEnabled || null);
   };
-  const injectFiles = (target, files) => browser.scripting.executeScript({ target, files, injectImmediately: true }).catch(() => {});
+  const injectFiles = async (target, files) => {
+    if (typeof browser.scripting?.executeScript !== "function") return false;
+    try {
+      await browser.scripting.executeScript({ target, files, injectImmediately: true });
+      return true;
+    } catch (_) {
+      if (typeof target?.tabId === "number" && Array.isArray(target.frameIds) && target.frameIds.length === 1 && target.frameIds[0] === 0) {
+        try {
+          await browser.scripting.executeScript({ target: { tabId: target.tabId }, files, injectImmediately: true });
+          return true;
+        } catch (_) {}
+      }
+      return false;
+    }
+  };
   const injectNoAutoplay = target => injectFiles(target, NO_AUTOPLAY_SCRIPT.js);
   const FEATURE_SYNC_REVALIDATE_INTERVAL_MS = 30000;
   let noAutoplaySync = Promise.resolve();
@@ -1210,6 +1224,8 @@
   const DYNAMIC_SCRIPTS_RETRY_INTERVAL_MS = 2000;
   let dynamicScriptsSync = Promise.resolve();
   let lastDynamicScriptsSync = 0;
+  let lastUserscriptReRegisterAt = 0;
+  let userscriptReRegisterPromise = null;
   let dynamicScriptsSyncEpoch = 0;
   let lastSyncedDynamicScriptsSignature = null;
   let zapperAllUrlsFallbackKey = null;
@@ -1238,8 +1254,25 @@
     && sameStringList(existing.excludeMatches, spec.excludeMatches)
     && (!checkRuntime || (existing.world === spec.world && existing.allFrames === spec.allFrames && existing.runAt === spec.runAt))
   ));
-  const syncDynamicContentScripts = (force = false, preloaded = null) => {
-    if (!force && !preloaded && Date.now() - lastDynamicScriptsSync < FEATURE_SYNC_REVALIDATE_INTERVAL_MS) return dynamicScriptsSync;
+  const reRegisterUserscriptsScript = () => {
+    if (!canRegisterNoAutoplay || userScriptsActiveState !== true) return Promise.resolve(false);
+    const now = Date.now();
+    if (userscriptReRegisterPromise || now - lastUserscriptReRegisterAt < 10000) return userscriptReRegisterPromise || Promise.resolve(false);
+    lastUserscriptReRegisterAt = now;
+    userscriptReRegisterPromise = (async () => {
+      await browser.scripting.unregisterContentScripts({ ids: [USERSCRIPTS_SCRIPT.id] }).catch(() => {});
+      if (userScriptsActiveState !== true) return false;
+      await browser.scripting.registerContentScripts([USERSCRIPTS_SCRIPT]);
+      return true;
+    })().catch(error => {
+      console.warn("[wBlock] Userscript content script re-registration failed:", error);
+      return false;
+    }).finally(() => { userscriptReRegisterPromise = null; });
+    return userscriptReRegisterPromise;
+  };
+  const syncDynamicContentScripts = (force = false, preloaded = null, options = null) => {
+    const reRegister = options?.reRegister === true;
+    if (!force && !reRegister && !preloaded && Date.now() - lastDynamicScriptsSync < FEATURE_SYNC_REVALIDATE_INTERVAL_MS) return dynamicScriptsSync;
     lastDynamicScriptsSync = Date.now();
     const epoch = dynamicScriptsSyncEpoch, mutationEpoch = dynamicMutationEpoch;
     dynamicScriptsSync = dynamicScriptsSync.then(async () => {
@@ -1317,13 +1350,13 @@
       }
       const sigObj = matches => JSON.stringify({ userScriptsActive, redirectGuardActive, redirectGuardMatches, redirectGuardExcludeMatches, zapperActive, zapperMatches: matches });
       const initialSignature = sigObj(effectiveZapperMatches);
-      if (!force && lastSyncedDynamicScriptsSignature === initialSignature) return;
+      if (!force && !reRegister && lastSyncedDynamicScriptsSignature === initialSignature) return;
       if (canRegisterNoAutoplay) {
         const ids = [USERSCRIPTS_SCRIPT.id, REDIRECT_GUARD_SCRIPT_ID, ZAPPER_SCRIPT_ID];
         const installed = await browser.scripting.getRegisteredContentScripts({ ids }).catch(() => []);
         const byId = new Map((installed || []).filter(s => typeof s?.id === "string").map(s => [s.id, s]));
         const existingUS = byId.get(USERSCRIPTS_SCRIPT.id);
-        if (!isRegisteredScriptCurrent(existingUS, userScriptsActive, USERSCRIPTS_SCRIPT)) {
+        if ((reRegister && userScriptsActive) || !isRegisteredScriptCurrent(existingUS, userScriptsActive, USERSCRIPTS_SCRIPT)) {
           await browser.scripting.unregisterContentScripts({ ids: [USERSCRIPTS_SCRIPT.id] }).catch(() => {});
           if (userScriptsActive) {
             await browser.scripting.registerContentScripts([USERSCRIPTS_SCRIPT]).catch(error => console.warn("[wBlock] Userscript content script registration failed:", error));
@@ -1331,7 +1364,7 @@
         }
         const existingRG = byId.get(REDIRECT_GUARD_SCRIPT_ID);
         const rgSpec = { id: REDIRECT_GUARD_SCRIPT_ID, js: ["redirect-guard.js"], matches: redirectGuardMatches, excludeMatches: redirectGuardExcludeMatches, allFrames: false, runAt: "document_start", world: "MAIN" };
-        if (!isRegisteredScriptCurrent(existingRG, redirectGuardActive, rgSpec, true)) {
+        if ((reRegister && redirectGuardActive) || !isRegisteredScriptCurrent(existingRG, redirectGuardActive, rgSpec, true)) {
           if (existingRG) await browser.scripting.unregisterContentScripts({ ids: [REDIRECT_GUARD_SCRIPT_ID] }).catch(() => {});
           if (redirectGuardActive) {
             await browser.scripting.registerContentScripts([rgSpec]).catch(err => console.warn("[wBlock] Redirect guard registration failed:", err));
@@ -1339,7 +1372,7 @@
         }
         const existingZapper = byId.get(ZAPPER_SCRIPT_ID);
         const zapperSpec = { id: ZAPPER_SCRIPT_ID, js: ["zapper-content.js"], matches: effectiveZapperMatches, excludeMatches: CLOUDFLARE_CHALLENGE_EXCLUDES, allFrames: true, runAt: "document_start" };
-        if (!isRegisteredScriptCurrent(existingZapper, zapperActive, zapperSpec)) {
+        if ((reRegister && zapperActive) || !isRegisteredScriptCurrent(existingZapper, zapperActive, zapperSpec)) {
           if (existingZapper) await browser.scripting.unregisterContentScripts({ ids: [ZAPPER_SCRIPT_ID] }).catch(() => {});
           if (zapperActive) {
             try {
@@ -1358,13 +1391,14 @@
         if (epoch === dynamicScriptsSyncEpoch) lastSyncedDynamicScriptsSignature = sigObj(effectiveZapperMatches);
         const existingZapperMatches = Array.isArray(existingZapper?.matches) ? existingZapper.matches : [];
         const addedZapperMatches = zapperActive ? effectiveZapperMatches.filter(m => !existingZapperMatches.includes(m)) : [];
-        const needUSBackfill = userScriptsActive && !existingUS;
-        const needZapperBackfill = zapperActive && (!existingZapper || addedZapperMatches.length > 0);
+        const needUSBackfill = userScriptsActive && (reRegister || !existingUS);
+        const needZapperBackfill = zapperActive && (reRegister || !existingZapper || addedZapperMatches.length > 0);
         if (needUSBackfill || needZapperBackfill) {
           const allZapperTabs = effectiveZapperMatches.includes("<all_urls>");
           const prevMatches = prevSignature ? (JSON.parse(prevSignature).zapperMatches || []) : [];
           const newlyAllZapper = allZapperTabs && !prevMatches.includes("<all_urls>");
-          backfillDynamicTabs(needUSBackfill, needZapperBackfill, newlyAllZapper || (allZapperTabs && !existingZapper), combinedHosts.filter(h => addedZapperMatches.includes(zapperMatchPatternForHost(h))));
+          const backfillScopes = reRegister ? combinedHosts : combinedHosts.filter(h => addedZapperMatches.includes(zapperMatchPatternForHost(h)));
+          backfillDynamicTabs(needUSBackfill, needZapperBackfill, newlyAllZapper || (allZapperTabs && (reRegister || !existingZapper)), backfillScopes);
         }
         return;
       }
@@ -2007,13 +2041,18 @@
     if (action === "wblock:ensureUserscriptInjector") {
       const targetTabId = sender?.tab?.id, targetFrameId = sender?.frameId;
       if (typeof targetTabId === "number" && Number.isSafeInteger(targetFrameId) && !isCloudflareChallengeURL(sender?.url)) {
+        await configCacheHydration.catch(() => {});
         await dynamicScriptsSync.catch(() => {});
-        if (userScriptsActiveState === true && browser.scripting?.executeScript) {
-          await injectUserScripts({ tabId: targetTabId, frameIds: [targetFrameId] });
-          return { ok: true, injected: true };
+        if (userScriptsActiveState === null) await syncDynamicContentScripts(true).catch(() => {});
+        const active = userScriptsActiveState === null ? lastPersistedUserScriptsActive === true : userScriptsActiveState === true;
+        if (!active) return { ok: true, injected: false, active: false };
+        if (browser.scripting?.executeScript) {
+          const injected = await injectUserScripts({ tabId: targetTabId, frameIds: [targetFrameId] });
+          if (canRegisterNoAutoplay) void reRegisterUserscriptsScript();
+          return { ok: true, injected, active: true };
         }
       }
-      return { ok: true, injected: false };
+      return { ok: true, injected: false, active: false };
     }
     if (action === "gmXmlhttpRequestNative" || action === "getUserScriptRequestPolicy") {
       return { error: "Native userscript networking is only available through the authorized GM bridge" };
@@ -2066,8 +2105,10 @@
       response.userScripts = [];
       response.zapper = { ok: true, rules: [], inheritedRules: [], disabled: false, paused: zapperPausedState };
     }
+    await configCacheHydration.catch(() => {});
     const effectiveUserScriptsActive = userScriptsActiveState === null ? lastPersistedUserScriptsActive : userScriptsActiveState;
-    if (effectiveUserScriptsActive === true && !isCloudflareChallengeURL(url)) response.userScriptsActive = true;
+    if (isCloudflareChallengeURL(url)) response.userScriptsActive = false;
+    else if (typeof effectiveUserScriptsActive === "boolean") response.userScriptsActive = effectiveUserScriptsActive;
     return response;
   };
   const POPUP_PATH = "pages/popup/popup.html";
@@ -2908,8 +2949,8 @@
     clearDocumentStartSessionCache();
     gpcSyncEpoch += 1; dnrVerifyEpoch += 1; dynamicScriptsSyncEpoch += 1; dynamicMutationEpoch += 1;
     lastSyncedGPCEnabled = noAutoplayLoaded = lastSyncedDynamicScriptsSignature = zapperAllUrlsFallbackKey = verifiedDNRInstall = null;
-    lastPersistedZapperHasRules = lastPersistedUserScriptsActive = lastPersistedWarmFilterStateKey = null;
-    lastGPCSync = lastNoAutoplaySync = lastDynamicScriptsSync = 0;
+    lastPersistedZapperHasRules = lastPersistedWarmFilterStateKey = null;
+    lastGPCSync = lastNoAutoplaySync = lastDynamicScriptsSync = lastUserscriptReRegisterAt = 0;
     sawPausedBlocking = false;
     pendingZapperHosts.clear();
     warmScriptletRegistry.reset();
@@ -2917,7 +2958,7 @@
     scheduleInstallRemoveParamDNRRules(true, { reconcile: true });
     syncNoAutoplayScripts(true);
     syncGlobalPrivacyControl();
-    syncDynamicContentScripts(true);
+    syncDynamicContentScripts(true, null, { reRegister: true });
   };
   browser.runtime.onInstalled?.addListener(resetSyncCachesAndResync);
   browser.runtime.onStartup?.addListener(resetSyncCachesAndResync);
