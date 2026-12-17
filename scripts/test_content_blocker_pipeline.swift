@@ -23,6 +23,7 @@ struct ContentBlockerPipelineTests {
         try testSiteExclusionIgnoreSegment()
         try testDomainCaseNormalization()
         try testSpotifyAdFallback()
+        try testCookieNoticesSgCookieOptinCompatibility()
         try testSlotOverflowAndBudgetRejection()
         try testCompilationProvenanceAndMigration()
         try testSafariRuleLimitCapAndFinalization()
@@ -788,6 +789,39 @@ struct ContentBlockerPipelineTests {
         }, onResult: { order.append($0.target.bundleIdentifier) })
         check(order.last == slowest.bundleIdentifier && order.count == iosTargets.count && outOfOrder.durationMs >= 250, "out-of-order pass waits for slowest")
         check((await ContentBlockerReloadPolicy.reloadPass(iosTargets, groupIdentifier: "test", reload: { _ in reloadResult(skipped: true) })).durationMs < minimum, "warm pass adds no fixed delay")
+    }
+
+    private static func testCookieNoticesSgCookieOptinCompatibility() throws {
+        try withTempContainer("sg-cookie-optin") { container, group in
+            let target = ContentBlockerTargetManager.shared.allTargets(forPlatform: .macOS)[0]
+            let ads = mkFilter("Basic Ads", cat: .ads)
+            let cookies = mkFilter(
+                "AdGuard Cookie Notices",
+                url: "https://filters.adtidy.org/extension/chromium/filters/18.txt",
+                cat: .annoyances
+            )
+            try writeFilter(ads, "||ads.example^\n", in: container)
+            try writeFilter(cookies, "###SgCookieOptin\n", in: container)
+
+            check(!ContentBlockerService.includesCookieNoticesCompatibility(in: [ads]), "ads-only omits sg_cookie_optin compat")
+            check(ContentBlockerService.includesCookieNoticesCompatibility(in: [ads, cookies]), "AdGuard Cookie Notices enables sg_cookie_optin compat")
+
+            _ = try ContentBlockerService.compileTargetRules(
+                filters: [ads], orderedSelectedFilters: [ads], targetInfo: target, allTargets: [target],
+                disabledSites: [], extraRulesText: nil, groupIdentifier: group, containerURL: container
+            )
+            let jsonWithout = try String(contentsOf: container.appendingPathComponent(target.rulesFilename), encoding: .utf8).lowercased()
+            check(!jsonWithout.contains("sg_cookie_optin") && !jsonWithout.contains("cookieoptin"),
+                  "sg_cookie_optin script blocks stay absent when AdGuard Cookie Notices is disabled")
+
+            _ = try ContentBlockerService.compileTargetRules(
+                filters: [ads, cookies], orderedSelectedFilters: [ads, cookies], targetInfo: target, allTargets: [target],
+                disabledSites: [], extraRulesText: nil, groupIdentifier: group, containerURL: container
+            )
+            let jsonWith = try String(contentsOf: container.appendingPathComponent(target.rulesFilename), encoding: .utf8).lowercased()
+            check(jsonWith.contains("sg_cookie_optin") && jsonWith.contains("cookieoptin"),
+                  "sg_cookie_optin and cookieOptin.js script blocks compile when AdGuard Cookie Notices is enabled (#1209)")
+        }
     }
 
     private static func testHeadlessRebuildGate() throws {

@@ -171,7 +171,8 @@ private struct StoredTargetSourceRuleProvenance: Codable, Equatable {
     // 22: block CBS Admiral ad-reinsertion bootstrap/CDN (clearyoureyes.com) and disable CBS FreeWheel video ads.
     // 23: hide mobile top ad container on xnxx/xvideos.
     // 24: strip Facebook Watch/Reels ad breaks and sponsored entries and close ghost_owl DOM iframe bypasses (#1264).
-    public static let embeddedCompatibilityRulesVersion = "24"
+    // 25: block sgalinski TYPO3 Cookie Optin (sg_cookie_optin / cookieOptin.js) when AdGuard Cookie Notices is enabled so hiding #SgCookieOptin does not leave pages inert (#1209).
+    public static let embeddedCompatibilityRulesVersion = "25"
     /// The engine and Safari level outputs are compiled for; see SafariVersionDetection.
     public static var compilerIdentity: String { SafariVersionDetection.compilerIdentity }
     public static var upgradeSignature: String {
@@ -492,6 +493,25 @@ web.facebook.com,www.facebook.com,m.facebook.com##+js(trusted-prevent-dom-bypass
 web.facebook.com,www.facebook.com,m.facebook.com##+js(trusted-prevent-dom-bypass, CharacterData.prototype.replaceWith, JSON.parse Function.prototype.toString Object.getOwnPropertyDescriptor XMLHttpRequest.prototype)
 web.facebook.com,www.facebook.com,m.facebook.com##+js(trusted-prevent-dom-bypass, Range.prototype.insertNode, JSON.parse Function.prototype.toString Object.getOwnPropertyDescriptor XMLHttpRequest.prototype)
 """
+
+    /// Compatibility rules appended when AdGuard Cookie Notices is enabled.
+    /// sgalinski TYPO3 Cookie Optin (`sg_cookie_optin`) marks every `body > *`
+    /// sibling `inert` while its modal is open, so AdGuard Cookie Notices'
+    /// generic `###SgCookieOptin` hide leaves sites like `kstw.de` unclickable
+    /// unless `cookieOptin.js` is blocked before it runs (#1209).
+    static let cookieNoticesCompatibilityRules = """
+! sgalinski TYPO3 Cookie Optin (sg_cookie_optin) modal inert-lock fix (#1209)
+/fileadmin/sg_cookie_optin/$script
+/cookieOptin.js$script
+"""
+
+    static func includesCookieNoticesCompatibility(in filters: [FilterList]) -> Bool {
+        filters.contains { filter in
+            filter.name == "AdGuard Cookie Notices"
+                || filter.url.absoluteString.contains("/filters/18.txt")
+                || filter.url.absoluteString.contains("/filters/18_optimized.txt")
+        }
+    }
 
     private static let compatibilityRulesFingerprintHex: String = DigestSupport.sha256Hex(
         "\(embeddedCompatibilityRulesVersion)\n\(embeddedCompatibilityRules)"
@@ -2358,6 +2378,7 @@ web.facebook.com,www.facebook.com,m.facebook.com##+js(trusted-prevent-dom-bypass
 
     private struct BuiltPlanRequest {
         let requestJSON, planRequestJSON, planExtrasJSON, carveOuts: String
+        let includeCookieNoticesCompatibility: Bool
         let fingerprints: [String]
         let savedTargets: [SavedTargetBase?]
     }
@@ -2397,6 +2418,7 @@ web.facebook.com,www.facebook.com,m.facebook.com##+js(trusted-prevent-dom-bypass
             lists.append(entry); fingerprintEntries.append(fileKey ?? "missing")
         }
         let carveOuts = memoizedRedirectCarveOuts(containerURL: containerURL)
+        let includeCookieNoticesCompatibility = includesCookieNoticesCompatibility(in: planFilters)
         let targets: [[String: Any]] = allTargets.map { target in
             let custom = target == targetInfo && !followsPlan
             let targetLists: [[String: Any]] = (custom ? filters : distribution.filtersByTarget[target] ?? []).compactMap { filter in
@@ -2406,12 +2428,26 @@ web.facebook.com,www.facebook.com,m.facebook.com##+js(trusted-prevent-dom-bypass
                 return item
             }
             var spec: [String: Any] = ["slot": target.slot, "lists": targetLists]
-            if let own = targetExtrasBySlot[target.slot], !own.isEmpty { spec["extras"] = engineExtrasObjects(ownRules: own, carveOuts: carveOuts) }
+            if let own = targetExtrasBySlot[target.slot], !own.isEmpty {
+                spec["extras"] = engineExtrasObjects(
+                    ownRules: own,
+                    carveOuts: carveOuts,
+                    includeCookieNoticesCompatibility: includeCookieNoticesCompatibility
+                )
+            }
             return spec
         }
         let safari = SafariVersionDetection.current, limits = nativePlanLimits(disabledSites: disabledSites)
-        let planExtras = engineExtrasObjects(ownRules: "", carveOuts: carveOuts)
-        let planExtrasJSON = try serializedEngineExtras(ownRules: "", carveOuts: carveOuts)
+        let planExtras = engineExtrasObjects(
+            ownRules: "",
+            carveOuts: carveOuts,
+            includeCookieNoticesCompatibility: includeCookieNoticesCompatibility
+        )
+        let planExtrasJSON = try serializedEngineExtras(
+            ownRules: "",
+            carveOuts: carveOuts,
+            includeCookieNoticesCompatibility: includeCookieNoticesCompatibility
+        )
         #if os(iOS)
         let defaultMax = ProcessInfo.processInfo.physicalMemory <= 4 * 1024 * 1024 * 1024 ? 24 * 1024 * 1024 : 100 * 1024 * 1024
         #else
@@ -2438,7 +2474,8 @@ web.facebook.com,www.facebook.com,m.facebook.com##+js(trusted-prevent-dom-bypass
         let knownJSON = String(decoding: try JSONSerialization.data(withJSONObject: knownTargets), as: UTF8.self)
         let planRequestJSON = String(requestJSON.dropLast()) + ",\"known_targets\":\(knownJSON)}"
         return BuiltPlanRequest(requestJSON: requestJSON, planRequestJSON: planRequestJSON, planExtrasJSON: planExtrasJSON,
-                                carveOuts: carveOuts, fingerprints: fingerprintEntries, savedTargets: savedTargets)
+                                carveOuts: carveOuts, includeCookieNoticesCompatibility: includeCookieNoticesCompatibility,
+                                fingerprints: fingerprintEntries, savedTargets: savedTargets)
     }
 
     /// The engine plan that builds every blocker for one selection.
@@ -2475,7 +2512,11 @@ web.facebook.com,www.facebook.com,m.facebook.com##+js(trusted-prevent-dom-bypass
         let bundle = (followsPlan ? CompilationScope.current : nil) != nil
             ? try CompilationScope.current!.memoized(cacheKey) { try buildPlan(distribution: distribution, followsPlan: true) }
             : try buildPlan(distribution: distribution, followsPlan: followsPlan)
-        let extrasJSON = ownRules.isEmpty ? bundle.built.planExtrasJSON : try serializedEngineExtras(ownRules: ownRules, carveOuts: bundle.built.carveOuts)
+        let extrasJSON = ownRules.isEmpty ? bundle.built.planExtrasJSON : try serializedEngineExtras(
+            ownRules: ownRules,
+            carveOuts: bundle.built.carveOuts,
+            includeCookieNoticesCompatibility: bundle.built.includeCookieNoticesCompatibility
+        )
         return EnginePlanInputs(
             plan: bundle.plan, targetIndex: targetIndex, requestJSON: bundle.built.requestJSON, fingerprints: bundle.built.fingerprints,
             extrasJSON: extrasJSON, planExtrasJSON: ownRules == (effectiveExtraRulesBySlot[targetInfo.slot] ?? "") ? nil : bundle.built.planExtrasJSON
@@ -2562,7 +2603,11 @@ web.facebook.com,www.facebook.com,m.facebook.com##+js(trusted-prevent-dom-bypass
             let plan = try WBEngine.Plan(requestJSON: built.planRequestJSON, hasFileKeys: true, cancellation: CompilationScope.current?.cancellation)
             let dirty = try allTargets.indices.filter { i in
                 let own = extrasBySlot[allTargets[i].slot] ?? ""
-                let extras = own.isEmpty ? built.planExtrasJSON : try serializedEngineExtras(ownRules: own, carveOuts: built.carveOuts)
+                let extras = own.isEmpty ? built.planExtrasJSON : try serializedEngineExtras(
+                    ownRules: own,
+                    carveOuts: built.carveOuts,
+                    includeCookieNoticesCompatibility: built.includeCookieNoticesCompatibility
+                )
                 return built.savedTargets[i]?.fingerprint != (try plan.targetFingerprint(i, extras: extras))
             }
             return TargetRebuildScan(dirtyIndices: dirty, savedRuleCounts: built.savedTargets.map { $0?.rules }, fitsLimits: plan.capacity == nil)
@@ -2593,13 +2638,28 @@ web.facebook.com,www.facebook.com,m.facebook.com##+js(trusted-prevent-dom-bypass
         CompilationScope.current != nil ? try body() : try CompilationScope.$current.withValue(CompilationScope(), operation: body)
     }
 
-    private static func engineExtrasObjects(ownRules: String, carveOuts: String) -> [[String: Any]] {
+    private static func engineExtrasObjects(
+        ownRules: String,
+        carveOuts: String,
+        includeCookieNoticesCompatibility: Bool = false
+    ) -> [[String: Any]] {
+        let compatibilityRules = includeCookieNoticesCompatibility
+            ? "\(embeddedCompatibilityRules)\n\(cookieNoticesCompatibilityRules)"
+            : embeddedCompatibilityRules
         // Own rules are Element Zapper hides from page messages/sync/backups, never trusted scriptlets.
-        [["text": embeddedCompatibilityRules, "trusted": true, "every_blocker": true], ["text": ownRules, "trusted": false], ["text": carveOuts, "trusted": false]]
+        return [["text": compatibilityRules, "trusted": true, "every_blocker": true], ["text": ownRules, "trusted": false], ["text": carveOuts, "trusted": false]]
     }
 
-    private static func serializedEngineExtras(ownRules: String, carveOuts: String) throws -> String {
-        String(decoding: try JSONSerialization.data(withJSONObject: engineExtrasObjects(ownRules: ownRules, carveOuts: carveOuts)), as: UTF8.self)
+    private static func serializedEngineExtras(
+        ownRules: String,
+        carveOuts: String,
+        includeCookieNoticesCompatibility: Bool = false
+    ) throws -> String {
+        String(decoding: try JSONSerialization.data(withJSONObject: engineExtrasObjects(
+            ownRules: ownRules,
+            carveOuts: carveOuts,
+            includeCookieNoticesCompatibility: includeCookieNoticesCompatibility
+        )), as: UTF8.self)
     }
 
     /// Measures every blocker for `selectedFilters` via `Plan` packing and returns
