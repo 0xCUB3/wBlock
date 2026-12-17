@@ -3,7 +3,7 @@ import wBlockCoreService
 
 @MainActor final class UserDefaults {
     static let standard = UserDefaults(); var values: [String: Any] = [:]
-    func string(forKey key: String) -> String? { nil }
+    func string(forKey key: String) -> String? { values[key] as? String }
     func bool(forKey key: String) -> Bool { values[key] as? Bool ?? false }
     func set(_ value: Any?, forKey key: String) { values[key] = value }
 }
@@ -41,7 +41,7 @@ actor ConcurrentLogManager { static let shared = ConcurrentLogManager(); func op
 @MainActor final class ProtobufDataManager {
     static let shared = ProtobufDataManager()
     var lastError: Error?, disabledSites: [String] = [], filterDisabledSites: [String] = [], isNoAutoplayEnabled = false
-    var noAutoplayAllowedSites: [String] = [], noAutoplayBlockedSites: [String] = [], isGlobalPrivacyControlEnabled = false, userScriptsDisabledSites: [String] = []
+    var noAutoplayAllowedSites: [String] = [], noAutoplayBlockedSites: [String] = [], isGlobalPrivacyControlEnabled = false, isBlockedRequestCountEnabled = false, userScriptsDisabledSites: [String] = []
     var autoUpdateEnabled = true, autoUpdateFiltersDisabled = false, autoUpdateUserScriptsDisabled = false, autoUpdateIntervalHours = 6.0
     var disabledHosts: [String: [String]] = [:], siteAccess: [String: UserScriptSiteAccess] = [:], zapperDisabled: [String: Bool] = [:], zapper: [String: [String]] = [:], userScriptShowEnabledOnly = false
     func userScriptSiteAccess(forScriptID id: String) -> UserScriptSiteAccess { siteAccess[id] ?? .init() }
@@ -58,6 +58,7 @@ actor ConcurrentLogManager { static let shared = ConcurrentLogManager(); func op
     func setNoAutoplayAllowedSites(_ value: [String]) async { noAutoplayAllowedSites = value }
     func setNoAutoplayBlockedSites(_ value: [String]) async { noAutoplayBlockedSites = value }
     func setGlobalPrivacyControlEnabled(_ value: Bool) async { isGlobalPrivacyControlEnabled = value }
+    func setBlockedRequestCountEnabled(_ value: Bool) async { isBlockedRequestCountEnabled = value }
     func setUserScriptsDisabledSites(_ value: [String]) async { userScriptsDisabledSites = value }
     func setAutoUpdateEnabled(_ value: Bool) async { autoUpdateEnabled = value }
     func setAutoUpdateFiltersDisabled(_ value: Bool) async { autoUpdateFiltersDisabled = value }
@@ -86,6 +87,7 @@ actor ConcurrentLogManager { static let shared = ConcurrentLogManager(); func op
 @MainActor final class ZapperRuleManager { static let shared = ZapperRuleManager(); func refresh() {} }
 enum PortraitOrientationLock { static let storageKey = "unused-backup-test-portrait", isEnabled = false }
 enum AppAppearance: String { case system; static let storageKey = "unused-backup-test-appearance" }
+enum AppMode: String { case basic, advanced; static let storageKey = "wBlock.appMode" }
 
 private func makeBackup(appVersion: String = "test", selections: [WBlockBackup.FilterSelection] = [], customs: [WBlockBackup.CustomFilterEntry] = [],
                         zapper: [String: [String]] = [:], disabledZapper: [String] = [], scripts: [WBlockBackup.UserScriptEntry] = []) -> WBlockBackup {
@@ -105,23 +107,36 @@ private func roundTrip(_ backup: WBlockBackup) throws -> WBlockBackup { try Back
             try "||backup.example^".write(to: file, atomically: true, encoding: .utf8); defer { try? FileManager.default.removeItem(at: file) }
             manager.filterLists = [builtin, remote, inline]
             UserDefaults.standard.set(!enabled, forKey: ListDisplayOrder.filtersEnabledOnlyKey); manager.dataManager.userScriptShowEnabledOnly = enabled
+            let expectedMode: AppMode = enabled ? .advanced : .basic
+            UserDefaults.standard.set(expectedMode.rawValue, forKey: AppMode.storageKey); manager.dataManager.isBlockedRequestCountEnabled = enabled
             let data = try await BackupManager.exportData(backup: BackupManager.createBackup(filterManager: manager))
             let backup = try BackupManager.importData(from: data)
             for i in manager.filterLists.indices { manager.filterLists[i].updatesAutomatically = !enabled }
-            precondition(backup.filtersShowEnabledOnly == !enabled && backup.userScriptsShowEnabledOnly == enabled)
+            precondition(backup.filtersShowEnabledOnly == !enabled && backup.userScriptsShowEnabledOnly == enabled
+                         && backup.appMode == expectedMode.rawValue && backup.blockedRequestCountEnabled == enabled)
             UserDefaults.standard.set(enabled, forKey: ListDisplayOrder.filtersEnabledOnlyKey); manager.dataManager.userScriptShowEnabledOnly = !enabled
+            UserDefaults.standard.set((enabled ? AppMode.basic : .advanced).rawValue, forKey: AppMode.storageKey); manager.dataManager.isBlockedRequestCountEnabled = !enabled
             try await BackupManager.restoreBackup(backup, filterManager: manager)
             precondition(UserDefaults.standard.bool(forKey: ListDisplayOrder.filtersEnabledOnlyKey) == !enabled && manager.dataManager.userScriptShowEnabledOnly == enabled
+                         && UserDefaults.standard.string(forKey: AppMode.storageKey) == expectedMode.rawValue
+                         && manager.dataManager.isBlockedRequestCountEnabled == enabled
                          && manager.filterLists.allSatisfy { $0.updatesAutomatically == enabled } && manager.filterLists.map(\.id) == [builtin.id, remote.id, inline.id]
                          && manager.filterLists[1].excludedSites == ["keep.example"] && manager.filterLists[1].selectedSites == ["only.example"]
                          && manager.filterLists[1].category == .privacy && manager.filterLists[1].isSelected)
 
             var json = try JSONSerialization.jsonObject(with: data) as! [String: Any]
             for key in ["filterSelections", "customFilterLists"] { json[key] = (json[key] as! [[String: Any]]).map { var e = $0; e.removeValue(forKey: "updatesAutomatically"); return e } }
+            json.removeValue(forKey: "appMode"); json.removeValue(forKey: "blockedRequestCountEnabled")
             let missing = try BackupManager.importData(from: JSONSerialization.data(withJSONObject: json))
             for i in manager.filterLists.indices { manager.filterLists[i].updatesAutomatically = !enabled }
+            UserDefaults.standard.set((enabled ? AppMode.basic : .advanced).rawValue, forKey: AppMode.storageKey); manager.dataManager.isBlockedRequestCountEnabled = !enabled
             try await BackupManager.restoreBackup(missing, filterManager: manager)
-            precondition(manager.filterLists.allSatisfy { $0.updatesAutomatically == !enabled }, "missing settings must preserve existing choices")
+            precondition(manager.filterLists.allSatisfy { $0.updatesAutomatically == !enabled }
+                         && UserDefaults.standard.string(forKey: AppMode.storageKey) == (enabled ? AppMode.basic : .advanced).rawValue
+                         && manager.dataManager.isBlockedRequestCountEnabled == !enabled, "missing settings must preserve existing choices")
+            var invalidMode = backup; invalidMode.appMode = "bogus"
+            try await BackupManager.restoreBackup(invalidMode, filterManager: manager)
+            precondition(UserDefaults.standard.string(forKey: AppMode.storageKey) == (enabled ? AppMode.basic : .advanced).rawValue, "invalid appMode must preserve existing choice")
             manager.filterLists = [builtin]
             try await BackupManager.restoreBackup(missing, filterManager: manager)
             precondition(manager.filterLists.filter(\.isCustom).allSatisfy(\.updatesAutomatically), "new custom records without settings use model default")

@@ -5,8 +5,8 @@ import wBlockCoreService
 /// Pure presentation mode for wBlock (#404).
 ///
 /// Stored device-locally in `UserDefaults.standard` (never in the shared app
-/// group, iCloud Sync payload, or local backups). Switching modes never mutates
-/// filter lists or userscripts.
+/// group or iCloud Sync payload; included in local backups). Switching modes
+/// never mutates filter lists or userscripts.
 enum AppMode: String, CaseIterable, Identifiable, Sendable {
     /// Default streamlined layout; raw value stays `"basic"` for stored
     /// preference compatibility.

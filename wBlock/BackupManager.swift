@@ -29,6 +29,8 @@ struct WBlockBackup: Codable, Sendable {
     var autoUpdateIntervalHours: Double? = nil
     var lockPortraitOrientation: Bool? = nil
     var appearance: String? = nil
+    var appMode: String? = nil
+    var blockedRequestCountEnabled: Bool? = nil
     var cosmeticFilteringEnabled: Bool? = nil
     var cosmeticFilteringSites: CosmeticFilteringPreference.Sites? = nil
     var tubeCleanerFeatures: TubeCleanerDeArrowPreference.Features? = nil
@@ -202,7 +204,7 @@ struct WBlockBackup: Codable, Sendable {
         case version, createdAt, appVersion, filterSelections, customFilterLists
         case whitelistedDomains, filterDisabledDomains, noAutoplayEnabled, noAutoplayAllowedSites, noAutoplayBlockedSites
         case userScriptsDisabledSites, zapperRules, disabledZapperDomains, userScripts
-        case autoUpdateEnabled, autoUpdateFiltersDisabled, autoUpdateUserScriptsDisabled, autoUpdateIntervalHours, lockPortraitOrientation, appearance
+        case autoUpdateEnabled, autoUpdateFiltersDisabled, autoUpdateUserScriptsDisabled, autoUpdateIntervalHours, lockPortraitOrientation, appearance, appMode, blockedRequestCountEnabled
         case cosmeticFilteringEnabled, cosmeticFilteringSites, tubeCleanerFeatures, tubeCleanerDeArrow, playerCleanerFeatures
         case darkReaderFollowsSystemAppearance, globalPrivacyControlEnabled
         case filtersShowEnabledOnly, userScriptsShowEnabledOnly, regexRedirectRules
@@ -232,6 +234,8 @@ extension WBlockBackup {
         autoUpdateIntervalHours = try c.decodeIfPresent(Double.self, forKey: .autoUpdateIntervalHours)
         lockPortraitOrientation = try c.decodeIfPresent(Bool.self, forKey: .lockPortraitOrientation)
         appearance = try c.decodeIfPresent(String.self, forKey: .appearance)
+        appMode = try c.decodeIfPresent(String.self, forKey: .appMode)
+        blockedRequestCountEnabled = try c.decodeIfPresent(Bool.self, forKey: .blockedRequestCountEnabled)
         cosmeticFilteringEnabled = try c.decodeIfPresent(Bool.self, forKey: .cosmeticFilteringEnabled)
         cosmeticFilteringSites = try c.decodeIfPresent(CosmeticFilteringPreference.Sites.self, forKey: .cosmeticFilteringSites)
         tubeCleanerFeatures = try c.decodeIfPresent(TubeCleanerDeArrowPreference.Features.self, forKey: .tubeCleanerFeatures)
@@ -564,6 +568,8 @@ enum BackupManager {
             autoUpdateIntervalHours: filterManager.dataManager.autoUpdateIntervalHours,
             lockPortraitOrientation: PortraitOrientationLock.isEnabled,
             appearance: UserDefaults.standard.string(forKey: AppAppearance.storageKey),
+            appMode: UserDefaults.standard.string(forKey: AppMode.storageKey) ?? AppMode.basic.rawValue,
+            blockedRequestCountEnabled: filterManager.dataManager.isBlockedRequestCountEnabled,
             cosmeticFilteringEnabled: CosmeticFilteringPreference.isEnabled(),
             cosmeticFilteringSites: CosmeticFilteringPreference.sites(),
             tubeCleanerFeatures: TubeCleanerDeArrowPreference.features(),
@@ -731,6 +737,8 @@ enum BackupManager {
         if let hours = backup.autoUpdateIntervalHours { await data.setAutoUpdateIntervalHours(BackgroundUpdateSchedule.intervalHours(hours)) }
         if let lockPortrait = backup.lockPortraitOrientation { UserDefaults.standard.set(lockPortrait, forKey: PortraitOrientationLock.storageKey) }
         if let appearance = backup.appearance, AppAppearance(rawValue: appearance) != nil { UserDefaults.standard.set(appearance, forKey: AppAppearance.storageKey) }
+        if let appMode = backup.appMode, AppMode(rawValue: appMode) != nil { UserDefaults.standard.set(appMode, forKey: AppMode.storageKey) }
+        if let blockedRequestCount = backup.blockedRequestCountEnabled { await data.setBlockedRequestCountEnabled(blockedRequestCount) }
         if let cosmetic = backup.cosmeticFilteringEnabled { CosmeticFilteringPreference.setEnabled(cosmetic) }
         if let sites = backup.cosmeticFilteringSites { CosmeticFilteringPreference.setSites(sites) }
 

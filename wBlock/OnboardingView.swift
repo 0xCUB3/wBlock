@@ -1424,6 +1424,9 @@ struct OnboardingView: View {
             setBackupRestoreError("Import failed: %@", comment: "Backup import failure", error: error)
             return
         }
+        if let raw = backup.appMode, let restoredMode = AppMode(rawValue: raw) {
+            chosenMode = restoredMode
+        }
         restoredFromBackup = true
         withMotion(.fade, reduceMotion: reduceMotion) { step = .setup }
     }
