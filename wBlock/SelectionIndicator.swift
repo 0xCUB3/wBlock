@@ -32,17 +32,22 @@ struct RecommendedIndicator: View {
             Image(systemName: "checkmark.circle")
                 .font(.footnote.weight(.medium))
                 .foregroundStyle(.secondary)
-                .contentShape(Rectangle().inset(by: -6))
+                .popover(
+                    isPresented: $showingInfo,
+                    attachmentAnchor: .rect(.bounds),
+                    arrowEdge: .bottom
+                ) {
+                    RecommendedPopoverText(message: message)
+                }
+                .contentShape(Rectangle().inset(by: -8))
         }
         .buttonStyle(.plain)
         .tint(.secondary)
         .noFocusRingCompat()
+        .fixedSize()
         .accessibilityLabel(Text("Recommended"))
         .accessibilityHint(Text(message))
         .help(Text(message))
-        .popover(isPresented: $showingInfo, arrowEdge: .top) {
-            RecommendedPopoverText(message: message)
-        }
     }
 
     static var inlineCheckmarkText: Text {
@@ -52,16 +57,19 @@ struct RecommendedIndicator: View {
     }
 }
 
-/// Compact stock text popover explaining a recommended checkmark.
+/// Compact native tooltip-style popover explaining a recommended checkmark.
 struct RecommendedPopoverText: View {
     let message: LocalizedStringKey
 
     var body: some View {
         let label = Text(message)
             .font(.footnote)
-            .fixedSize()
-            .padding(.horizontal, 10)
+            .foregroundStyle(.primary)
+            .multilineTextAlignment(.center)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 12)
             .padding(.vertical, 6)
+            .frame(maxWidth: 240)
 
         if #available(iOS 16.4, macOS 13.3, *) {
             label.presentationCompactAdaptation(.popover)
@@ -71,42 +79,22 @@ struct RecommendedPopoverText: View {
     }
 }
 
-/// Title text with an inline gray recommended checkmark flowing right at the
-/// end of the last word. Tapping or hovering explains what the checkmark means.
+/// Title text with a trailing gray recommended checkmark whose popover anchors
+/// directly over the checkmark icon on all platforms.
 struct RecommendedInlineTitle: View {
     let title: String
     let isRecommended: Bool
     let message: LocalizedStringKey
-    @State private var showingInfo = false
 
     var body: some View {
-        let titleText: Text = isRecommended
-            ? Text(title) + RecommendedIndicator.inlineCheckmarkText
-            : Text(title)
-
-        if isRecommended {
-            Button {
-                Haptics.play(.tap)
-                showingInfo.toggle()
-            } label: {
-                titleText
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(.primary)
-                    .multilineTextAlignment(.leading)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .buttonStyle(.plain)
-            .noFocusRingCompat()
-            .accessibilityHint(Text(message))
-            .help(Text(message))
-            .popover(isPresented: $showingInfo, arrowEdge: .top) {
-                RecommendedPopoverText(message: message)
-            }
-        } else {
-            titleText
+        HStack(alignment: .center, spacing: 5) {
+            Text(title)
                 .font(.subheadline.weight(.medium))
                 .foregroundStyle(.primary)
                 .fixedSize(horizontal: false, vertical: true)
+            if isRecommended {
+                RecommendedIndicator(message)
+            }
         }
     }
 }

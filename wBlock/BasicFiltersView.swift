@@ -902,7 +902,9 @@ struct BasicBundlePeekView: View {
     let onResetToRecommended: () -> Void
 
     @AppStorage(ListDisplayOrder.filtersKey) private var filterDisplayOrder = Data()
+    @State private var showAllLists = false
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var scopedFilters: [FilterList] {
         FilterListPresentation.ordered(
@@ -931,7 +933,10 @@ struct BasicBundlePeekView: View {
                     }
                 }
         }
-        .modifier(AlsoOnSheetDetentsCompat())
+        .modifier(BasicBundleSheetDetentsCompat(
+            isExpanded: $showAllLists,
+            collapsedHeight: state == .partlyOn ? 320 : 272
+        ))
         #endif
     }
 
@@ -956,14 +961,36 @@ struct BasicBundlePeekView: View {
             }
 
             if !lists.isEmpty {
-                Section("Filter Lists") {
-                    ForEach(lists) { filter in
-                        inlineScopedRow(filter, showsRecommendedBadges: showsRecommendedBadges)
+                Section {
+                    Button {
+                        withMotion(.layout, reduceMotion: reduceMotion) {
+                            showAllLists.toggle()
+                        }
+                    } label: {
+                        HStack {
+                            Text("Customize Lists")
+                                .foregroundStyle(.primary)
+                            Spacer()
+                            Image(systemName: "chevron.right")
+                                .font(.footnote.weight(.semibold))
+                                .foregroundStyle(.tertiary)
+                                .rotationEffect(.degrees(showAllLists ? 90 : 0))
+                                .accessibilityHidden(true)
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+
+                    if showAllLists {
+                        ForEach(lists) { filter in
+                            inlineScopedRow(filter, showsRecommendedBadges: showsRecommendedBadges)
+                        }
                     }
                 }
             }
         }
         .listStyle(.insetGrouped)
+        .scrollBounceBasedOnSizeCompat()
     }
     #endif
 
@@ -1042,14 +1069,32 @@ struct BasicBundlePeekView: View {
             if !scopedFilters.isEmpty {
                 Divider()
 
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("Filter Lists")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                        .textCase(.uppercase)
+                VStack(alignment: .leading, spacing: 10) {
+                    Button {
+                        withMotion(.layout, reduceMotion: reduceMotion) {
+                            showAllLists.toggle()
+                        }
+                    } label: {
+                        HStack {
+                            Text("Customize Lists")
+                                .font(.subheadline.weight(.medium))
+                            Spacer()
+                            Image(systemName: "chevron.right")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.tertiary)
+                                .rotationEffect(.degrees(showAllLists ? 90 : 0))
+                                .accessibilityHidden(true)
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .noFocusRingCompat()
 
-                    inlineScopedLists
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                    if showAllLists {
+                        inlineScopedLists
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .transition(.opacity)
+                    }
                 }
             }
         }
@@ -1353,6 +1398,72 @@ private struct AlsoOnSheetDetentsCompat: ViewModifier {
         } else {
             content
         }
+    }
+}
+
+private struct BasicBundleSheetDetentsCompat: ViewModifier {
+    @Binding var isExpanded: Bool
+    let collapsedHeight: CGFloat
+
+    func body(content: Content) -> some View {
+        if #available(iOS 16.0, *) {
+            content.modifier(BasicBundleSheetDetentsModifier(
+                isExpanded: $isExpanded,
+                collapsedHeight: collapsedHeight
+            ))
+        } else {
+            content
+        }
+    }
+}
+
+@available(iOS 16.0, *)
+private struct BasicBundleSheetDetentsModifier: ViewModifier {
+    @Binding var isExpanded: Bool
+    let collapsedHeight: CGFloat
+    @State private var selectedDetent: PresentationDetent
+    @State private var allowsDetentGestureExpand = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    init(isExpanded: Binding<Bool>, collapsedHeight: CGFloat) {
+        self._isExpanded = isExpanded
+        self.collapsedHeight = collapsedHeight
+        self._selectedDetent = State(initialValue: isExpanded.wrappedValue ? .medium : .height(collapsedHeight))
+    }
+
+    func body(content: Content) -> some View {
+        let compact = PresentationDetent.height(collapsedHeight)
+        content
+            .presentationDetents([compact, .medium, .large], selection: $selectedDetent)
+            .presentationDragIndicator(.visible)
+            .onAppear {
+                selectedDetent = isExpanded ? .medium : compact
+                allowsDetentGestureExpand = false
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { allowsDetentGestureExpand = true }
+            }
+            .onChangeCompat(of: isExpanded) { _, expanded in
+                if expanded, selectedDetent == compact {
+                    selectedDetent = .medium
+                } else if !expanded, selectedDetent != compact {
+                    selectedDetent = compact
+                }
+            }
+            .onChangeCompat(of: collapsedHeight) { _, newHeight in
+                if !isExpanded {
+                    selectedDetent = .height(newHeight)
+                }
+            }
+            .onChangeCompat(of: selectedDetent) { _, detent in
+                if detent == compact, isExpanded {
+                    withMotion(.layout, reduceMotion: reduceMotion) { isExpanded = false }
+                } else if detent != compact, !isExpanded {
+                    guard allowsDetentGestureExpand else {
+                        selectedDetent = compact
+                        return
+                    }
+                    withMotion(.layout, reduceMotion: reduceMotion) { isExpanded = true }
+                }
+            }
     }
 }
 

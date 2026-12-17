@@ -84,7 +84,13 @@ struct SiteOverridesView: View {
         var id: String { "\(domain):\(selector)" }
     }
 
+    private struct AddingZapperRule: Identifiable {
+        let id = UUID()
+        let domain: String?
+    }
+
     @State private var editingZapperRule: EditingZapperRule?
+    @State private var addingZapperRule: AddingZapperRule?
 
     private struct SiteEntry: Identifiable {
         let domain: String
@@ -163,8 +169,17 @@ struct SiteOverridesView: View {
                 redo: redoMutation,
                 searchText: $searchText
             ) {
-                Button {
-                    showingAddSheet = true
+                Menu {
+                    Button {
+                        showingAddSheet = true
+                    } label: {
+                        Label("Add Site Override", systemImage: "globe")
+                    }
+                    Button {
+                        addingZapperRule = AddingZapperRule(domain: nil)
+                    } label: {
+                        Label("Add Element Zapper Rule", systemImage: "wand.and.stars")
+                    }
                 } label: {
                     Label("Add Override", systemImage: "plus")
                 }
@@ -183,6 +198,11 @@ struct SiteOverridesView: View {
                     globalAutoplayAllowed: !dataManager.isNoAutoplayEnabled
                 ) { request in
                     addOverride(request)
+                }
+            }
+            .sheet(item: $addingZapperRule) { target in
+                AddZapperRuleSheet(initialDomain: target.domain) { domain, selector in
+                    addZapperRule(selector, on: domain)
                 }
             }
             .sheet(item: $editingZapperRule) { editing in
@@ -426,6 +446,11 @@ struct SiteOverridesView: View {
         .buttonStyle(.plain)
         .noFocusRingCompat()
         .contextMenu {
+            Button {
+                addingZapperRule = AddingZapperRule(domain: entry.domain)
+            } label: {
+                Label("Add Element Zapper Rule", systemImage: "wand.and.stars")
+            }
             Button(role: .destructive) {
                 pendingConfirmation = .reset(domain: entry.domain)
             } label: {
@@ -462,6 +487,12 @@ struct SiteOverridesView: View {
                     removeLine(line, on: entry.domain)
                 }
             }
+        }
+
+        Button {
+            addingZapperRule = AddingZapperRule(domain: entry.domain)
+        } label: {
+            Label("Add Element Zapper Rule", systemImage: "wand.and.stars")
         }
 
         Button(role: .destructive) {
@@ -507,15 +538,27 @@ struct SiteOverridesView: View {
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
             if allEntries.isEmpty {
-                Button {
-                    showingAddSheet = true
-                } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "plus")
-                        Text("Add Override")
+                HStack(spacing: 10) {
+                    Button {
+                        showingAddSheet = true
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "plus")
+                            Text("Add Override")
+                        }
                     }
+                    .buttonStyle(.borderedProminent)
+
+                    Button {
+                        addingZapperRule = AddingZapperRule(domain: nil)
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "wand.and.stars")
+                            Text("Add Zapper Rule")
+                        }
+                    }
+                    .buttonStyle(.bordered)
                 }
-                .buttonStyle(.borderedProminent)
                 .padding(.top, 4)
             }
         }
@@ -783,8 +826,22 @@ struct SiteOverridesView: View {
         }
     }
 
+    private func addZapperRule(_ selector: String, on domain: String) {
+        let normalized = normalizeZapperSelectorInput(selector)
+        guard !normalized.isEmpty else { return }
+        mutate(domain: domain) {
+            var next = snapshot(for: domain)
+            if !next.zapperRules.contains(normalized) {
+                next.zapperRules.append(normalized)
+            }
+            await apply(next, to: domain)
+            expandedDomains.insert(domain)
+            Haptics.play(.success)
+        }
+    }
+
     private func updateZapperRule(from oldSelector: String, to newSelector: String, on domain: String) {
-        let trimmed = newSelector.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmed = normalizeZapperSelectorInput(newSelector)
         guard !trimmed.isEmpty, trimmed != oldSelector else { return }
         mutate(domain: domain) {
             var next = snapshot(for: domain)
@@ -1039,6 +1096,124 @@ private struct AddSiteOverrideSheet: View {
             disableZapper: disableZapperOverride,
             autoplayOverride: autoplayOverride
         ))
+        dismiss()
+    }
+}
+
+private func normalizeZapperSelectorInput(_ input: String) -> String {
+    let raw = input.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !raw.isEmpty else { return "" }
+    if let open = raw.firstIndex(of: "{"),
+       let close = raw.lastIndex(of: "}"),
+       close > open,
+       raw[raw.index(after: close)...].trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        return raw[..<open].trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+    return raw
+}
+
+private struct AddZapperRuleSheet: View {
+    let initialDomain: String?
+    let onAdd: (String, String) -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @FocusState private var focusedField: Field?
+    @State private var domainInput: String
+    @State private var selectorInput = ""
+
+    private enum Field { case domain, selector }
+
+    init(initialDomain: String?, onAdd: @escaping (String, String) -> Void) {
+        self.initialDomain = initialDomain
+        self.onAdd = onAdd
+        _domainInput = State(initialValue: initialDomain ?? "")
+    }
+
+    private var trimmedDomainInput: String {
+        domainInput.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var normalizedDomain: String? {
+        if let initialDomain { return initialDomain }
+        guard !trimmedDomainInput.isEmpty else { return nil }
+        return DisabledSitesNormalizer.normalizedDomain(trimmedDomainInput)
+    }
+
+    private var normalizedSelector: String {
+        normalizeZapperSelectorInput(selectorInput)
+    }
+
+    private var canAdd: Bool {
+        normalizedDomain != nil && !normalizedSelector.isEmpty
+    }
+
+    var body: some View {
+        FormActionSheet(
+            title: "Add Element Zapper Rule",
+            submitTitle: "Add",
+            isSubmitDisabled: !canAdd,
+            onCancel: { dismiss() },
+            onSubmit: { submit() }
+        ) {
+            SettingsPage {
+                if initialDomain == nil {
+                    Section {
+                        TextField("Website", text: $domainInput, prompt: Text(verbatim: "example.com"))
+                            .labelsHidden()
+                            .siteEntryField()
+                            .focused($focusedField, equals: .domain)
+                            .onSubmit { focusedField = .selector }
+                    } header: {
+                        Text("Website")
+                    } footer: {
+                        if !trimmedDomainInput.isEmpty && normalizedDomain == nil {
+                            Text("Enter a valid domain name (for example, example.com).").foregroundStyle(.red)
+                        } else if let normalizedDomain, normalizedDomain != trimmedDomainInput.lowercased() {
+                            Text(String.localizedStringWithFormat(
+                                NSLocalizedString("Applies to %@", comment: "Normalized domain preview in Add Element Zapper Rule"),
+                                normalizedDomain
+                            ))
+                        } else {
+                            Text("Enter the website domain where this selector should be hidden.")
+                        }
+                    }
+                }
+
+                Section {
+                    TextField(
+                        "CSS selector",
+                        text: $selectorInput,
+                        prompt: Text(verbatim: ".ad-banner")
+                    )
+                    .labelsHidden()
+                    .font(.system(.body, design: .monospaced))
+                    .siteEntryField()
+                    .focused($focusedField, equals: .selector)
+                    .onSubmit { if canAdd { submit() } }
+                } header: {
+                    if let initialDomain {
+                        Text(verbatim: initialDomain)
+                    } else {
+                        Text("CSS Selector")
+                    }
+                } footer: {
+                    Text("Enter a CSS selector to hide on this site (for example, #vuukle-comments or .ad-banner).")
+                }
+            }
+        }
+        #if os(macOS)
+        .frame(minWidth: 420, minHeight: initialDomain == nil ? 280 : 210)
+        #endif
+        .onAppear {
+            DispatchQueue.main.async {
+                focusedField = initialDomain == nil ? .domain : .selector
+            }
+        }
+    }
+
+    private func submit() {
+        guard let domain = normalizedDomain, !normalizedSelector.isEmpty else { return }
+        onAdd(domain, normalizedSelector)
         dismiss()
     }
 }

@@ -563,6 +563,31 @@ for (const [label, dir] of [["extension-src", path.join(repoRoot, "extension-src
     clearStartsDisabled && clearEnabledOnPick && clearClearsSelection
       && movedVerticallyInLandscape && savedLeftPos && stashedOnEdge && unstashedOnHandleClick && restoredSavedSide);
 
+  // Embedded iframe (e.g. Vuukle widget): cursor style disables pointer-events on iframes while active,
+  // and elementFromPoint temporarily suspends that shield so tapping an iframe selects and hides it.
+  await dispatchCallback({ type: "wblock:zapper:activate", fromContextMenu: false });
+  await settle();
+  const iframeShieldStyle = elementsById.get("wblock-zapper-cursor");
+  const iframeShieldRules = /iframe,\s*object,\s*embed\s*\{\s*pointer-events:\s*none\s*!important;\s*\}/.test(iframeShieldStyle?.textContent || "");
+  const vuukleIframe = Object.assign(trackEl("IFRAME"), { id: "vuukle-comments-iframe", isConnected: true });
+  rootEl.appendChild(vuukleIframe);
+  let shieldWasDisabledDuringHitTest = false;
+  const origElementFromPoint = sandbox.document.elementFromPoint;
+  sandbox.document.elementFromPoint = () => {
+    shieldWasDisabledDuringHitTest = iframeShieldStyle?.disabled === true;
+    return iframeShieldStyle?.disabled ? vuukleIframe : rootEl;
+  };
+  sandbox.document.querySelectorAll = (sel) => (sel === "#vuukle-comments-iframe" ? [vuukleIframe] : []);
+  await new Promise((r) => setTimeout(r, 130));
+  dispatchDocEvent("pointerdown", { target: rootEl });
+  const shieldRestoredAfterHitTest = iframeShieldStyle?.disabled === false;
+  dispatchDocEvent("keydown", { key: "Enter", shiftKey: false }); await settle();
+  const vuukleIframeHidden = (elementsById.get("wblock-zapper-style")?.textContent || "").includes("#vuukle-comments-iframe");
+  sandbox.document.elementFromPoint = origElementFromPoint;
+  await dispatchCallback({ type: "wblock:zapper:deactivate" });
+  check(`[${label}] zapper picker selects and hides cross-origin iframes (e.g. Vuukle) by shielding pointer-events during picking`,
+    iframeShieldRules && shieldWasDisabledDuringHitTest && shieldRestoredAfterHitTest && vuukleIframeHidden);
+
   const stagedWrites = [];
   sandbox.browser.storage.local.set = async (items) => { stagedWrites.push(items); };
   sandbox.browser.runtime.sendMessage = async () => undefined;

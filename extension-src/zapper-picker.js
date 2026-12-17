@@ -60,6 +60,7 @@
     lastPointerX: -1,
     lastPointerY: -1,
     isScrolling: false,
+    cursorStyle: null,
     ui: {
       root: null, host: null, shadow: null, highlight: null, toast: null,
       undoButton: null, redoButton: null, clearSelectionButton: null, addRuleButton: null,
@@ -575,10 +576,29 @@
     return touch ? { x: touch.clientX, y: touch.clientY } : null;
   }
 
+  function elementAtPoint(x, y) {
+    const shield = picker.cursorStyle;
+    const sheet = shield && shield.sheet;
+    if (shield) {
+      try { shield.disabled = true; } catch {}
+      if (sheet) try { sheet.disabled = true; } catch {}
+    }
+    try {
+      return document.elementFromPoint(x, y);
+    } catch {
+      return null;
+    } finally {
+      if (shield) {
+        try { shield.disabled = false; } catch {}
+        if (sheet) try { sheet.disabled = false; } catch {}
+      }
+    }
+  }
+
   function elementFromEvent(event) {
     const point = getPointFromEvent(event);
     if (!point) return null;
-    try { return document.elementFromPoint(point.x, point.y); } catch { return null; }
+    return elementAtPoint(point.x, point.y);
   }
 
   function parseManualRuleInput(input) {
@@ -816,10 +836,12 @@
     ensureUi();
     const cursorStyle = createEl('style', {
       id: CURSOR_STYLE_ID,
-      textContent: '*, *::before, *::after { cursor: crosshair !important; }',
+      textContent: '*, *::before, *::after { cursor: crosshair !important; } iframe, object, embed { pointer-events: none !important; }',
     });
     (document.head || document.documentElement || document).appendChild(cursorStyle);
+    picker.cursorStyle = cursorStyle;
     picker.cleanupFns.push(() => {
+      if (picker.cursorStyle === cursorStyle) picker.cursorStyle = null;
       try {
         cursorStyle.remove();
         const stale = document.getElementById(CURSOR_STYLE_ID);
@@ -934,7 +956,7 @@
       }
       if (picker.lastPointerX >= 0 && picker.lastPointerY >= 0) {
         try {
-          const el = document.elementFromPoint(picker.lastPointerX, picker.lastPointerY);
+          const el = elementAtPoint(picker.lastPointerX, picker.lastPointerY);
           if (el && !shouldIgnoreTarget(el)) return setHighlightForElement(el);
         } catch {}
       }
