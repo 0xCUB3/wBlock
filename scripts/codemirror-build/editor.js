@@ -42,9 +42,9 @@ import {
   foldGutter,
   foldKeymap,
   syntaxHighlighting,
-  defaultHighlightStyle,
   HighlightStyle,
 } from "@codemirror/language";
+import { tags } from "@lezer/highlight";
 import { autocompletion, completionKeymap, closeBrackets, closeBracketsKeymap } from "@codemirror/autocomplete";
 import { javascript } from "@codemirror/lang-javascript";
 import { css } from "@codemirror/lang-css";
@@ -96,8 +96,35 @@ function theme() {
     ".cm-wblock-match-count": { color: "var(--cm-gutter-foreground)", fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" },
     ".cm-panels": { backgroundColor: "var(--cm-panel-background)", color: "var(--cm-foreground)" },
     ".cm-matchingBracket": { backgroundColor: "var(--cm-bracket-match)", outline: "1px solid var(--cm-border)" },
+    ".cm-searchMatch": { backgroundColor: "var(--cm-search-match)" },
+    ".cm-searchMatch.cm-searchMatch-selected": { backgroundColor: "var(--cm-search-match-selected)" },
+    ".cm-selectionMatch": { backgroundColor: "var(--cm-selection-match)" },
   });
 }
+
+// Adaptive syntax palette driven by CSS variables in codemirror.html so light
+// and dark appearances both keep readable contrast (#1279).
+const wblockHighlightStyle = HighlightStyle.define([
+  { tag: tags.meta, color: "var(--cm-syntax-meta)" },
+  { tag: tags.link, textDecoration: "underline" },
+  { tag: tags.heading, textDecoration: "underline", fontWeight: "bold" },
+  { tag: tags.emphasis, fontStyle: "italic" },
+  { tag: tags.strong, fontWeight: "bold" },
+  { tag: tags.strikethrough, textDecoration: "line-through" },
+  { tag: tags.keyword, color: "var(--cm-syntax-keyword)" },
+  { tag: [tags.atom, tags.bool, tags.url, tags.contentSeparator, tags.labelName], color: "var(--cm-syntax-atom)" },
+  { tag: [tags.literal, tags.inserted], color: "var(--cm-syntax-literal)" },
+  { tag: [tags.string, tags.deleted], color: "var(--cm-syntax-string)" },
+  { tag: [tags.regexp, tags.escape, tags.special(tags.string)], color: "var(--cm-syntax-regexp)" },
+  { tag: tags.definition(tags.variableName), color: "var(--cm-syntax-definition)" },
+  { tag: tags.local(tags.variableName), color: "var(--cm-syntax-local)" },
+  { tag: [tags.typeName, tags.namespace], color: "var(--cm-syntax-type)" },
+  { tag: tags.className, color: "var(--cm-syntax-class)" },
+  { tag: [tags.special(tags.variableName), tags.macroName], color: "var(--cm-syntax-special)" },
+  { tag: [tags.definition(tags.propertyName), tags.propertyName], color: "var(--cm-syntax-property)" },
+  { tag: tags.comment, color: "var(--cm-syntax-comment)" },
+  { tag: tags.invalid, color: "var(--cm-syntax-invalid)" },
+]);
 
 const editableCompartment = new Compartment();
 const readOnlyCompartment = new Compartment();
@@ -135,7 +162,7 @@ function fullHighlight(language) {
     autocompletion(),
     closeBrackets(),
     indentOnInput(),
-    syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
+    syntaxHighlighting(wblockHighlightStyle, { fallback: true }),
     highlightActiveLine(),
     highlightActiveLineGutter(),
     highlightSpecialChars(),
@@ -149,7 +176,7 @@ function streamHighlight(language) {
   return [
     language,
     bracketMatching(),
-    syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
+    syntaxHighlighting(wblockHighlightStyle, { fallback: true }),
     highlightActiveLine(),
     highlightActiveLineGutter(),
     highlightSpecialChars(),

@@ -109,6 +109,11 @@ const check = (name, cond, detail = '') => { if (!cond) failures.push(detail ? `
   check('CodeMirror uses non-sticky gutters so transparent line numbers do not overlap scrolled text',
     read('scripts/codemirror-build/editor.js').includes('gutters({ fixed: false })') && read('wBlock/Resources/CodeMirror/codemirror.bundle.js').includes('fixed:!1'),
     'Keep gutters({ fixed: false }) in scripts/codemirror-build/editor.js and rebuild codemirror.bundle.js');
+  check('CodeMirror uses adaptive dark/light syntax colors instead of light-only defaultHighlightStyle (#1279)',
+    cm.includes('--cm-syntax-keyword') && cm.split('@media (prefers-color-scheme: dark)')[1]?.includes('--cm-syntax-keyword')
+      && !read('scripts/codemirror-build/editor.js').includes('defaultHighlightStyle')
+      && read('wBlock/Resources/CodeMirror/codemirror.bundle.js').includes('--cm-syntax-keyword'),
+    'Use CSS-variable HighlightStyle in scripts/codemirror-build/editor.js and codemirror.html and rebuild codemirror.bundle.js');
   check('ZapperViewController guards duplicate alerts and avoids dark-mode white flash',
     zapperVC.includes('presentedViewController == nil') && zapperVC.includes('isOpaque = false') && zapperVC.includes('estimatedProgress'),
     'Guard showUnavailable, set webView.isOpaque = false, and show loading progress in ZapperViewController.swift');
