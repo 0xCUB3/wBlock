@@ -902,9 +902,7 @@ struct BasicBundlePeekView: View {
     let onResetToRecommended: () -> Void
 
     @AppStorage(ListDisplayOrder.filtersKey) private var filterDisplayOrder = Data()
-    @State private var showAllLists = false
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var scopedFilters: [FilterList] {
         FilterListPresentation.ordered(
@@ -919,17 +917,57 @@ struct BasicBundlePeekView: View {
             .padding(16)
             .frame(width: 360)
         #else
-        ScrollView {
-            peekBody
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(SheetDesign.contentHorizontalPadding)
+        CompatibleNavigationStack {
+            iosSheetBody
+                .navigationTitle(bundle.localizedTitle)
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .navigationBarTrailing) {
+                        if #available(iOS 26.0, *) {
+                            Button(role: .close) { dismiss() }
+                        } else {
+                            Button("Done") { dismiss() }
+                        }
+                    }
+                }
         }
-        .scrollBounceBasedOnSizeCompat()
-        .opaqueSheetBackgroundCompat()
-        .expandableInfoSheetPresentationCompat(isExpanded: $showAllLists)
+        .modifier(AlsoOnSheetDetentsCompat())
         #endif
     }
 
+    #if os(iOS)
+    private var iosSheetBody: some View {
+        let lists = scopedFilters
+        let showsRecommendedBadges = bundle.showsRecommendedBadges(in: lists)
+        return List {
+            Section {
+                Toggle(bundle.toggleTitle, isOn: Binding(
+                    get: { state != .off },
+                    set: { onToggle($0) }
+                ))
+                if state == .partlyOn {
+                    Button("Reset to Recommended") {
+                        Haptics.play(.tap)
+                        onResetToRecommended()
+                    }
+                }
+            } footer: {
+                Text(bundle.subtitle)
+            }
+
+            if !lists.isEmpty {
+                Section("Filter Lists") {
+                    ForEach(lists) { filter in
+                        inlineScopedRow(filter, showsRecommendedBadges: showsRecommendedBadges)
+                    }
+                }
+            }
+        }
+        .listStyle(.insetGrouped)
+    }
+    #endif
+
+    #if os(macOS)
     private var peekBody: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 12) {
@@ -1001,33 +1039,17 @@ struct BasicBundlePeekView: View {
                     .fill(Color.primary.opacity(0.05))
             )
 
-            Divider()
+            if !scopedFilters.isEmpty {
+                Divider()
 
-            VStack(alignment: .leading, spacing: 10) {
-                Button {
-                    withMotion(.layout, reduceMotion: reduceMotion) {
-                        showAllLists.toggle()
-                    }
-                } label: {
-                    HStack {
-                        Text("Customize Lists")
-                            .font(.subheadline.weight(.medium))
-                        Spacer()
-                        Image(systemName: "chevron.down")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.tertiary)
-                            .rotationEffect(.degrees(showAllLists ? 180 : 0))
-                            .accessibilityHidden(true)
-                    }
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .noFocusRingCompat()
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Filter Lists")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .textCase(.uppercase)
 
-                if showAllLists {
                     inlineScopedLists
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .transition(.opacity)
                 }
             }
         }
@@ -1045,7 +1067,6 @@ struct BasicBundlePeekView: View {
                 }
             }
         }
-        #if os(macOS)
         if lists.count > 4 {
             ScrollView {
                 rows
@@ -1055,10 +1076,8 @@ struct BasicBundlePeekView: View {
         } else {
             rows
         }
-        #else
-        rows
-        #endif
     }
+    #endif
 
     private func inlineScopedRow(_ filter: FilterList, showsRecommendedBadges: Bool) -> some View {
         let note = BasicBundle.concisePeekNote(for: filter)
@@ -1105,7 +1124,9 @@ struct BasicBundlePeekView: View {
             #endif
             .fixedSize()
         }
+        #if os(macOS)
         .padding(.vertical, 7)
+        #endif
     }
 }
 
@@ -1151,17 +1172,31 @@ struct ScopedBundleListsSheet: View {
             .frame(width: 360)
             .deleteItemConfirmationAlert($pendingDeletion)
         #else
-        ScrollView {
-            sheetBody
-                .padding(SheetDesign.contentHorizontalPadding)
+        CompatibleNavigationStack {
+            List {
+                ForEach(liveFilters) { filter in
+                    scopedRow(filter)
+                }
+            }
+            .listStyle(.insetGrouped)
+            .navigationTitle(title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    if #available(iOS 26.0, *) {
+                        Button(role: .close) { dismiss() }
+                    } else {
+                        Button("Done") { dismiss() }
+                    }
+                }
+            }
         }
-        .scrollBounceBasedOnSizeCompat()
-        .opaqueSheetBackgroundCompat()
         .modifier(AlsoOnSheetDetentsCompat())
         .deleteItemConfirmationAlert($pendingDeletion)
         #endif
     }
 
+    #if os(macOS)
     private var sheetBody: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 12) {
@@ -1192,7 +1227,6 @@ struct ScopedBundleListsSheet: View {
             }
             .padding(.horizontal, 6)
 
-            #if os(macOS)
             if liveFilters.count > 5 {
                 ScrollView {
                     rows
@@ -1204,12 +1238,9 @@ struct ScopedBundleListsSheet: View {
                 rows
                     .padding(.horizontal, -6)
             }
-            #else
-            rows
-                .padding(.horizontal, -6)
-            #endif
         }
     }
+    #endif
 
     private func scopedRow(_ filter: FilterList) -> some View {
         let removeLabel = filter.isCustom
@@ -1271,7 +1302,9 @@ struct ScopedBundleListsSheet: View {
             #endif
             .fixedSize()
         }
+        #if os(macOS)
         .padding(.vertical, 7)
+        #endif
         .contextMenu {
             if let onRemove {
                 Button(role: .destructive) { requestRemoveFilter(filter, action: onRemove) } label: {

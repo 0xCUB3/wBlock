@@ -340,5 +340,11 @@
         "example": "3"
       }
     }
+  },
+  "zapper_button_clear_selection": {
+    "message": "清除选择"
+  },
+  "zapper_button_show_panel": {
+    "message": "显示 Element Zapper"
   }
 }

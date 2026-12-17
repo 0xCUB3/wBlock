@@ -355,5 +355,11 @@
         "example": "3"
       }
     }
+  },
+  "zapper_button_clear_selection": {
+    "message": "Clear selection"
+  },
+  "zapper_button_show_panel": {
+    "message": "Show Element Zapper"
   }
 }

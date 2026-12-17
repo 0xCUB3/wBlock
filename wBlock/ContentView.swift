@@ -436,7 +436,11 @@ struct ContentView: View {
     /// side can be refreshed without touching the other.
     private func checkForUpdates(scope: AppFilterManager.UpdateCheckScope) {
         guard !filterManager.isLoading, !filterManager.showingApplyProgressSheet else { return }
-        Task { await filterManager.checkForUpdates(scope: scope, presentation: .blocking) }
+        if appMode == .basic {
+            Task { await filterManager.checkForUpdates(scope: scope, presentation: .refresh, autoApply: true) }
+        } else {
+            Task { await filterManager.checkForUpdates(scope: scope, presentation: .blocking) }
+        }
     }
 
     private var applyChangesToolbarButton: some View {

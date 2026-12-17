@@ -46,6 +46,7 @@
   const HIGHLIGHT_ID = 'wblock-zapper-highlight';
   const TOAST_ID = 'wblock-zapper-toast';
   const CURSOR_STYLE_ID = 'wblock-zapper-cursor';
+  const PANEL_POSITION_STORAGE_KEY = 'wblock.zapperPanelPosition.v1';
 
   const picker = {
     active: false,
@@ -61,8 +62,9 @@
     isScrolling: false,
     ui: {
       root: null, host: null, shadow: null, highlight: null, toast: null,
-      undoButton: null, redoButton: null, addRuleButton: null,
-      parentButton: null, childButton: null, hideOnceButton: null,
+      undoButton: null, redoButton: null, clearSelectionButton: null, addRuleButton: null,
+      parentButton: null, childButton: null, hideOnceButton: null, dockHandle: null,
+      reclampPanel: null,
     },
   };
 
@@ -209,6 +211,14 @@
       #${UI_ROOT_ID}.wblock-left { right: auto; left: calc(10px + env(safe-area-inset-left, 0px)); }
       #${UI_ROOT_ID}.wblock-left .wblock-overflow { right: auto; left: calc(100% + 8px); transform-origin: bottom left; }
       #${UI_ROOT_ID}.wblock-left #${TOAST_ID} { right: auto; left: 0; }
+      #${UI_ROOT_ID}.wblock-stashed { right: 0; left: auto; }
+      #${UI_ROOT_ID}.wblock-stashed.wblock-left { right: auto; left: 0; }
+      #${UI_ROOT_ID} .wblock-actions { display: flex; flex-direction: column; gap: inherit; }
+      #${UI_ROOT_ID} .wblock-dock-handle { position: absolute; top: 50%; right: calc(100% + 2px); transform: translateY(-50%); width: 24px; min-width: 24px; height: 56px; min-height: 56px; padding: 0; border-radius: 12px 0 0 12px; background: var(--wb-panel); backdrop-filter: blur(24px) saturate(180%); -webkit-backdrop-filter: blur(24px) saturate(180%); border: 1px solid var(--wb-line); border-right: 0; box-shadow: -4px 4px 16px var(--wb-shadow); opacity: 0; pointer-events: none; transition: opacity var(--dur-fade) var(--ease); }
+      #${UI_ROOT_ID}.wblock-left .wblock-dock-handle { right: auto; left: calc(100% + 2px); border-radius: 0 12px 12px 0; border-right: 1px solid var(--wb-line); border-left: 0; box-shadow: 4px 4px 16px var(--wb-shadow); }
+      #${UI_ROOT_ID}.wblock-stashed .wblock-dock-handle { opacity: 1; pointer-events: auto; }
+      #${UI_ROOT_ID} .wblock-dock-handle svg { display: block; width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+      #${UI_ROOT_ID}.wblock-left .wblock-dock-handle svg { transform: scaleX(-1); }
       #${UI_ROOT_ID}:focus { outline: none; }
       #${UI_ROOT_ID} button { all: initial; appearance: none; cursor: pointer; display: flex; align-items: center; justify-content: center; box-sizing: border-box; min-width: 0; min-height: 34px; margin: 0; border: 0; border-radius: 13px; padding: 7px 6px; background: var(--wb-fill); color: var(--wb-text) !important; font: inherit; font-size: 13px; font-weight: 600; line-height: 1.15; text-align: center; overflow-wrap: anywhere; touch-action: manipulation; -webkit-tap-highlight-color: transparent; transition: opacity var(--dur-fade) var(--ease), background-color var(--dur-fade) var(--ease); }
       #${UI_ROOT_ID} button:active:not(:disabled) { opacity: 0.78; }
@@ -223,7 +233,7 @@
       #${UI_ROOT_ID} .wblock-step svg { display: block; width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
       #${UI_ROOT_ID} .wblock-overflow { display: flex; flex-direction: column; gap: 4px; position: absolute; right: calc(100% + 8px); bottom: 0; min-width: 170px; padding: 4px; border-radius: 14px; background: var(--wb-menu); border: 1px solid var(--wb-line); box-shadow: 0 8px 24px var(--wb-shadow); opacity: 0; transform: scale(0.97); transform-origin: bottom right; transition: opacity var(--dur-fade) var(--ease), transform var(--dur-move) var(--ease); pointer-events: none; }
       #${UI_ROOT_ID} .wblock-overflow.wblock-open { opacity: 1; transform: scale(1); pointer-events: auto; }
-      #${UI_ROOT_ID} .wblock-history { display: flex; align-items: center; justify-content: space-evenly; }
+      #${UI_ROOT_ID} .wblock-history { display: flex; align-items: center; justify-content: space-between; }
       #${UI_ROOT_ID} .wblock-rule-form { display: flex; flex-direction: column; gap: 6px; padding: 0; }
       /* iOS zooms the page into a focused field under 16px, so the field is
          16px drawn at 13px to match the panel. */
@@ -233,12 +243,19 @@
       @media (pointer: coarse) {
         #${UI_ROOT_ID} { width: 138px; gap: 4px; }
         /* Use the side padding for the three 44px tap targets. */
-        #${UI_ROOT_ID} .wblock-footer { margin-inline: -6px; }
+        #${UI_ROOT_ID} .wblock-footer, #${UI_ROOT_ID} .wblock-history { margin-inline: -6px; }
         #${UI_ROOT_ID} button, #${UI_ROOT_ID} .wblock-rule-form button { min-height: 44px; }
         #${UI_ROOT_ID} .wblock-step { flex-basis: 44px; width: 44px; min-height: 44px; }
       }
       @media (pointer: coarse) and (min-height: 420px) {
         #${UI_ROOT_ID} { gap: 8px; }
+      }
+      @media (pointer: coarse) and (max-height: 460px) {
+        #${UI_ROOT_ID} { width: 176px; padding: 6px; gap: 4px; border-radius: 18px; }
+        #${UI_ROOT_ID} .wblock-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
+        #${UI_ROOT_ID} button, #${UI_ROOT_ID} .wblock-rule-form button { min-height: 36px; padding: 5px 4px; font-size: 12px; border-radius: 11px; }
+        #${UI_ROOT_ID} .wblock-footer, #${UI_ROOT_ID} .wblock-history { margin-inline: 0; }
+        #${UI_ROOT_ID} .wblock-step { flex-basis: 36px; width: 36px; min-height: 36px; }
       }
       #${HIGHLIGHT_ID} { position: fixed; pointer-events: none; z-index: 2147483646; border: 2px solid var(--wb-danger); border-radius: 8px; background: var(--wb-highlight-fill); transform: translate3d(0,0,0); }
       #${TOAST_ID} { position: absolute; right: 0; bottom: calc(100% + 8px); display: none; pointer-events: none; }
@@ -315,12 +332,29 @@
       closeOverflow();
       undoLastZap().catch(() => {});
     });
+    const clearSelectionButton = iconButton('M4.5 4.5 L11.5 11.5 M11.5 4.5 L4.5 11.5', t('zapper_button_clear_selection', undefined, 'Clear selection'), () => {
+      closeOverflow();
+      selectCandidate(null, true);
+    });
     const redoButton = iconButton('M10.5 4.5 L13.5 7.5 L10.5 10.5 M13 7.5 H6 A3 3 0 0 0 6 13.5 H8', t('zapper_button_redo', undefined, 'Redo'), () => {
       closeOverflow();
       redoLastZap().catch(() => {});
     });
-    undoButton.disabled = redoButton.disabled = true;
-    historyRow.append(undoButton, redoButton);
+    undoButton.disabled = clearSelectionButton.disabled = redoButton.disabled = true;
+    historyRow.append(undoButton, clearSelectionButton, redoButton);
+
+    const dockHandle = iconButton('M10 3.5 L5.5 8 L10 12.5', t('zapper_button_show_panel', undefined, 'Show Element Zapper'), () => {
+      if (suppressHandleClick) {
+        suppressHandleClick = false;
+        return;
+      }
+      setStashed(false);
+    });
+    dockHandle.className = 'wblock-dock-handle';
+    dockHandle.tabIndex = -1;
+
+    const actions = createEl('div', { className: 'wblock-actions' });
+    actions.append(addRuleButton, hideOnceButton, doneButton, cancelButton);
 
     const onOverflowOutside = (event) => {
       if (!overflowMenu.classList.contains('wblock-open')) return;
@@ -336,31 +370,87 @@
     const toast = createEl('div', { id: TOAST_ID });
     toast.appendChild(createEl('div', { className: 'wblock-toast-inner' }));
 
-    root.append(grip, addRuleButton, hideOnceButton, doneButton, cancelButton, footer, historyRow, toast);
-    Object.assign(picker.ui, {
-      root, host, shadow, highlight, toast,
-      undoButton, redoButton, addRuleButton, parentButton, childButton, hideOnceButton,
-    });
+    root.append(dockHandle, grip, actions, footer, historyRow, toast);
 
-    // Drag-to-move: arm on panel body press, begin after 6px, snap to nearer side on release.
+    // Drag-to-move: remember side + vertical position, support PiP-style edge stashing,
+    // and keep vertical drag bounds valid in short iOS landscape viewports.
+    const viewportWidth = () => window.visualViewport?.width || window.innerWidth || 1000;
+    const viewportHeight = () => window.visualViewport?.height || window.innerHeight || 800;
     let offsetX = 0;
     let offsetY = 0;
+    let stashed = false;
+    let suppressHandleClick = false;
     let press = null;
     let dragStart = null;
+    const clampOffsetY = (y) => {
+      const vh = viewportHeight();
+      const h = root.offsetHeight || 220;
+      const topMargin = vh < 480 ? 8 : 56;
+      const bottomMargin = 8;
+      const minY = -(vh / 2 - h / 2 - topMargin);
+      const maxY = (vh / 2 - h / 2 - bottomMargin);
+      if (minY >= maxY) return (minY + maxY) / 2;
+      return Math.max(minY, Math.min(maxY, y));
+    };
+    const stashedX = () => {
+      const width = root.offsetWidth || 138;
+      return root.classList.contains('wblock-left') ? -(width + 2) : (width + 2);
+    };
     const placePanel = (x, y) => { root.style.transform = `translate(${x}px, calc(-50% + ${y}px))`; };
+    const savePanelPosition = () => {
+      const vh = viewportHeight();
+      const side = root.classList.contains('wblock-left') ? 'left' : 'right';
+      const yRatio = vh > 0 ? Math.max(0, Math.min(1, 0.5 + offsetY / vh)) : 0.5;
+      try {
+        browser.storage?.local?.set?.({ [PANEL_POSITION_STORAGE_KEY]: { side, yRatio } })?.catch?.(() => {});
+      } catch {}
+    };
+    const setStashed = (next, animate = true) => {
+      stashed = Boolean(next);
+      if (stashed) closeOverflow();
+      root.classList.toggle('wblock-stashed', stashed);
+      dockHandle.tabIndex = stashed ? 0 : -1;
+      offsetY = clampOffsetY(offsetY);
+      offsetX = stashed ? stashedX() : 0;
+      root.style.transition = animate ? 'transform var(--dur-move) var(--ease)' : 'none';
+      placePanel(offsetX, offsetY);
+    };
+    const reclampPanel = () => {
+      if (dragStart) return;
+      offsetY = clampOffsetY(offsetY);
+      offsetX = stashed ? stashedX() : 0;
+      root.style.transition = 'none';
+      placePanel(offsetX, offsetY);
+    };
+
+    Object.assign(picker.ui, {
+      root, host, shadow, highlight, toast,
+      undoButton, redoButton, clearSelectionButton, addRuleButton,
+      parentButton, childButton, hideOnceButton, dockHandle, reclampPanel,
+    });
 
     function moveDrag(clientX, clientY) {
       if (!press) return false;
       if (!dragStart) {
         if (Math.hypot(clientX - press.x, clientY - press.y) < 6) return false;
+        suppressHandleClick = true;
         const rect = root.getBoundingClientRect();
+        if (stashed) {
+          stashed = false;
+          root.classList.remove('wblock-stashed');
+          dockHandle.tabIndex = -1;
+          const naturalLeft = root.classList.contains('wblock-left') ? 10 : Math.max(0, viewportWidth() - 10 - (root.offsetWidth || rect.width));
+          offsetX = rect.left - naturalLeft;
+        }
         dragStart = { ...press, offsetX, offsetY, baseLeft: rect.left - offsetX };
         root.style.transition = '';
         root.classList.add('wblock-dragging');
       }
-      offsetX = Math.max(4 - dragStart.baseLeft, Math.min(window.innerWidth - 4 - root.offsetWidth - dragStart.baseLeft, dragStart.offsetX + clientX - dragStart.x));
-      const room = window.innerHeight / 2 - root.offsetHeight / 2;
-      offsetY = Math.max(-(room - 56), Math.min(room - 4, dragStart.offsetY + clientY - dragStart.y));
+      const vw = viewportWidth();
+      const panelW = root.offsetWidth || 138;
+      const edgeAllowance = Math.round(panelW * 0.75);
+      offsetX = Math.max(-edgeAllowance - dragStart.baseLeft, Math.min(vw + edgeAllowance - panelW - dragStart.baseLeft, dragStart.offsetX + clientX - dragStart.x));
+      offsetY = clampOffsetY(dragStart.offsetY + clientY - dragStart.y);
       placePanel(offsetX, offsetY);
       return true;
     }
@@ -370,9 +460,23 @@
       press = dragStart = null;
       root.classList.remove('wblock-dragging');
       if (!dragged) return;
+      setTimeout(() => { suppressHandleClick = false; }, 0);
+      const vw = viewportWidth();
       const before = root.getBoundingClientRect();
-      root.classList.toggle('wblock-left', before.left + before.width / 2 < window.innerWidth / 2);
+      const panelW = before.width || root.offsetWidth || 138;
+      const stashThreshold = panelW * 0.35;
+      const stashLeft = before.left < -stashThreshold;
+      const stashRight = before.right > vw + stashThreshold;
+      if (stashLeft || stashRight) {
+        root.classList.toggle('wblock-left', stashLeft);
+        savePanelPosition();
+        setStashed(true, true);
+        return;
+      }
+      root.classList.toggle('wblock-left', before.left + panelW / 2 < vw / 2);
       offsetX = 0;
+      offsetY = clampOffsetY(offsetY);
+      savePanelPosition();
       placePanel(0, offsetY);
       const shift = before.left - root.getBoundingClientRect().left;
       if (!shift) return;
@@ -383,11 +487,14 @@
       placePanel(0, offsetY);
     }
 
+    const canStartDrag = (target) => Boolean(target && (
+      target.closest?.('.wblock-dock-handle') || !target.closest?.('button, .wblock-overflow')
+    ));
     listen(root, 'pointerdown', (e) => {
-      if (!e.target.closest('button, .wblock-overflow')) press = { x: e.clientX, y: e.clientY };
+      if (canStartDrag(e.target)) press = { x: e.clientX, y: e.clientY };
     });
     listen(root, 'touchstart', (e) => {
-      if (!e.target.closest('button, .wblock-overflow') && e.touches.length === 1) {
+      if (canStartDrag(e.target) && e.touches.length === 1) {
         press = { x: e.touches[0].clientX, y: e.touches[0].clientY };
       }
     }, { passive: true });
@@ -399,6 +506,27 @@
 
     shadow.append(uiStyle, highlight, root);
     (document.documentElement || document).appendChild(host);
+
+    // Restore last saved panel side and vertical position.
+    try {
+      const readPos = browser.storage?.local?.get?.(PANEL_POSITION_STORAGE_KEY);
+      if (readPos && typeof readPos.then === 'function') {
+        readPos.then((stored) => {
+          if (!picker.ui.root || picker.ui.root !== root || dragStart) return;
+          const saved = stored?.[PANEL_POSITION_STORAGE_KEY];
+          if (!saved || typeof saved !== 'object') return;
+          if (saved.side === 'left' || saved.side === 'right') {
+            root.classList.toggle('wblock-left', saved.side === 'left');
+          }
+          if (typeof saved.yRatio === 'number' && Number.isFinite(saved.yRatio)) {
+            const clampedRatio = Math.max(0, Math.min(1, saved.yRatio));
+            offsetY = clampOffsetY((clampedRatio - 0.5) * viewportHeight());
+            root.style.transition = 'none';
+            placePanel(0, offsetY);
+          }
+        }).catch(() => {});
+      }
+    } catch {}
   }
 
   function showToast(message) {
@@ -622,6 +750,7 @@
     }
     if (picker.ui.parentButton) picker.ui.parentButton.disabled = !ready || isZapperBoundary(picker.candidateElement.parentElement);
     if (picker.ui.childButton) picker.ui.childButton.disabled = picker.traversalPath.length === 0;
+    if (picker.ui.clearSelectionButton) picker.ui.clearSelectionButton.disabled = !ready;
   }
 
   function selectCandidate(element, resetPath) {
@@ -797,6 +926,7 @@
     let scrollTimer = 0;
     const syncHighlightOnViewportChange = () => {
       if (!picker.active) return;
+      picker.ui.reclampPanel?.();
       if (picker.candidateElement) {
         if (!picker.candidateElement.isConnected) selectCandidate(null, true);
         else setHighlightForElement(picker.candidateElement);
@@ -823,6 +953,7 @@
 
     listen(window, 'scroll', onScroll, { capture: true, passive: true });
     listen(window, 'resize', syncHighlightOnViewportChange, { passive: true });
+    listen(window, 'orientationchange', syncHighlightOnViewportChange, { passive: true });
     const vv = window.visualViewport;
     if (vv && typeof vv.addEventListener === 'function') {
       listen(vv, 'scroll', onScroll, { passive: true });

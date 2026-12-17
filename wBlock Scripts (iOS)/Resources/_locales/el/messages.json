@@ -340,5 +340,11 @@
         "example": "3"
       }
     }
+  },
+  "zapper_button_clear_selection": {
+    "message": "Εκκαθάριση επιλογής"
+  },
+  "zapper_button_show_panel": {
+    "message": "Εμφάνιση Element Zapper"
   }
 }

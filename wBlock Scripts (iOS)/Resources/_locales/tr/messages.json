@@ -340,5 +340,11 @@
         "example": "3"
       }
     }
+  },
+  "zapper_button_clear_selection": {
+    "message": "Seçimi temizle"
+  },
+  "zapper_button_show_panel": {
+    "message": "Element Zapper’ı göster"
   }
 }

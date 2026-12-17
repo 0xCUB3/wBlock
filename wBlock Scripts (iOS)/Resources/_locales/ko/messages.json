@@ -340,5 +340,11 @@
         "example": "3"
       }
     }
+  },
+  "zapper_button_clear_selection": {
+    "message": "선택 해제"
+  },
+  "zapper_button_show_panel": {
+    "message": "Element Zapper 표시"
   }
 }

@@ -340,5 +340,11 @@
         "example": "3"
       }
     }
+  },
+  "zapper_button_clear_selection": {
+    "message": "選択を解除"
+  },
+  "zapper_button_show_panel": {
+    "message": "Element Zapper を表示"
   }
 }

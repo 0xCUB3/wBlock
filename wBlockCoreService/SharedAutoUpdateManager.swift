@@ -1202,8 +1202,11 @@ public actor SharedAutoUpdateManager {
                 requiredTime: policy.minimumTimeForNetwork
             )
             try throwIfCancelled()
+            // Foreground runs that pass the schedule/staged gate check every
+            // auto-updatable list so an immediate manual Check for Updates does
+            // not surface updates the foreground auto-update just skipped.
             let updateResult = try await checkAndFetchUpdates(
-                filters: selectedFilters, force: shouldForce, isBackground: policy.isBackground,
+                filters: selectedFilters, force: shouldForce || !policy.isBackground, isBackground: policy.isBackground,
                 intervalSeconds: interval * 3600,
                 categoryEnabled: filtersAutoUpdateEnabled
             )

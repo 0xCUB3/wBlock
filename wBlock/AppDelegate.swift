@@ -334,6 +334,9 @@ extension AppDelegate: NSApplicationDelegate {
     }
 
     func applicationWillFinishLaunching(_ notification: Notification) {
+        // Reduce AppKit's ~1.5-2s default tooltip delay so toolbar button
+        // labels (Pause Blocking, Check for Updates, etc.) appear promptly.
+        UserDefaults.standard.register(defaults: ["NSInitialToolTipDelay": 250])
         // A headless launch from the Safari extension (#528) must never show
         // a Dock icon or a window. Accessory policy has to be set before the
         // scene machinery creates the window.

@@ -409,11 +409,14 @@ for (const [label, dir] of [["extension-src", path.join(repoRoot, "extension-src
   const listeners = [], docListeners = new Map(), winListeners = new Map(), syncCalls = [], elementsById = new Map();
   const addTo = (m) => (t, fn) => (m.get(t) || m.set(t, new Set()).get(t)).add(fn);
   const removeFrom = (m) => (t, fn) => { m.get(t)?.delete(fn); };
+  let lastShadow = null;
   const trackEl = (tag) => {
     const el = makeFakeElement(tag), origAppend = el.appendChild.bind(el);
     el.appendChild = (c) => { origAppend(c); if (c.id) elementsById.set(c.id, c); return c; };
     el.remove = () => { elementsById.delete(el.id); };
     el.getBoundingClientRect = () => ({ top: 10, left: 10, right: 110, bottom: 60, width: 100, height: 50 });
+    const origAttach = el.attachShadow?.bind(el);
+    if (origAttach) el.attachShadow = (init) => { lastShadow = origAttach(init); return lastShadow; };
     return el;
   };
   const rootEl = trackEl("HTML"), pickedEl = Object.assign(trackEl("DIV"), { id: "ad-slot", isConnected: true });
@@ -489,6 +492,77 @@ for (const [label, dir] of [["extension-src", path.join(repoRoot, "extension-src
 
   const deact = await dispatchCallback({ type: "wblock:zapper:deactivate" });
   const unmounted = !elementsById.has("wblock-zapper-root") && !elementsById.has("wblock-zapper-cursor");
+
+  // Position persistence, PiP edge stashing, Clear Selection button, and iOS landscape vertical drag
+  const persistedPosStore = {};
+  const walkTree = (node, fn) => {
+    if (!node) return;
+    fn(node);
+    for (const c of node.children || []) walkTree(c, fn);
+  };
+  const findInShadow = (pred) => {
+    let found = null;
+    walkTree(lastShadow, (n) => { if (!found && pred(n)) found = n; });
+    return found;
+  };
+  sandbox.browser.storage.local.get = async (key) => (key === "wblock.zapperPanelPosition.v1" ? { ...persistedPosStore } : { "wblock.zapperHasRules.v1": false });
+  sandbox.browser.storage.local.set = async (items) => { Object.assign(persistedPosStore, items); };
+  sandbox.innerWidth = 667; sandbox.innerHeight = 340;
+  await dispatchCallback({ type: "wblock:zapper:activate", fromContextMenu: false });
+  await settle();
+  const clearBtn = findInShadow((n) => n.getAttribute?.("aria-label") === "Clear selection");
+  const dockHandleBtn = findInShadow((n) => n.className === "wblock-dock-handle");
+  const panelEl = findInShadow((n) => n.id === "wblock-zapper-root");
+  const clearStartsDisabled = clearBtn?.disabled === true;
+  await new Promise((r) => setTimeout(r, 130));
+  dispatchDocEvent("pointerdown", { target: pickedEl });
+  const clearEnabledOnPick = clearBtn?.disabled === false;
+  clearBtn?.dispatchEvent?.({ type: "click", target: clearBtn, isTrusted: true, preventDefault() {}, stopPropagation() {}, stopImmediatePropagation() {} });
+  const clearClearsSelection = clearBtn?.disabled === true && elementsById.has("wblock-zapper-root");
+
+  // Landscape drag: verify vertical movement is unconstrained by inverted bounds, saves position, and restores on reopen
+  let panelRect = { left: 480, right: 656, top: 80, bottom: 255, width: 176, height: 175 };
+  if (panelEl) {
+    panelEl.offsetWidth = 176; panelEl.offsetHeight = 175;
+    panelEl.getBoundingClientRect = () => panelRect;
+  }
+  const dispatchPanelEvent = (type, extra = {}) => {
+    const ev = { type, target: panelEl, clientX: 500, clientY: 160, isTrusted: true, preventDefault() {}, stopPropagation() {}, stopImmediatePropagation() {}, ...extra };
+    panelEl?.dispatchEvent?.(ev);
+  };
+  dispatchPanelEvent("pointerdown", { clientX: 500, clientY: 160 });
+  dispatchDocEvent("pointermove", { clientX: 60, clientY: 110 });
+  const landscapeTransform = panelEl?.style?.transform || "";
+  const movedVerticallyInLandscape = /calc\(-50% \+ -50px\)/.test(landscapeTransform);
+  panelRect = { left: 20, right: 196, top: 30, bottom: 205, width: 176, height: 175 };
+  dispatchDocEvent("pointerup", { clientX: 60, clientY: 110 });
+  await settle();
+  const savedLeftPos = persistedPosStore["wblock.zapperPanelPosition.v1"]?.side === "left"
+    && typeof persistedPosStore["wblock.zapperPanelPosition.v1"]?.yRatio === "number";
+
+  // Drag past left edge to PiP-stash, then click dock handle to un-stash
+  dispatchPanelEvent("pointerdown", { clientX: 100, clientY: 120 });
+  dispatchDocEvent("pointermove", { clientX: -40, clientY: 120 });
+  panelRect = { left: -90, right: 86, top: 30, bottom: 205, width: 176, height: 175 };
+  dispatchDocEvent("pointerup", { clientX: -40, clientY: 120 });
+  await settle();
+  const stashedOnEdge = panelEl?.classList?.contains?.("wblock-stashed") === true;
+  await new Promise((r) => setTimeout(r, 10));
+  dockHandleBtn?.dispatchEvent?.({ type: "click", target: dockHandleBtn, isTrusted: true, preventDefault() {}, stopPropagation() {}, stopImmediatePropagation() {} });
+  const unstashedOnHandleClick = panelEl?.classList?.contains?.("wblock-stashed") === false;
+
+  // Close and reopen: saved side ('left') and yRatio restore automatically
+  await dispatchCallback({ type: "wblock:zapper:deactivate" });
+  await dispatchCallback({ type: "wblock:zapper:activate", fromContextMenu: false });
+  await settle();
+  const reopenedPanel = findInShadow((n) => n.id === "wblock-zapper-root");
+  const restoredSavedSide = reopenedPanel?.classList?.contains?.("wblock-left") === true;
+  await dispatchCallback({ type: "wblock:zapper:deactivate" });
+  sandbox.innerWidth = 1000; sandbox.innerHeight = 800;
+  check(`[${label}] zapper picker clears selection, drags vertically in landscape, stashes to edge like PiP, and remembers position`,
+    clearStartsDisabled && clearEnabledOnPick && clearClearsSelection
+      && movedVerticallyInLandscape && savedLeftPos && stashedOnEdge && unstashedOnHandleClick && restoredSavedSide);
+
   const stagedWrites = [];
   sandbox.browser.storage.local.set = async (items) => { stagedWrites.push(items); };
   sandbox.browser.runtime.sendMessage = async () => undefined;
