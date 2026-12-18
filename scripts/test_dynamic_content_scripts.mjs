@@ -414,6 +414,7 @@ for (const [label, dir] of [["extension-src", path.join(repoRoot, "extension-src
     const el = makeFakeElement(tag), origAppend = el.appendChild.bind(el);
     el.appendChild = (c) => { origAppend(c); if (c.id) elementsById.set(c.id, c); return c; };
     el.remove = () => { elementsById.delete(el.id); };
+    el.matches = () => false;
     el.getBoundingClientRect = () => ({ top: 10, left: 10, right: 110, bottom: 60, width: 100, height: 50 });
     const origAttach = el.attachShadow?.bind(el);
     if (origAttach) el.attachShadow = (init) => { lastShadow = origAttach(init); return lastShadow; };
@@ -587,6 +588,48 @@ for (const [label, dir] of [["extension-src", path.join(repoRoot, "extension-src
   await dispatchCallback({ type: "wblock:zapper:deactivate" });
   check(`[${label}] zapper picker selects and hides cross-origin iframes (e.g. Vuukle) by shielding pointer-events during picking`,
     iframeShieldRules && shieldWasDisabledDuringHitTest && shieldRestoredAfterHitTest && vuukleIframeHidden);
+
+  // Re-picking a child inside a selected ancestor must select that child instead of stepping up or no-oping (#1282).
+  await dispatchCallback({ type: "wblock:zapper:activate", fromContextMenu: false });
+  await settle();
+  const outerEl = Object.assign(trackEl("DIV"), { id: "outer-card", isConnected: true });
+  const middleEl = Object.assign(trackEl("DIV"), { id: "middle-box", isConnected: true });
+  const innerEl = Object.assign(trackEl("SPAN"), { id: "inner-badge", isConnected: true });
+  const siblingEl = Object.assign(trackEl("DIV"), { id: "sibling-badge", isConnected: true });
+  sandbox.document.body.appendChild(outerEl);
+  outerEl.appendChild(middleEl);
+  middleEl.appendChild(innerEl);
+  middleEl.appendChild(siblingEl);
+  const nestedMap = { "#outer-card": [outerEl], "#middle-box": [middleEl], "#inner-badge": [innerEl], "#sibling-badge": [siblingEl] };
+  sandbox.document.querySelectorAll = (sel) => nestedMap[sel] ?? [];
+  const parentBtn = findInShadow((n) => n.getAttribute?.("aria-label") === "Select parent element");
+  const childBtn = findInShadow((n) => n.getAttribute?.("aria-label") === "Select child element");
+  const pickNested = async (el) => {
+    sandbox.document.elementFromPoint = () => el;
+    await new Promise((r) => setTimeout(r, 130));
+    dispatchDocEvent("pointerdown", { target: el });
+  };
+  await pickNested(innerEl);
+  await pickNested(outerEl);
+  const outerAtBoundary = parentBtn?.disabled === true && childBtn?.disabled === true;
+  await pickNested(innerEl);
+  const repickedInnerFromBoundary = parentBtn?.disabled === false && childBtn?.disabled === true;
+  dispatchDocEvent("keydown", { key: "Enter", shiftKey: true }); await settle();
+  const hidInnerAfterBoundaryRepick = (elementsById.get("wblock-zapper-temp-style")?.textContent || "").includes("#inner-badge")
+    && !(elementsById.get("wblock-zapper-temp-style")?.textContent || "").includes("#outer-card");
+  await pickNested(middleEl);
+  await pickNested(innerEl);
+  dispatchDocEvent("keydown", { key: "ArrowUp" });
+  const arrowUpStillWorks = parentBtn?.disabled === false && childBtn?.disabled === false;
+  await pickNested(siblingEl);
+  dispatchDocEvent("keydown", { key: "Enter", shiftKey: true }); await settle();
+  const repickedSiblingInsideParent = (elementsById.get("wblock-zapper-temp-style")?.textContent || "").includes("#sibling-badge")
+    && !(elementsById.get("wblock-zapper-temp-style")?.textContent || "").includes("#outer-card");
+  sandbox.document.elementFromPoint = origElementFromPoint;
+  await dispatchCallback({ type: "wblock:zapper:deactivate" });
+  check(`[${label}] zapper picker selects nested child elements when a parent container is already selected (#1282)`,
+    outerAtBoundary && repickedInnerFromBoundary && hidInnerAfterBoundaryRepick
+      && arrowUpStillWorks && repickedSiblingInsideParent);
 
   const stagedWrites = [];
   sandbox.browser.storage.local.set = async (items) => { stagedWrites.push(items); };

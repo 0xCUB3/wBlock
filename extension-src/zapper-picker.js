@@ -888,8 +888,7 @@
       focusZapperRoot();
       picker.lastPickAt = now;
       if (event.type !== 'click') picker.pressPicked = true;
-      if (picker.candidateElement && picker.candidateElement.contains(el)) navigateParent();
-      else selectCandidate(el, true);
+      selectCandidate(el, true);
     };
 
     const swallowPageEvent = (event) => {
