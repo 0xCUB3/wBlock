@@ -4,8 +4,10 @@
 // Run: node scripts/test_popup.mjs
 
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
 import vm from "node:vm";
-import { createFakeTimers, createSuite, deferred, makeFakeElement, readRepo, settle } from "./helpers/extension-harness.mjs";
+import { createFakeTimers, createSuite, deferred, makeFakeElement, readRepo, resDir, settle } from "./helpers/extension-harness.mjs";
 
 const suite = createSuite("popup checks");
 const { check } = suite;
@@ -685,6 +687,21 @@ async function createPopup({ os = "mac", search = "", tabsQuery, tabsGet, tabSen
       && zapperRules.includes("#zapped-ad") && elements.get("zapper-count").textContent === "1"
       && !storage.has("wblock.zapperPendingFallback.v1")
       && insertedCss.some((c) => c.origin === "USER" && c.css.includes("#zapped-ad")));
+}
+
+{
+  const localesDir = path.join(resDir, "_locales");
+  const enKeys = Object.keys(JSON.parse(fs.readFileSync(path.join(localesDir, "en", "messages.json"), "utf8")));
+  const locales = fs.readdirSync(localesDir).filter((name) => fs.existsSync(path.join(localesDir, name, "messages.json"))).sort();
+  const mismatches = [];
+  for (const locale of locales) {
+    const entries = JSON.parse(fs.readFileSync(path.join(localesDir, locale, "messages.json"), "utf8"));
+    const missing = enKeys.filter((k) => typeof entries[k]?.message !== "string" || !entries[k].message.trim());
+    const extra = Object.keys(entries).filter((k) => !enKeys.includes(k));
+    if (missing.length || extra.length) mismatches.push({ locale, missing, extra });
+  }
+  check("all popup locales define every en/messages.json key with non-empty text",
+    locales.length > 1 && mismatches.length === 0, JSON.stringify(mismatches));
 }
 
 suite.finish();

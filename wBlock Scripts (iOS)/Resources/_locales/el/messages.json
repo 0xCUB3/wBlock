@@ -274,6 +274,18 @@
     "message": "Αποκλεισμός αυτόματης αναπαραγωγής",
     "description": "Section title for the Autoplay controls in the popup; on by default."
   },
+  "popup_youtube_quality": {
+    "message": "Ποιότητα βίντεο YouTube"
+  },
+  "popup_youtube_wifi": {
+    "message": "Wi-Fi ή Ethernet"
+  },
+  "popup_youtube_mobile": {
+    "message": "Κινητό δίκτυο ή hotspot"
+  },
+  "popup_youtube_auto": {
+    "message": "Αυτόματη"
+  },
   "popup_autoplay_site": {
     "message": "Αποκλεισμός αυτόματης αναπαραγωγής σε αυτόν τον ιστότοπο",
     "description": "Label for the per-site autoplay switch; overrides the global default either way."

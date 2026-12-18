@@ -274,6 +274,18 @@
     "message": "Otomatik oynatmayı engelle",
     "description": "Section title for the Autoplay controls in the popup; on by default."
   },
+  "popup_youtube_quality": {
+    "message": "YouTube video kalitesi"
+  },
+  "popup_youtube_wifi": {
+    "message": "Wi-Fi veya Ethernet"
+  },
+  "popup_youtube_mobile": {
+    "message": "Hücresel veya erişim noktası"
+  },
+  "popup_youtube_auto": {
+    "message": "Otomatik"
+  },
   "popup_autoplay_site": {
     "message": "Bu sitede otomatik oynatmayı engelle",
     "description": "Label for the per-site autoplay switch; overrides the global default either way."

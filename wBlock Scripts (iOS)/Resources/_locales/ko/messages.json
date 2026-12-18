@@ -274,6 +274,18 @@
     "message": "자동 재생 차단",
     "description": "Section title for the Autoplay controls in the popup; on by default."
   },
+  "popup_youtube_quality": {
+    "message": "YouTube 동영상 화질"
+  },
+  "popup_youtube_wifi": {
+    "message": "Wi-Fi 또는 이더넷"
+  },
+  "popup_youtube_mobile": {
+    "message": "셀룰러 또는 핫스팟"
+  },
+  "popup_youtube_auto": {
+    "message": "자동"
+  },
   "popup_autoplay_site": {
     "message": "이 사이트에서 자동 재생 차단",
     "description": "Label for the per-site autoplay switch; overrides the global default either way."
