@@ -274,6 +274,18 @@
     "message": "自動再生をブロック",
     "description": "Section title for the Block Autoplay controls in the popup; off by default."
   },
+  "popup_youtube_quality": {
+    "message": "YouTube の動画画質"
+  },
+  "popup_youtube_wifi": {
+    "message": "Wi-Fi または Ethernet"
+  },
+  "popup_youtube_mobile": {
+    "message": "モバイル通信またはテザリング"
+  },
+  "popup_youtube_auto": {
+    "message": "自動"
+  },
   "popup_autoplay_site": {
     "message": "このサイトで自動再生をブロック",
     "description": "Label for the per-site autoplay switch; overrides the global default either way."

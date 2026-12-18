@@ -274,6 +274,18 @@
     "message": "Blochează redarea automată",
     "description": "Section title for the Autoplay controls in the popup; on by default."
   },
+  "popup_youtube_quality": {
+    "message": "Calitate video YouTube"
+  },
+  "popup_youtube_wifi": {
+    "message": "Wi-Fi sau Ethernet"
+  },
+  "popup_youtube_mobile": {
+    "message": "Date celulare sau hotspot"
+  },
+  "popup_youtube_auto": {
+    "message": "Automat"
+  },
   "popup_autoplay_site": {
     "message": "Blochează redarea automată pe acest site",
     "description": "Label for the per-site autoplay switch; overrides the global default either way."

@@ -274,6 +274,18 @@
     "message": "Bloquear reprodução automática",
     "description": "Section title for the Autoplay controls in the popup; on by default."
   },
+  "popup_youtube_quality": {
+    "message": "Qualidade de vídeo do YouTube"
+  },
+  "popup_youtube_wifi": {
+    "message": "Wi-Fi ou Ethernet"
+  },
+  "popup_youtube_mobile": {
+    "message": "Dados móveis ou hotspot"
+  },
+  "popup_youtube_auto": {
+    "message": "Automática"
+  },
   "popup_autoplay_site": {
     "message": "Bloquear reprodução automática neste site",
     "description": "Label for the per-site autoplay switch; overrides the global default either way."
