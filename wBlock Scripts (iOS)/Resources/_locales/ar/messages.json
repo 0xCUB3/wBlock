@@ -274,6 +274,18 @@
     "message": "حظر التشغيل التلقائي",
     "description": "Section title for the Autoplay controls in the popup; on by default."
   },
+  "popup_youtube_quality": {
+    "message": "جودة فيديو YouTube"
+  },
+  "popup_youtube_wifi": {
+    "message": "Wi-Fi أو Ethernet"
+  },
+  "popup_youtube_mobile": {
+    "message": "بيانات الجوال أو نقطة اتصال"
+  },
+  "popup_youtube_auto": {
+    "message": "تلقائي"
+  },
   "popup_autoplay_site": {
     "message": "حظر التشغيل التلقائي على هذا الموقع",
     "description": "Label for the per-site autoplay switch; overrides the global default either way."

@@ -274,6 +274,18 @@
     "message": "Блокировать автовоспроизведение",
     "description": "Section title for the Autoplay controls in the popup; on by default."
   },
+  "popup_youtube_quality": {
+    "message": "Качество видео YouTube"
+  },
+  "popup_youtube_wifi": {
+    "message": "Wi-Fi или Ethernet"
+  },
+  "popup_youtube_mobile": {
+    "message": "Мобильная сеть или точка доступа"
+  },
+  "popup_youtube_auto": {
+    "message": "Авто"
+  },
   "popup_autoplay_site": {
     "message": "Блокировать автовоспроизведение на этом сайте",
     "description": "Label for the per-site autoplay switch; overrides the global default either way."

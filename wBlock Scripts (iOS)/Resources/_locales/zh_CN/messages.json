@@ -274,6 +274,18 @@
     "message": "阻止自动播放",
     "description": "Section title for the Autoplay controls in the popup; on by default."
   },
+  "popup_youtube_quality": {
+    "message": "YouTube 视频画质"
+  },
+  "popup_youtube_wifi": {
+    "message": "Wi-Fi 或以太网"
+  },
+  "popup_youtube_mobile": {
+    "message": "蜂窝网络或个人热点"
+  },
+  "popup_youtube_auto": {
+    "message": "自动"
+  },
   "popup_autoplay_site": {
     "message": "在此网站上阻止自动播放",
     "description": "Label for the per-site autoplay switch; overrides the global default either way."
