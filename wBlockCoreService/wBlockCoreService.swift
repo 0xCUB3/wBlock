@@ -173,7 +173,8 @@ private struct StoredTargetSourceRuleProvenance: Codable, Equatable {
     // 24: strip Facebook Watch/Reels ad breaks and sponsored entries and close ghost_owl DOM iframe bypasses (#1264).
     // 25: block sgalinski TYPO3 Cookie Optin (sg_cookie_optin / cookieOptin.js) when AdGuard Cookie Notices is enabled so hiding #SgCookieOptin does not leave pages inert (#1209).
     // 26: block Admiral's rotated truescuba.com CDN, disable uBlock's broad .mp4 media redirect on tubitv.com for Safari native HLS fMP4 playback, and restore Paramount+ Google DAI compatibility rules (#1278).
-    public static let embeddedCompatibilityRulesVersion = "26"
+    // 27: hide Generation-NT's reserved-height GAM ad slots via native Content Blocker CSS so SFSafariViewController leaves no blank gaps (#1281).
+    public static let embeddedCompatibilityRulesVersion = "27"
     /// The engine and Safari level outputs are compiled for; see SafariVersionDetection.
     public static var compilerIdentity: String { SafariVersionDetection.compilerIdentity }
     public static var upgradeSignature: String {
@@ -289,6 +290,11 @@ pornhub.*##div:has(> ins.adsbytrafficjunky)
 ! XVideos / XNXX mobile top ad container (not covered by upstream default lists)
 xnxx.*,xvideos.*###content-ad-top-zone-contener
 xnxx.*,xvideos.*###content-ad-top-zone
+
+! Generation-NT reserves 250px min-height on inline GAM ad slots before gpt.js loads (#1281).
+! Collapse them with native Content Blocker CSS so SFSafariViewController (no Web Extension GPT shim) leaves no blank gaps.
+generation-nt.com##div.pub
+generation-nt.com##div[id^="gam-"]
 
 ! NameMC Ad-Shield/Network N compatibility
 ||html-load.com^$script,domain=namemc.com

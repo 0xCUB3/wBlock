@@ -491,6 +491,18 @@ struct ContentBlockerPipelineTests {
             check(!safariBlocks("https://adservice.google.com/adsid/integrator.js", on: "www.paramountplus.com", type: "script", in: blockers), "Paramount adservice integrator allowed")
             check(safariBlocks("https://pubads.g.doubleclick.net/ondemand/hls/content/123/vid/456/streams/789/time-events.json", on: "www.paramountplus.com", type: "raw", in: blockers), "Paramount DAI time-events.json still blocked")
             check(safariBlocks("https://pubads.g.doubleclick.net/ondemand/hls/content/123/vid/456/streams/789/master.m3u8", on: "example.com", type: "media", in: blockers), "Unrelated site pubads still blocked")
+
+            // 4. Generation-NT GAM ad wrappers compile to native css-display-none rules for SFSafariViewController (#1281).
+            let gntCssSelectors = blockers.flatMap { $0 }.compactMap { rule -> String? in
+                guard (rule["action"] as? [String: Any])?["type"] as? String == "css-display-none",
+                      let trigger = rule["trigger"] as? [String: Any],
+                      let domains = trigger["if-domain"] as? [String],
+                      domains.contains(where: { $0 == "*generation-nt.com" || $0 == "generation-nt.com" })
+                else { return nil }
+                return (rule["action"] as? [String: Any])?["selector"] as? String
+            }
+            check(gntCssSelectors.contains(where: { $0.contains("div.pub") })
+                  && gntCssSelectors.contains(where: { $0.contains("div[id^=\"gam-\"]") }), "Generation-NT native css-display-none rules emitted (#1281)")
         }
     }
 
