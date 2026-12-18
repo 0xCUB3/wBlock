@@ -30,8 +30,9 @@ private final class FilterDownloadProtocol: URLProtocol, @unchecked Sendable {
 }
 
 private final class ChainProtocol: URLProtocol, @unchecked Sendable {
-    nonisolated(unsafe) static var statuses: [Int] = [], bodies: [Data?] = [], requests: [URLRequest] = [], holdHosts: Set<String> = [], held: [ChainProtocol] = [], stopped = 0
+    nonisolated(unsafe) static var statuses: [Int] = [], bodies: [Data?] = [], redirects: [URL?] = [], requests: [URLRequest] = [], holdHosts: Set<String> = [], held: [ChainProtocol] = [], stopped = 0
     private static let lock = NSLock()
+    private var isStopped = false
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func startLoading() {
@@ -42,10 +43,24 @@ private final class ChainProtocol: URLProtocol, @unchecked Sendable {
         if hold { return }
         let status = Self.statuses.isEmpty ? 500 : Self.statuses.removeFirst()
         let body = Self.bodies.isEmpty ? (status == 200 ? Data("||example.com^".utf8) : Data()) : (Self.bodies.removeFirst() ?? Data())
+        let redirect = Self.redirects.isEmpty ? nil : Self.redirects.removeFirst()
+        if let target = redirect {
+            let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: ["Location": target.absoluteString])!
+            client?.urlProtocol(self, wasRedirectedTo: URLRequest(url: target), redirectResponse: response)
+            DispatchQueue.global().asyncAfter(deadline: .now() + 0.02) { [weak self] in
+                guard let self, !Self.lock.withLock({ self.isStopped }) else { return }
+                self.client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+                self.client?.urlProtocolDidFinishLoading(self)
+            }
+            return
+        }
         respond(status: status, body: body)
     }
     override func stopLoading() {
-        Self.lock.withLock { if let idx = Self.held.firstIndex(where: { $0 === self }) { Self.held.remove(at: idx); Self.stopped += 1 } }
+        Self.lock.withLock {
+            self.isStopped = true
+            if let idx = Self.held.firstIndex(where: { $0 === self }) { Self.held.remove(at: idx); Self.stopped += 1 }
+        }
     }
     private func respond(status: Int, body: Data) {
         client?.urlProtocol(self, didReceive: HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!, cacheStoragePolicy: .notAllowed)
@@ -196,6 +211,21 @@ struct FilterDownloadsAndValidationSuite {
         expectEqual(FilterDiffUpdater.resolvePatchURL(metadata: meta, listURL: listURL)?.absoluteString, "https://cdn.example/patches/2025.11.10.1.patch", "absolute patch URL")
         let rel = FilterDiffMetadata(diffPath: "../patches/2025.11.10.1.patch", diffName: "easylist", diffExpiresSeconds: 0, raw: .init(diffPath: nil, diffName: nil, diffExpires: nil))
         expectEqual(FilterDiffUpdater.resolvePatchURL(metadata: rel, listURL: listURL)?.absoluteString, "https://subscribe.example.com/patches/2025.11.10.1.patch", "relative patch URL")
+        let disallowedPatches = [
+            "http://127.0.0.1:18081/patch", "https://127.0.0.1:18081/patch", "//127.0.0.1:18081/patch",
+            "https://[::1]:18081/patch", "https://localhost:18081/patch", "https://printer.local/patch",
+            "https://169.254.169.254/latest/meta-data/", "https://10.0.0.1/patch", "https://192.168.1.1/patch",
+            "http://cdn.example/patches/a.patch", "http://subscribe.example.com/patches/a.patch",
+            "https://user:pass@cdn.example/patches/a.patch", "file:///etc/passwd",
+        ]
+        for badPath in disallowedPatches {
+            let badMeta = FilterDiffMetadata(diffPath: badPath, diffName: "poc", diffExpiresSeconds: 0, raw: .init(diffPath: nil, diffName: nil, diffExpires: nil))
+            expect(FilterDiffUpdater.resolvePatchURL(metadata: badMeta, listURL: listURL) == nil, "rejected Diff-Path \(badPath)")
+        }
+        let localList = URL(string: "http://127.0.0.1:8080/lists/dev.txt")!
+        let portHop = FilterDiffMetadata(diffPath: "http://127.0.0.1:18081/admin", diffName: "poc", diffExpiresSeconds: 0, raw: .init(diffPath: nil, diffName: nil, diffExpires: nil))
+        expect(FilterDiffUpdater.resolvePatchURL(metadata: portHop, listURL: localList) == nil, "rejected local port-hop Diff-Path")
+        expectEqual(FilterDiffUpdater.resolvePatchURL(metadata: rel, listURL: localList)?.absoluteString, "http://127.0.0.1:8080/patches/2025.11.10.1.patch", "same-origin local relative patch URL")
 
         var comps = DateComponents(year: 2025, month: 11, day: 10, hour: 0, minute: 0, second: 0)
         comps.timeZone = TimeZone(identifier: "UTC")
@@ -350,7 +380,9 @@ struct FilterDownloadsAndValidationSuite {
         let session = URLSession(configuration: config)
         defer { session.invalidateAndCancel() }
         let primary = URL(string: "https://primary.example/list.txt")!, fallback = URL(string: "https://fallback.example/list.txt")!
-        func reset(_ statuses: [Int], _ bodies: [Data?] = []) { ChainProtocol.statuses = statuses; ChainProtocol.bodies = bodies; ChainProtocol.requests = [] }
+        func reset(_ statuses: [Int], _ bodies: [Data?] = [], _ redirects: [URL?] = []) {
+            ChainProtocol.statuses = statuses; ChainProtocol.bodies = bodies; ChainProtocol.redirects = redirects; ChainProtocol.requests = []
+        }
         func fetch() async throws -> FilterListFetchResult {
             try await FilterListFetchChain.fetch(session: session, primaryURL: primary, fallbackURLs: [fallback], etag: "old", retryDelay: 0)
         }
@@ -554,6 +586,61 @@ struct FilterDownloadsAndValidationSuite {
         do { _ = try await FilterListFetchChain.fetch(session: session, primaryURL: primary, fallbackURLs: [fallback, third], retryDelay: 0, hedgedFallback: true, hedgeDelay: 0); fail("hedged oversized") }
         catch is FilterListTooLargeError { expect(!ChainProtocol.requests.contains { $0.url == third }, "hedged stops on oversized") }
         catch { fail("unexpected hedged error \(error)") }
+
+        // SSRF redirect and absolute Diff-Path defenses (GHSA-x5xq-c63g-3m4g)
+        let loopbackTarget = URL(string: "http://127.0.0.1:18081/internal/admin/delete")!
+        reset([302], [Data()], [loopbackTarget])
+        do {
+            _ = try await FilterListFetchChain.fetch(session: session, primaryURL: primary, fallbackURLs: [], retryDelay: 0)
+            fail("loopback redirect succeeded")
+        } catch {
+            expect(ChainProtocol.requests.count == 1 && !ChainProtocol.requests.contains { $0.url?.host == "127.0.0.1" }, "loopback redirect blocked without contacting 127.0.0.1")
+        }
+
+        let publicRedirect = URL(string: "https://cdn.example/list.txt")!
+        reset([302, 200], [Data(), Data("||redirected.example^\n".utf8)], [publicRedirect, nil])
+        do {
+            let r = try await FilterListFetchChain.fetch(session: session, primaryURL: primary, fallbackURLs: [], retryDelay: 0)
+            expect(r.response.statusCode == 200 && r.sourceURL == publicRedirect && ChainProtocol.requests.count == 2, "public HTTPS redirect allowed")
+        } catch { fail("public HTTPS redirect threw \(error)") }
+
+        let badDiffBody = Data("! Title: PoC\n! Diff-Path: http://127.0.0.1:18081/patch#poc\n||example.com^\n".utf8)
+        reset([200], [badDiffBody])
+        do {
+            let r = try await FilterListFetchChain.fetch(session: session, primaryURL: primary, fallbackURLs: [], retryDelay: 0, patches: FilterPatchCache())
+            expect(r.response.statusCode == 200 && ChainProtocol.requests.count == 1 && !ChainProtocol.requests.contains { $0.url?.host == "127.0.0.1" }, "loopback Diff-Path ignored without contacting 127.0.0.1")
+        } catch { fail("bad Diff-Path threw \(error)") }
+
+        let patchRedirectBody = Data("! Title: PoC\n! Diff-Path: https://cdn.example/patches/1.1.9.0.patch#a\n||a.com^\n".utf8)
+        reset([200, 302], [patchRedirectBody, Data()], [nil, loopbackTarget])
+        do {
+            let r = try await FilterListFetchChain.fetch(session: session, primaryURL: primary, fallbackURLs: [], retryDelay: 0, patches: FilterPatchCache())
+            expect(r.response.statusCode == 200 && ChainProtocol.requests.count == 2 && !ChainProtocol.requests.contains { $0.url?.host == "127.0.0.1" }, "patch redirect to loopback blocked without contacting 127.0.0.1")
+        } catch { fail("patch loopback redirect threw \(error)") }
+
+        // Direct BoundedDownloadDelegate checks: cross-origin header stripping + hop limit
+        let delegate = FilterListFetchChain.BoundedDownloadDelegate(requestedURL: primary, maxBytes: 1024)
+        let redirResp = HTTPURLResponse(url: primary, statusCode: 302, httpVersion: nil, headerFields: nil)!
+        let rTask = session.dataTask(with: primary)
+        var authed = URLRequest(url: publicRedirect)
+        authed.setValue("Bearer secret", forHTTPHeaderField: "Authorization")
+        authed.setValue("sid=secret", forHTTPHeaderField: "Cookie")
+        delegate.urlSession(session, task: rTask, willPerformHTTPRedirection: redirResp, newRequest: authed) { req in
+            expect(req?.url == publicRedirect && req?.value(forHTTPHeaderField: "Authorization") == nil && req?.value(forHTTPHeaderField: "Cookie") == nil, "cross-origin redirect strips auth/cookie")
+        }
+        for bad in ["http://127.0.0.1:18081/x", "https://[::1]/x", "https://169.254.169.254/latest/meta-data/", "http://primary.example/downgrade", "https://user:pass@cdn.example/x"] {
+            let badURL = URL(string: bad)!
+            delegate.urlSession(session, task: rTask, willPerformHTTPRedirection: redirResp, newRequest: URLRequest(url: badURL)) { req in
+                expect(req == nil, "BoundedDownloadDelegate rejects \(bad)")
+            }
+        }
+        let loopDelegate = FilterListFetchChain.BoundedDownloadDelegate(requestedURL: primary, maxBytes: 1024)
+        for hop in 1...11 {
+            loopDelegate.urlSession(session, task: rTask, willPerformHTTPRedirection: redirResp, newRequest: URLRequest(url: publicRedirect)) { req in
+                expectEqual(req != nil, hop <= 10, "redirect hop cap \(hop)")
+            }
+        }
+        rTask.cancel()
     }
 
     // MARK: - 5. FilterListValidation & Subscription Links

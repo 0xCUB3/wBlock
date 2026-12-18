@@ -28,7 +28,10 @@ public actor FilterPatchCache {
 
     public init() {}
 
-    func download(_ url: URL, session: URLSession, timeout: TimeInterval) async throws -> (Data, URLResponse) {
+    func download(_ url: URL, session: URLSession, timeout: TimeInterval, requirePublicHTTPS: Bool = false) async throws -> (Data, URLResponse) {
+        if requirePublicHTTPS, !UserScriptDownloadRedirectDelegate.isPublicHTTPS(url) {
+            throw URLError(.unsupportedURL)
+        }
         let task: Task<(Data, URLResponse), Error>
         if let existing = downloads[url] {
             downloads[url]?.waiters += 1
@@ -37,7 +40,8 @@ public actor FilterPatchCache {
             task = Task {
                 let request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeout)
                 let (data, response) = try await FilterListFetchChain.loadBounded(
-                    request, session: session, maxBytes: FilterListTooLargeError.maxBytes
+                    request, session: session, maxBytes: FilterListTooLargeError.maxBytes,
+                    requirePublicHTTPS: requirePublicHTTPS
                 )
                 return (data, response as URLResponse)
             }
@@ -303,15 +307,26 @@ public enum FilterListFetchChain {
     }
 
     /// Streams a response in chunks and aborts the transfer immediately if the
-    /// declared or received size exceeds `maxBytes`. When `allowRedirect` is set,
-    /// any redirect hop it rejects is declined before being requested.
+    /// declared or received size exceeds `maxBytes`. Redirect hops are always
+    /// validated: custom `allowRedirect` if supplied, otherwise public-HTTPS /
+    /// same-origin rules via `UserScriptDownloadRedirectDelegate` (plus peer-IP
+    /// checks on cross-host or public-HTTPS fetches).
     public static func loadBounded(
         _ request: URLRequest,
         session: URLSession,
         maxBytes: Int,
+        requirePublicHTTPS: Bool = false,
         allowRedirect: (@Sendable (URL) -> Bool)? = nil
     ) async throws -> (Data, HTTPURLResponse) {
-        let delegate = BoundedDownloadDelegate(maxBytes: maxBytes, allowRedirect: allowRedirect)
+        if requirePublicHTTPS, let url = request.url, !UserScriptDownloadRedirectDelegate.isPublicHTTPS(url) {
+            throw URLError(.unsupportedURL)
+        }
+        let delegate = BoundedDownloadDelegate(
+            requestedURL: request.url,
+            maxBytes: maxBytes,
+            requirePublicHTTPS: requirePublicHTTPS,
+            allowRedirect: allowRedirect
+        )
         let task = session.dataTask(with: request)
         task.delegate = delegate
         return try await withTaskCancellationHandler {
@@ -328,16 +343,27 @@ public enum FilterListFetchChain {
     }
 
     final class BoundedDownloadDelegate: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+        private static let maxRedirects = 10
         private let maxBytes: Int
+        private let redirectGuard: UserScriptDownloadRedirectDelegate?
         private let allowRedirect: (@Sendable (URL) -> Bool)?
         private let lock = NSLock()
         private var continuation: CheckedContinuation<(Data, HTTPURLResponse), Error>?
         private var response: HTTPURLResponse?
         private var buffer = Data()
+        private var redirectCount = 0
         private var settled = false
 
-        init(maxBytes: Int, allowRedirect: (@Sendable (URL) -> Bool)? = nil) {
+        init(
+            requestedURL: URL? = nil,
+            maxBytes: Int,
+            requirePublicHTTPS: Bool = false,
+            allowRedirect: (@Sendable (URL) -> Bool)? = nil
+        ) {
             self.maxBytes = maxBytes
+            self.redirectGuard = requestedURL.map {
+                UserScriptDownloadRedirectDelegate(requestedURL: $0, requirePublicHTTPS: requirePublicHTTPS)
+            }
             self.allowRedirect = allowRedirect
         }
 
@@ -348,15 +374,39 @@ public enum FilterListFetchChain {
             newRequest request: URLRequest,
             completionHandler: @escaping (URLRequest?) -> Void
         ) {
-            guard let allowRedirect else {
-                completionHandler(request)
-                return
-            }
-            guard let url = request.url, allowRedirect(url) else {
+            lock.lock()
+            redirectCount += 1
+            let exceeded = redirectCount > Self.maxRedirects
+            lock.unlock()
+            guard !exceeded, let url = request.url, url.user == nil, url.password == nil else {
                 completionHandler(nil)
                 return
             }
-            completionHandler(request)
+            let allowed: Bool
+            if let allowRedirect {
+                allowed = allowRedirect(url)
+            } else if let redirectGuard {
+                allowed = redirectGuard.allows(url)
+            } else {
+                allowed = UserScriptDownloadRedirectDelegate.isPublicHTTPS(url)
+            }
+            guard allowed else {
+                completionHandler(nil)
+                return
+            }
+            var sanitized = request
+            if response.url?.scheme?.lowercased() != url.scheme?.lowercased()
+                || response.url?.host?.lowercased() != url.host?.lowercased()
+                || response.url?.port != url.port {
+                for name in ["Authorization", "Cookie", "Proxy-Authorization"] {
+                    sanitized.setValue(nil, forHTTPHeaderField: name)
+                }
+            }
+            completionHandler(sanitized)
+        }
+
+        func urlSession(_ session: URLSession, task: URLSessionTask, didFinishCollecting metrics: URLSessionTaskMetrics) {
+            redirectGuard?.urlSession(session, task: task, didFinishCollecting: metrics)
         }
 
         func start(task: URLSessionDataTask, continuation: CheckedContinuation<(Data, HTTPURLResponse), Error>) {
@@ -436,6 +486,10 @@ public enum FilterListFetchChain {
                 finish(.failure(error))
                 return
             }
+            if redirectGuard?.hasDisallowedRemoteAddress == true {
+                finish(.failure(URLError(.resourceUnavailable)))
+                return
+            }
             lock.lock()
             let http = response
             let data = buffer
@@ -495,7 +549,10 @@ public enum FilterListFetchChain {
         }
         guard let patchURL = FilterDiffUpdater.resolvePatchURL(metadata: metadata, listURL: result.sourceURL)
         else { return result }
-        guard let (data, response) = try? await patches.download(patchURL, session: session, timeout: timeout),
+        let crossHost = patchURL.host?.lowercased() != result.sourceURL.host?.lowercased()
+        guard let (data, response) = try? await patches.download(
+                patchURL, session: session, timeout: timeout, requirePublicHTTPS: crossHost
+              ),
               let http = response as? HTTPURLResponse,
               (200..<300).contains(http.statusCode),
               let patchText = String(data: data, encoding: .utf8),
@@ -539,10 +596,13 @@ public enum FilterListFetchChain {
             return .some(nil)
         }
         guard let patchURL = FilterDiffUpdater.resolvePatchURL(metadata: metadata, listURL: listURL) else { return nil }
+        let crossHost = patchURL.host?.lowercased() != listURL.host?.lowercased()
 
         let patchText: String
         do {
-            let (data, response) = try await patches.download(patchURL, session: session, timeout: timeout)
+            let (data, response) = try await patches.download(
+                patchURL, session: session, timeout: timeout, requirePublicHTTPS: crossHost
+            )
             guard let http = response as? HTTPURLResponse else { return nil }
             guard (200..<300).contains(http.statusCode) else {
                 // Within the validity window a 404 is "nopatch-yet"; non-404 errors

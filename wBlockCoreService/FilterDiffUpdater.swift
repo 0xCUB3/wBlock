@@ -132,14 +132,22 @@ public enum FilterDiffUpdater {
     }
 
     /// Resolves `diffPath` (relative or absolute) against the filter list URL,
-    /// mirroring uBO's `new URL(path, cdnURL)`.
+    /// mirroring uBO's `new URL(path, cdnURL)`, while rejecting non-public,
+    /// credentialed, non-HTTP(S), or protocol-downgraded destinations.
     public static func resolvePatchURL(metadata: FilterDiffMetadata, listURL: URL) -> URL? {
         let trimmed = metadata.diffPath.trimmingCharacters(in: .whitespaces)
         guard !trimmed.isEmpty else { return nil }
+        let resolved: URL?
         if let absolute = URL(string: trimmed), absolute.scheme != nil {
-            return absolute
+            resolved = absolute
+        } else {
+            resolved = URL(string: trimmed, relativeTo: listURL)?.absoluteURL
         }
-        return URL(string: trimmed, relativeTo: listURL)?.absoluteURL
+        guard let patchURL = resolved,
+              UserScriptDownloadRedirectDelegate.allowsDestination(patchURL, from: listURL) else {
+            return nil
+        }
+        return patchURL
     }
 
     /// Extracts the embedded `YYYY.M.D.H` date-version from the patch path, if any,

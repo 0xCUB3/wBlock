@@ -485,17 +485,31 @@ final class UserScriptDownloadRedirectDelegate: NSObject, URLSessionTaskDelegate
     }
 
     static func isPublicHTTPS(_ url: URL) -> Bool {
-        url.scheme?.lowercased() == "https" && url.host.map(isPublicHost) == true
+        url.scheme?.lowercased() == "https"
+            && url.user == nil && url.password == nil
+            && url.host.map(isPublicHost) == true
+    }
+
+    static func allowsDestination(_ url: URL, from requestedURL: URL, requirePublicHTTPS: Bool = false) -> Bool {
+        guard let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme),
+              url.user == nil, url.password == nil,
+              let host = url.host else { return false }
+        if requirePublicHTTPS { return scheme == "https" && isPublicHost(host) }
+        if normalizedHost(host) == requestedURL.host.map(normalizedHost) {
+            let requestedScheme = requestedURL.scheme?.lowercased()
+            guard requestedScheme != "https" || scheme == "https" else { return false }
+            if !isPublicHost(host) {
+                let targetPort = url.port ?? (scheme == "https" ? 443 : 80)
+                let sourcePort = requestedURL.port ?? (requestedScheme == "https" ? 443 : 80)
+                guard targetPort == sourcePort else { return false }
+            }
+            return true
+        }
+        return scheme == "https" && isPublicHost(host)
     }
 
     func allows(_ url: URL) -> Bool {
-        guard let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme),
-              let host = url.host else { return false }
-        if requirePublicHTTPS { return scheme == "https" && Self.isPublicHost(host) }
-        if Self.normalizedHost(host) == requestedURL.host.map(Self.normalizedHost) {
-            return requestedURL.scheme?.lowercased() != "https" || scheme == "https"
-        }
-        return scheme == "https" && Self.isPublicHost(host)
+        Self.allowsDestination(url, from: requestedURL, requirePublicHTTPS: requirePublicHTTPS)
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask,
