@@ -23,6 +23,7 @@ struct ContentBlockerPipelineTests {
         try testSiteExclusionIgnoreSegment()
         try testDomainCaseNormalization()
         try testSpotifyAdFallback()
+        try testAdmiralTubiParamountCompatibility()
         try testCookieNoticesSgCookieOptinCompatibility()
         try testSlotOverflowAndBudgetRejection()
         try testCompilationProvenanceAndMigration()
@@ -441,6 +442,55 @@ struct ContentBlockerPipelineTests {
             for pat in spotifyRedirectFilters { check(!dnr.contains(where: { $0.condition.urlFilter == pat && applies($0, on: "open.spotify.com", type: "media") }), "Spotify DNR redirect skipped: \(pat)") }
             check(dnr.contains(where: { $0.condition.urlFilter == "||2mdn.net^" && applies($0, on: "example.com", type: "media") })
                   && dnr.contains(where: { $0.condition.urlFilter == "||ads.example/tag.js" && applies($0, on: "open.spotify.com", type: "script") }), "other-site and unrelated DNR redirects preserved")
+        }
+    }
+
+    private static func testAdmiralTubiParamountCompatibility() throws {
+        try withTempContainer("issue-1278-compat") { container, group in
+            let targets = ContentBlockerTargetManager.shared.allTargets(forPlatform: .iOS)
+            let ads = mkFilter("Ads", cat: .ads, rules: 10)
+            let privacy = mkFilter("Privacy", cat: .privacy, rules: 10)
+            try writeFilter(ads, """
+                ||g.doubleclick.net^
+                ||ad.doubleclick.net^
+                ||imasdk.googleapis.com^
+                ||ads.adrise.tv^$3p
+                .mp4$media,redirect=noopmp3-0.1s,domain=tubitv.com
+                """, in: container)
+            try writeFilter(privacy, """
+                ||adservice.google.
+                .doubleclick.net/$image
+                """, in: container)
+            let selected = [ads, privacy]
+            let ordered = ContentBlockerMappingService.orderedForCompilation(selected)
+            let mapping = ContentBlockerMappingService.distribute(selectedFilters: selected, across: targets)
+            let blockers = try targets.map { slot -> [[String: Any]] in
+                _ = try compileTarget(mapping[slot] ?? [], ordered: ordered, target: slot, all: targets, group: group, container: container)
+                return try readRules(slot.rulesFilename, in: container)
+            }
+
+            // 1. wwmt.com Admiral rotated CDN truescuba.com is blocked even without EasyPrivacy.
+            check(safariBlocks("https://truescuba.com/assets/g50s21rav/qu4.js", on: "wwmt.com", type: "script", in: blockers), "truescuba.com blocked on wwmt.com")
+            check(!safariBlocks("https://truescuba.com/assets/g50s21rav/qu4.js", on: "truescuba.com", type: "script", in: blockers), "truescuba.com 3p scoped")
+
+            // 2. Tubi native HLS fMP4 segments are not blocked or DNR-redirected in Safari.
+            check(!safariBlocks("https://nc-aka2.tubi.video/abc/123.mp4?hdntl=1", on: "tubitv.com", type: "media", in: blockers), "Tubi HLS mp4 allowed")
+            check(!safariBlocks("https://imasdk.googleapis.com/js/sdkloader/ima3.js", on: "tubitv.com", type: "script", in: blockers), "Tubi ima3.js allowed")
+            check(safariBlocks("https://ads.adrise.tv/ad.mp4", on: "tubitv.com", type: "media", in: blockers), "Tubi ads.adrise.tv still blocked")
+
+            typealias Rule = RemoveParamDNRRuleGenerator.DeclarativeRule
+            _ = try RemoveParamDNRRuleGenerator.saveRules(for: selected, disabledSites: [], blockedCount: false, groupIdentifier: "unused", containerURL: container)
+            let dnr = try JSONDecoder().decode([Rule].self, from: Data(contentsOf: container.appendingPathComponent(RemoveParamDNRRuleGenerator.rulesFilename)))
+            check(!dnr.contains(where: { $0.action.redirect?.extensionPath != nil && ($0.condition.domains?.contains("tubitv.com") == true) }), "Tubi .mp4 noopmp3 DNR redirect suppressed")
+
+            // 3. Paramount+ Google DAI streams and SDK dependencies punch through both Ads and Privacy blockers.
+            check(!safariBlocks("https://imasdk.googleapis.com/js/sdkloader/ima3_dai.js", on: "www.paramountplus.com", type: "script", in: blockers), "Paramount ima3_dai.js allowed")
+            check(!safariBlocks("https://pubads.g.doubleclick.net/ondemand/hls/content/123/vid/456/streams/789/master.m3u8", on: "www.paramountplus.com", type: "media", in: blockers), "Paramount DAI HLS stream allowed")
+            check(!safariBlocks("https://pubads.g.doubleclick.net/ondemand/dash/content/123/vid/456/streams/789/manifest.mpd", on: "www.paramountplus.com", type: "raw", in: blockers), "Paramount DAI DASH stream allowed")
+            check(!safariBlocks("https://ad.doubleclick.net/ddm/ad/pixel.gif", on: "www.paramountplus.com", type: "image", in: blockers), "Paramount doubleclick image allowed")
+            check(!safariBlocks("https://adservice.google.com/adsid/integrator.js", on: "www.paramountplus.com", type: "script", in: blockers), "Paramount adservice integrator allowed")
+            check(safariBlocks("https://pubads.g.doubleclick.net/ondemand/hls/content/123/vid/456/streams/789/time-events.json", on: "www.paramountplus.com", type: "raw", in: blockers), "Paramount DAI time-events.json still blocked")
+            check(safariBlocks("https://pubads.g.doubleclick.net/ondemand/hls/content/123/vid/456/streams/789/master.m3u8", on: "example.com", type: "media", in: blockers), "Unrelated site pubads still blocked")
         }
     }
 

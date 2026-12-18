@@ -172,7 +172,8 @@ private struct StoredTargetSourceRuleProvenance: Codable, Equatable {
     // 23: hide mobile top ad container on xnxx/xvideos.
     // 24: strip Facebook Watch/Reels ad breaks and sponsored entries and close ghost_owl DOM iframe bypasses (#1264).
     // 25: block sgalinski TYPO3 Cookie Optin (sg_cookie_optin / cookieOptin.js) when AdGuard Cookie Notices is enabled so hiding #SgCookieOptin does not leave pages inert (#1209).
-    public static let embeddedCompatibilityRulesVersion = "25"
+    // 26: block Admiral's rotated truescuba.com CDN, disable uBlock's broad .mp4 media redirect on tubitv.com for Safari native HLS fMP4 playback, and restore Paramount+ Google DAI compatibility rules (#1278).
+    public static let embeddedCompatibilityRulesVersion = "26"
     /// The engine and Safari level outputs are compiled for; see SafariVersionDetection.
     public static var compilerIdentity: String { SafariVersionDetection.compilerIdentity }
     public static var upgradeSignature: String {
@@ -240,13 +241,14 @@ topspeed.com,polygon.com,howtogeek.com,pocket-lint.com,cbr.com,thegamer.com,coll
 topspeed.com,polygon.com,howtogeek.com,pocket-lint.com,cbr.com,thegamer.com,collider.com,xda-developers.com,gamerant.com,screenrant.com,makeuseof.com,androidpolice.com,fextralife.com#$#body { overflow: auto !important; }
 topspeed.com,polygon.com,howtogeek.com,pocket-lint.com,cbr.com,thegamer.com,collider.com,xda-developers.com,gamerant.com,screenrant.com,makeuseof.com,androidpolice.com,fextralife.com#%#//scriptlet('prevent-fetch', 'adsbygoogle.js')
 
-! Admiral anti-adblock compatibility (#1197, #1238)
+! Admiral anti-adblock compatibility (#1197, #1238, #1278)
 ! uBO Privacy blocks Admiral's rotating CDN domains with header=/ipaddress=,
 ! which Safari Content Blocker cannot express, and EasyPrivacy's aeld/nostif
 ! patterns break when Admiral rotates minified variable names.
 ||landsizes.com^$script,3p
 ||maptensor.com^$script,3p
 ||clearyoureyes.com^$3p
+||truescuba.com^$3p
 ||cbs.com/xhr/admiral/
 ||succeedscene.com^$script,important,domain=foxnews.com|foxbusiness.com|wwmt.com|wzzm13.com|abcnews4.com|abc6onyourside.com|abc7amarillo.com|abc3340.com|abc45.com|abc10.com
 foxnews.com,foxbusiness.com,wwmt.com,wzzm13.com,abcnews4.com,abc6onyourside.com,abc7amarillo.com,abc3340.com,abc45.com,abc10.com##+js(acis, setTimeout, adblockerDisabled)
@@ -258,6 +260,25 @@ foxnews.com,foxbusiness.com##body > div:not(#wrapper):has(button:has-text(/Allow
 ! CBS video ad compatibility (from AdGuard Base; disables FreeWheel CSAI before player init)
 ||v.fwmrm.net/ad/$domain=cbs.com
 cbs.com##+js(json-prune, freeWheelAds)
+
+! Tubi uses native HLS fMP4 (.mp4) as media in Safari, unlike Chromium's fetch/MSE path (#1278).
+! Cancel uBlock's broad .mp4 media redirect on tubitv.com so movie segments are not replaced with noopmp3.
+.mp4$media,redirect=noopmp3-0.1s,domain=tubitv.com,badfilter
+@@.mp4$redirect,domain=tubitv.com
+@@||tubi.video^$media,domain=tubitv.com
+@@||cdn.adrise.tv/js/ads.js$domain=tubitv.com
+tubitv.com#%#//scriptlet('prevent-fetch', 'adrise.tv/js/ads.js')
+
+! Paramount+ Google DAI playback compatibility (from AdGuard Base for wBlock 4.0's uBO/EasyList defaults, #1278).
+@@||imasdk.googleapis.com/js/sdkloader/ima3_dai.js$domain=cbs.com|paramountplus.com|history.com
+@@||imasdk.googleapis.com/js/sdkloader/ima3.js$domain=paramountplus.com|tubitv.com
+@@||pubads.g.doubleclick.net/ondemand/*/content/*/vid/*/streams$domain=cbs.com|paramountplus.com|history.com
+@@||pubads.g.doubleclick.net/ondemand/hls/$domain=cbs.com|paramountplus.com|history.com
+||pubads.g.doubleclick.net/ondemand/*/content/*/vid/*/streams/*/time-events.json$important,domain=cbs.com|paramountplus.com|history.com
+@@||ad.doubleclick.net/ddm/ad/$image,domain=paramountplus.com
+@@||adservice.google.*/adsid/integrator.js$domain=paramountplus.com
+@@||sparrow.paramountplus.com/streamer/$xhr,1p
+paramountplus.com#%#//scriptlet('xml-prune', 'Period[id*="-roll-"][id*="-ad-"]', '', '/pubads\\.g\\.doubleclick\\.net\\/ondemand\\/.*\\/content\\/.*\\/vid\\/.*\\/streams\\/.*\\/manifest\\.mpd|pubads\\.g\\.doubleclick\\.net\\/ondemand\\/hls\\/.*\\.m3u8|dai\\.google\\.com\\/ondemand\\/dash\\/content\\/.*\\/manifest\\.mpd/')
 
 ! Pornhub mobile: the page pads #mobileContainer while the top ad slot exists,
 ! so hiding the slot leaves an empty block. Removing it drops the padding.

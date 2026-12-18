@@ -48,6 +48,12 @@ func safariBlocks(_ url: String, on host: String, type: String = "script", in bl
             if let only = trigger["if-domain"] as? [String], !onSite(only) { continue }
             if let except = trigger["unless-domain"] as? [String], onSite(except) { continue }
             if let pages = trigger["if-top-url"] as? [String], !pages.contains(where: { matches($0, page) }) { continue }
+            if let loadTypes = trigger["load-type"] as? [String], let urlHost = URL(string: url)?.host?.lowercased() {
+                let pageHost = host.lowercased()
+                let isFirstParty = urlHost == pageHost || urlHost.hasSuffix("." + pageHost) || pageHost.hasSuffix("." + urlHost)
+                let matchesLoadType = loadTypes.contains { ($0 == "first-party" && isFirstParty) || ($0 == "third-party" && !isFirstParty) }
+                if !matchesLoadType { continue }
+            }
             switch (rule["action"] as? [String: Any])?["type"] as? String {
             case "block": blocked = true
             case "ignore-previous-rules": blocked = false
