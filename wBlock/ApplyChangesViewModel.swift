@@ -106,16 +106,13 @@ class ApplyChangesViewModel: ObservableObject {
 
     func cancelProgressRun() {
         announcesOutcome = false
-        state = ApplyChangesState(mode: .result, isLoading: false)
+        state = ApplyChangesState(mode: .review, isLoading: false)
     }
 
     func updateIsLoading(_ isLoading: Bool) {
         state.isLoading = isLoading
         guard isLoading else { return }
-        if state.mode != .progress { state.mode = .progress }
-        state.failureMessage = ""
-        state.limitFixes = []
-        state.limitFixesMeasuring = false
+        state = ApplyChangesState(mode: .progress, isLoading: true, statusMessage: state.statusMessage)
         resetPhases()
     }
 

@@ -1319,16 +1319,20 @@ class AppFilterManager: ObservableObject {
                     let totalUpdated = updatedFilters + updatedScripts
                     if let completion, totalUpdated > 0 {
                         sheet.markFinished()
-                        self.showingApplyProgressSheet = false
+                        if !sheet.state.resultNeedsAttention {
+                            self.showingApplyProgressSheet = false
+                        }
                         if !wasWatching,
                            UserDefaults.standard.string(forKey: AppMode.storageKey) == AppMode.advanced.rawValue,
                            !sheet.state.resultNeedsAttention, self.failedReloadTargets.isEmpty {
                             self.showingAppliedBanner = true
                         }
+                    } else if failedScripts > 0 {
+                        sheet.markFinished()
                     } else {
                         sheet.updateIsLoading(false)
                         self.showingApplyProgressSheet = false
-                        if wasWatching, completion != nil, failedScripts == 0 {
+                        if wasWatching, completion != nil {
                             self.showingNoUpdatesAlert = true
                         }
                     }

@@ -100,13 +100,18 @@ enum SafariExtensionSetupSupport {
         if #available(iOS 26.2, *) {
             SFSafariSettings.openExtensionsSettings(
                 forIdentifiers: [scriptsExtensionIdentifier]
-            ) { _ in }
+            ) { error in
+                guard error != nil else { return }
+                Task { @MainActor in
+                    if let url = URL(string: UIApplication.openSettingsURLString) {
+                        UIApplication.shared.open(url)
+                    }
+                }
+            }
             return
         }
 
-        if let url = URL(string: "App-prefs:SAFARI&path=EXTENSIONS") {
-            UIApplication.shared.open(url)
-        } else if let url = URL(string: "App-prefs:") {
+        if let url = URL(string: UIApplication.openSettingsURLString) {
             UIApplication.shared.open(url)
         }
         #endif
