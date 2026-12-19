@@ -1190,6 +1190,23 @@ for (const [label, filePath] of BACKGROUND_FILES) {
   check("menu requires popup sender, zapper binds content host, errors omit rules:[], and setStyles inserts sanitized USER CSS",
     crossMenu.ok === false && lastSync?.hostname === "app.example" && crossZapper.ok === false && !("rules" in crossZapper)
       && styled.ok === true && secBg.cssInserted.some((i) => i.origin === "USER" && i.css === ".ad { display: none !important; }"));
+
+  // WebKit bug 262491: subframe CSS must never call scripting.insertCSS (which leaks into the top frame and breaks #@# exceptions)
+  const subBg = loadBg({
+    nativeHandler: (m) => m?.type === "InitContentScript"
+      ? { payload: makeConfig([".ad_banner"], 1, [], [], { styles: [".promo { opacity: 0 !important; }"] }) }
+      : undefined,
+  });
+  const subSender = { tab: { id: 7, url: "https://m.clien.net/service/board/park/19310889" }, frameId: 42, url: "https://platform.twitter.com/widgets/widget_iframe.html" };
+  const subInit = await subBg.onMessage({ type: "InitContentScript", includeUserScripts: false }, subSender);
+  const subRestore = await subBg.onMessage({ action: "wblock:restoreFrameStyles" }, subSender);
+  const subZapper = await subBg.onMessage({ action: "wblock:zapper:setStyles", selectors: [".ad_banner"] }, subSender);
+  check("subframe Init/restore/zapper never call insertCSS and return subframe styles in payload",
+    subBg.cssInserted.length === 0
+      && JSON.stringify(subInit?.payload?.css) === '[".ad_banner"]'
+      && JSON.stringify(subInit?.payload?.styles) === '[".promo { opacity: 0 !important; }"]'
+      && subRestore?.restored === false && subRestore?.state === "invalid"
+      && subZapper?.ok === false);
 }
 
 suite.finish();

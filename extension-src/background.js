@@ -339,9 +339,11 @@
     const partitioned = partitionProcedural(procedural);
     if (frameId === 0 && !incognito && url) syncWarmProcedural(url, partitioned.isolated);
     const pending = [
-      runScriptlets(target, configuration.scriptlets || [], url, configuration.scriptlets_host_wide === true, incognito),
-      insertFrameStyles(target, configuration, expectedOrigin)
+      runScriptlets(target, configuration.scriptlets || [], url, configuration.scriptlets_host_wide === true, incognito)
     ];
+    // WebKit insertCSS with non-zero frameIds leaks user stylesheets into the top frame (WebKit bug 262491),
+    // defeating top-frame #@# exceptions when third-party iframes load. Subframes apply styles in-frame instead.
+    if (frameId === 0) pending.push(insertFrameStyles(target, configuration, expectedOrigin));
     if (procedural.length > 0) pending.push(applyProcedural(target, partitioned, expectedOrigin));
     return Promise.allSettled(pending).then(results => {
       for (const result of results) {
@@ -904,17 +906,15 @@
   };
   const restoreFrameStyles = async sender => {
     const tabId = sender.tab?.id, frameId = sender.frameId, url = sender.url || '';
-    if (!Number.isInteger(tabId) || !Number.isSafeInteger(frameId) || frameId < 0 || !/^https?:\/\//.test(url)) {
+    if (!Number.isInteger(tabId) || frameId !== 0 || !/^https?:\/\//.test(url)) {
       return { restored: false, state: "invalid" };
     }
-    const resolved = await resolveFrameConfiguration(frameLookupMessage(sender, false), url, frameId === 0 ? undefined : sender.tab.url, true, tabId);
+    const resolved = await resolveFrameConfiguration(frameLookupMessage(sender, false), url, undefined, true, tabId);
     if (resolved.error) return { restored: false, state: "error", error: resolved.error };
     const { configuration } = resolved;
     if (configuration.disabled === true || configuration.paused === true) return { restored: false, state: "inactive" };
-    if (frameId === 0) {
-      const current = await browser.tabs.get(tabId).catch(() => null);
-      if (!current || current.url !== url) return { restored: false, state: "stale" };
-    }
+    const current = await browser.tabs.get(tabId).catch(() => null);
+    if (!current || current.url !== url) return { restored: false, state: "stale" };
     const { state, error } = await insertFrameStyles({ tabId, frameIds: [frameId] }, configuration, httpOrigin(url));
     return { restored: state === "applied", state, error };
   };
@@ -1760,7 +1760,7 @@
     }
     if (action === "wblock:zapper:setStyles") {
       const tabId = sender?.tab?.id, frameId = sender?.frameId;
-      if (typeof tabId !== "number" || !Number.isSafeInteger(frameId) || frameId < 0 || !httpOrigin(frameHttpUrl(sender))
+      if (typeof tabId !== "number" || frameId !== 0 || !httpOrigin(frameHttpUrl(sender))
         || isCloudflareChallengeURL(sender.url) || typeof browser.scripting?.insertCSS !== "function") {
         return { ok: false, error: "Invalid zapper style target" };
       }
@@ -2091,7 +2091,13 @@
       if (applies) {
         try {
           const failedScriptlets = await applyConfiguration(tabId, frameId, configuration, url, incognito);
-          if (failedScriptlets.length > 0) response.payload = { scriptlets: failedScriptlets };
+          const payload = {};
+          if (failedScriptlets.length > 0) payload.scriptlets = failedScriptlets;
+          if (frameId !== 0) {
+            if (configuration.css?.length > 0) payload.css = configuration.css;
+            if (configuration.styles?.length > 0) payload.styles = configuration.styles;
+          }
+          if (Object.keys(payload).length > 0) response.payload = payload;
         } catch (error) {
           if (!isSkippedTarget(error)) logError('[wBlock] Failed to apply configuration for ', url, errMsg(error));
         }

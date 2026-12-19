@@ -95,6 +95,8 @@
     let styleEl = null;
     const emitted = new Set();
     const sync = () => {
+      const host = document.head || document.documentElement;
+      if (!host) return;
       let cssChanged = false;
       for (let i = 0; i < rules.length; i += 1) {
         const attr = `data-wblock-r-${i}`;
@@ -112,7 +114,7 @@
       if (!styleEl) {
         styleEl = document.createElement('style');
         styleEl.setAttribute('type', 'text/css');
-        (document.head || document.documentElement).appendChild(styleEl);
+        host.appendChild(styleEl);
         pageStyleApplied = true;
       }
       styleEl.textContent = [...emitted].map(i => {
@@ -128,10 +130,11 @@
   const applyConfiguration = configuration => {
     try {
       const isHttp = location.protocol.startsWith('http');
+      const isTopFrame = window.top === window;
       const selectors = configuration.css || [];
       const styles = configuration.styles || [];
       if (selectors.length > 0 || styles.length > 0) {
-        if (isHttp) void requestFrameStyles();
+        if (isHttp && isTopFrame) void requestFrameStyles();
         else applyBlankFrameRules(selectors, styles);
       }
       const procedural = configuration.procedural || [];
@@ -319,7 +322,7 @@
   window.addEventListener('pageshow', event => {
     if (!event || !event.isTrusted || !event.persisted) return;
     if (topFrameMessageListener) browser.runtime.onMessage.addListener(topFrameMessageListener);
-    void restoreFrameStyles();
+    if (window.top === window) void restoreFrameStyles();
   });
   main().catch(error => {
     console.error(`[wBlock] Error in content script: ${(error && error.stack) || error}`);

@@ -287,6 +287,24 @@ const backgroundSource = readRepo("wBlock Scripts (iOS)", "Resources", "backgrou
   await bounded.timers.advance(15000);
   check("non-error restore is not retried; persistent errors cap at 4 retries (5 total)",
     skipped.restores().length === 1 && bounded.restores().length === 5);
+
+  // HTTP subframes apply payload styles in-frame without requesting top-leaking insertCSS
+  const subAttrs = new Map();
+  const subFrame = makeContentHarness({
+    source: contentSource, href: "https://platform.twitter.com/widgets/widget_iframe.html", topLevel: false, fakeTimers: true,
+    sendMessage: (m) => (m?.type === "InitContentScript"
+      ? { type: "InitContentScript", disabled: false, paused: false, payload: { css: [".ad_banner"], styles: [], procedural: [], scriptlets: [] } }
+      : {}),
+  });
+  subFrame.document.querySelectorAll = (sel) => (sel === ".ad_banner" ? [{ setAttribute: (k, v) => subAttrs.set(k, v) }] : []);
+  await settle();
+  for (const fn of subFrame.winListeners.get("pageshow") || []) fn({ persisted: true, isTrusted: true });
+  await settle();
+  check("HTTP subframe applies payload CSS in-frame and never sends restoreFrameStyles",
+    subFrame.styles().length === 1
+      && subFrame.styles()[0].textContent.includes('data-wblock-r-0="1"')
+      && subAttrs.get("data-wblock-r-0") === "1"
+      && !subFrame.messages.some((m) => m?.action === "wblock:restoreFrameStyles"));
 }
 
 // 7. set-cookie & set-cookie-reload scriptlets + cosmetic.rs SAFE_COOKIE_VALUES sync (#1169)
