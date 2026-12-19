@@ -437,9 +437,8 @@ pub struct Plan {
     /// Per target, the blocker `pack` compiled last, with its fingerprint, for
     /// `compile_unless` to take. Empty unless `pack_output_budget` is set.
     pack_outputs: Mutex<Vec<Option<(u64, TargetOutput)>>>,
-    /// Per-target `#836` replicated rules, computed at most once per plan.
-    /// Depends only on immutable inputs and `p.shared` records (never on `wide`,
-    /// `duplicates`, or `extras`).
+    /// Per-target `#836` replicated rules, lazily computed for the current
+    /// `self.wide` packing and cleared whenever `pack()` changes `self.wide`.
     replicated_cache: Vec<OnceLock<Vec<Rule>>>,
 }
 
@@ -836,6 +835,7 @@ impl Plan {
         // The original shard assignments can split blocks the wide optimization
         // keeps together. Compile that valid fallback before declaring failure.
         self.wide = None;
+        self.reset_replicated_cache();
         self.duplicates = self.duplicate_rules();
         sizes = self.sizes();
         crate::cancel::check();
@@ -942,10 +942,18 @@ impl Plan {
         self.measure(budget)
     }
 
+    /// Drops cached replicated rules after `pack()` mutates `self.wide`.
+    fn reset_replicated_cache(&mut self) {
+        for slot in &mut self.replicated_cache {
+            slot.take();
+        }
+    }
+
     /// Each blocker's size under the current shares, one compile each, or
     /// None once `budget` compiles are spent.
     fn measure(&mut self, budget: &mut usize) -> Option<Vec<Size>> {
         *budget = budget.checked_sub(1)?;
+        self.reset_replicated_cache();
         self.duplicates = self.duplicate_rules();
         Some(self.sizes())
     }
@@ -1319,7 +1327,7 @@ impl Plan {
                 if whole {
                     self.text_hashes[list].hash(&mut h);
                 } else {
-                    for p in self.parsed[list].records().filter(|p| !p.shared && self.holds(target, list, p)) {
+                    for p in self.parsed[list].records().filter(|p| self.holds(target, list, p)) {
                         self.line(list, p).hash(&mut h);
                     }
                 }
@@ -4392,6 +4400,75 @@ mod tests {
             let _ = Plan::with_cache(req, &cache);
         }
         assert_eq!(cache.entries().len(), 4);
+    }
+
+    #[test]
+    fn wide_fallback_refreshes_replicated_cosmetic_exceptions() {
+        let mut left = String::new();
+        for i in 0..12 {
+            left.push_str(&format!("||blk-{i}.example^\n"));
+        }
+        left.push_str("##.promo-slot\n");
+        let right = "example.org#@#.promo-slot\n";
+        let mut req = two_list_request(&left, right, json!({}));
+        req.limits = Limits { rules: 1, bytes: 0 };
+        clear_pack_cache();
+        let first = Plan::with_cache(req.clone(), &ParseCache::default());
+        assert!(first.wide.is_none(), "tight limit should fall back past wide packing");
+        let second = Plan::with_cache(req, &ParseCache::default());
+        assert_eq!(first.fingerprint(0, &[]), second.fingerprint(0, &[]));
+        let target0 = first.compile_target(0, &[]);
+        assert!(
+            target0.output.webkit.as_str().contains("\"*example.org\""),
+            "fallback target must still replicate cross-slot cosmetic exceptions"
+        );
+    }
+
+    #[test]
+    fn cosmetic_target_fingerprint_tracks_held_cosmetic_exceptions() {
+        let mut base = String::new();
+        for i in 0..10 {
+            base.push_str(&format!("||net-{i}.example^\n"));
+        }
+        base.push_str("##.promo-slot\n");
+        let with_exc = format!("{base}example.org#@#.promo-slot\n");
+
+        let make = |text: String| PlanRequest {
+            safari: (18, 0),
+            lists: vec![ListSpec {
+                id: "main".into(),
+                text,
+                path: None,
+                cache_key: None,
+                trusted: false,
+                scope: SiteScope::default(),
+            }],
+            targets: vec![
+                TargetSpec { slot: 1, lists: vec![TargetList { list: 0, shard: None }], extras: Vec::new() },
+                TargetSpec { slot: 2, lists: Vec::new(), extras: Vec::new() },
+            ],
+            cosmetics: CosmeticScope::default(),
+            limits: Limits::default(),
+            extras: Vec::new(),
+            known_targets: Vec::new(),
+            cache_pack_outputs_max_bytes: 0,
+            pack_max_concurrency: 0,
+            retain_parse_cache: false,
+            skip_pack: false,
+        };
+
+        clear_pack_cache();
+        let before = Plan::with_cache(make(base), &ParseCache::default());
+        let ct = before.wide.as_ref().and_then(|w| w.cosmetic_target).expect("dedicated cosmetic slot");
+        assert!(before.assigned(ct, 0).is_none(), "cosmetic slot must not directly own the list");
+        let fp_before = before.fingerprint(ct, &[]);
+
+        clear_pack_cache();
+        let after = Plan::with_cache(make(with_exc), &ParseCache::default());
+        assert_eq!(after.wide.as_ref().and_then(|w| w.cosmetic_target), Some(ct));
+        assert_ne!(after.fingerprint(ct, &[]), fp_before, "cosmetic slot fingerprint must change when held exceptions change");
+        let compiled = after.compile_unless(ct, &[], Some(fp_before)).expect("stale cosmetic slot must recompile");
+        assert!(compiled.output.webkit.as_str().contains("\"*example.org\""));
     }
 }
 
