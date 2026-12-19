@@ -27,6 +27,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: refs/tags/${{ inputs.release_tag || github.ref_name }}
+          persist-credentials: false
 
       - name: Build the engine library
         uses: ./.github/actions/wbe-xcframework
@@ -59,6 +60,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: refs/tags/${{ inputs.release_tag || github.ref_name }}
+          persist-credentials: false
 
       - name: Build the engine library
         uses: ./.github/actions/wbe-xcframework
