@@ -24,7 +24,9 @@ struct SettingsView: View {
     @State private var deferStatusPillsSyncOnModeChange = false
     @State private var isListNearTop = false
     #endif
+    #if os(macOS)
     @Environment(\.openURL) private var openURL
+    #endif
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private static let autoUpdateIntervalPresets: [Double] = [1, 2, 4, 6, 12, 24, 48, 72, 168]
     static let reportIssueURL = URL(string: "https://github.com/0xCUB3/wBlock/issues/new?template=bug-report.yml")!
@@ -1002,12 +1004,11 @@ struct SettingsView: View {
             .buttonStyle(.plain)
             .background(MacHelpMenuAnchorView())
             #else
-            Menu {
-                Button { openURL(Self.reportIssueURL) } label: { Label("Report an Issue", systemImage: "exclamationmark.triangle") }
-                Button { openURL(Self.featureRequestURL) } label: { Label("Request a Feature", systemImage: "lightbulb") }
-                Button { openURL(Self.contactURL) } label: { Label("Discord", systemImage: "bubble.left") }
+            NavigationLink {
+                helpAndSupportDetail
+                    .swipeBackNavigationCompat()
             } label: {
-                SettingsRowLabel("Help & Support", accessory: .popover)
+                SettingsRowLabel("Help & Support", accessory: .push)
             }
             #endif
             if appMode == .advanced {
@@ -1034,6 +1035,27 @@ struct SettingsView: View {
         }
         #endif
     }
+
+    #if os(iOS)
+    private var helpAndSupportDetail: some View {
+        List {
+            Section {
+                Link(destination: Self.reportIssueURL) {
+                    Label("Report an Issue", systemImage: "exclamationmark.triangle")
+                }
+                Link(destination: Self.featureRequestURL) {
+                    Label("Request a Feature", systemImage: "lightbulb")
+                }
+                Link(destination: Self.contactURL) {
+                    Label("Discord", systemImage: "bubble.left")
+                }
+            }
+        }
+        .unifiedTabListStyle()
+        .topScrollEdgeEffectCompat()
+        .pageTitle("Help & Support")
+    }
+    #endif
 
     #if os(macOS)
     private func presentMacHelpAndSupportMenu() {

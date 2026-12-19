@@ -55,32 +55,8 @@ struct SettingsRowLabel: View {
         }
         .contentShape(Rectangle())
         #else
-        // iOS lists draw disclosure chevrons for NavigationLink only, so a
-        // sheet-presenting button borrows one to read the same way.
         if let systemImage {
-            if accessory == .popover {
-                Label {
-                    HStack {
-                        Text(title)
-                        Spacer()
-                        Image(systemName: "chevron.right")
-                            .font(.footnote.weight(.semibold))
-                            .foregroundStyle(.tertiary)
-                    }
-                } icon: {
-                    Image(systemName: systemImage)
-                }
-            } else {
-                Label(title, systemImage: systemImage)
-            }
-        } else if accessory == .popover {
-            HStack {
-                Text(title)
-                Spacer()
-                Image(systemName: "chevron.right")
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(.tertiary)
-            }
+            Label(title, systemImage: systemImage)
         } else {
             Text(title)
         }
