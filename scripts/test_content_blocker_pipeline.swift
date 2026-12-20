@@ -460,6 +460,7 @@ struct ContentBlockerPipelineTests {
             try writeFilter(privacy, """
                 ||adservice.google.
                 .doubleclick.net/$image
+                ||kameleoon.eu^$third-party
                 """, in: container)
             let selected = [ads, privacy]
             let ordered = ContentBlockerMappingService.orderedForCompilation(selected)
@@ -503,6 +504,19 @@ struct ContentBlockerPipelineTests {
             }
             check(gntCssSelectors.contains(where: { $0.contains("div.pub") })
                   && gntCssSelectors.contains(where: { $0.contains("div[id^=\"gam-\"]") }), "Generation-NT native css-display-none rules emitted (#1281)")
+
+            // 5. Heise Kameleoon anti-flicker compatibility keeps Safari Reader working without unblocking tracking (#1284).
+            let allAdvanced = targets.compactMap {
+                try? String(contentsOf: container.appendingPathComponent($0.rulesFilename + ".advanced.txt"), encoding: .utf8)
+            }.joined(separator: "\n")
+            let allBaseAdvanced = targets.compactMap {
+                let baseName = $0.rulesFilename.replacingOccurrences(of: ".json", with: ".base.json.advanced.txt")
+                return try? String(contentsOf: container.appendingPathComponent(baseName), encoding: .utf8)
+            }.joined(separator: "\n")
+            let combinedAdvanced = allAdvanced + "\n" + allBaseAdvanced
+            check(combinedAdvanced.contains("kameleoonDisplayPageTimeOut"), "Heise Kameleoon set-constant scriptlet emitted (#1284)")
+            check(combinedAdvanced.contains("kameleoonLoadingStyleSheet"), "Heise Kameleoon style removal emitted (#1284)")
+            check(safariBlocks("https://yxsu5ufd2m.kameleoon.eu/engine.js", on: "www.heise.de", type: "script", in: blockers), "Heise Kameleoon tracker remains blocked (#1284)")
         }
     }
 
