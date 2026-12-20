@@ -106,9 +106,17 @@ const check = (name, cond, detail = '') => { if (!cond) failures.push(detail ? `
   const cm = read('wBlock/Resources/CodeMirror/codemirror.html'), zapperVC = read('wBlock Zapper (iOS)/ZapperViewController.swift');
   check('codemirror.html uses Apple system colors and hover media guard', cm.includes('-apple-system-label') && cm.includes('@media (hover: hover)'),
     'Use Apple system label colors and @media (hover: hover) in codemirror.html');
-  check('CodeMirror uses non-sticky gutters so transparent line numbers do not overlap scrolled text',
-    read('scripts/codemirror-build/editor.js').includes('gutters({ fixed: false })') && read('wBlock/Resources/CodeMirror/codemirror.bundle.js').includes('fixed:!1'),
-    'Keep gutters({ fixed: false }) in scripts/codemirror-build/editor.js and rebuild codemirror.bundle.js');
+  check('CodeMirror uses sticky gutters with opaque scrolled backdrop so line numbers stay pinned without overlapping text',
+    read('scripts/codemirror-build/editor.js').includes('gutters({ fixed: true })')
+      && read('scripts/codemirror-build/editor.js').includes('cm-scrolled-x')
+      && cm.includes('--cm-gutter-scrolled-background')
+      && read('wBlock/Resources/CodeMirror/codemirror.bundle.js').includes('cm-scrolled-x')
+      && !read('wBlock/Resources/CodeMirror/codemirror.bundle.js').includes('fixed:!1'),
+    'Keep sticky gutters({ fixed: true }) with cm-scrolled-x opaque backdrop in editor.js and codemirror.html and rebuild codemirror.bundle.js');
+  check('iOS < 17 compact search pins an inline bar instead of ignoring isPresented',
+    read('wBlock/SwiftUICompatibility.swift').includes('LegacyInlineSearchBarModifier')
+      && read('wBlock/SwiftUICompatibility.swift').includes('#available(iOS 17.0, macOS 14.0, *)'),
+    'Keep LegacyInlineSearchBarModifier for compact iOS 15-16 and #available(iOS 17.0, macOS 14.0, *) in SwiftUICompatibility.swift');
   check('CodeMirror uses adaptive dark/light syntax colors instead of light-only defaultHighlightStyle (#1279)',
     cm.includes('--cm-syntax-keyword') && cm.split('@media (prefers-color-scheme: dark)')[1]?.includes('--cm-syntax-keyword')
       && !read('scripts/codemirror-build/editor.js').includes('defaultHighlightStyle')

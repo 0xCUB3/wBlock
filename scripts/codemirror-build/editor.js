@@ -87,6 +87,7 @@ function theme() {
     ".cm-selectionBackground": { backgroundColor: "var(--cm-selection)" },
     // Line numbers select their line on tap; they aren't text to select (#975).
     ".cm-gutters": { backgroundColor: "var(--cm-gutter-background)", color: "var(--cm-gutter-foreground)", border: "none", paddingRight: "8px", userSelect: "none", WebkitUserSelect: "none", cursor: "default" },
+    "&.cm-scrolled-x .cm-gutters": { backgroundColor: "var(--cm-gutter-scrolled-background)", boxShadow: "inset -0.5px 0 0 var(--cm-border)" },
     ".cm-activeLine": { backgroundColor: "var(--cm-active-line)" },
     ".cm-activeLineGutter": { backgroundColor: "var(--cm-active-line)" },
     ".cm-search": { backgroundColor: "var(--cm-panel-background)", borderBottom: "1px solid var(--cm-border)", padding: "8px 12px", color: "var(--cm-foreground)" },
@@ -223,9 +224,10 @@ function selectLine(view, line, event) {
 function baseExtensions() {
   return [
     history(),
-    // The gutter shares the transparent sheet background, so pinning it with
-    // position: sticky lets horizontally scrolled lines slide underneath it.
-    gutters({ fixed: false }),
+    // Keep line numbers pinned on horizontal scroll; stickyGutterBackdrop gives
+    // the gutter an opaque surface once scrolled so code never bleeds through.
+    gutters({ fixed: true }),
+    stickyGutterBackdrop,
     lineNumbers({ domEventHandlers: { mousedown: selectLine } }),
     isTouch ? [] : drawSelection(),
     highlightActiveLine(),
@@ -280,6 +282,32 @@ function baseExtensions() {
     }),
   ];
 }
+
+// Keep the gutter transparent at rest so the sheet's own surface shows through
+// cleanly, then apply an opaque surface and hairline once scrolled horizontally
+// so scrolled lines never overlap the sticky line numbers.
+const stickyGutterBackdrop = ViewPlugin.fromClass(class {
+  constructor(editorView) {
+    this.view = editorView;
+    this.scrolled = false;
+    this.onScroll = () => this.sync();
+    editorView.scrollDOM.addEventListener("scroll", this.onScroll, { passive: true });
+    this.sync();
+  }
+  update(update) {
+    if (update.geometryChanged || update.docChanged) this.sync();
+  }
+  sync() {
+    const next = this.view.scrollDOM.scrollLeft > 0.5;
+    if (next === this.scrolled) return;
+    this.scrolled = next;
+    this.view.dom.classList.toggle("cm-scrolled-x", next);
+  }
+  destroy() {
+    this.view.scrollDOM.removeEventListener("scroll", this.onScroll);
+    this.view.dom.classList.remove("cm-scrolled-x");
+  }
+});
 
 // "3 of 120" beside the Find field (#1100). The count is kept per query and
 // document; moving between matches only looks up the selected one.
@@ -438,7 +466,10 @@ window.wblockEditor = {
   setLineWrapping(enabled) {
     reconfigure(lineWrappingCompartment, enabled ? EditorView.lineWrapping : []);
     document.body.classList.toggle("cm-wrap-lines", !!enabled);
-    if (enabled && view) view.scrollDOM.scrollLeft = 0;
+    if (enabled && view) {
+      view.scrollDOM.scrollLeft = 0;
+      view.dom.classList.remove("cm-scrolled-x");
+    }
   },
   setDocument(text, markClean = false, lineKinds = {}) {
     if (!view) return;

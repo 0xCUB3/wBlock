@@ -156,11 +156,21 @@ private struct SearchableCompatModifier: ViewModifier {
         if #available(iOS 26.0, macOS 26.0, *), usesToolbarSearchField {
             content
                 .modifier(SearchKeyboardDismissal(isPresented: isPresented))
-        } else if #available(iOS 17.1, macOS 14.1, *) {
+        } else if #available(iOS 17.0, macOS 14.0, *) {
             content
                 .searchable(text: text, isPresented: isPresented, placement: placement, prompt: prompt)
                 .searchKeepsBarCompat()
                 .modifier(SearchKeyboardDismissal(isPresented: isPresented))
+        } else if usesToolbarSearchField {
+            #if os(iOS)
+            content
+                .modifier(LegacyInlineSearchBarModifier(text: text, isPresented: isPresented, prompt: prompt))
+                .modifier(SearchKeyboardDismissal(isPresented: isPresented))
+            #else
+            content
+                .searchable(text: text, placement: placement, prompt: prompt)
+                .modifier(SearchKeyboardDismissal(isPresented: isPresented))
+            #endif
         } else {
             content
                 .searchable(text: text, placement: placement, prompt: prompt)
@@ -168,6 +178,84 @@ private struct SearchableCompatModifier: ViewModifier {
         }
     }
 }
+
+#if os(iOS)
+/// Compact iPhone search on iOS 15–16, where `.searchable` has no `isPresented`
+/// binding and stays hidden at the top of a scrolled list when the toolbar
+/// search button is tapped. Keeps `if isPresented` inside `safeAreaInset` so
+/// the wrapped list never loses its identity or scroll position.
+private struct LegacyInlineSearchBarModifier: ViewModifier {
+    @Binding var text: String
+    @Binding var isPresented: Bool
+    let prompt: LocalizedStringKey
+
+    func body(content: Content) -> some View {
+        content
+            .safeAreaInset(edge: .top, spacing: 0) {
+                if isPresented {
+                    LegacyInlineSearchBar(text: $text, isPresented: $isPresented, prompt: prompt)
+                        .background(.bar)
+                        .overlay(alignment: .bottom) { Divider() }
+                        .transition(.move(edge: .top).combined(with: .opacity))
+                }
+            }
+            .animation(Motion.fade, value: isPresented)
+    }
+}
+
+private struct LegacyInlineSearchBar: View {
+    @Binding var text: String
+    @Binding var isPresented: Bool
+    let prompt: LocalizedStringKey
+    @FocusState private var isFocused: Bool
+
+    var body: some View {
+        HStack(spacing: 8) {
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass")
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+                TextField(prompt, text: $text)
+                    .focused($isFocused)
+                    .submitLabel(.search)
+                    .autocorrectionDisabled()
+                    .textInputAutocapitalization(.never)
+                if !text.isEmpty {
+                    Button {
+                        text = ""
+                        isFocused = true
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(Text("Clear"))
+                }
+            }
+            .padding(.horizontal, 10)
+            .frame(height: 36)
+            .background(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(Color(uiColor: .tertiarySystemFill))
+            )
+
+            Button("Cancel") {
+                isFocused = false
+                text = ""
+                withAnimation(Motion.fade) { isPresented = false }
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+        .onAppear {
+            isFocused = true
+            DispatchQueue.main.async {
+                if isPresented { isFocused = true }
+            }
+        }
+    }
+}
+#endif
 
 extension View {
     @ViewBuilder
