@@ -62,10 +62,7 @@ public enum FilterUpdatePopupStatus {
     private static let ownerTokenKey = "wblock.filterUpdatePopup.ownerToken"
     public static let requestNotificationName = "skula.wBlock.filter-update-requested"
     private static let staleAfter: TimeInterval = 300
-    private static let lock = NSLock()
     private static let lockFilename = "filter-update-popup.lock"
-    /// Callers can run on the main actor, so a contended lock must give up.
-    private static let lockTimeoutSeconds: TimeInterval = 2
 
     public static func beginIfIdle(
         groupIdentifier: String = GroupIdentifier.shared.value,
@@ -128,13 +125,14 @@ public enum FilterUpdatePopupStatus {
 
     public static func consumeUpdateRequest(
         groupIdentifier: String = GroupIdentifier.shared.value,
+        now: Date = Date(),
         lockDirectory: URL? = nil
     ) -> ClaimToken? {
         withStateLock(groupIdentifier: groupIdentifier, lockDirectory: lockDirectory) {
             guard let defaults = UserDefaults(suiteName: groupIdentifier) else { return nil }
             defaults.synchronize()
             guard defaults.bool(forKey: requestKey),
-                  defaults.string(forKey: stateKey) == State.running.rawValue,
+                  snapshot(unlockedDefaults: defaults, now: now).state == .running,
                   let rawToken = defaults.string(forKey: ownerTokenKey),
                   !rawToken.isEmpty
             else { return nil }
@@ -252,18 +250,7 @@ public enum FilterUpdatePopupStatus {
         lockDirectory: URL?,
         _ operation: () -> T
     ) -> T? {
-        lock.lock()
-        defer { lock.unlock() }
-
-        #if canImport(Darwin)
-        let directory = lockDirectory
-            ?? FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: groupIdentifier)
-        guard let directory else { return nil }
-        let lockURL = directory.appendingPathComponent(lockFilename, isDirectory: false)
-        return try? FileLock.withLock(at: lockURL, timeout: lockTimeoutSeconds, operation)
-        #else
-        return operation()
-        #endif
+        PopupStateLock.withLock(groupIdentifier: groupIdentifier, filename: lockFilename, lockDirectory: lockDirectory, operation)
     }
 
     private static func snapshot(unlockedDefaults defaults: UserDefaults, now: Date) -> Snapshot {
@@ -284,5 +271,28 @@ public enum FilterUpdatePopupStatus {
             updatedFilters: max(0, defaults.integer(forKey: updatedFiltersKey)),
             error: defaults.string(forKey: errorKey)
         )
+    }
+}
+
+// Serialize each popup transaction in the host and extension. Keep the existing
+// filter-update filename so older helpers still contend on the same lock.
+enum PopupStateLock {
+    private static let lock = NSLock()
+
+    static func withLock<T>(
+        groupIdentifier: String, filename: String, lockDirectory: URL? = nil, _ operation: () -> T
+    ) -> T? {
+        lock.lock()
+        defer { lock.unlock() }
+
+        #if canImport(Darwin)
+        let directory = lockDirectory
+            ?? FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: groupIdentifier)
+        guard let directory else { return nil }
+        let lockURL = directory.appendingPathComponent(filename, isDirectory: false)
+        return try? FileLock.withLock(at: lockURL, timeout: 2, operation)
+        #else
+        return operation()
+        #endif
     }
 }

@@ -12,6 +12,10 @@ enum CloudSyncInlineFilterContents {
             return contents
         }.value
     }
+
+    static func write(_ content: String, to fileURL: URL) throws {
+        try content.write(to: fileURL, atomically: true, encoding: .utf8)
+    }
 }
 
 enum CloudSyncCustomFilterReconciler {
@@ -249,5 +253,116 @@ enum CloudSyncMerge {
         merged.subtract(baselineSet.subtracting(localSet))
         merged.formUnion(localSet.subtracting(baselineSet))
         return merged.sorted()
+    }
+}
+
+/// Pure normalization, three-way merge, and batch-apply planning for element zapper state.
+/// Computing `hostsToDelete` from the exact live snapshot merged against prevents a
+/// concurrent Safari-popup write from being deleted and tombstoned mid-sync.
+enum CloudSyncZapperReconciler {
+    struct ApplyPlan: Equatable, Sendable {
+        let hostsToDelete: [String]
+        let rulesByHost: [String: [String]]
+        let disabledByHost: [String: Bool]?
+        let didMutateBlockingState: Bool
+    }
+
+    static func normalizedHost(_ host: String) -> String {
+        DisabledSitesNormalizer.normalizedDomain(host)
+            ?? host.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    }
+
+    static func normalizedRules(_ rulesByDomain: [String: [String]]) -> [String: [String]] {
+        var normalized: [String: [String]] = [:]
+        for (domain, rules) in rulesByDomain {
+            let trimmedDomain = domain.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmedDomain.isEmpty else { continue }
+            let cleanedRules = Array(Set(rules.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty })).sorted()
+            if !cleanedRules.isEmpty { normalized[trimmedDomain] = cleanedRules }
+        }
+        return normalized
+    }
+
+    static func rulesByStoredHost(_ rulesByHost: [String: [String]]) -> [String: [String]] {
+        var rekeyed: [String: [String]] = [:]
+        for (host, rules) in rulesByHost {
+            let key = normalizedHost(host)
+            guard !key.isEmpty else { continue }
+            rekeyed[key, default: []] += rules
+        }
+        return normalizedRules(rekeyed)
+    }
+
+    static func mergeRules(
+        local: [String: [String]],
+        baseline: [String: [String]],
+        remote: [String: [String]]
+    ) -> [String: [String]] {
+        let local = rulesByStoredHost(local)
+        let baseline = rulesByStoredHost(baseline)
+        let remote = rulesByStoredHost(remote)
+        var merged: [String: [String]] = [:]
+        for host in Set(local.keys).union(baseline.keys).union(remote.keys) {
+            let rules = CloudSyncMerge.strings(local: local[host] ?? [], baseline: baseline[host] ?? [], remote: remote[host] ?? [])
+            if !rules.isEmpty { merged[host] = rules }
+        }
+        return merged
+    }
+
+    static func planApply(
+        localRules: [String: [String]],
+        localDisabled: [String],
+        baselineRules: [String: [String]],
+        baselineDisabled: [String],
+        remoteRules: [String: [String]]?,
+        remoteDisabled: [String]?,
+        isLegacyRemotePayload: Bool
+    ) -> ApplyPlan {
+        let liveRules = rulesByStoredHost(localRules)
+        let liveDisabled = Array(Set(localDisabled.map(normalizedHost).filter { !$0.isEmpty })).sorted()
+        let mergedRules = remoteRules.map {
+            mergeRules(local: liveRules, baseline: baselineRules, remote: $0)
+        } ?? liveRules
+        var mergedDisabled = remoteDisabled.map { remote in
+            CloudSyncMerge.strings(
+                local: liveDisabled,
+                baseline: baselineDisabled.map(normalizedHost).filter { !$0.isEmpty },
+                remote: remote.map(normalizedHost).filter { !$0.isEmpty }
+            )
+        } ?? liveDisabled
+
+        if remoteDisabled != nil, isLegacyRemotePayload {
+            // 3.2.3 omits switch-only disabled Zapper hosts (hosts with no saved rules).
+            let hostsWithRules = Set(liveRules.keys).union(rulesByStoredHost(remoteRules ?? [:]).keys)
+            let switchOnlyDisabled = Set(liveDisabled).subtracting(hostsWithRules)
+            if !switchOnlyDisabled.isEmpty {
+                mergedDisabled = Array(Set(mergedDisabled).union(switchOnlyDisabled)).sorted()
+            }
+        }
+
+        let didMutate = mergedRules != liveRules || mergedDisabled != liveDisabled
+        var batchRules = mergedRules
+        let disabledSet = Set(mergedDisabled)
+        for host in disabledSet where batchRules[host] == nil {
+            batchRules[host] = []
+        }
+
+        // Delete only hosts present in the exact live snapshot we merged from so any
+        // host added concurrently by the Safari popup stays untouched on disk.
+        let liveDomains = Set(liveRules.keys).union(liveDisabled)
+        let plannedDomains = Set(batchRules.keys)
+        let hostsToDelete = liveDomains.subtracting(plannedDomains).sorted()
+
+        let disabledByHost: [String: Bool]? = remoteDisabled.map { _ in
+            let hostsToUpdate = plannedDomains.union(liveDomains.intersection(liveDisabled))
+            return Dictionary(uniqueKeysWithValues: hostsToUpdate.map { ($0, disabledSet.contains($0)) })
+        }
+
+        return ApplyPlan(
+            hostsToDelete: hostsToDelete,
+            rulesByHost: batchRules,
+            disabledByHost: disabledByHost,
+            didMutateBlockingState: didMutate
+        )
     }
 }

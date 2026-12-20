@@ -56,4 +56,38 @@ enum ApplyRetryPolicy {
     ) -> Bool {
         failedDuringResume && !pausedComponents.isEmpty
     }
+
+    /// Returns true only when a targeted reload retry finished uncancelled and
+    /// left no failed blockers, so committing the snapshot and acking revisions
+    /// cannot race a cancellation unwind.
+    static func shouldCommitRetry(
+        isCancelled: Bool,
+        failedReloadCount: Int
+    ) -> Bool {
+        !isCancelled && failedReloadCount == 0
+    }
+}
+
+/// Pure rule-count merge shared by full apply and targeted reload retry so both
+/// keep previously loaded counts for failed blockers and recompute the total
+/// across every platform target.
+enum ApplyRuleCountMerge {
+    static func merge(
+        allTargetIDs: [String],
+        settledIDs: Set<String>,
+        existingCounts: [String: Int],
+        existingApproaching: Set<String>,
+        publishedCounts: [String: Int],
+        publishedApproaching: Set<String>
+    ) -> (counts: [String: Int], approaching: Set<String>, total: Int) {
+        var counts = existingCounts
+        var approaching = existingApproaching
+        for id in allTargetIDs where settledIDs.contains(id) {
+            if let count = publishedCounts[id] { counts[id] = count }
+            if publishedApproaching.contains(id) { approaching.insert(id) }
+            else { approaching.remove(id) }
+        }
+        let total = allTargetIDs.reduce(0) { $0 + (counts[$1] ?? 0) }
+        return (counts, approaching, total)
+    }
 }

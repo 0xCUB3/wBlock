@@ -53,6 +53,37 @@ struct CloudSyncSuite {
         for file in [dir.appendingPathComponent("missing"), invalid] {
             do { _ = try await CloudSyncInlineFilterContents.read([("list", readable), ("failed", file)]); expect(false, "unreadable inline file must fail") } catch {}
         }
+        // Inline write errors must propagate so sync never advances its base past a failed write.
+        let written = dir.appendingPathComponent("written.txt")
+        try CloudSyncInlineFilterContents.write("||written.example^", to: written)
+        expect(try String(contentsOf: written, encoding: .utf8) == "||written.example^", "inline filter write succeeds")
+        let unwritableDir = dir.appendingPathComponent("not-a-file")
+        try FileManager.default.createDirectory(at: unwritableDir, withIntermediateDirectories: true)
+        do { try CloudSyncInlineFilterContents.write("||fail.example^", to: unwritableDir); expect(false, "inline write failure must throw") } catch {}
+
+        // Zapper reconciliation: live popup additions survive, rule-less disabled hosts re-enable,
+        // and 3.x payloads preserve switch-only disabled hosts without stale-snapshot deletions.
+        let zapperPlan = CloudSyncZapperReconciler.planApply(
+            localRules: ["www.new.example": [".ad"], "gone.example": [".old"]],
+            localDisabled: ["switch-only.example"],
+            baselineRules: ["gone.example": [".old"]],
+            baselineDisabled: ["switch-only.example"],
+            remoteRules: ["remote.example": [".banner"]],
+            remoteDisabled: [],
+            isLegacyRemotePayload: false
+        )
+        expect(zapperPlan.rulesByHost == ["new.example": [".ad"], "remote.example": [".banner"]], "zapper merge keeps popup add and normalizes host")
+        expect(zapperPlan.hostsToDelete == ["gone.example", "switch-only.example"], "only baseline-deleted or cleared live hosts deleted")
+        expect(zapperPlan.disabledByHost?["switch-only.example"] == false && zapperPlan.disabledByHost?["new.example"] == false, "rule-less disabled host explicitly re-enabled")
+        expect(zapperPlan.didMutateBlockingState, "zapper plan flags mutation")
+        let legacyZapper = CloudSyncZapperReconciler.planApply(
+            localRules: [:], localDisabled: ["switch-only.example"],
+            baselineRules: [:], baselineDisabled: [],
+            remoteRules: [:], remoteDisabled: [],
+            isLegacyRemotePayload: true
+        )
+        expect(legacyZapper.hostsToDelete.isEmpty && legacyZapper.rulesByHost["switch-only.example"] == [] && legacyZapper.disabledByHost?["switch-only.example"] == true, "legacy 3.x payload preserves switch-only disabled host")
+        expect(!legacyZapper.didMutateBlockingState, "unchanged legacy zapper plan reports no mutation")
 
         let reg118 = "https://raw.githubusercontent.com/AdguardTeam/FiltersRegistry/master/platforms/extension/safari/filters/118_optimized.txt"
         let ep4 = "https://cdn.jsdelivr.net/gh/uBlockOrigin/uAssetsCDN@main/thirdparties/easyprivacy.txt"

@@ -82,10 +82,10 @@ public enum UpgradeStateStore {
         UserDefaults(suiteName: groupIdentifier)
     }
 
-    private static func withStoreLock<T>(url: URL, _ body: () -> T) -> T {
+    private static func withStoreLock<T>(url: URL, _ body: () -> T) -> T? {
         lock.lock(); defer { lock.unlock() }
         try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        return (try? FileLock.withLock(at: url.appendingPathExtension("lock"), timeout: fileLockTimeout, body)) ?? body()
+        return try? FileLock.withLock(at: url.appendingPathExtension("lock"), timeout: fileLockTimeout, body)
     }
 
     private static func loadUnlocked(from url: URL) -> LoadResult {
@@ -143,7 +143,7 @@ public enum UpgradeStateStore {
         if let cached = loadCachedState(from: url), let value = get(cached) { return value }
         let defaults = legacyDefaults ?? (storeURL == nil ? defaultLegacyDefaults() : nil)
         guard let defaults, readLegacy(defaults, legacyKey) != nil else { return nil }
-        return withStoreLock(url: url) {
+        if let result = withStoreLock(url: url, { () -> T? in
             let loaded = loadUnlocked(from: url)
             if case .loaded(let state) = loaded {
                 cachedStates[url.path] = (FileStamp.capture(at: url), state)
@@ -156,12 +156,15 @@ public enum UpgradeStateStore {
             set(&state, legacy)
             if saveUnlocked(state, to: url) { defaults.removeObject(forKey: legacyKey) }
             return legacy
+        }) {
+            return result
         }
+        return readLegacy(defaults, legacyKey)
     }
 
     private static func write(storeURL: URL?, legacyKey: String? = nil, clearLegacyAlways: Bool = false, mutate: (inout State) -> Bool) {
         let url = storeURL ?? defaultStoreURL()
-        withStoreLock(url: url) {
+        _ = withStoreLock(url: url) {
             let loaded = loadUnlocked(from: url)
             if case .ioError = loaded { return }
             if case .corrupt = loaded { quarantineCorruptFile(at: url) }
@@ -273,7 +276,7 @@ public enum UpgradeStateStore {
 
     public static func reset(storeURL: URL? = nil) {
         let url = storeURL ?? defaultStoreURL()
-        withStoreLock(url: url) {
+        _ = withStoreLock(url: url) {
             try? FileManager.default.removeItem(at: url)
             cachedStates.removeValue(forKey: url.path)
         }
@@ -1516,9 +1519,10 @@ public actor SharedAutoUpdateManager {
             lastCheck: settings.lastCheckTime, now: Date().timeIntervalSince1970
         ) else { return .skipped(reason: "app_run_in_progress") }
         #else
-        guard SharedAutoUpdateLease.acquire(groupIdentifier: GroupIdentifier.shared.value) != nil else {
+        guard let lease = SharedAutoUpdateLease.acquire(groupIdentifier: GroupIdentifier.shared.value) else {
             return .skipped(reason: "already_running")
         }
+        defer { withExtendedLifetime(lease) {} }
         #endif
 
         let now = Date().timeIntervalSince1970

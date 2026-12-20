@@ -6,9 +6,12 @@ import SwiftUI
 import UniformTypeIdentifiers
 import wBlockCoreService
 
+struct SiteOverridesLink { let host: String? }
+
 struct SettingsView: View {
     @ObservedObject var filterManager: AppFilterManager
     var onSwitchAppMode: ((AppMode) -> Void)? = nil
+    @Binding var siteOverridesLink: SiteOverridesLink?
     @ObservedObject private var dataManager = ProtobufDataManager.shared
     @ObservedObject private var syncManager = CloudSyncManager.shared
     @ObservedObject private var zapperRuleManager = ZapperRuleManager.shared
@@ -17,8 +20,6 @@ struct SettingsView: View {
     @State private var cosmeticFilteringEnabled = CosmeticFilteringPreference.isEnabled()
     @State private var cosmeticIncludesGeneric = CosmeticFilteringPreference.sites().includesGeneric
     @State private var isCosmeticFilteringExpanded = false
-    @State private var showingDeepLinkedSiteOverrides = false
-    @State private var deepLinkedSiteOverridesHost: String? = nil
     #if os(iOS)
     @State private var showsStatusPills = UserDefaults.standard.string(forKey: AppMode.storageKey) == AppMode.advanced.rawValue
     @State private var deferStatusPillsSyncOnModeChange = false
@@ -39,7 +40,6 @@ struct SettingsView: View {
     /// Short form of the schedule for the Next Update pill.
     @State private var nextUpdateValue = String(localized: "Waiting")
     @State private var isOverdue = false
-    @StateObject private var scheduleRefreshTimer = ScheduleRefreshTimer()
     #if os(macOS)
     @State private var launchAgentStatusLine = String(localized: "Checking background agent…")
     @State private var launchAgentNeedsApproval = false
@@ -80,13 +80,15 @@ struct SettingsView: View {
         #if os(macOS)
         .environment(\.controlActiveState, .active)
         #endif
-        .task {
-            await updateScheduleLine()
-            guard !Task.isCancelled else { return }
-            await MainActor.run { startTimer() }
+        .task { await updateScheduleLine() }
+        .task(id: refreshSchedule) {
+            guard refreshSchedule else { return }
+            while !Task.isCancelled {
+                do { try await Task.sleep(nanoseconds: 30_000_000_000) } catch { return }
+                await updateScheduleLine(shouldTriggerOverdue: false)
+            }
         }
         .onDisappear {
-            stopTimer()
             #if os(iOS)
             showsStatusPills = (appMode == .advanced)
             deferStatusPillsSyncOnModeChange = false
@@ -194,9 +196,6 @@ struct SettingsView: View {
             Task {
                 await update(newValue)
                 await handleAutoUpdateConfigChange()
-                await MainActor.run {
-                    if dataManager.isAutoUpdateScheduleActive { startTimer() } else { stopTimer() }
-                }
             }
         }
     }
@@ -328,7 +327,7 @@ struct SettingsView: View {
 
     private var masterProtectionBinding: Binding<Bool> {
         Binding(
-            get: { filterManager.pausedComponents != .all },
+            get: { filterManager.pausedComponents.isEmpty },
             set: { enabled in
                 if !enabled { Haptics.play(.paused) }
                 Task { await filterManager.setBlockingPaused(!enabled) }
@@ -1152,15 +1151,17 @@ struct SettingsView: View {
                     syncCosmeticFilteringState()
                     if !completed {
                         isCosmeticFilteringExpanded = false
+                        nextScheduleLine = String(localized: "Waiting")
+                        nextUpdateValue = String(localized: "Waiting")
+                        isOverdue = false
                     }
                 }
-                .onReceive(NotificationCenter.default.publisher(for: .wBlockOpenSiteOverridesRequest)) { note in
-                    deepLinkedSiteOverridesHost = note.object as? String
-                    showingDeepLinkedSiteOverrides = true
-                }
                 .modifier(SiteOverridesDeepLinkModifier(
-                    isPresented: $showingDeepLinkedSiteOverrides,
-                    host: deepLinkedSiteOverridesHost,
+                    isPresented: Binding(
+                        get: { siteOverridesLink != nil },
+                        set: { if !$0 { siteOverridesLink = nil } }
+                    ),
+                    host: siteOverridesLink?.host,
                     filterManager: filterManager
                 ))
                 .onChangeCompat(of: appMode) { _, newMode in
@@ -1380,7 +1381,6 @@ extension SettingsView {
         guard !isRestarting else { return }
         isRestarting = true
         showingRestartConfirmation = false
-        stopTimer()
 
         Task {
             defer {
@@ -1393,7 +1393,6 @@ extension SettingsView {
                 nextScheduleLine = String(localized: "Waiting")
                 nextUpdateValue = String(localized: "Waiting")
             }
-            await updateScheduleLine()
         }
     }
 
@@ -1606,6 +1605,7 @@ extension SettingsView {
         #endif
 
         let status = isAutoUpdateScheduleActive ? await SharedAutoUpdateManager.shared.nextScheduleStatus() : nil
+        guard !Task.isCancelled, !isRestarting, dataManager.hasCompletedOnboarding else { return }
         let scheduleDescription = status.map {
             formatSchedule(scheduledAt: $0.scheduledAt, remaining: $0.remaining, isOverdue: $0.isOverdue, isRunning: $0.isRunning)
         } ?? String(localized: "Disabled")
@@ -1628,44 +1628,8 @@ extension SettingsView {
         }
     }
 
-    @MainActor
-    private func startTimer() {
-        guard isAutoUpdateScheduleActive else { scheduleRefreshTimer.stop(); return }
-        scheduleRefreshTimer.start(interval: 30) { await updateScheduleLine(shouldTriggerOverdue: false) }
-    }
-
-    @MainActor
-    private func stopTimer() { scheduleRefreshTimer.stop() }
-}
-
-/// Owns the settings schedule-refresh timer so it can be invalidated without
-/// relying on a SwiftUI value-type method capture staying alive.
-@MainActor
-private final class ScheduleRefreshTimer: ObservableObject {
-    private var timer: Timer?
-    private var onTick: (@MainActor () async -> Void)?
-
-    func start(interval: TimeInterval, onTick: @escaping @MainActor () async -> Void) {
-        stop()
-        self.onTick = onTick
-        let timer = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
-            Task { @MainActor in
-                guard let self, let onTick = self.onTick else { return }
-                await onTick()
-            }
-        }
-        RunLoop.main.add(timer, forMode: .common)
-        self.timer = timer
-    }
-
-    func stop() {
-        timer?.invalidate()
-        timer = nil
-        onTick = nil
-    }
-
-    deinit {
-        timer?.invalidate()
+    private var refreshSchedule: Bool {
+        dataManager.hasCompletedOnboarding && !isRestarting && isAutoUpdateScheduleActive
     }
 }
 

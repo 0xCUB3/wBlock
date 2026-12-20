@@ -978,35 +978,28 @@ final class CloudSyncManager: ObservableObject {
             await dataManager.setBlockedRequestCountEnabled(remote); didMutateBlockingState = true
         }
 
-        // Merge each host's zapper selectors and disabled hosts using canonical host keys.
-        let localZapperRules = Self.zapperRulesByStoredHost(currentContent.zapperRules ?? [:])
-        let mergedZapperRules = payload.zapperRules.map {
-            Self.mergeZapperRules(local: localZapperRules, baseline: localPayloadBaseline.zapperRules ?? [:], remote: $0)
-        } ?? localZapperRules
-        let localZapperDisabled = (currentContent.zapperDisabledDomains ?? []).map(Self.normalizedZapperHost)
-        var mergedZapperDisabled = payload.zapperDisabledDomains.map { remote in
-            CloudSyncMerge.strings(
-                local: localZapperDisabled,
-                baseline: (localPayloadBaseline.zapperDisabledDomains ?? []).map(Self.normalizedZapperHost),
-                remote: remote.map(Self.normalizedZapperHost)
-            )
-        } ?? localZapperDisabled
-        if payload.zapperDisabledDomains != nil, isLegacyRemotePayload {
-            // 3.2.3 omits switch-only disabled Zapper hosts (hosts with no saved rules).
-            let hostsWithRules = Set(localZapperRules.keys).union(Self.zapperRulesByStoredHost(payload.zapperRules ?? [:]).keys)
-            let switchOnlyDisabled = Set(localZapperDisabled).subtracting(hostsWithRules)
-            if !switchOnlyDisabled.isEmpty {
-                mergedZapperDisabled = Array(Set(mergedZapperDisabled).union(switchOnlyDisabled)).sorted()
-            }
-        }
-        if mergedZapperRules != localZapperRules || mergedZapperDisabled != localZapperDisabled.sorted() {
-            didMutateBlockingState = true
-        }
-        await applyRemoteZapperRules(
-            mergedZapperRules,
-            disabledDomains: mergedZapperDisabled,
-            disabledDomainsAtStart: Set(localZapperDisabled)
+        // Refresh from disk and plan against the exact live zapper snapshot so a
+        // concurrent Safari-popup write during earlier awaits is never tombstoned.
+        await dataManager.refreshFromDiskIfModified()
+        let liveZapperRules = Dictionary(
+            uniqueKeysWithValues: dataManager.getZapperDomains().map { ($0, dataManager.getZapperRules(forHost: $0)) }
         )
+        let zapperPlan = CloudSyncZapperReconciler.planApply(
+            localRules: liveZapperRules,
+            localDisabled: dataManager.getDisabledZapperDomains(),
+            baselineRules: localPayloadBaseline.zapperRules ?? [:],
+            baselineDisabled: localPayloadBaseline.zapperDisabledDomains ?? [],
+            remoteRules: payload.zapperRules,
+            remoteDisabled: payload.zapperDisabledDomains,
+            isLegacyRemotePayload: isLegacyRemotePayload
+        )
+        if zapperPlan.didMutateBlockingState { didMutateBlockingState = true }
+        await dataManager.applyZapperRulesBatch(
+            hostsToDelete: zapperPlan.hostsToDelete,
+            rulesByHost: zapperPlan.rulesByHost,
+            disabledByHost: zapperPlan.disabledByHost
+        )
+        await ZapperRuleManager.shared.refreshNow()
 
         let filterResult = try await applyRemoteFilters(
             payload.filters,
@@ -1164,19 +1157,6 @@ final class CloudSyncManager: ObservableObject {
         }
     }
 
-    private static func normalizedZapperHost(_ host: String) -> String {
-        DisabledSitesNormalizer.normalizedDomain(host)
-            ?? host.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-    }
-
-    private static func zapperRulesByStoredHost(_ rulesByHost: [String: [String]]) -> [String: [String]] {
-        var rekeyed: [String: [String]] = [:]
-        for (host, rules) in rulesByHost {
-            rekeyed[normalizedZapperHost(host), default: []] += rules
-        }
-        return rekeyed
-    }
-
     private static func mergeDictionary<Key: Hashable, Value: Equatable>(
         local: [Key: Value],
         baseline: [Key: Value],
@@ -1185,23 +1165,6 @@ final class CloudSyncManager: ObservableObject {
         var merged = remote
         for key in Set(baseline.keys).union(local.keys) where local[key] != baseline[key] {
             merged[key] = local[key]
-        }
-        return merged
-    }
-
-    /// Selectors zapped on the same site on two devices must both survive.
-    private static func mergeZapperRules(
-        local: [String: [String]],
-        baseline: [String: [String]],
-        remote: [String: [String]]
-    ) -> [String: [String]] {
-        let local = zapperRulesByStoredHost(local)
-        let baseline = zapperRulesByStoredHost(baseline)
-        let remote = zapperRulesByStoredHost(remote)
-        var merged: [String: [String]] = [:]
-        for host in Set(local.keys).union(baseline.keys).union(remote.keys) {
-            let rules = CloudSyncMerge.strings(local: local[host] ?? [], baseline: baseline[host] ?? [], remote: remote[host] ?? [])
-            if !rules.isEmpty { merged[host] = rules }
         }
         return merged
     }
@@ -1437,7 +1400,7 @@ final class CloudSyncManager: ObservableObject {
             if let inlineID = Self.inlineUserListID(from: remoteCustom.url) {
                 guard let content = remoteCustom.content else { continue }
                 if currentCustomByURL[remoteCustom.url]?.content != content {
-                    Self.writeInlineUserListContent(id: inlineID, content: content)
+                    try Self.writeInlineUserListContent(id: inlineID, content: content)
                     replacedInlineContent = content
                     nonSelectionChanged = true
                 }
@@ -2095,39 +2058,6 @@ final class CloudSyncManager: ObservableObject {
         CosmeticFilteringPreference.setSites(merged)
     }
 
-    private func applyRemoteZapperRules(
-        _ zapperRules: [String: [String]],
-        disabledDomains: [String]?,
-        disabledDomainsAtStart: Set<String> = []
-    ) async {
-        var normalizedRemoteRules = Self.normalizedZapperRules(zapperRules)
-        // A host disabled with no selectors is in the disabled list only. It still exists
-        // remotely, so it must neither be deleted nor skipped when the flag is applied.
-        let disabledDomainSet = Set(Self.normalizedDisabledHosts(disabledDomains ?? []))
-        for host in disabledDomainSet where normalizedRemoteRules[host] == nil {
-            normalizedRemoteRules[host] = []
-        }
-        let currentDomains = Set(dataManager.getZapperDomains())
-        let remoteDomains = Set(normalizedRemoteRules.keys)
-
-        var disabledByHost: [String: Bool]? = nil
-        if disabledDomains != nil {
-            // Include hosts disabled at sync start so a rule-less host re-enabled by the merge
-            // receives an explicit `false` without overwriting a switch flipped mid-apply.
-            let hostsToUpdate = remoteDomains.union(currentDomains.intersection(disabledDomainsAtStart))
-            disabledByHost = Dictionary(
-                uniqueKeysWithValues: hostsToUpdate.map { ($0, disabledDomainSet.contains($0)) }
-            )
-        }
-        await dataManager.applyZapperRulesBatch(
-            hostsToDelete: currentDomains.subtracting(remoteDomains).sorted(),
-            rulesByHost: normalizedRemoteRules,
-            disabledByHost: disabledByHost
-        )
-
-        await ZapperRuleManager.shared.refreshNow()
-    }
-
     // A pre-download snapshot protects edits made during a fetch. Only a previously
     // shared value can establish that a missing rule or disabled toggle is a deletion.
     private func mergePrivacySettings(_ remote: SyncPayload, base: SyncPayload?) async -> (redirects: Bool, gpc: Bool) {
@@ -2263,7 +2193,7 @@ final class CloudSyncManager: ObservableObject {
                 guard let url = URL(string: remoteCustom.url), url.scheme != "wblock-invalid-filter" else { continue }
                 if let inlineID = Self.inlineUserListID(from: remoteCustom.url) {
                     guard let content = remoteCustom.content else { continue }
-                    Self.writeInlineUserListContent(id: inlineID, content: content)
+                    try Self.writeInlineUserListContent(id: inlineID, content: content)
                 }
                 filterLists.append(remoteCustom.makeFilterList(
                     url: url,
@@ -2562,7 +2492,7 @@ final class CloudSyncManager: ObservableObject {
             noAutoplayEnabled: dataManager.isNoAutoplayEnabled,
             noAutoplayAllowedSites: dataManager.noAutoplayAllowedSites.sorted(),
             globalPrivacyControlEnabled: dataManager.isGlobalPrivacyControlEnabled,
-            zapperRules: Self.normalizedZapperRules(Dictionary(
+            zapperRules: CloudSyncZapperReconciler.normalizedRules(Dictionary(
                 uniqueKeysWithValues: dataManager.getZapperDomains().map { ($0, dataManager.getZapperRules(forHost: $0)) }
             )),
             zapperDisabledDomains: dataManager.getDisabledZapperDomains(),
@@ -2586,17 +2516,6 @@ final class CloudSyncManager: ObservableObject {
             let normalized = CloudSyncRemoteUserScriptReconciler.normalizedURL(url.absoluteString)
             return normalized.isEmpty ? nil : normalized
         })
-    }
-
-    private static func normalizedZapperRules(_ rulesByDomain: [String: [String]]) -> [String: [String]] {
-        var normalized: [String: [String]] = [:]
-        for (domain, rules) in rulesByDomain {
-            let trimmedDomain = domain.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmedDomain.isEmpty else { continue }
-            let cleanedRules = Array(Set(rules.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty })).sorted()
-            if !cleanedRules.isEmpty { normalized[trimmedDomain] = cleanedRules }
-        }
-        return normalized
     }
 
     private static func normalizedDisabledHosts(_ hosts: [String]) -> [String] {
@@ -3010,10 +2929,9 @@ final class CloudSyncManager: ObservableObject {
         return try await CloudSyncInlineFilterContents.read(fileURLs)
     }
 
-    private static func writeInlineUserListContent(id: UUID, content: String) {
-        guard let fileURL = inlineUserListFileURL(id: id) else { return }
-        do { try content.write(to: fileURL, atomically: true, encoding: .utf8) }
-        catch { Logger(subsystem: "skula.wBlock", category: "CloudSync").error("Failed writing inline user list content: \(error.localizedDescription, privacy: .public)") }
+    private static func writeInlineUserListContent(id: UUID, content: String) throws {
+        guard let fileURL = inlineUserListFileURL(id: id) else { throw CocoaError(.fileWriteNoPermission) }
+        try CloudSyncInlineFilterContents.write(content, to: fileURL)
     }
 
     private static func deleteInlineUserListContentIfNeeded(urlString: String) {

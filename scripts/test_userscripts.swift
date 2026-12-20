@@ -927,20 +927,64 @@ struct UserScriptsSuite {
 
     private static func testUpdateUnchangedSource() async throws {
         nonisolated(unsafe) var servedVersion = "1.0"
-        let server = try await LocalHTTPServer { _ in .text(makeUS("Update Probe", extra: "// @version \(servedVersion)\n"), cacheControl: "max-age=300") }
+        nonisolated(unsafe) var serverBase = ""
+        let server = try await LocalHTTPServer { path in
+            if path == "/style.css" { return .text(".ok { color: green; }", contentType: "text/css") }
+            if path == "/res-probe.user.js" {
+                return .text(makeUS("Resource Probe", extra: "// @version 1.0\n// @resource css \(serverBase)/style.css\n", body: "void 0;"))
+            }
+            return .text(makeUS("Update Probe", extra: "// @version \(servedVersion)\n"), cacheControl: "max-age=300")
+        }
         defer { server.stop() }
+        serverBase = server.baseURL
         let url = URL(string: "\(server.baseURL)/probe.user.js")!
-        try await withTempEnv("update-unchanged") { root, _ in
+        try await withTempEnv("update-unchanged") { root, scripts in
             let (manager, _) = await makeIsolatedManager(dataDir: root)
-            expect(await manager.addUserScript(from: url) == nil, "install probe")
+            expect(await manager.addUserScript(from: url, category: .scriptVideo) == nil, "install probe")
             let script = manager.userScripts.first { $0.url == url }!
             expectEqual(script.version, "1.0", "initial version")
+            expect(await manager.setUserScriptMetadataOverrides(for: script.id, name: "Custom Probe Name", description: "Custom Desc", author: "Alice"), "set overrides")
             expect(!(await manager.updateUserScript(script, showAlerts: false)), "unchanged source must not report updated")
             servedVersion = "1.1"
             expect(await manager.updateUserScript(script, showAlerts: false), "real bump updates")
             expectEqual(manager.userScript(withId: script.id)?.version, "1.1", "in-memory bump")
             let restarted = ProtobufDataManager.makeIsolatedForTesting(dataDirectoryURL: root); await restarted.loadData()
             expectEqual(restarted.getUserScripts().first { $0.id == script.id }?.version, "1.1", "persisted bump")
+
+            // Re-adding an existing remote URL (including a canonical fragment variant) preserves its UUID,
+            // category, and overrides, and writes to the persisted file without leaving orphan files.
+            servedVersion = "2.0"
+            let canonicalVariant = URL(string: "\(server.baseURL)/probe.user.js#readd")!
+            expect(await manager.addUserScript(from: canonicalVariant) == nil, "re-add canonical remote URL")
+            let readded = manager.userScripts.filter { $0.url?.path == "/probe.user.js" }
+            expectEqual(readded.count, 1, "re-add does not duplicate script")
+            expectEqual(readded[0].id, script.id, "re-add preserves UUID")
+            expectEqual(readded[0].version, "2.0", "re-add updates version")
+            expectEqual(readded[0].category, .scriptVideo, "re-add preserves category")
+            expectEqual(readded[0].metadataAuthorOverride, "Alice", "re-add preserves author override")
+            let readdedFile = try String(contentsOf: scripts.appendingPathComponent("\(script.id.uuidString).user.js"), encoding: .utf8)
+            expect(readdedFile.contains("@version 2.0"), "re-add overwrites persisted UUID file")
+
+            // Unchanged @resource script must not report updated after manager reload leaves resourceContents empty.
+            let resURL = URL(string: "\(server.baseURL)/res-probe.user.js")!
+            expect(await manager.addUserScript(from: resURL) == nil, "install @resource probe")
+            let resID = manager.userScripts.first { $0.url == resURL }!.id
+            let (reloaded, _) = await makeIsolatedManager(dataDir: root)
+            let reloadedRes = reloaded.userScript(withId: resID)!
+            expect(reloadedRes.resourceContents.isEmpty, "reload hydrates without eager resourceContents")
+            let lastUpdatedBefore = reloadedRes.lastUpdated
+            expect(!(await reloaded.updateUserScript(reloadedRes, showAlerts: false)), "unchanged @resource script must not report updated")
+            expectEqual(reloaded.userScript(withId: resID)?.lastUpdated, lastUpdatedBefore, "lastUpdated unchanged")
+
+            // Re-enabling a cached disabled remote script hydrates display metadata overrides from disk.
+            await reloaded.setUserScript(readded[0], isEnabled: false)
+            let (reloadedDisabled, _) = await makeIsolatedManager(dataDir: root)
+            let disabledProbe = reloadedDisabled.userScript(withId: script.id)!
+            expect(disabledProbe.content.isEmpty, "disabled remote script stays disk-backed")
+            await reloadedDisabled.setUserScript(disabledProbe, isEnabled: true)
+            let reenabledProbe = reloadedDisabled.userScript(withId: script.id)!
+            expectEqual(reenabledProbe.name, "Custom Probe Name", "remote enable preserves display name override")
+            expectEqual(reenabledProbe.description, "Custom Desc", "remote enable preserves display description override")
         }
     }
 

@@ -38,6 +38,7 @@ struct OnboardingView: View {
     @State private var manuallyDeselectedBaselineUserscripts: Set<String> = []
     @State private var hasEnabledContentBlockers = false
     @State private var hasEnabledAdvanced = false
+    @State private var hasAttemptedContentBlockerEnable = false
     @State private var hasAttemptedScriptsEnable = false
     @State private var detectedScriptsExtensionEnabled: Bool?
     @State private var isRefreshingScriptsExtensionState = false
@@ -235,6 +236,7 @@ struct OnboardingView: View {
             await userScriptManager.waitUntilReady()
             seedSelectedUserscriptsIfNeeded()
             syncBaselineUserscriptSelection()
+            reconcileStepWithCapabilities()
             userScriptManager.prefetchDefaultUserScriptMetadataIfNeeded()
             await refreshScriptsExtensionState(retryingWhenDisabled: true)
             await refreshContentBlockerStates()
@@ -251,10 +253,7 @@ struct OnboardingView: View {
         }
         .onChangeCompat(of: setupHealth.blockerSlots.map(\.isEnabled)) { _, _ in
             guard !setupHealth.blockerSlots.isEmpty else { return }
-            detectedContentBlockerStates = setupHealth.blockerSlots
-            if setupHealth.blockerSlots.allSatisfy(\.isEnabled) {
-                hasEnabledContentBlockers = true
-            }
+            updateBlockerStates(setupHealth.blockerSlots)
         }
         .onChangeCompat(of: setupHealth.scriptsExtensionEnabled) { _, enabled in
             guard let enabled else { return }
@@ -275,6 +274,7 @@ struct OnboardingView: View {
         .onChangeCompat(of: userScriptManager.userScripts) { _, _ in
             seedSelectedUserscriptsIfNeeded()
             syncBaselineUserscriptSelection()
+            reconcileStepWithCapabilities()
         }
         .fileImporter(
             isPresented: $showingBackupImporter,
@@ -316,13 +316,7 @@ struct OnboardingView: View {
         }
     }
 
-    private var activeOnboardingSteps: [OnboardingStep] {
-        OnboardingFlowState.activeSteps(
-            mode: chosenMode,
-            extrasAvailable: userScriptManager.userScripts.contains { visibleScript($0, featured: true) },
-            cloudKitAvailable: CloudSyncManager.shared.isCloudKitAvailable
-        )
-    }
+    private var activeOnboardingSteps: [OnboardingStep] { flowState.activeSteps() }
 
     private var flowState: OnboardingFlowState {
         let primaryChoices = Set(AnnoyanceChoice.basicPrimaryChoices())
@@ -514,6 +508,13 @@ struct OnboardingView: View {
                 pruneAdvancedOnlySelections()
             }
         }
+    }
+
+    private func reconcileStepWithCapabilities() {
+        let current = flowState
+        applyFlowEvent(.updateCapabilities(
+            extrasAvailable: current.extrasAvailable, cloudKitAvailable: current.cloudKitAvailable
+        ))
     }
 
     private func enterAdvancedOnboarding() { applyFlowEvent(.chooseAdvanced) }
@@ -875,13 +876,25 @@ struct OnboardingView: View {
                 }
 
                 VStack(alignment: .leading, spacing: 10) {
+                    let disabledBlockerNames = detectedContentBlockerStates.filter { !$0.isEnabled }.map(\.name)
+                    let blockersError = hasAttemptedContentBlockerEnable && !disabledBlockerNames.isEmpty && !hasEnabledContentBlockers
                     setupChecklistRow(number: "1.", isOn: contentBlockerSetupBinding, disabled: isRefreshingContentBlockers) {
                         #if os(macOS)
                         Text("Safari → Settings → Extensions").font(.subheadline.weight(.medium))
                         #else
                         Text("Settings → Apps → Safari → Extensions").font(.subheadline.weight(.medium))
                         #endif
-                        Text("Enable all 5 Content Blocker extensions").font(.caption).foregroundStyle(.secondary)
+                        Text(blockersError
+                            ? String.localizedStringWithFormat(
+                                NSLocalizedString(
+                                    "%@ turned off in Safari. Enable them in Safari settings to load the applied rules.",
+                                    comment: "Safari content blockers turned off warning"
+                                ),
+                                ListFormatter.localizedString(byJoining: disabledBlockerNames)
+                            )
+                            : String(localized: "Enable all 5 Content Blocker extensions"))
+                            .font(.caption)
+                            .foregroundStyle(blockersError ? .red : .secondary)
                     }
 
                     if !detectedContentBlockerStates.isEmpty {
@@ -983,12 +996,15 @@ struct OnboardingView: View {
             set: { newValue in
                 guard newValue else {
                     hasEnabledContentBlockers = false
+                    hasAttemptedContentBlockerEnable = false
                     return
                 }
+                hasAttemptedContentBlockerEnable = true
                 Task {
                     await refreshContentBlockerStates()
                     if detectedContentBlockerStates.isEmpty {
                         hasEnabledContentBlockers = true
+                        hasAttemptedContentBlockerEnable = false
                     }
                 }
             }
@@ -1013,11 +1029,14 @@ struct OnboardingView: View {
     private func refreshContentBlockerStates() async {
         isRefreshingContentBlockers = true
         defer { isRefreshingContentBlockers = false }
-        let states = await SafariExtensionSetupSupport.contentBlockerSlotStates()
+        updateBlockerStates(await SafariExtensionSetupSupport.contentBlockerSlotStates())
+    }
+
+    private func updateBlockerStates(_ states: [SafariExtensionSetupSupport.ContentBlockerSlotState]) {
         detectedContentBlockerStates = states
-        if !states.isEmpty && states.allSatisfy(\.isEnabled) {
-            hasEnabledContentBlockers = true
-        }
+        guard !states.isEmpty else { return }
+        hasEnabledContentBlockers = states.allSatisfy(\.isEnabled)
+        if hasEnabledContentBlockers { hasAttemptedContentBlockerEnable = false }
     }
 
     private var contentBlockerChipRows: some View {

@@ -10,7 +10,8 @@ touch "$TMP/started"
 # domain, so drop the ones this run created.
 cleanup() {
   find "$HOME/Library/Preferences" -maxdepth 1 -name '*.plist' -newer "$TMP/started" \
-    \( -iname '*test*' -o -iname '*probe*' -o -name 'wblock.*' -o -name 'issue-*' \) -delete 2>/dev/null || true
+    \( -name 'test.wblock.*.plist' -o -name 'group.wblock.test.*.plist' -o -name 'wblock.test.*.plist' \
+       -o -name 'wblock.list-order-sync.*.plist' -o -name 'CloudSyncSuite.*.plist' -o -name 'policy-probe-pause-*.plist' \) -delete 2>/dev/null || true
   rm -rf "$TMP"
 }
 trap cleanup EXIT
@@ -167,6 +168,8 @@ compile_core_test cloud-sync scripts/test_cloud_sync.swift \
 compile_core_test backup-restore scripts/test_backup_restore.swift wBlock/BackupManager.swift
 compile_core_test protobuf-and-persistence scripts/test_protobuf_and_persistence.swift
 compile_core_test filter-downloads-and-validation scripts/test_filter_downloads_and_validation.swift
+compile_core_test apply-state-machine scripts/test_apply_state_machine.swift \
+  wBlock/ApplyFilterConfiguration.swift wBlock/ApplyChangesViewModel.swift wBlock/Haptics.swift
 compile_core_test auto-update-and-locks scripts/test_auto_update_and_locks.swift
 compile_core_test dnr-rules scripts/test_dnr_rules.swift
 compile_core_test catalog-and-app-presentation scripts/test_catalog_and_app_presentation.swift \

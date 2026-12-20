@@ -30,6 +30,10 @@ struct ApplyRunSnapshot {
     /// Revisions the run compiled. A targeted reload retry acknowledges exactly this
     /// snapshot, so revisions that arrived after the compile stay pending.
     var pendingRevisionsSnapshot: PendingFilterUpdateRevisions.Snapshot?
+    /// Rule counts and approaching-limit flags staged by this run's compile, so
+    /// a targeted reload retry persists the counts for the blockers it settles.
+    var publishedRuleCounts: [String: Int] = [:]
+    var publishedApproachingLimit: Set<String> = []
 }
 
 @MainActor
@@ -93,7 +97,7 @@ class AppFilterManager: ObservableObject {
     }
     private var appliedBannerDismissTask: Task<Void, Never>?
     @Published var suppressBlockingOverlay = false
-    @Published var isBlockingPaused: Bool = false
+    var isBlockingPaused: Bool { !pausedComponents.isEmpty }
     @Published var pausedComponents: BlockingPauseComponents = []
     @Published var autoDisabledFilters: [FilterList] = []  // Filters auto-disabled due to rule limits
     @Published var showingAutoDisabledAlert = false
@@ -535,7 +539,6 @@ class AppFilterManager: ObservableObject {
         #endif
 
         self.pausedComponents = BlockingPauseStore.pausedComponents()
-        self.isBlockingPaused = !self.pausedComponents.isEmpty
         SharedAutoUpdateManager.runProgressHandler = { [weak self] in self?.showAutoUpdateProgress($0) }
         registerResumeRequestObserver()
         registerFilterUpdateRequestObserver()
@@ -560,8 +563,7 @@ class AppFilterManager: ObservableObject {
         _ = Self.darwinRelays
         let handle = { [weak self] in
             Task { @MainActor [weak self] in
-                guard let self, BlockingPauseStore.consumeResumeRequest() else { return }
-                await self.handleResumeRequest()
+                await self?.handleResumeRequest()
             }
         }
         resumeRequestObserver = NotificationCenter.default.addObserver(forName: .wBlockResumeRequest, object: nil, queue: nil) { _ in handle() }
@@ -573,10 +575,12 @@ class AppFilterManager: ObservableObject {
         resumeApplyInFlight = true
         defer { resumeApplyInFlight = false }
         await waitUntilReady()
+        guard BlockingPauseStore.consumeResumeRequest() else { return }
         guard BlockingPauseStore.isPaused() else { BlockingPauseStore.setResumeSucceeded(); return }
-        BlockingPauseStore.setResumeApplying()
-        if await setBlockingPaused(false) { BlockingPauseStore.setResumeSucceeded() }
-        else { BlockingPauseStore.setResumeFailed(statusDescription.isEmpty ? "Failed to resume blocking." : statusDescription) }
+        // The apply pipeline records its own outcome. Handle an early refusal here.
+        if !(await setBlockingPaused(false)), BlockingPauseStore.resumeStatus().status == .applying {
+            BlockingPauseStore.setResumeFailed(statusDescription.isEmpty ? "Failed to resume blocking." : statusDescription)
+        }
     }
 
     private func registerFilterUpdateRequestObserver() {
@@ -586,21 +590,24 @@ class AppFilterManager: ObservableObject {
         _ = Self.darwinRelays
         let handle = { [weak self] in
             Task { @MainActor [weak self] in
-                guard let self, let claim = FilterUpdatePopupStatus.consumeUpdateRequest() else { return }
-                await self.handleFilterUpdateRequest(claim: claim)
+                await self?.handleFilterUpdateRequest()
             }
         }
         filterUpdateRequestObserver = NotificationCenter.default.addObserver(forName: .wBlockFilterUpdateRequest, object: nil, queue: nil) { _ in handle() }
         handle()
     }
 
-    private func handleFilterUpdateRequest(claim: FilterUpdatePopupStatus.ClaimToken) async {
+    private func handleFilterUpdateRequest() async {
         guard !filterUpdateInFlight else { return }
         filterUpdateInFlight = true
         defer { filterUpdateInFlight = false }
         await waitUntilReady()
-        let outcome = await SharedAutoUpdateManager.shared.maybeRunAutoUpdate(trigger: "Popup", force: true)
-        FilterUpdatePopupStatus.finish(outcome, claim: claim)
+        // If another request superseded a slow run, its notification arrived
+        // while this handler was busy. Only the current owner can finish.
+        while let claim = FilterUpdatePopupStatus.consumeUpdateRequest() {
+            let outcome = await SharedAutoUpdateManager.shared.maybeRunAutoUpdate(trigger: "Popup", force: true)
+            if FilterUpdatePopupStatus.finish(outcome, claim: claim) { break }
+        }
     }
 
     /// Performs the complete reset used by every Restart Onboarding entry point.
@@ -649,7 +656,6 @@ class AppFilterManager: ObservableObject {
         cancelQueuedBasicAutoApply()
         BlockingPauseStore.setPausedComponents([])
         pausedComponents = []
-        isBlockingPaused = false
         retryFailedReloadsShouldResume = false
         failedReloadTargets = []
         UserScriptManager.invalidateDocumentStartExecutionCache()
@@ -1404,6 +1410,7 @@ class AppFilterManager: ObservableObject {
             if !started, !isApplyInFlight {
                 showingApplyProgressSheet = false
                 isLoading = false
+                applyProgressViewModel.cancelProgressRun()
             }
         }
     }

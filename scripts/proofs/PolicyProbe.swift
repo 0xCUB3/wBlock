@@ -650,7 +650,7 @@ final class ResumeCount: @unchecked Sendable { var count = 0 }
             ok = token != nil
             if let token { tokens[claim] = token }
           case 2:
-            ok = FilterUpdatePopupStatus.consumeUpdateRequest(groupIdentifier: group, lockDirectory: directory) != nil
+            ok = FilterUpdatePopupStatus.consumeUpdateRequest(groupIdentifier: group, now: now, lockDirectory: directory) != nil
           case 3:
               ok = FilterUpdatePopupStatus.finish(
               outcomes[e.n("outcome")], claim: tokens[claim] ?? .init(rawValue: "unclaimed"),
@@ -917,8 +917,8 @@ final class ResumeCount: @unchecked Sendable { var count = 0 }
       case 0: BlockingPauseStore.setPausedComponents(mask, groupIdentifier: suite)
       case 1: BlockingPauseStore.setPaused(e.b("paused"), groupIdentifier: suite)
       case 2: out = BlockingPauseStore.pausedComponents(groupIdentifier: suite).rawValue
-      case 3: out = statuses.firstIndex(of: BlockingPauseStore.requestResume(groupIdentifier: suite))!
-      case 4: out = BlockingPauseStore.consumeResumeRequest(groupIdentifier: suite) ? 1 : 0
+      case 3: out = statuses.firstIndex(of: BlockingPauseStore.requestResume(groupIdentifier: suite, lockDirectory: Scratch.directory))!
+      case 4: out = BlockingPauseStore.consumeResumeRequest(groupIdentifier: suite, lockDirectory: Scratch.directory) ? 1 : 0
       case 5: BlockingPauseStore.setResumeApplying(groupIdentifier: suite)
       case 6: BlockingPauseStore.setResumeSucceeded(groupIdentifier: suite)
       case 7: BlockingPauseStore.setResumeFailed("failed", groupIdentifier: suite)
@@ -941,6 +941,8 @@ final class ResumeCount: @unchecked Sendable { var count = 0 }
             return Task.isCancelled ? 1 : 0
           }
         }.value
+      case 12:
+        defaults.set(Date().timeIntervalSince1970 - 121, forKey: BlockingPauseStore.resumeRequestedAtKey)
       default:
         defaults.set(e.b("paused"), forKey: BlockingPauseStore.key)
         defaults.removeObject(forKey: BlockingPauseStore.componentsKey)
@@ -952,7 +954,6 @@ final class ResumeCount: @unchecked Sendable { var count = 0 }
         defaults.bool(forKey: BlockingPauseStore.key) ? 1 : 0,
         stored ? 1 : 0,
         stored ? defaults.integer(forKey: BlockingPauseStore.componentsKey) : 0,
-        defaults.bool(forKey: BlockingPauseStore.resumeRequestKey) ? 1 : 0,
         statuses.firstIndex(of: status.status)!,
         status.error == nil ? 0 : 1,
         out,

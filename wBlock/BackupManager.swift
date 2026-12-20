@@ -316,6 +316,19 @@ enum BackupCustomFilterRestorer {
         }
     }
 
+    /// Returns custom lists dropped by a restore that are safe to pass to
+    /// `removeCustomFilterList`. That helper removes by `id` OR matching custom
+    /// URL, so invoking it for a replaced mismatched UUID or duplicate row would
+    /// delete the surviving restored entry.
+    static func droppedCustomLists(original: [FilterList], kept: [FilterList]) -> [FilterList] {
+        let keptIDs = Set(kept.map(\.id))
+        let keptCustomLists = kept.filter(\.isCustom)
+        return original.filter { dropped in
+            guard dropped.isCustom, !keptIDs.contains(dropped.id) else { return false }
+            return !keptCustomLists.contains { FilterListURLSupport.isSameList($0.url, dropped.url) }
+        }
+    }
+
     static func restoreWithReceipt(
         _ entries: [WBlockBackup.CustomFilterEntry],
         into existing: [FilterList],
@@ -690,8 +703,7 @@ enum BackupManager {
             filterManager.adGuardHandoverPending.formUnion(handoverIDs)
         }
         let currentLists = filterManager.filterLists
-        let keptIDs = Set(lists.map(\.id))
-        for dropped in originalLists where dropped.isCustom && !keptIDs.contains(dropped.id) {
+        for dropped in BackupCustomFilterRestorer.droppedCustomLists(original: originalLists, kept: lists) {
             filterManager.removeCustomFilterList(dropped)
         }
         for entry in backup.customFilterLists where !entry.isUnavailable {

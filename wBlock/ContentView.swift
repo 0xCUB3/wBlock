@@ -93,6 +93,7 @@ struct ContentView: View {
     /// arrives before that tab has been built is still honored on appear.
     @State private var addUserScriptRequest = 0
     @State private var userScriptSearchRequest = 0
+    @State private var siteOverridesLink: SiteOverridesLink?
     @State private var filtersScrollToTopToken = 0
     @State private var showingLogs = false
     @State private var layoutTransitionTask: Task<Void, Never>?
@@ -299,7 +300,10 @@ struct ContentView: View {
                 if appMode == .advanced && selectedTab == 0 { showOnlyEnabledLists.toggle() }
             }
             .onReceive(NotificationCenter.default.publisher(for: .wBlockShowLogsRequest)) { _ in showingLogs = true }
-            .onReceive(NotificationCenter.default.publisher(for: .wBlockOpenSiteOverridesRequest)) { _ in selectedTab = 2 }
+            .onReceive(NotificationCenter.default.publisher(for: .wBlockOpenSiteOverridesRequest)) { note in
+                siteOverridesLink = SiteOverridesLink(host: note.object as? String)
+                selectedTab = 2
+            }
             .onReceive(dataManager.isForeignFiltersExpandedChanges) { if isForeignFiltersExpanded != $0 { isForeignFiltersExpanded = $0 } }
             .onReceive(dataManager.filterLastModifiedChanges) { if filterLastModified != $0 { filterLastModified = $0 } }
             .onChangeCompat(of: isForeignFiltersExpanded) { _, newValue in
@@ -753,7 +757,8 @@ struct ContentView: View {
     private var settingsView: some View {
         SettingsView(
             filterManager: filterManager,
-            onSwitchAppMode: { switchAppMode(to: $0, fromToggle: true) }
+            onSwitchAppMode: { switchAppMode(to: $0, fromToggle: true) },
+            siteOverridesLink: $siteOverridesLink
         )
     }
 

@@ -364,7 +364,9 @@ const loadBg = (opts = {}) => {
   let ordered;
   let unavailable = true;
   const retryState = loadBg({
-    nativeHandler: () => ({ payload: makeConfig([], 19, [], scriptlets) }),
+    nativeHandler: m => m.action === "getBlockingState"
+      ? { disabled: false, paused: false }
+      : { payload: makeConfig([], 19, [], scriptlets) },
     executeScript: async (inj) => {
       let res;
       if (inj.func) res = vm.runInContext(`(${inj.func})(...${JSON.stringify(inj.args)})`, page);
@@ -1207,6 +1209,100 @@ for (const [label, filePath] of BACKGROUND_FILES) {
       && JSON.stringify(subInit?.payload?.styles) === '[".promo { opacity: 0 !important; }"]'
       && subRestore?.restored === false && subRestore?.state === "invalid"
       && subZapper?.ok === false);
+}
+
+// 14. Invalidation races in both the source and the shipping bundle.
+for (const [label, source] of [["source", canonicalSource], ["bundle", bundleSource]]) {
+  // (a) Full-list zapper sync must not clear a newer concurrent local edit or overwrite it with native's stale list.
+  const clearReply = deferred();
+  const zapperBg = makeBackgroundHarness({
+    source,
+    tabs: [{ id: 7 }],
+    nativeHandler: (m) => {
+      if (m.action === "syncZapperRules") {
+        if (m.rules?.length === 0) return clearReply.promise;
+        return { ok: false, error: "offline" };
+      }
+      if (m.action === "getZapperRules") return { ok: true, rules: [], inheritedRules: [], disabled: false };
+      return undefined;
+    },
+  });
+  const popupSender = { origin: "null" };
+  const zapSender = { tab: { id: 7, url: "https://z.example/" }, frameId: 0, url: "https://z.example/" };
+  const clearInFlight = zapperBg.onMessage(
+    { action: "wblock:popup:nativeMessage", message: { action: "syncZapperRules", hostname: "z.example", rules: [] } },
+    popupSender
+  );
+  await settle();
+  await zapperBg.onMessage(
+    { action: "wblock:zapper:syncRules", hostname: "z.example", rules: [".kept"], added: [".kept"], removed: [] },
+    zapSender
+  );
+  clearReply.resolve({ ok: true, rules: [] });
+  await clearInFlight;
+  const afterRace = await zapperBg.onMessage({ action: "wblock:zapper:getRules", hostname: "z.example" }, zapSender);
+  check("[" + label + "] full-list zapper sync does not wipe a concurrent pending local edit",
+    Array.isArray(afterRace?.rules) && afterRace.rules.includes(".kept"));
+
+  // (b) Delayed wblock:injectScriptlets and wblock:injectProcedural retries must abort when site is disabled/paused.
+  const siteDisabled = true;
+  let injectedCalls = 0;
+  const retryGuardBg = makeBackgroundHarness({
+    source,
+    tabs: [{ id: 7, url: "https://off.example/" }],
+    executeScript: async () => { injectedCalls += 1; return [{ result: "" }]; },
+    nativeHandler: (m) => (m.action === "getBlockingState" ? { disabled: siteDisabled, paused: false } : undefined),
+  });
+  const offSender = { tab: { id: 7, url: "https://off.example/" }, frameId: 0, url: "https://off.example/" };
+  const scRetry = await retryGuardBg.onMessage({ action: "wblock:injectScriptlets", scriptlets: [["set-constant", "x", "1"]] }, offSender);
+  const prRetry = await retryGuardBg.onMessage({ action: "wblock:injectProcedural", procedural: ['{"selector":[{"type":"css","arg":"div"}]}'] }, offSender);
+  await settle();
+  check("[" + label + "] delayed scriptlet/procedural retries do not inject or warm-cache while site is disabled",
+    scRetry?.injected === false && prRetry?.injected === false && injectedCalls === 0
+      && !retryGuardBg.getRegistered().some((s) => s.id === "wblock-early-https-off.example"));
+
+  // (c) Timed-out popup site toggle still clears warm scriptlet/procedural caches; getPopupState does not force DNR sync.
+  let dnrReads = 0;
+  const timeoutBg = makeBackgroundHarness({
+    source,
+    tabs: [{ id: 7, url: "https://slow.example/" }],
+    removeParamHandler: () => {
+      dnrReads += 1;
+      return { ok: true, version: "v1", count: 0, rules: [], ruleIdBase: 1500000, ruleIdLimit: 1650000 };
+    },
+    nativeHandler: (m) => {
+      if (m.action === "setSiteFilterDisabledState") return Promise.reject(new Error("Native message timed out: setSiteFilterDisabledState"));
+      if (m.action === "getDynamicScriptsState") return { userScriptsActive: false, zapperActive: false, filtersPaused: false };
+      if (m.action === "getPopupState") return { ok: true, pauseState: { paused: false, filtersPaused: false, userScriptsPaused: false, elementZapperPaused: false, resumeAvailable: false } };
+      if (m.type === "InitContentScript") {
+        return {
+          payload: makeConfig([], 1, ['{"selector":[{"type":"css","arg":"div"}]}'], [["set-constant", "slowProbe", "1"]]),
+        };
+      }
+      return undefined;
+    },
+  });
+  await settle();
+  await timeoutBg.onMessage(
+    { type: "InitContentScript" },
+    { tab: { id: 7, url: "https://slow.example/" }, frameId: 0, url: "https://slow.example/" }
+  );
+  await settle();
+  const hadWarmBefore = timeoutBg.getRegistered().some((s) => s.id === "wblock-early-https-slow.example")
+    && timeoutBg.getRegistered().some((s) => s.id === "wblock-procedural-https-slow.example");
+  const dnrBeforePopup = dnrReads;
+  await timeoutBg.onMessage({ action: "wblock:popup:nativeMessage", message: { action: "getPopupState", host: "slow.example", url: "https://slow.example/" } }, popupSender);
+  await settle();
+  const dnrForcedOnPopup = dnrReads > dnrBeforePopup;
+  const timedOut = await timeoutBg.onMessage(
+    { action: "wblock:popup:nativeMessage", message: { action: "setSiteFilterDisabledState", host: "slow.example", disabled: true } },
+    popupSender
+  );
+  await settle();
+  check("[" + label + "] timed-out popup toggle clears warm caches and getPopupState respects DNR throttle",
+    hadWarmBefore && timedOut?.ok === false
+      && !timeoutBg.getRegistered().some((s) => s.id.startsWith("wblock-early-") || s.id.startsWith("wblock-procedural-"))
+      && !dnrForcedOnPopup);
 }
 
 suite.finish();

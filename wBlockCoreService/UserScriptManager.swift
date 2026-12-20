@@ -1546,8 +1546,7 @@ public class UserScriptManager: ObservableObject {
             let script = userScripts[index]
             guard script.isEnabled, !script.isLocal,
                   let url = script.url, BuiltInUserScripts.protectedURLs.contains(url.absoluteString) else { continue }
-            if script.content.isEmpty, let diskContent = readUserScriptContent(script), !diskContent.isEmpty {
-                userScripts[index].replaceContentAndParseMetadata(diskContent)
+            if script.content.isEmpty, await hydrateScriptFromDiskIfPresent(scriptID: scriptID) {
                 continue
             }
             if script.content.isEmpty { await downloadUserScriptInBackground(for: scriptID, from: url) }
@@ -1956,6 +1955,7 @@ public class UserScriptManager: ObservableObject {
         guard let index = indexOfUserScript(withId: scriptID),
               userScripts.indices.contains(index)
         else { return }
+        guard userScripts[index].url == url else { return }
         let scriptName = userScripts[index].name
         let expectedURL = userScripts[index].url
         let mutationRevision = scriptMutationRevision(scriptID)
@@ -2112,8 +2112,43 @@ public class UserScriptManager: ObservableObject {
         await persistUserScriptsNow(invalidateExecutionCache: false)
     }
 
-    private func readUserScriptContent(_ userScript: UserScript) -> String? {
-        Self.readUserScriptContentOffMain(userScript)
+    private func hydrateScriptFromDiskIfPresent(scriptID: UUID) async -> Bool {
+        guard let index = indexOfUserScript(withId: scriptID),
+              userScripts.indices.contains(index)
+        else { return false }
+        let script = userScripts[index]
+        guard script.content.isEmpty else { return true }
+        let revision = scriptMutationRevision(scriptID)
+        var hydrated = await Task.detached { Self.hydrateUserScriptFromDisk(script) }.value
+        guard !hydrated.content.isEmpty, let currentIndex = indexOfUserScript(withId: scriptID) else { return false }
+        let current = userScripts[currentIndex]
+        guard current.content.isEmpty else { return true }
+        guard current.url == script.url, scriptMutationRevision(scriptID) == revision else { return false }
+        // Sync can refresh preferences during the read. Keep the live settings
+        // without falling back to a download that replaces the display name.
+        if current != script {
+            hydrated = updatedUserScript(current, from: hydrated, content: hydrated.content, resources: current.resourceContents)
+            hydrated.lastUpdated = current.lastUpdated
+        }
+        userScripts[currentIndex] = hydrated
+        return true
+    }
+
+    private func indexOfRemoteUserScript(matching url: URL) -> Int? {
+        guard let targetIdentity = UserScriptPersistence.canonicalRemoteURLIdentity(
+            url.absoluteString,
+            isLocal: false
+        ) else {
+            return userScripts.firstIndex(where: { !$0.isLocal && $0.url == url })
+        }
+        return userScripts.firstIndex { script in
+            guard !script.isLocal, let scriptURL = script.url else { return false }
+            if scriptURL == url { return true }
+            return UserScriptPersistence.canonicalRemoteURLIdentity(
+                scriptURL.absoluteString,
+                isLocal: false
+            ) == targetIdentity
+        }
     }
 
     private func writeUserScriptContent(_ userScript: UserScript) -> Bool {
@@ -2174,6 +2209,48 @@ public class UserScriptManager: ObservableObject {
         return true
     }
 
+    nonisolated private static func validatedCompiledUserStyleBody(
+        content: String,
+        expectedPreprocessor: String? = nil
+    ) throws -> String? {
+        if let expectedPreprocessor {
+            guard let metadata = UserStyleSupport.parsed(
+                from: content, compiledBody: nil, compileSource: false
+            ) else {
+                throw UserScriptImportError.missingMetadata
+            }
+            if UserStylePreprocessorService.normalize(metadata.preprocessor) != expectedPreprocessor {
+                throw UserScriptImportError.stylePreprocessorMismatch(
+                    expected: expectedPreprocessor, declared: metadata.preprocessor
+                )
+            }
+        }
+        guard let style = UserStyleSupport.parsed(from: content) else {
+            throw UserScriptImportError.missingMetadata
+        }
+        guard style.isPreprocessorSupported else {
+            throw UserScriptImportError.unsupportedStylePreprocessor(style.preprocessor)
+        }
+        guard style.isCompiled else {
+            throw UserScriptImportError.styleCompilationFailed(
+                style.compilationError ?? UserScriptImportError.fallbackCompilerError
+            )
+        }
+        return style.compiledArtifact?.body
+    }
+
+    private static func validateAndCompileUserStyle(
+        content: String,
+        expectedPreprocessor: String? = nil
+    ) async throws -> String? {
+        try await Task.detached(priority: .userInitiated) {
+            try validatedCompiledUserStyleBody(
+                content: content,
+                expectedPreprocessor: expectedPreprocessor
+            )
+        }.value
+    }
+
     private func validatedDownloadedUserScriptContent(
         _ content: String,
         replacing existing: UserScript
@@ -2194,24 +2271,10 @@ public class UserScriptManager: ObservableObject {
         }
 
         if downloaded.isUserStyle {
-            let style = await Task.detached(priority: .userInitiated) {
-                UserStyleSupport.parsed(from: content)
-            }.value
-            guard let style else {
-                throw UserScriptImportError.missingMetadata
-            }
-            if let expected = existing.url.flatMap(UserStyleSupport.expectedPreprocessor(for:)),
-               UserStylePreprocessorService.normalize(style.preprocessor) != expected {
-                throw UserScriptImportError.stylePreprocessorMismatch(expected: expected, declared: style.preprocessor)
-            }
-            if !style.isPreprocessorSupported {
-                throw UserScriptImportError.unsupportedStylePreprocessor(style.preprocessor)
-            }
-            guard style.isCompiled else {
-                throw UserScriptImportError.styleCompilationFailed(
-                    style.compilationError ?? UserScriptImportError.fallbackCompilerError)
-            }
-            downloaded.compiledStyleBody = style.compiledArtifact?.body
+            downloaded.compiledStyleBody = try await Self.validateAndCompileUserStyle(
+                content: content,
+                expectedPreprocessor: existing.url.flatMap(UserStyleSupport.expectedPreprocessor(for:))
+            )
         }
 
         return downloaded
@@ -2490,22 +2553,13 @@ public class UserScriptManager: ObservableObject {
             if UserStyleSupport.isUserStyleURL(url), !newUserScript.isUserStyle {
                 throw UserScriptImportError.missingMetadata
             }
-            let downloadedStyle = await Task.detached(priority: .userInitiated) {
-                UserStyleSupport.parsed(from: newUserScript.content)
-            }.value
-            if newUserScript.isUserStyle, let style = downloadedStyle {
-                if let expected = UserStyleSupport.expectedPreprocessor(for: url),
-                   UserStylePreprocessorService.normalize(style.preprocessor) != expected {
-                    throw UserScriptImportError.stylePreprocessorMismatch(expected: expected, declared: style.preprocessor)
-                }
-                newUserScript.compiledStyleBody = style.compiledArtifact?.body
-                guard style.isPreprocessorSupported else {
-                    throw UserScriptImportError.unsupportedStylePreprocessor(style.preprocessor)
-                }
-                guard style.isCompiled else {
-                    throw UserScriptImportError.styleCompilationFailed(style.compilationError ?? UserScriptImportError.fallbackCompilerError)
-                }
-            }
+            let compiledStyleBody: String? = newUserScript.isUserStyle
+                ? try await Self.validateAndCompileUserStyle(
+                    content: newUserScript.content,
+                    expectedPreprocessor: UserStyleSupport.expectedPreprocessor(for: url)
+                )
+                : nil
+            newUserScript.compiledStyleBody = compiledStyleBody
             if let name = nameOverride?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty { newUserScript.name = name }
             if let descriptionOverride { newUserScript.description = descriptionOverride.trimmingCharacters(in: .whitespacesAndNewlines) }
             if let category { newUserScript.category = category }
@@ -2526,28 +2580,47 @@ public class UserScriptManager: ObservableObject {
                 return CancellationError()
             }
 
-            // Check if script already exists
-            let existingIndex = userScripts.firstIndex(where: { $0.url == url })
+            // Re-resolve by canonical remote URL after suspension so disk writes,
+            // notifications, and protobuf persistence always agree on one UUID.
+            let existingIndex = indexOfRemoteUserScript(matching: url)
+            let committedScript: UserScript
             if let existingIndex {
-                newUserScript.isEnabled = userScripts[existingIndex].isEnabled
-                newUserScript.updatesAutomatically = userScripts[existingIndex].updatesAutomatically
-                newUserScript.autoUpdateOptIn = userScripts[existingIndex].updatesAutomatically && userScripts[existingIndex].autoUpdateOptIn
-                userScripts[existingIndex] = newUserScript
-                if origin == .local { recordScriptMutation(newUserScript.id) }
-                statusDescription = "Updated \(newUserScript.isUserStyle ? "userstyle" : "userscript"): \(newUserScript.name)"
+                let existing = userScripts[existingIndex]
+                var adopted = UserScript(
+                    id: existing.id,
+                    name: newUserScript.name,
+                    url: existing.url ?? url,
+                    content: processedContent
+                )
+                adopted.replaceContentAndParseMetadata(processedContent, compiledBody: compiledStyleBody)
+                adopted = updatedUserScript(existing, from: adopted, content: processedContent, resources: resourceContents)
+                if let name = nameOverride?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty { adopted.name = name }
+                if let descriptionOverride { adopted.description = descriptionOverride.trimmingCharacters(in: .whitespacesAndNewlines) }
+                if let category { adopted.category = category }
+                committedScript = adopted
             } else {
-                userScripts.append(newUserScript)
-                if origin == .local { recordLocalMutation() }
-                statusDescription = "Added \(newUserScript.isUserStyle ? "userstyle" : "userscript"): \(newUserScript.name)"
+                committedScript = newUserScript
             }
 
-            _ = writeUserScriptFiles(newUserScript)
+            guard writeUserScriptFiles(committedScript) else {
+                throw CocoaError(.fileWriteUnknown)
+            }
+
+            if let existingIndex {
+                userScripts[existingIndex] = committedScript
+                if origin == .local { recordScriptMutation(committedScript.id) }
+                statusDescription = "Updated \(committedScript.isUserStyle ? "userstyle" : "userscript"): \(committedScript.name)"
+            } else {
+                userScripts.append(committedScript)
+                if origin == .local { recordLocalMutation() }
+                statusDescription = "Added \(committedScript.isUserStyle ? "userstyle" : "userscript"): \(committedScript.name)"
+            }
 
             NotificationCenter.default.post(
                 name: .userScriptManagerDidUpsertUserScript,
                 object: self,
                 userInfo: UserScriptManagerNotificationKey.userInfo(
-                    for: newUserScript, origin: origin, isNewAddition: existingIndex == nil
+                    for: committedScript, origin: origin, isNewAddition: existingIndex == nil
                 )
             )
 
@@ -2556,7 +2629,7 @@ public class UserScriptManager: ObservableObject {
 
             let persisted = await persistUserScriptsNow()
             if existingIndex == nil, persisted, let syncedState {
-                await applySyncedState(syncedState, toNewScriptWithID: newUserScript.id)
+                await applySyncedState(syncedState, toNewScriptWithID: committedScript.id)
             }
             isLoading = false
             return nil
@@ -2606,23 +2679,11 @@ public class UserScriptManager: ObservableObject {
         guard !UserStyleSupport.isUserStylePath(filename) || staged.isUserStyle else {
             throw UserScriptImportError.missingMetadata
         }
-        if let expectedPreprocessor {
-            guard let classifiedStyle = UserStyleSupport.parsed(from: content, compiledBody: nil, compileSource: false) else {
-                throw UserScriptImportError.missingMetadata
-            }
-            if UserStylePreprocessorService.normalize(classifiedStyle.preprocessor) != expectedPreprocessor {
-                throw UserScriptImportError.stylePreprocessorMismatch(expected: expectedPreprocessor, declared: classifiedStyle.preprocessor)
-            }
-        }
-        if staged.isUserStyle,
-           let style = UserStyleSupport.parsed(from: content) {
-            guard style.isPreprocessorSupported else {
-                throw UserScriptImportError.unsupportedStylePreprocessor(style.preprocessor)
-            }
-            guard style.isCompiled else {
-                throw UserScriptImportError.styleCompilationFailed(style.compilationError ?? UserScriptImportError.fallbackCompilerError)
-            }
-            staged.compiledStyleBody = style.compiledArtifact?.body
+        if staged.isUserStyle {
+            staged.compiledStyleBody = try validatedCompiledUserStyleBody(
+                content: content,
+                expectedPreprocessor: expectedPreprocessor
+            )
         }
         if staged.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             staged.name = Self.baseName(for: fileURL)
@@ -2785,17 +2846,8 @@ public class UserScriptManager: ObservableObject {
             throw UserScriptImportError.missingMetadata
         }
 
-        let importedStyle = await Task.detached(priority: .userInitiated) {
-            UserStyleSupport.parsed(from: rawContent)
-        }.value
-        if tempScript.isUserStyle, let style = importedStyle {
-            guard style.isPreprocessorSupported else {
-                throw UserScriptImportError.unsupportedStylePreprocessor(style.preprocessor)
-            }
-            guard style.isCompiled else {
-                throw UserScriptImportError.styleCompilationFailed(style.compilationError ?? UserScriptImportError.fallbackCompilerError)
-            }
-            tempScript.compiledStyleBody = style.compiledArtifact?.body
+        if tempScript.isUserStyle {
+            tempScript.compiledStyleBody = try await Self.validateAndCompileUserStyle(content: rawContent)
         }
 
         let metadataName = tempScript.name.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -3095,26 +3147,11 @@ public class UserScriptManager: ObservableObject {
         let script = userScripts[index]
         guard script.content.isEmpty else { return true }
 
-        if script.isLocal {
-            // Disabled local scripts keep only their disk copy in memory. Rehydrate the
-            // source (and any compiled userstyle artifact) before reporting readiness.
-            let hydrated = await Task.detached { [script] in
-                Self.hydrateUserScriptFromDisk(script)
-            }.value
-            guard !hydrated.content.isEmpty,
-                  let currentIndex = indexOfUserScript(withId: scriptID),
-                  userScripts.indices.contains(currentIndex)
-            else { return false }
-            userScripts[currentIndex] = hydrated
+        if await hydrateScriptFromDiskIfPresent(scriptID: scriptID) {
             return true
         }
 
-        if let diskContent = readUserScriptContent(script), !diskContent.isEmpty {
-            userScripts[index].replaceContentAndParseMetadata(diskContent)
-            return true
-        }
-
-        guard let url = script.url else { return false }
+        guard !script.isLocal, let url = script.url else { return false }
         await downloadUserScriptInBackground(for: scriptID, from: url, origin: origin)
 
         guard let currentIndex = indexOfUserScript(withId: scriptID),
@@ -3153,12 +3190,7 @@ public class UserScriptManager: ObservableObject {
                   isCurrentUserScriptIntent(scriptID, revision: revision)
             else { continue }
 
-            if let index = indexOfUserScript(withId: scriptID),
-               userScripts.indices.contains(index),
-               let diskContent = readUserScriptContent(userScripts[index]),
-               !diskContent.isEmpty
-            {
-                userScripts[index].replaceContentAndParseMetadata(diskContent)
+            if await hydrateScriptFromDiskIfPresent(scriptID: scriptID) {
                 continue
             }
 
@@ -3408,30 +3440,15 @@ public class UserScriptManager: ObservableObject {
         if existingSnapshot.isUserStyle && !parsed.isUserStyle {
             return UserScriptImportError.missingMetadata.errorDescription
         }
-        if parsed.isUserStyle,
-           let metadata = UserStyleSupport.parsed(
-               from: newContent, compiledBody: nil, compileSource: false
-           ),
-           let expected = Self.expectedPreprocessor(for: existingSnapshot),
-           UserStylePreprocessorService.normalize(metadata.preprocessor) != expected
-        {
-            return UserScriptImportError.stylePreprocessorMismatch(
-                expected: expected, declared: metadata.preprocessor
-            ).errorDescription
-        }
         var compiledBody: String?
         if parsed.isUserStyle {
-            let editedStyle = await Task.detached(priority: .userInitiated) {
-                UserStyleSupport.parsed(from: newContent)
-            }.value
-            if let style = editedStyle {
-                if !style.isPreprocessorSupported {
-                    return UserScriptImportError.unsupportedStylePreprocessor(style.preprocessor).errorDescription
-                }
-                if !style.isCompiled {
-                    return UserScriptImportError.styleCompilationFailed(style.compilationError ?? UserScriptImportError.fallbackCompilerError).errorDescription
-                }
-                compiledBody = style.compiledArtifact?.body
+            do {
+                compiledBody = try await Self.validateAndCompileUserStyle(
+                    content: newContent,
+                    expectedPreprocessor: Self.expectedPreprocessor(for: existingSnapshot)
+                )
+            } catch {
+                return (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
             }
         }
         // Hydrate prior @resource declarations and cache from disk when the script was off at launch,
@@ -3797,8 +3814,13 @@ public class UserScriptManager: ObservableObject {
 
                 // Unchanged source is not an update, even when one was requested:
                 // a CDN can still serve the old file after .meta.js shows the bump.
-                if self.userScripts[index].content == processedContent,
-                   self.userScripts[index].resourceContents == resourceContents {
+                // Hydration leaves resourceContents empty, so compare against disk.
+                let existingScript = self.userScripts[index]
+                let existingResources = existingScript.resourceContents.isEmpty && !existingScript.resource.isEmpty
+                    ? (Self.readUserScriptResourcesOffMain(existingScript) ?? [:])
+                    : existingScript.resourceContents
+                if existingScript.content == processedContent,
+                   existingResources == resourceContents {
                     if self.isOfficialAdGuardExtra(self.userScripts[index]) {
                         await self.refreshAdGuardExtraHostManifestIfNeeded(for: self.userScripts[index])
                     }

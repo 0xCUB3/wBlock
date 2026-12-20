@@ -82,7 +82,11 @@ actor ConcurrentLogManager { static let shared = ConcurrentLogManager(); func op
 @MainActor final class AppFilterManager {
     var filterLists: [FilterList] = [], dataManager = ProtobufDataManager.shared, saveFilterListsResult = true, saveFilterListsHook: (() -> Void)?, adGuardHandoverPending: Set<UUID> = []
     @discardableResult func saveFilterLists() async -> Bool { saveFilterListsHook?(); return saveFilterListsResult }
-    func markNonSelectionChangesPending() {}; func removeCustomFilterList(_ filter: FilterList) {}
+    func markNonSelectionChangesPending() {}
+    func removeCustomFilterList(_ filter: FilterList) {
+        // Mirror AppFilterManager+CustomFilters.swift:317 (matches by id OR matching custom URL).
+        filterLists.removeAll { $0.id == filter.id || ($0.isCustom && $0.url == filter.url) }
+    }
 }
 @MainActor final class ZapperRuleManager { static let shared = ZapperRuleManager(); func refresh() {} }
 enum PortraitOrientationLock { static let storageKey = "unused-backup-test-portrait", isEnabled = false }
@@ -386,6 +390,32 @@ private func roundTrip(_ backup: WBlockBackup) throws -> WBlockBackup { try Back
         mgr.adGuardHandoverPending = []
         try await BackupManager.restoreBackup(makeBackup(appVersion: "4.0.0", selections: [.init(url: adGuardBaseURL.absoluteString, isSelected: true)]), filterManager: mgr)
         precondition(mgr.adGuardHandoverPending.isEmpty)
+        // Mismatched inline ID and duplicate custom URL must not delete the surviving restored row.
+        let canonicalInlineID = UUID(), legacyRowID = UUID()
+        let canonicalInlineURL = URL(string: "wblock://userlist/\(canonicalInlineID.uuidString)")!
+        let canonicalInlineFile = FilterListLoader().localFileURL(for: FilterList(id: canonicalInlineID, name: "Inline", url: canonicalInlineURL, category: .custom, isCustom: true))!
+        defer { try? FileManager.default.removeItem(at: canonicalInlineFile) }
+        let mismatchMgr = AppFilterManager()
+        mismatchMgr.filterLists = [FilterList(id: legacyRowID, name: "Old", url: canonicalInlineURL, category: .custom, isCustom: true, isSelected: true)]
+        try await BackupManager.restoreBackup(makeBackup(customs: [
+            .init(name: "Restored Inline", url: canonicalInlineURL.absoluteString, category: FilterListCategory.custom.rawValue, isSelected: true, description: "", content: "||kept.example^\n")
+        ]), filterManager: mismatchMgr)
+        precondition(mismatchMgr.filterLists.count == 1 && mismatchMgr.filterLists[0].id == canonicalInlineID
+                     && mismatchMgr.filterLists[0].name == "Restored Inline",
+                     "restored inline list must survive cleanup when prior row had a different UUID")
+
+        let dupURL = URL(string: "https://example.com/dup-custom.txt")!
+        let dupMgr = AppFilterManager()
+        dupMgr.filterLists = [
+            FilterList(id: UUID(), name: "First", url: dupURL, category: .custom, isCustom: true, isSelected: true),
+            FilterList(id: UUID(), name: "Duplicate", url: dupURL, category: .custom, isCustom: true, isSelected: true),
+        ]
+        try await BackupManager.restoreBackup(makeBackup(customs: [
+            .init(name: "Restored Remote", url: dupURL.absoluteString, category: FilterListCategory.custom.rawValue, isSelected: true, description: "")
+        ]), filterManager: dupMgr)
+        precondition(dupMgr.filterLists.count == 1 && dupMgr.filterLists[0].name == "Restored Remote",
+                     "restored remote custom list must survive cleanup when a duplicate row was dropped")
+
         print("PASS backup restore: metadata, source, identities, empty/legacy states, validation")
     }
 }

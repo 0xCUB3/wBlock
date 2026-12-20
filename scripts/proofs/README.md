@@ -41,8 +41,10 @@ recorded outcome restamps the gate with the clock it is given.
 The blocking pause store covers its component mask, legacy migration, resume requests, scoped reloads,
 and the global and content-blocking pause queries, checked through the production API on a fresh
 UserDefaults suite per trace.
-The filter update popup lifecycle covers claims, request bits, acknowledgment, and every finish outcome.
-A running claim more than 300 s old reads as expired. The popup's result counts are outside the model and
+A live pending resume is itself the queue. Claiming it advances to applying. The
+probe ages the heartbeat past 120 seconds and verifies that launch cannot claim
+a timed-out request. The filter update popup lifecycle covers claims, request bits, acknowledgment, and every finish outcome.
+A running claim more than 300 s old reads as expired and cannot be taken by the app. The popup's result counts are outside the model and
 stay in `scripts/test_auto_update_and_locks.swift`, which also keeps the cross-process claim test.
 Zero denotes an absent revision/trigger; real identities are encoded as positive
 naturals. Rebase contracts operate on one record; the Swift comparisons additionally

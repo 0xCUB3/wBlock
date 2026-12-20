@@ -121,8 +121,9 @@ struct AutoUpdateAndLocksSuite {
         try testStagedFilterDownloads(root: root.appendingPathComponent("staged-dl"))
         try await testSharedAutoUpdateLease()
         testFileLockSuspension(root: root.appendingPathComponent("file-lock"))
+        testUpgradeStateStoreLockContention(root: root.appendingPathComponent("upgrade-store-lock"))
 
-        print("PASS: auto-update & locks suite (8 sections)")
+        print("PASS: auto-update & locks suite (9 sections)")
     }
 
     // MARK: - 1. FilterUpdateWorkLifetime
@@ -599,5 +600,25 @@ struct AutoUpdateAndLocksSuite {
         Thread.sleep(forTimeInterval: 0.05)
         expect(imm.isExpired && expImm.value == 1, "immediate expiration")
         imm.release(); expect(serial.waitForActivities(0), "immediate shield leaves 0 activities")
+    }
+
+    // MARK: - 9. UpgradeStateStore Lock Ownership
+
+    private static func testUpgradeStateStoreLockContention(root: URL) {
+        try! FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let storeURL = root.appendingPathComponent("upgrade-state.json")
+        _ = UpgradeStateStore.markUnappliedFilterChanges(token: "before", storeURL: storeURL)
+        expectEqual(UpgradeStateStore.unappliedFilterChangesToken(storeURL: storeURL), "before", "initial token persisted")
+
+        let holder = FileLock(filePath: storeURL.appendingPathExtension("lock").path, suspension: nil)!
+        expect(holder.tryLock(), "upgrade store lock acquired externally")
+        _ = UpgradeStateStore.markUnappliedFilterChanges(token: "after-unlocked", storeURL: storeURL)
+        UpgradeStateStore.clearUnappliedFilterChanges(storeURL: storeURL)
+        UpgradeStateStore.reset(storeURL: storeURL)
+        expectEqual(UpgradeStateStore.unappliedFilterChangesToken(storeURL: storeURL), "before", "contended lock skips unlocked writes and reset")
+
+        holder.unlock()
+        _ = UpgradeStateStore.markUnappliedFilterChanges(token: "after-unlock", storeURL: storeURL)
+        expectEqual(UpgradeStateStore.unappliedFilterChangesToken(storeURL: storeURL), "after-unlock", "writes resume after lock release")
     }
 }

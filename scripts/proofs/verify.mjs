@@ -272,7 +272,7 @@ machine(
 const pauseAlphabet = [
   ...Array.from({ length: 8 }, (_, m) => ({ op: 0, fMask: Boolean(m & 1), sMask: Boolean(m & 2), zMask: Boolean(m & 4), paused: false })),
   ...[true, false].flatMap((paused) => [1, 11].map((op) => ({ op, fMask: false, sMask: false, zMask: false, paused }))),
-  ...[2, 3, 4, 5, 6, 7, 8, 9, 10].map((op) => ({ op, fMask: false, sMask: false, zMask: false, paused: false })),
+  ...[2, 3, 4, 5, 6, 7, 8, 9, 10, 12].map((op) => ({ op, fMask: false, sMask: false, zMask: false, paused: false })),
 ];
 machine("pauseStore", pauseRule, traces(pauseAlphabet, 3), (s) => {
   const d = pauseRule.decode(s);
@@ -282,7 +282,6 @@ machine("pauseStore", pauseRule, traces(pauseAlphabet, 3), (s) => {
     d.legacy ? 1 : 0,
     d.hasMask ? 1 : 0,
     d.hasMask ? (d.filters ? 1 : 0) + (d.scripts ? 2 : 0) + (d.zapper ? 4 : 0) : 0,
-    d.requested ? 1 : 0,
     d.status,
     d.err ? 1 : 0,
     d.out,

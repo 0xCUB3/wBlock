@@ -27,8 +27,6 @@ public enum BlockingPauseStore {
     public static let key = "isBlockingPaused"
     /// App-group key storing the bitmask of independently paused components.
     public static let componentsKey = "blockingPausedComponents"
-    /// Shared request key used by the extension to ask the containing app to resume.
-    public static let resumeRequestKey = "blockingResumeRequested"
     public static let resumeStatusKey = "blockingResumeStatus"
     public static let resumeErrorKey = "blockingResumeError"
     /// Time of the last resume progress (request queued, or apply heartbeat). An in-flight
@@ -41,7 +39,7 @@ public enum BlockingPauseStore {
     /// bounds the reload window, so a crash mid-resume unpauses content blockers only briefly.
     public static let resumeTimeout: TimeInterval = 120
     public static let resumeRequestNotificationName = "skula.wBlock.blocking-resume-requested"
-    private static let resumeRequestLock = NSLock()
+
 
     public enum ResumeStatus: String {
         case idle
@@ -129,47 +127,54 @@ public enum BlockingPauseStore {
         return try await operation()
     }
 
-    /// Requests that the containing app run its canonical resume/apply lifecycle.
-    /// Pending and applying requests are coalesced so repeated popup taps cannot start
-    /// another apply or reset the status of the request already in progress.
-    @discardableResult
-    public static func requestResume(groupIdentifier: String = GroupIdentifier.shared.value) -> ResumeStatus {
-        guard let defaults = GroupIdentifier.shared.userDefaults(for: groupIdentifier) else { return .idle }
-        resumeRequestLock.lock()
-        defer { resumeRequestLock.unlock() }
-        // A stale in-flight status reads as failed here, so a fresh request goes through.
-        let currentStatus = resumeStatus(groupIdentifier: groupIdentifier).status
-        if currentStatus == .pending || currentStatus == .applying {
-            return currentStatus
+    // Pending is the queue. Claim it under the same app-group lock as the writer,
+    // so a second observer cannot replay it during app startup.
+    private static func withResumeLock<T>(_ group: String, directory: URL?, _ body: (UserDefaults) -> T) -> T? {
+        guard let defaults = GroupIdentifier.shared.userDefaults(for: group) else { return nil }
+        return PopupStateLock.withLock(groupIdentifier: group, filename: "blocking-resume.lock", lockDirectory: directory) {
+            defaults.synchronize()
+            defer { defaults.synchronize() }
+            return body(defaults)
         }
-
-        defaults.set(true, forKey: resumeRequestKey)
-        defaults.set(ResumeStatus.pending.rawValue, forKey: resumeStatusKey)
-        defaults.set(Date().timeIntervalSince1970, forKey: resumeRequestedAtKey)
-        defaults.removeObject(forKey: resumeErrorKey)
-        CFNotificationCenterPostNotification(
-            CFNotificationCenterGetDarwinNotifyCenter(),
-            CFNotificationName(rawValue: resumeRequestNotificationName as CFString),
-            nil,
-            nil,
-            true
-        )
-        return .pending
     }
 
-    /// Consumes one queued resume request. This is intentionally separate from `setPaused`:
-    /// the app must clear the pause only through AppFilterManager.setBlockingPaused(false).
-    public static func consumeResumeRequest(groupIdentifier: String = GroupIdentifier.shared.value) -> Bool {
-        guard let defaults = GroupIdentifier.shared.userDefaults(for: groupIdentifier),
-              defaults.bool(forKey: resumeRequestKey)
-        else { return false }
-        defaults.set(false, forKey: resumeRequestKey)
-        return true
+    @discardableResult
+    public static func requestResume(
+        groupIdentifier: String = GroupIdentifier.shared.value, lockDirectory: URL? = nil
+    ) -> ResumeStatus {
+        let result = withResumeLock(groupIdentifier, directory: lockDirectory) { defaults -> (ResumeStatus, Bool) in
+            let current = resumeStatus(groupIdentifier: groupIdentifier).status
+            guard current != .pending && current != .applying else { return (current, false) }
+            defaults.removeObject(forKey: resumeErrorKey)
+            defaults.set(Date().timeIntervalSince1970, forKey: resumeRequestedAtKey)
+            defaults.set(ResumeStatus.pending.rawValue, forKey: resumeStatusKey)
+            return (.pending, true)
+        }
+        guard let (status, notify) = result else { return .idle }
+        if notify {
+            CFNotificationCenterPostNotification(
+                CFNotificationCenterGetDarwinNotifyCenter(),
+                CFNotificationName(rawValue: resumeRequestNotificationName as CFString),
+                nil, nil, true
+            )
+        }
+        return status
+    }
+
+    public static func consumeResumeRequest(
+        groupIdentifier: String = GroupIdentifier.shared.value, lockDirectory: URL? = nil
+    ) -> Bool {
+        withResumeLock(groupIdentifier, directory: lockDirectory) { _ in
+            guard resumeStatus(groupIdentifier: groupIdentifier).status == .pending else { return false }
+            setResumeApplying(groupIdentifier: groupIdentifier)
+            return true
+        } ?? false
     }
 
     /// Also serves as the apply heartbeat: each call restarts the staleness clock.
     public static func setResumeApplying(groupIdentifier: String = GroupIdentifier.shared.value) {
         guard let defaults = GroupIdentifier.shared.userDefaults(for: groupIdentifier) else { return }
+        defaults.removeObject(forKey: resumeErrorKey)
         defaults.set(ResumeStatus.applying.rawValue, forKey: resumeStatusKey)
         defaults.set(Date().timeIntervalSince1970, forKey: resumeRequestedAtKey)
     }
