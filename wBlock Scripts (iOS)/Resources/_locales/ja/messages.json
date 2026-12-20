@@ -301,7 +301,7 @@
     "message": "アップデート保留中"
   },
   "popup_warning_open_app_to_finish_update": {
-    "message": "アップデートを完了し、スクリプトとコスメティックフィルタリングのブロックを復元するには、wBlockを開いてください。"
+    "message": "wBlockを開くとアップデートが完了し、スクリプトのブロックとコスメティックフィルタリングが再開されます。"
   },
   "popup_filter_categories_heading": {
     "message": "カテゴリ",
