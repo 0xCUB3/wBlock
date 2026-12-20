@@ -71,7 +71,7 @@
     "description": "Status label indicating blocking is globally paused."
   },
   "popup_status_partially_paused": {
-    "message": "一部一時停止中",
+    "message": "一部が一時停止中",
     "description": "Status label indicating that some blocking components are paused."
   },
   "popup_status_active": {
@@ -183,15 +183,15 @@
     "description": "Toast shown after successfully adding a manual rule."
   },
   "zapper_toast_hidden_and_saved": {
-    "message": "非表示にしました。このサイトにルールを保存しました。",
+    "message": "非表示にし、このサイトにルールを保存しました。",
     "description": "Toast shown after hiding selected element and saving generated rule."
   },
   "zapper_toast_hidden_until_reload": {
-    "message": "再読み込みするまで非表示になります。",
+    "message": "再読み込みするまで非表示にしました。",
     "description": "Toast shown after hiding an element that stays hidden only until the page reloads."
   },
   "zapper_prompt_enter_selector": {
-    "message": "このサイト用のCSSセレクターを入力",
+    "message": "このサイトのCSSセレクターを入力",
     "description": "Prompt text shown when user adds a manual selector rule."
   },
   "zapper_toast_undone": {
@@ -275,10 +275,10 @@
     "description": "Section title for the Block Autoplay controls in the popup; off by default."
   },
   "popup_youtube_quality": {
-    "message": "YouTube の動画画質"
+    "message": "YouTubeの動画画質"
   },
   "popup_youtube_wifi": {
-    "message": "Wi-Fi または Ethernet"
+    "message": "Wi-FiまたはEthernet"
   },
   "popup_youtube_mobile": {
     "message": "モバイル通信またはテザリング"
@@ -301,7 +301,7 @@
     "message": "アップデート保留中"
   },
   "popup_warning_open_app_to_finish_update": {
-    "message": "アップデートを完了し、スクリプトおよびコスメティックフィルタリングによるブロックを復元するには、wBlockを開いてください。"
+    "message": "アップデートを完了し、スクリプトとコスメティックフィルタリングのブロックを復元するには、wBlockを開いてください。"
   },
   "popup_filter_categories_heading": {
     "message": "カテゴリ",
@@ -340,11 +340,11 @@
     "description": "Footer summary shown when the current site has no per-site overrides."
   },
   "popup_override_count_one": {
-    "message": "このサイトに1件の上書き設定",
+    "message": "このサイトの上書き設定：1件",
     "description": "Footer summary shown when the current site has one per-site override."
   },
   "popup_override_count_other": {
-    "message": "このサイトに$COUNT$件の上書き設定",
+    "message": "このサイトの上書き設定：$COUNT$件",
     "description": "Footer summary shown when the current site has multiple per-site overrides.",
     "placeholders": {
       "count": {
@@ -357,6 +357,6 @@
     "message": "選択を解除"
   },
   "zapper_button_show_panel": {
-    "message": "Element Zapper を表示"
+    "message": "要素ブロックを表示"
   }
 }
