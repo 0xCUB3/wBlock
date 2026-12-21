@@ -16,7 +16,7 @@ concurrency:
   cancel-in-progress: false
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   verify:
@@ -27,6 +27,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: refs/tags/${{ inputs.release_tag || github.ref_name }}
+          persist-credentials: false
 
       - name: Build the engine library
         uses: ./.github/actions/wbe-xcframework
@@ -54,11 +55,15 @@ jobs:
   build-and-release:
     needs: verify
     runs-on: xcode-27
+    permissions:
+      # gh release create, upload and edit in "Publish notarized DMG"
+      contents: write
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: refs/tags/${{ inputs.release_tag || github.ref_name }}
+          persist-credentials: false
 
       - name: Build the engine library
         uses: ./.github/actions/wbe-xcframework
