@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Cross-Site Redirect Protection
 // @namespace    com.skula.wblock
-// @version      0.1.3
+// @version      0.1.4
 // @description  Blocks unsolicited cross-site redirects on Safari 26.2+ while allowing normal clicks, same-site navigation, and per-site exceptions.
 // @description:ar  يحظر عمليات إعادة التوجيه غير المرغوب فيها بين المواقع على Safari 26.2 والأحدث مع السماح بالنقرات العادية والتنقل داخل الموقع نفسه والاستثناءات الخاصة بكل موقع.
 // @description:de  Blockiert unerwünschte websiteübergreifende Weiterleitungen ab Safari 26.2 und erlaubt gleichzeitig normale Klicks, Navigation innerhalb derselben Website sowie websitebezogene Ausnahmen.
@@ -28,6 +28,8 @@
 // @exclude      *://www.bing.com/ck/a*
 // @exclude      *://duckduckgo.com/l/*
 // @exclude      *://*.duckduckgo.com/l/*
+// @exclude      *://youtube.com/redirect*
+// @exclude      *://*.youtube.com/redirect*
 // @run-at       document-start
 // @grant        none
 // @downloadURL  https://raw.githubusercontent.com/0xCUB3/wBlock-userscripts/main/packages/redirect-guard/dist/redirect-guard.user.js
@@ -40,15 +42,17 @@
     if (window.top !== window) return;
     if (!/^https?:$/.test(location.protocol)) return;
 
-    // Skip search-engine client-side outbound bounce pages (for example Brave
-    // Search's WASM URL-cloak /go/v1#<token> page) whose sole purpose is to
-    // forward a clicked search result to its destination on a fresh document.
+    // Skip client-side outbound bounce pages (for example Brave Search's WASM
+    // URL-cloak /go/v1#<token> page or YouTube's /redirect?html_redirect=1
+    // app-handoff page) whose sole purpose is to forward a clicked link to its
+    // destination on a fresh document.
     var pageHost = location.hostname.toLowerCase();
     var pagePath = location.pathname;
     if (
         (pageHost === 'search.brave.com' && pagePath.indexOf('/go/') === 0) ||
         (pageHost === 'www.bing.com' && (pagePath === '/ck/a' || pagePath.indexOf('/ck/a/') === 0)) ||
-        ((pageHost === 'duckduckgo.com' || pageHost.endsWith('.duckduckgo.com')) && pagePath.indexOf('/l/') === 0)
+        ((pageHost === 'duckduckgo.com' || pageHost.endsWith('.duckduckgo.com')) && pagePath.indexOf('/l/') === 0) ||
+        ((pageHost === 'youtube.com' || pageHost.endsWith('.youtube.com')) && (pagePath === '/redirect' || pagePath.indexOf('/redirect/') === 0))
     ) return;
 
     // Requires Safari 26.2+ Navigation API. On older Safari versions, do
@@ -202,15 +206,44 @@
 
     var bannerHost = null;
     var bannerShadow = null;
+    var bannerBar = null;
+    var bannerScaleCleanup = null;
     var pendingUrl = null;
     var blockedCount = 0;
+
+    function computeBannerScale() {
+        var vv = window.visualViewport;
+        if (vv && typeof vv.scale === 'number' && vv.scale > 0 && vv.scale < 1) {
+            return Math.min(4, Math.max(1, 1 / vv.scale));
+        }
+        return 1;
+    }
+
+    function updateBannerScale() {
+        if (!bannerHost || !bannerBar) return;
+        var scale = computeBannerScale();
+        var pad = Math.round(16 * scale);
+        if (bannerHost.style && typeof bannerHost.style.setProperty === 'function') {
+            bannerHost.style.setProperty('left', pad + 'px', 'important');
+            bannerHost.style.setProperty('right', pad + 'px', 'important');
+            bannerHost.style.setProperty('bottom', 'max(' + pad + 'px,env(safe-area-inset-bottom,' + pad + 'px))', 'important');
+        }
+        if (bannerBar.style && typeof bannerBar.style.setProperty === 'function') {
+            bannerBar.style.setProperty('--s', String(scale));
+        }
+    }
 
     function dismissBanner() {
         pendingUrl = null;
         blockedCount = 0;
+        if (bannerScaleCleanup) {
+            bannerScaleCleanup();
+            bannerScaleCleanup = null;
+        }
         if (bannerHost && bannerHost.parentNode) bannerHost.parentNode.removeChild(bannerHost);
         bannerHost = null;
         bannerShadow = null;
+        bannerBar = null;
     }
 
     function proceedTo(url) {
@@ -244,19 +277,20 @@
             var style = document.createElement('style');
             style.textContent =
                 ':host{all:initial}' +
-                '.bar{pointer-events:auto;box-sizing:border-box;max-width:520px;width:100%;display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;padding:10px 12px;border-radius:14px;font:500 13px/1.35 -apple-system,BlinkMacSystemFont,system-ui,sans-serif;color:#111;background:rgba(248,248,250,0.96);border:1px solid rgba(0,0,0,0.12);box-shadow:0 8px 28px rgba(0,0,0,0.18);-webkit-backdrop-filter:blur(16px);backdrop-filter:blur(16px)}' +
+                '.bar{pointer-events:auto;box-sizing:border-box;max-width:calc(520px * var(--s,1));width:100%;display:flex;flex-wrap:wrap;align-items:center;gap:0.6em 0.75em;padding:0.75em 0.9em;border-radius:1em;font-family:-apple-system,BlinkMacSystemFont,system-ui,sans-serif;font-weight:500;font-size:calc(14px * var(--s,1));line-height:1.35;color:#111;background:rgba(248,248,250,0.96);border:calc(1px * var(--s,1)) solid rgba(0,0,0,0.12);box-shadow:0 0.6em 2em rgba(0,0,0,0.18);-webkit-backdrop-filter:blur(16px);backdrop-filter:blur(16px)}' +
                 '@media (prefers-color-scheme:dark){.bar{color:#f5f5f7;background:rgba(28,28,30,0.95);border-color:rgba(255,255,255,0.14)}}' +
-                '.msg{flex:1 1 180px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}' +
+                '.msg{flex:1 1 12em;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}' +
                 '.host{font-weight:700}' +
-                '.actions{display:flex;align-items:center;gap:6px;flex-shrink:0}' +
-                'button{font:600 12px/1 -apple-system,BlinkMacSystemFont,system-ui,sans-serif;border:0;border-radius:8px;padding:7px 10px;cursor:pointer;touch-action:manipulation}' +
+                '.actions{display:flex;align-items:center;gap:0.45em;flex-shrink:0}' +
+                'button{font-family:inherit;font-weight:600;font-size:0.93em;line-height:1;border:0;border-radius:0.6em;padding:0.55em 0.85em;cursor:pointer;touch-action:manipulation}' +
                 '.allow{background:#0a84ff;color:#fff}' +
-                '.close{background:transparent;color:inherit;opacity:0.7;padding:6px 8px;font-size:15px}';
+                '.close{background:transparent;color:inherit;opacity:0.7;padding:0.45em 0.6em;font-size:1.15em}';
             bannerShadow.appendChild(style);
 
             var bar = document.createElement('div');
             bar.className = 'bar';
             bar.setAttribute('role', 'status');
+            bannerBar = bar;
 
             var msg = document.createElement('span');
             msg.className = 'msg';
@@ -286,9 +320,22 @@
             var attach = function () {
                 var parent = document.body || document.documentElement;
                 if (parent && bannerHost && !bannerHost.parentNode) parent.appendChild(bannerHost);
+                updateBannerScale();
             };
+            var onViewportChange = function () { updateBannerScale(); };
+            var vv = window.visualViewport;
+            if (vv && typeof vv.addEventListener === 'function') vv.addEventListener('resize', onViewportChange);
+            if (typeof window.addEventListener === 'function') window.addEventListener('resize', onViewportChange);
+            bannerScaleCleanup = function () {
+                if (vv && typeof vv.removeEventListener === 'function') vv.removeEventListener('resize', onViewportChange);
+                if (typeof window.removeEventListener === 'function') window.removeEventListener('resize', onViewportChange);
+            };
+            updateBannerScale();
             if (document.body || document.documentElement) attach();
             else document.addEventListener('DOMContentLoaded', attach, { once: true });
+            if (typeof requestAnimationFrame === 'function') requestAnimationFrame(onViewportChange);
+        } else {
+            updateBannerScale();
         }
 
         var msgNode = bannerShadow && bannerShadow.querySelector('.msg');

@@ -253,6 +253,7 @@ for (const [label, bgPath] of BACKGROUND_FILES) {
         && rg?.world === "MAIN" && rg?.runAt === "document_start" && rg?.allFrames === false
         && rg.excludeMatches.includes("*://*.trusted.example/*") && rg.excludeMatches.includes("*://challenges.cloudflare.com/*")
         && rg.excludeMatches.includes("*://search.brave.com/go/*")
+        && rg.excludeMatches.includes("*://youtube.com/redirect*") && rg.excludeMatches.includes("*://*.youtube.com/redirect*")
         && JSON.stringify(rgOnly?.matches) === '["*://*.only-here.example/*"]'
         && !h.getRegistered().some((s) => s.id === "wblock-redirect-guard"));
   }
