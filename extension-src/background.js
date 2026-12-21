@@ -2364,7 +2364,7 @@
   });
   const maybeStageFilterUpdates = createMaintenancePing("maybeStageFilterUpdates", "Filter staging ping");
   const contentScriptSeenByTab = new Set();
-  const checkingShutOutTabs = new Set();
+  const checkingShutOutTabs = new Map();
   const replacementTabs = new Set();
   const refusedOrigins = new Set();
   const replaceShutOutTab = async tab => {
@@ -2372,19 +2372,31 @@
       || contentScriptSeenByTab.has(tab.id) || isCloudflareChallengeURL(tab.url) || checkingShutOutTabs.has(tab.id)) return;
     const origin = new URL(tab.url).origin;
     if (refusedOrigins.has(origin)) return;
-    checkingShutOutTabs.add(tab.id);
+    // Removal or a new navigation invalidates this particular probe, even if
+    // Safari reuses the tab ID before the outstanding API calls finish.
+    const probeToken = {};
+    checkingShutOutTabs.set(tab.id, probeToken);
+    const current = () => checkingShutOutTabs.get(tab.id) === probeToken;
     try {
       const probe = await browser.tabs.sendMessage(tab.id, { type: "wblock:pageSupportProbe" }, { frameId: 0 }).catch(() => null);
       if (probe?.ok) return;
       const allowed = await browser.permissions.contains({ origins: [origin + "/*"] }).catch(() => false);
       const refused = await browser.scripting.executeScript({ target: { tabId: tab.id }, func: () => true }).then(() => false, () => true);
-      if (!allowed || !refused) return;
+      if (!allowed || !refused || !current() || !browser.tabs.get) return;
+      // Safari also rejects injection when a tab was closed while loading.
+      const live = await browser.tabs.get(tab.id).catch(() => null);
+      if (!current() || live?.id !== tab.id || live.url !== tab.url || live.status === "loading"
+        || live.pendingUrl || contentScriptSeenByTab.has(tab.id)) return;
       if (replacementTabs.has(tab.id)) { refusedOrigins.add(origin); return; }
-      const replacement = await browser.tabs.create({ url: tab.url, index: tab.index + 1, active: tab.active, windowId: tab.windowId });
+      const replacement = await browser.tabs.create({ url: live.url, index: live.index + 1, active: live.active, windowId: live.windowId });
+      if (!current()) {
+        await browser.tabs.remove(replacement.id).catch(() => {});
+        return;
+      }
       replacementTabs.add(replacement.id);
       await browser.tabs.remove(tab.id);
     } finally {
-      checkingShutOutTabs.delete(tab.id);
+      if (current()) checkingShutOutTabs.delete(tab.id);
     }
   };
   // Default search-engine address-bar redirects run via tabs.update instead of DNR.
@@ -2457,6 +2469,7 @@
       }
       if (!tab) return;
       if (changeInfo && (changeInfo.status === "loading" || typeof changeInfo.url === "string")) {
+        checkingShutOutTabs.delete(tabId);
         menuCommandsByTab.delete(tab.id);
         actionUiStateByTab.delete(tab.id);
         contentScriptSeenByTab.delete(tab.id);
@@ -2487,7 +2500,7 @@
       bindBackgroundTabPopup(tab);
     });
     browser.tabs.onRemoved?.addListener(tabId => {
-      for (const store of [popupCandidates, replacementTabs, supportStateByTab, actionUiStateByTab,
+      for (const store of [popupCandidates, checkingShutOutTabs, replacementTabs, supportStateByTab, actionUiStateByTab,
         actionSyncGenerationByTab, popupPathByTab, contentScriptSeenByTab, menuCommandsByTab, frameNativeTurnsByTab]) {
         store.delete(tabId);
       }
