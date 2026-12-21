@@ -37,10 +37,36 @@ struct CatalogAndAppPresentationSuite {
         try testFilterCatalogMigrations()
         testApplyBaselineAcknowledgement()
         testApplyProgressPresentation()
+        testHomeScreenActions()
         await testSafariSetupQueryIsolation()
         testBasicModeAndSafariHealth()
         testAdGuardSyntaxHighlighter()
-        print("PASS: catalog & app presentation suite (10 sections)")
+        print("PASS: catalog & app presentation suite (11 sections)")
+    }
+
+    private static func testHomeScreenActions() {
+        let actions = HomeScreenActions()
+        for paused in [true, false] {
+            let intent = HomeScreenActions.Action.protection(paused: paused)
+            expectEqual(intent, paused ? .resume : .pause, "shortcut title follows protection state")
+            for action in [intent, .checkUpdates, .updateFilters] {
+                actions.pending = action
+                expect(actions.take(ready: false, onboarded: true, paused: paused) == nil, "wait until ready")
+                expectEqual(actions.take(ready: true, onboarded: true, paused: paused), action, "deliver pending request")
+                expect(actions.take(ready: true, onboarded: true, paused: paused) == nil, "consume only once")
+            }
+            actions.pending = intent
+            expect(actions.take(ready: true, onboarded: true, paused: !paused) == nil, "ignore stale protection intent")
+            expect(actions.pending == nil, "discard stale shortcut")
+            actions.pending = intent
+            expect(actions.take(ready: true, onboarded: false, paused: paused) == nil, "skip during onboarding")
+            expect(actions.pending == nil, "do not replay after onboarding")
+        }
+        let ids = SafariExtensionSetupSupport.extensionIdentifiers
+        expect(Set(ids).count == 6 && ids.count == 6, "show all six Safari extensions")
+        expect(ids.contains(SafariExtensionSetupSupport.scriptsExtensionIdentifier), "include Scripts")
+        expect(ContentBlockerTargetManager.shared.allTargets(forPlatform: SafariExtensionSetupSupport.currentPlatform)
+            .allSatisfy { ids.contains($0.bundleIdentifier) }, "include all five blockers")
     }
 
     // MARK: - 1. FilterListSetup
@@ -561,9 +587,18 @@ struct CatalogAndAppPresentationSuite {
         let sBlock: @convention(block) (AnyObject, NSString, @escaping @convention(block) (SFSafariExtensionState?, NSError?) -> Void) -> Void = { _, _, done in
             probe.record(); DispatchQueue.global().async { done(nil, NSError(domain: "TestSafariUnavailable", code: 1)) }
         }
+        let reloadSel = #selector(SFContentBlockerManager.reloadContentBlocker(withIdentifier:completionHandler:))
+        let reloadMethod = class_getClassMethod(SFContentBlockerManager.self, reloadSel)!
+        let reloadBlock: @convention(block) (AnyObject, NSString, @escaping @convention(block) (NSError?) -> Void) -> Void = { _, _, done in
+            probe.record(); DispatchQueue.global().async { done(nil) }
+        }
+        let reloadIMP = imp_implementationWithBlock(reloadBlock)
+        let originalReload = method_setImplementation(reloadMethod, reloadIMP)
         let bIMP = imp_implementationWithBlock(bBlock), sIMP = imp_implementationWithBlock(sBlock)
         let origB = method_setImplementation(bMethod, bIMP), origS = method_setImplementation(sMethod, sIMP)
         defer {
+            method_setImplementation(reloadMethod, originalReload)
+            imp_removeBlock(reloadIMP)
             method_setImplementation(bMethod, origB); method_setImplementation(sMethod, origS)
             imp_removeBlock(bIMP); imp_removeBlock(sIMP)
         }
@@ -573,6 +608,8 @@ struct CatalogAndAppPresentationSuite {
             await withTaskGroup(of: Bool.self) { group in
                 for _ in 0..<rounds {
                     group.addTask {
+                        let reload = await ContentBlockerService.reloadContentBlocker(withIdentifier: targets[0].bundleIdentifier)
+                        guard case .success = reload else { return false }
                         let states = await SafariExtensionSetupSupport.contentBlockerSlotStates(forPlatform: .macOS)
                         let enabled = await SafariExtensionSetupSupport.allContentBlockersEnabled(forPlatform: .macOS)
                         let scripts = await SafariExtensionSetupSupport.scriptsExtensionEnabledState()
@@ -585,7 +622,7 @@ struct CatalogAndAppPresentationSuite {
                 var ok = true; for await r in group { ok = ok && r }; return ok
             }
         }.value
-        expect(valid && probe.verify(expected: rounds * (2 * targets.count + 1)), "Safari setup queries run on main thread")
+        expect(valid && probe.verify(expected: rounds * (2 * targets.count + 2)), "Safari reloads and setup queries run on main thread")
     }
 
     // MARK: - 9. BasicMode, BasicBundle & SafariHealth

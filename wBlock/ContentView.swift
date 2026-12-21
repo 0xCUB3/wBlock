@@ -199,7 +199,7 @@ struct ContentView: View {
 
     private func handleHealthAction(_ action: SafariHealthStatus.Action) {
         switch action {
-        case .openSafariSettings: SafariExtensionSetupSupport.openScriptsExtensionSettings()
+        case .openSafariSettings: SafariExtensionSetupSupport.openExtensionSettings()
         case .resume: Task { await filterManager.setBlockingPaused(false) }
         case .reviewRuleLimit: showingCapacityPopover = true
         case .tryAgain:
@@ -773,7 +773,7 @@ struct ContentView: View {
                 SafariHealthCompactBanner(
                     status: healthStatus,
                     onTapDetail: { showingHealthDetail = true },
-                    onOpenSettings: { SafariExtensionSetupSupport.openScriptsExtensionSettings() }
+                    onOpenSettings: { SafariExtensionSetupSupport.openExtensionSettings() }
                 )
             }
         }

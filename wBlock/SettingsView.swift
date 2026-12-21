@@ -21,6 +21,9 @@ struct SettingsView: View {
     @State private var cosmeticIncludesGeneric = CosmeticFilteringPreference.sites().includesGeneric
     @State private var isCosmeticFilteringExpanded = false
     #if os(iOS)
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var safariSettingsAttempt: UUID?
+    @State private var showSafariSettingsPath = false
     @State private var showsStatusPills = UserDefaults.standard.string(forKey: AppMode.storageKey) == AppMode.advanced.rawValue
     @State private var deferStatusPillsSyncOnModeChange = false
     @State private var isListNearTop = false
@@ -595,14 +598,63 @@ struct SettingsView: View {
         Text(String.localizedStringWithFormat(NSLocalizedString("Next update: %@", comment: "Auto-update schedule"), nextScheduleLine))
     }
 
+    #if os(iOS)
+    private var safariSettingsPath: Text {
+        if #available(iOS 18, *) { return Text("Settings → Apps → Safari → Extensions") }
+        return Text("Settings → Safari → Extensions")
+    }
+
+    private func requestSafariSettings() {
+        let attempt = UUID()
+        safariSettingsAttempt = attempt
+        SafariExtensionSetupSupport.openExtensionSettings {
+            guard safariSettingsAttempt == attempt else { return }
+            safariSettingsAttempt = nil
+            showSafariSettingsPath = true
+        }
+    }
+    #endif
+
     private var openSafariSettingsButton: some View {
         Button {
-            SafariExtensionSetupSupport.openScriptsExtensionSettings()
+            #if os(iOS)
+            requestSafariSettings()
+            #else
+            SafariExtensionSetupSupport.openExtensionSettings()
+            #endif
         } label: {
+            #if os(iOS)
+            Label {
+                rowLabel("Open Safari Extension Settings", detail: safariSettingsPath)
+            } icon: {
+                Image(systemName: "gear")
+            }
+            #else
             SettingsRowLabel("Open Safari Extension Settings", systemImage: "gear", accessory: .app)
+            #endif
         }
         #if os(macOS)
-        .buttonStyle(.plain)
+        .buttonStyle(MacSettingsActionStyle())
+        #else
+        .onChangeCompat(of: scenePhase) { phase in
+            if phase != .active { safariSettingsAttempt = nil }
+        }
+        .task(id: safariSettingsAttempt) {
+            // Settings can report success without switching apps on a repeat tap.
+            guard let attempt = safariSettingsAttempt else { return }
+            do { try await Task.sleep(nanoseconds: 2_000_000_000) } catch { return }
+            guard safariSettingsAttempt == attempt, scenePhase == .active else { return }
+            safariSettingsAttempt = nil
+            showSafariSettingsPath = true
+        }
+        .alert("Open Safari Extension Settings", isPresented: $showSafariSettingsPath) {
+            if #available(iOS 26.2, *) {
+                Button("Try Again") { requestSafariSettings() }
+            }
+            Button("OK", role: .cancel) {}
+        } message: {
+            safariSettingsPath
+        }
         #endif
     }
 
@@ -677,7 +729,7 @@ struct SettingsView: View {
                     showingImportDialog = true
                 }
             }
-            .buttonStyle(.bordered)
+            .buttonStyle(MacSettingsActionStyle())
         } label: {
             Text("Local Backup")
         }
@@ -1000,7 +1052,7 @@ struct SettingsView: View {
             } label: {
                 SettingsRowLabel("Help & Support", accessory: .popover)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(MacSettingsActionStyle())
             .background(MacHelpMenuAnchorView())
             #else
             NavigationLink {
@@ -1027,7 +1079,7 @@ struct SettingsView: View {
         } label: {
             SettingsRowLabel(title, accessory: .external)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(MacSettingsActionStyle())
         #else
         Link(destination: destination) {
             SettingsRowLabel(title, accessory: .external)
@@ -1088,6 +1140,7 @@ struct SettingsView: View {
                     showingRestartConfirmation = true
                 }
                 .buttonStyle(.bordered)
+                .foregroundStyle(.red)
                 .disabled(isRestarting)
                 .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] }
             } label: {
@@ -1095,6 +1148,7 @@ struct SettingsView: View {
                     "Restart Onboarding",
                     detail: Text("This will remove all filters, userscripts, and preferences, then relaunch the onboarding flow.")
                 )
+                .foregroundStyle(.red)
             }
             #else
             Button(role: .destructive) {
@@ -1838,4 +1892,17 @@ private final class MacURLMenuTarget: NSObject {
 }
 #endif
 
-
+#if os(macOS)
+private struct MacSettingsActionStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        let outline = RoundedRectangle(cornerRadius: 7, style: .continuous)
+        configuration.label
+            .foregroundStyle(.blue)
+            .padding(.horizontal, 9)
+            .padding(.vertical, 5)
+            .background(outline.fill(Color.blue.opacity(configuration.isPressed ? 0.15 : 0)))
+            .overlay(outline.strokeBorder(Color.blue.opacity(0.6)))
+            .contentShape(outline)
+    }
+}
+#endif

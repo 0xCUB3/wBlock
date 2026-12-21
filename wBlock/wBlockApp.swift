@@ -59,13 +59,30 @@ struct wBlockApp: App {
     }
 
     #if os(iOS)
-    @State private var pendingFilterUpdateRequest = false
+    @ObservedObject private var homeActions = HomeScreenActions.shared
+    @ObservedObject private var dataManager = ProtobufDataManager.shared
 
-    private func runPendingFilterUpdate() {
-        guard pendingFilterUpdateRequest, hasCompletedLaunchSetup,
-              !filterManager.isLoading, !filterManager.showingApplyProgressSheet else { return }
-        pendingFilterUpdateRequest = false
-        Task { await filterManager.checkForUpdates(scope: .filters, presentation: .blocking) }
+    private var readyForAction: Bool {
+        hasCompletedLaunchSetup && scenePhase == .active && !filterManager.isReloadBusy
+            && !filterManager.showingApplyProgressSheet
+    }
+
+    private func refreshShortcuts() {
+        guard hasCompletedLaunchSetup else { return }
+        homeActions.refresh(paused: filterManager.isBlockingPaused, onboarded: dataManager.hasCompletedOnboarding)
+    }
+
+    private func runPendingAction() {
+        guard let action = homeActions.take(
+            ready: readyForAction, onboarded: dataManager.hasCompletedOnboarding, paused: filterManager.isBlockingPaused
+        ) else { return }
+        Task {
+            switch action {
+            case .updateFilters: await filterManager.checkForUpdates(scope: .filters)
+            case .checkUpdates: await filterManager.checkForUpdates()
+            case .pause, .resume: await filterManager.setBlockingPaused(action == .pause)
+            }
+        }
     }
     #endif
 
@@ -104,9 +121,11 @@ struct wBlockApp: App {
                 }
                 .onOpenURL { handleIncomingURL($0) }
                 #if os(iOS)
-                .onChangeCompat(of: hasCompletedLaunchSetup) { _, _ in runPendingFilterUpdate() }
-                .onChangeCompat(of: filterManager.isLoading) { _, _ in runPendingFilterUpdate() }
-                .onChangeCompat(of: filterManager.showingApplyProgressSheet) { _, _ in runPendingFilterUpdate() }
+                .onChangeCompat(of: homeActions.pending) { _ in runPendingAction() }
+                .onChangeCompat(of: readyForAction) { _ in runPendingAction() }
+                .onChangeCompat(of: hasCompletedLaunchSetup) { _ in refreshShortcuts() }
+                .onChangeCompat(of: filterManager.isBlockingPaused) { _ in refreshShortcuts() }
+                .onChangeCompat(of: dataManager.hasCompletedOnboarding) { _ in refreshShortcuts() }
                 #endif
                 #if os(macOS)
                 .handlesExternalEvents(
@@ -211,8 +230,7 @@ struct wBlockApp: App {
         guard url.scheme?.lowercased() == "wblockapp" else { return }
         #if os(iOS)
         if url.host == "update-filters" {
-            pendingFilterUpdateRequest = true
-            runPendingFilterUpdate()
+            homeActions.pending = .updateFilters
             return
         }
         #endif

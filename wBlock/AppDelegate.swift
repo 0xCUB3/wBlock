@@ -490,6 +490,19 @@ extension AppDelegate: NSApplicationDelegate {
 
 #if os(iOS)
 extension AppDelegate: UIApplicationDelegate {
+    func application(
+        _ application: UIApplication, configurationForConnecting session: UISceneSession,
+        options: UIScene.ConnectionOptions
+    ) -> UISceneConfiguration {
+        let configuration = session.configuration
+        guard session.role == .windowApplication else { return configuration }
+        if let shortcut = options.shortcutItem {
+            HomeScreenActions.shared.pending = HomeScreenActions.Action(rawValue: shortcut.type)
+        }
+        configuration.delegateClass = ShortcutSceneDelegate.self
+        return configuration
+    }
+
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
         // Back app-group file locks with a real UIApplication background task on iOS
         // so RunningBoard does not suspend the app while an App Group flock is held (0xdead10cc).

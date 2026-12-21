@@ -299,7 +299,8 @@ final class SafariHealthMonitor: ObservableObject {
     }
 
     private var needsActivePolling: Bool {
-        guard hysteresis.hasReadOnce else { return false }
+        // A missing simulator loader cannot recover by polling. Recheck on activation.
+        guard hysteresis.hasReadOnce, !SafariExtensionSetupSupport.simulatorLoaderUnavailable(blockerSlots) else { return false }
         return !hysteresis.isWelded || hysteresis.isAwaitingOffConfirmation
     }
 
@@ -377,9 +378,9 @@ final class SafariHealthMonitor: ObservableObject {
             weldCelebrationCount += 1
         }
 
-        if isSceneActive && (!next.isWelded || next.isAwaitingOffConfirmation) {
+        if isSceneActive && needsActivePolling {
             ensurePollingLoopIfNeeded()
-        } else if next.isWelded {
+        } else {
             pollTask?.cancel()
             pollTask = nil
         }

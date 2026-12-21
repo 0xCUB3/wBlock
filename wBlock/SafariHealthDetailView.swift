@@ -111,7 +111,7 @@ struct SafariHealthDetailView: View {
 
             if status.isExtensionDegraded {
                 Button {
-                    SafariExtensionSetupSupport.openScriptsExtensionSettings()
+                    SafariExtensionSetupSupport.openExtensionSettings()
                 } label: {
                     Label("Open Safari Settings", systemImage: "gear")
                         .frame(maxWidth: .infinity)
@@ -155,7 +155,7 @@ struct SafariHealthDetailView: View {
         } else {
             // iOS < 26.2: OS cannot query Safari Web Extension state directly.
             Button {
-                SafariExtensionSetupSupport.openScriptsExtensionSettings()
+                SafariExtensionSetupSupport.openExtensionSettings()
             } label: {
                 HStack(spacing: 10) {
                     Image(systemName: "questionmark.circle")

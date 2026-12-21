@@ -83,8 +83,15 @@ enum SafariExtensionSetupSupport {
         return states.allSatisfy(\.isEnabled)
     }
 
+    // A single identifier opens its detail page. Multiple identifiers open
+    // the Extensions list with each of our extensions highlighted.
+    static var extensionIdentifiers: [String] {
+        [scriptsExtensionIdentifier] + ContentBlockerTargetManager.shared
+            .allTargets(forPlatform: currentPlatform).map(\.bundleIdentifier)
+    }
+
     @MainActor
-    static func openScriptsExtensionSettings() {
+    static func openExtensionSettings(onFailure: (@MainActor () -> Void)? = nil) {
         #if os(macOS)
         SFSafariApplication.showPreferencesForExtension(
             withIdentifier: scriptsExtensionIdentifier
@@ -98,24 +105,27 @@ enum SafariExtensionSetupSupport {
         }
         #elseif os(iOS)
         if #available(iOS 26.2, *) {
-            SFSafariSettings.openExtensionsSettings(
-                forIdentifiers: [scriptsExtensionIdentifier]
-            ) { error in
+            SFSafariSettings.openExtensionsSettings(forIdentifiers: extensionIdentifiers) { error in
                 guard error != nil else { return }
-                Task { @MainActor in
-                    if let url = URL(string: UIApplication.openSettingsURLString) {
-                        UIApplication.shared.open(url)
-                    }
-                }
+                if let onFailure { onFailure() }
+                else { openAppSettings() }
             }
-            return
-        }
-
-        if let url = URL(string: UIApplication.openSettingsURLString) {
-            UIApplication.shared.open(url)
+        } else if let onFailure {
+            onFailure()
+        } else {
+            openAppSettings()
         }
         #endif
     }
+
+    #if os(iOS)
+    @MainActor
+    private static func openAppSettings() {
+        if let url = URL(string: UIApplication.openSettingsURLString) {
+            UIApplication.shared.open(url)
+        }
+    }
+    #endif
 
     @MainActor
     static func scriptsExtensionEnabledState() async -> Bool? {

@@ -188,6 +188,7 @@ compile_core_test catalog-and-app-presentation scripts/test_catalog_and_app_pres
   wBlock/FilterListDuplicates.swift \
   wBlock/ApplyFilterConfiguration.swift \
   wBlock/ApplyChangesViewModel.swift \
+  wBlock/HomeScreenActions.swift \
   wBlock/SafariExtensionSetupSupport.swift \
   wBlock/AppMode.swift \
   wBlock/BasicBundle.swift \

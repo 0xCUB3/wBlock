@@ -1081,6 +1081,9 @@ web.facebook.com,www.facebook.com,m.facebook.com##+js(trusted-prevent-dom-bypass
         }
     }
 
+    // SafariServices shares one lazy XPC connection between reloads and
+    // state queries. Enter both APIs on the same actor as SafariHealthMonitor.
+    @MainActor
     private static func contentBlockerIsEnabled(
         identifier: String,
         timeout: TimeInterval = 3
@@ -1485,6 +1488,7 @@ web.facebook.com,www.facebook.com,m.facebook.com##+js(trusted-prevent-dom-bypass
     /// - Parameters:
     ///   - identifier: Bundle ID of the content blocker extension to reload.
     /// - Returns: A Result indicating success or containing an error if the reload failed.
+    @MainActor
     public static func reloadContentBlocker(
         withIdentifier identifier: String,
         timeout: TimeInterval = reloadCompletionTimeout

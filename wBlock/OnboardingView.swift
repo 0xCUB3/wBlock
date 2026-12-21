@@ -968,7 +968,7 @@ struct OnboardingView: View {
     }
 
     private func openSafariExtensionsSettings() {
-        SafariExtensionSetupSupport.openScriptsExtensionSettings()
+        SafariExtensionSetupSupport.openExtensionSettings()
     }
 
     private var advancedSetupBinding: Binding<Bool> {
