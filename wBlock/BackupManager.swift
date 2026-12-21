@@ -559,7 +559,7 @@ enum BackupManager {
         }).filter { !$0.value.isEmpty }
         let disabledZapperDomains = ProtobufDataManager.shared.getDisabledZapperDomains()
 
-        await ConcurrentLogManager.shared.operation("backup-created", fields: ["filters": String(filterSelections.count + customEntries.count), "scripts": String(userScriptEntries.count), "zapperHosts": String(zapperRules.count)])
+        await ConcurrentLogManager.shared.info(.system, LocalizedStrings.text("Created settings backup"), metadata: ["filters": String(filterSelections.count + customEntries.count), "scripts": String(userScriptEntries.count), "zapperHosts": String(zapperRules.count)])
         return WBlockBackup(
             version: 1,
             createdAt: Date(),

@@ -1094,68 +1094,160 @@ extension AppFilterManager {
     /// Sets the independently paused components. The primary Pause Blocking control calls
     /// this with `.all` or `[]`; clearing the selection runs the canonical resume apply.
     @discardableResult
-    func setPausedComponents(_ components: BlockingPauseComponents) async -> Bool {
+    func setPausedComponents(
+        _ components: BlockingPauseComponents,
+        showProgressSheet: Bool = false
+    ) async -> Bool {
         let normalized = components.intersection(.all)
-        await ConcurrentLogManager.shared.operation("pause-request", fields: ["components": String(normalized.rawValue)])
         // An auto-update reload doesn't hold the apply lock; pausing on top of it
         // would race its rule writes and queue a second full reload.
         guard !isAutoUpdateRunning else { return false }
-        if normalized.isEmpty {
-            let result = await resumeBlocking()
-            await ConcurrentLogManager.shared.operation("resume-result", fields: ["result": result ? "succeeded" : "failed"], level: result ? .info : .error)
-            Haptics.play(result ? .resumed : .failure)
-            return result
+
+        if isPauseTransitionInFlight {
+            pausedComponents = normalized
+            pendingPausedComponents = normalized
+            if showProgressSheet { pendingPauseShowProgressSheet = true }
+            return true
         }
 
         guard !isApplyInFlight else { return false }
-        // Cancel any pending basic auto-apply and publish the paused state
-        // before performExclusiveApply sets isApplyInFlight so the Hero goes
-        // straight to Protection Paused without flashing "Applying Filters…" (#1162).
-        if normalized.contains(.filters) {
-            cancelQueuedBasicAutoApply()
-        }
-        hasError = false
-        failedReloadTargets = []
-        retryFailedReloadsShouldResume = false
-        pausedComponents = normalized
 
-        let started = await performExclusiveApply { [self] in
-            lastApplySucceeded = false
+        let persisted = BlockingPauseStore.pausedComponents()
+        if persisted.symmetricDifference(normalized).isDisjoint(with: [.filters, .elementZapper]) {
             BlockingPauseStore.setPausedComponents(normalized)
             UserScriptManager.invalidateDocumentStartExecutionCache()
-            if normalized.contains(.elementZapper) { ZapperRuleManager.notifySafariRulesChanged() }
-            hasError = false
             pausedComponents = normalized
-            statusDescription = LocalizedStrings.text("Pausing blocking...", comment: "Apply pipeline pause status")
-            applyProgressViewModel.updateStageDescription(LocalizedStrings.text("Pausing blocking...", comment: "Apply pipeline stage"))
-            applyProgressViewModel.updatePhaseCompletion(updating: true, scripts: true)
+            if normalized.isEmpty {
+                let status = BlockingPauseStore.resumeStatus().status
+                if status == .pending || status == .applying {
+                    BlockingPauseStore.setResumeSucceeded()
+                }
+            }
+            return true
+        }
 
-            if normalized == .all {
-                let cleared = await clearAllExtensionsAndEngine()
-                await clearRuleCountsAndSave()
-                isLoading = false
-                showingApplyProgressSheet = false
-                if cleared {
-                    lastApplySucceeded = true
-                    persistUpgradeRebuildSignature()
-                    clearFailedUpgradeRebuildSignature()
-                    markCurrentStateApplied()
-                    statusDescription = LocalizedStrings.text("Blocking paused", comment: "Apply pipeline pause status")
+        // Update UI state synchronously before any await so toggles never bounce back.
+        pausedComponents = normalized
+        isPauseTransitionInFlight = true
+        pendingPausedComponents = nil
+        pendingPauseShowProgressSheet = false
+        defer {
+            isPauseTransitionInFlight = false
+            pendingPausedComponents = nil
+            pendingPauseShowProgressSheet = false
+        }
+
+        var target = normalized
+        var wantsSheet = showProgressSheet
+
+        while true {
+            let currentPersisted = BlockingPauseStore.pausedComponents()
+            let succeeded: Bool
+
+            if currentPersisted.symmetricDifference(target).isDisjoint(with: [.filters, .elementZapper]) {
+                BlockingPauseStore.setPausedComponents(target)
+                UserScriptManager.invalidateDocumentStartExecutionCache()
+                pausedComponents = pendingPausedComponents ?? target
+                if target.isEmpty {
+                    let status = BlockingPauseStore.resumeStatus().status
+                    if status == .pending || status == .applying {
+                        BlockingPauseStore.setResumeSucceeded()
+                    }
+                }
+                succeeded = true
+            } else if target.isEmpty {
+                let result = await resumeBlocking(allowUserInteraction: !wantsSheet)
+                Haptics.play(result ? .resumed : .failure)
+                succeeded = result
+                if result {
+                    await ConcurrentLogManager.shared.info(.filterApply, LocalizedStrings.text("Blocking resumed"))
+                } else {
+                    await ConcurrentLogManager.shared.error(.filterApply, LocalizedStrings.text("Failed to resume blocking."))
                 }
             } else {
-                await applyChangesUnlocked(allowUserInteraction: false, prepareState: true, skipPreApplyUpdates: false, allowPausedResume: false)
+                // Cancel any pending basic auto-apply and publish the paused state
+                // before performExclusiveApply sets isApplyInFlight so the Hero goes
+                // straight to Protection Paused without flashing "Applying Filters…" (#1162).
+                if target.contains(.filters) {
+                    cancelQueuedBasicAutoApply()
+                }
+                hasError = false
+                failedReloadTargets = []
+                retryFailedReloadsShouldResume = false
+                pausedComponents = pendingPausedComponents ?? target
+
+                let started = await performExclusiveApply { [self] in
+                    lastApplySucceeded = false
+                    BlockingPauseStore.setPausedComponents(target)
+                    UserScriptManager.invalidateDocumentStartExecutionCache()
+                    if target.contains(.elementZapper) { ZapperRuleManager.notifySafariRulesChanged() }
+                    hasError = false
+                    pausedComponents = pendingPausedComponents ?? target
+                    statusDescription = LocalizedStrings.text("Pausing blocking...", comment: "Apply pipeline pause status")
+                    applyProgressViewModel.updateStageDescription(LocalizedStrings.text("Pausing blocking...", comment: "Apply pipeline stage"))
+                    applyProgressViewModel.updatePhaseCompletion(updating: true, scripts: true)
+
+                    if target == .all {
+                        let cleared = await clearAllExtensionsAndEngine()
+                        await clearRuleCountsAndSave()
+                        isLoading = false
+                        showingApplyProgressSheet = false
+                        if cleared {
+                            lastApplySucceeded = true
+                            persistUpgradeRebuildSignature()
+                            clearFailedUpgradeRebuildSignature()
+                            markCurrentStateApplied()
+                            statusDescription = LocalizedStrings.text("Blocking paused", comment: "Apply pipeline pause status")
+                        }
+                    } else {
+                        await applyChangesUnlocked(
+                            allowUserInteraction: !wantsSheet,
+                            prepareState: true,
+                            skipPreApplyUpdates: true,
+                            allowPausedResume: false
+                        )
+                    }
+                }
+
+                if !started {
+                    pausedComponents = BlockingPauseStore.pausedComponents()
+                }
+
+                let pauseSucceeded = started && lastApplySucceeded && !hasError
+                if started && !pauseSucceeded { await failClosedAfterStartedPauseTransition() }
+                if !pauseSucceeded { Haptics.play(.failure) }
+                succeeded = pauseSucceeded
+                if pauseSucceeded {
+                    await ConcurrentLogManager.shared.info(
+                        .filterApply,
+                        LocalizedStrings.text("Blocking paused"),
+                        metadata: ["components": PauseBlockingCopy.pausedSummary(for: target)]
+                    )
+                } else {
+                    await ConcurrentLogManager.shared.error(
+                        .filterApply,
+                        LocalizedStrings.text("Failed to pause blocking"),
+                        metadata: ["components": PauseBlockingCopy.pausedSummary(for: target)]
+                    )
+                }
             }
-        }
 
-        if !started {
+            if !succeeded {
+                pausedComponents = BlockingPauseStore.pausedComponents()
+                return false
+            }
+
+            if let nextTarget = pendingPausedComponents {
+                target = nextTarget
+                wantsSheet = pendingPauseShowProgressSheet
+                pendingPausedComponents = nil
+                pendingPauseShowProgressSheet = false
+                continue
+            }
+
             pausedComponents = BlockingPauseStore.pausedComponents()
+            return true
         }
-
-        let succeeded = started && lastApplySucceeded && !hasError
-        if started && !succeeded { await failClosedAfterStartedPauseTransition() }
-        if !succeeded { Haptics.play(.failure) }
-        await ConcurrentLogManager.shared.operation("pause-result", fields: ["result": succeeded ? "succeeded" : "failed", "started": String(started), "components": String(BlockingPauseStore.pausedComponents().rawValue)], level: succeeded ? .info : .error)
-        return succeeded
     }
 
     private func failClosedAfterStartedPauseTransition() async {
@@ -1166,13 +1258,13 @@ extension AppFilterManager {
     }
 
     @discardableResult
-    func setBlockingPaused(_ paused: Bool) async -> Bool {
-        await setPausedComponents(paused ? .all : [])
+    func setBlockingPaused(_ paused: Bool, showProgressSheet: Bool = false) async -> Bool {
+        await setPausedComponents(paused ? .all : [], showProgressSheet: showProgressSheet)
     }
 
-    private func resumeBlocking() async -> Bool {
+    private func resumeBlocking(allowUserInteraction: Bool = true) async -> Bool {
         guard !BlockingPauseStore.pausedComponents().isEmpty else {
-            pausedComponents = []
+            pausedComponents = pendingPausedComponents ?? []
             return true
         }
 
@@ -1183,17 +1275,17 @@ extension AppFilterManager {
             BlockingPauseStore.setResumeApplying()
             BlockingPauseStore.setPausedComponents(priorPaused)
             UserScriptManager.invalidateDocumentStartExecutionCache()
-            pausedComponents = []
+            pausedComponents = pendingPausedComponents ?? []
             statusDescription = LocalizedStrings.text("Applying filters...\n(This may take a while)", comment: "Apply pipeline resume status")
             await Task.yield()
-            await applyChangesUnlocked(allowUserInteraction: false, prepareState: true, skipPreApplyUpdates: false, allowPausedResume: true)
+            await applyChangesUnlocked(allowUserInteraction: allowUserInteraction, prepareState: true, skipPreApplyUpdates: true, allowPausedResume: true)
 
             let succeeded = lastApplySucceeded && !hasError && !Task.isCancelled && !ApplyCancellation.isCancelled
             if succeeded {
                 BlockingPauseStore.setPaused(false)
                 UserScriptManager.invalidateDocumentStartExecutionCache()
                 ZapperRuleManager.notifySafariRulesChanged()
-                pausedComponents = []
+                pausedComponents = pendingPausedComponents ?? []
                 retryFailedReloadsShouldResume = false
                 statusDescription = LocalizedStrings.text("Blocking resumed", comment: "Apply pipeline resume status")
             } else {
@@ -1213,7 +1305,7 @@ extension AppFilterManager {
                         // apply (`prepareState: false`), or `!hasError` gates force a full wipe.
                         hasError = false
                         lastApplySucceeded = false
-                        await applyChangesUnlocked(allowUserInteraction: false, prepareState: false, skipPreApplyUpdates: true, allowPausedResume: false)
+                        await applyChangesUnlocked(allowUserInteraction: allowUserInteraction, prepareState: false, skipPreApplyUpdates: true, allowPausedResume: false)
                     }
                     if !lastApplySucceeded {
                         _ = await clearAllExtensionsAndEngine(ignoringCancellation: true)

@@ -668,8 +668,7 @@ final class CloudSyncManager: ObservableObject {
     }
 
     private func setLastSyncError(_ error: Error) {
-        let failure = error as NSError
-        Task { await ConcurrentLogManager.shared.operation("icloud-error", fields: ["domain": failure.domain, "code": String(failure.code)], level: .error) }
+        Task { await ConcurrentLogManager.shared.error(.system, LocalizedStrings.text("iCloud sync failed"), error: error) }
         lastErrorMessage = userFacingErrorMessage(for: error)
     }
 
@@ -796,7 +795,7 @@ final class CloudSyncManager: ObservableObject {
             defaults.set(Date().timeIntervalSince1970, forKey: Keys.lastUploadedAt)
             finalizeSyncedPayload(saved.payload, acknowledging: additionsForUpload)
 
-            await ConcurrentLogManager.shared.operation("icloud-upload", fields: ["result": "succeeded", "trigger": trigger])
+            await ConcurrentLogManager.shared.info(.system, LocalizedStrings.text("iCloud sync uploaded"), metadata: ["trigger": trigger])
             logger.info("✅ Uploaded sync payload (\(trigger, privacy: .public))")
         } catch {
             markSyncFailed(error)
@@ -1033,7 +1032,7 @@ final class CloudSyncManager: ObservableObject {
         let skippedRemoteSection = filterResult.skippedSelection || userScriptResult.skippedApply
             || filterMutatedBeforeRebuild || userScriptsMutatedBeforeRebuild
 
-        await ConcurrentLogManager.shared.operation("icloud-download", fields: ["result": "received", "trigger": trigger])
+        await ConcurrentLogManager.shared.info(.system, LocalizedStrings.text("iCloud sync downloaded"), metadata: ["trigger": trigger])
 
         // Mark pending and flush the store before writing the sync base and running the
         // long blocker rebuild, so quitting mid-rebuild cannot leave adopted state paired
@@ -2666,10 +2665,6 @@ final class CloudSyncManager: ObservableObject {
 
     private func applyStatusState() {
         let nextStatus = statusState.status
-        if status != nextStatus {
-            let state = String(describing: nextStatus)
-            Task { await ConcurrentLogManager.shared.operation("icloud-state", fields: ["state": state]) }
-        }
         isSyncing = statusState.isSyncing
         status = nextStatus
         statusLine = LocalizedStrings.text(nextStatus.rawValue, comment: "iCloud sync status")

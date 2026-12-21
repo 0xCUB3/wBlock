@@ -129,6 +129,11 @@ class AppFilterManager: ObservableObject {
     /// Ensures only one apply/update pipeline runs at a time across entry points.
     /// Published so views that disable themselves while an apply runs refresh when it ends.
     @Published var isApplyInFlight = false
+    /// True while a pause/resume toggle transition is executing its Safari reload.
+    @Published var isPauseTransitionInFlight = false
+    /// Latest pause mask requested while another pause transition is already running.
+    var pendingPausedComponents: BlockingPauseComponents?
+    var pendingPauseShowProgressSheet = false
     /// An auto-update run in this process (launch or foreground catch-up). It
     /// applies on its own, so the toolbar spins and the sheet mirrors its stages.
     @Published private(set) var isAutoUpdateRunning = false
@@ -1383,7 +1388,7 @@ class AppFilterManager: ObservableObject {
         applyProgressViewModel.beginProgressRun()
         Task {
             await ensureManagersReady()
-            let resumed = await self.setPausedComponents([])
+            let resumed = await self.setPausedComponents([], showProgressSheet: true)
             if !resumed, !self.isApplyInFlight, self.isLoading {
                 self.showingApplyProgressSheet = false
                 self.isLoading = false

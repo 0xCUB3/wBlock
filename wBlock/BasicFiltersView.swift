@@ -589,7 +589,9 @@ struct BasicFiltersView: View {
         } header: {
             SectionHeaderText("Annoyances")
         } footer: {
-            Text("Cookie Notices is recommended by default. The other filters can sometimes break parts of a website.")
+            if showStricterBlocking {
+                Text("Stricter filters can sometimes break parts of a website.")
+            }
         }
     }
 

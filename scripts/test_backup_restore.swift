@@ -33,7 +33,12 @@ struct FilterListLoader {
     static func isRetiredBuiltInURL(_ url: URL) -> Bool { retiredURLs.contains(url.absoluteString) }
     static func withdrawnReplacementNames(forURL urlString: String) -> [String]? { withdrawnReplacements[urlString] }
 }
-actor ConcurrentLogManager { static let shared = ConcurrentLogManager(); func operation(_ event: String, fields: [String: String]) {} }
+enum LocalizedStrings { static func text(_ key: String, comment: String = "") -> String { key } }
+enum LogCategory { case system }
+actor ConcurrentLogManager {
+    static let shared = ConcurrentLogManager()
+    func info(_ category: LogCategory, _ message: String, metadata: [String: String]? = nil) {}
+}
 @MainActor final class CloudSyncManager {
     static let shared = CloudSyncManager(); var clearedURLs: [String] = []
     func clearDeletedCustomListURL(_ url: String) { clearedURLs.append(url) }

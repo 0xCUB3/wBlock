@@ -169,11 +169,6 @@ public actor ConcurrentLogManager {
         schedulePersist()
     }
 
-    public func operation(_ event: String, fields: [String: String] = [:], level: LogLevel = .info) {
-        log(level, .system, LocalizedStrings.text("Operation details"),
-            metadata: fields.merging(["operation": event]) { _, new in new })
-    }
-
     public func debug(_ category: LogCategory, _ message: String, metadata: [String: String]? = nil,
                       file: String = #file, function: String = #function, line: Int = #line) {
         log(.debug, category, message, metadata: metadata, file: file, function: function, line: line)
@@ -405,8 +400,13 @@ public actor ConcurrentLogManager {
                   parsed.fields["event"] == "operation" else { continue }
             var fields = parsed.fields
             fields.removeValue(forKey: "event")
-            log(fields["result"] == "failed" ? .error : .info, .system,
-                LocalizedStrings.text("Operation details"), metadata: fields,
+            let op = fields.removeValue(forKey: "operation") ?? ""
+            guard op == "reload-repair" || op == "reload-recovery" else { continue }
+            let isFailure = fields["result"] == "failed"
+            let message = op == "reload-repair"
+                ? LocalizedStrings.text("Content blocker rules repaired")
+                : LocalizedStrings.text("Content blocker reload recovered")
+            log(isFailure ? .error : .warning, .filterApply, message, metadata: fields,
                 timestamp: parsed.timestamp ?? Date())
         }
         let parsedResults = lines.compactMap { parseSharedFieldsLine($0, prefix: "telemetry ") }
