@@ -478,6 +478,12 @@ struct ContentBlockerPipelineTests {
             check(!safariBlocks("https://nc-aka2.tubi.video/abc/123.mp4?hdntl=1", on: "tubitv.com", type: "media", in: blockers), "Tubi HLS mp4 allowed")
             check(!safariBlocks("https://imasdk.googleapis.com/js/sdkloader/ima3.js", on: "tubitv.com", type: "script", in: blockers), "Tubi ima3.js allowed")
             check(safariBlocks("https://ads.adrise.tv/ad.mp4", on: "tubitv.com", type: "media", in: blockers), "Tubi ads.adrise.tv still blocked")
+            for host in ["rainmaker", "rainmaker4"] {
+                check(safariBlocks("https://\(host).production-public.tubi.io/v2/rev/vod/WEB?app_id=tubitv&app_mode=DEFAULT_MODE&content_id=1&now_pos=0&pub_id=05e&vpaid_enabled=false&os=Mac%20OS", on: "tubitv.com", type: "raw", in: blockers), "Tubi \(host) ad-break request blocked")
+            }
+            let tubiAdvanced = try FileManager.default.contentsOfDirectory(at: container, includingPropertiesForKeys: nil)
+                .filter { $0.lastPathComponent.hasSuffix(".advanced.txt") }.map { try String(contentsOf: $0, encoding: .utf8) }.joined(separator: "\n")
+            check(tubiAdvanced.contains("$.items[?(@.ad_id)]"), "Tubi ad-item scriptlet emitted")
 
             typealias Rule = RemoveParamDNRRuleGenerator.DeclarativeRule
             _ = try RemoveParamDNRRuleGenerator.saveRules(for: selected, disabledSites: [], blockedCount: false, groupIdentifier: "unused", containerURL: container)

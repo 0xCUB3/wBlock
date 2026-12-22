@@ -176,7 +176,8 @@ private struct StoredTargetSourceRuleProvenance: Codable, Equatable {
     // 27: hide Generation-NT's reserved-height GAM ad slots via native Content Blocker CSS so SFSafariViewController leaves no blank gaps (#1281).
     // 28: prevent Heise's Kameleoon anti-flicker stylesheet from holding visibility: hidden across Safari Reader detection when EasyPrivacy blocks kameleoon.eu (#1284).
     // 29: block XVideos / XNXX rotating-domain VAST video ads and PopUnder/interstitial popups (including Private Mode) natively and via scriptlets.
-    public static let embeddedCompatibilityRulesVersion = "29"
+    // 30: block Tubi's ad-break requests, lost when the defaults moved from AdGuard Base to uBlock's lists.
+    public static let embeddedCompatibilityRulesVersion = "30"
     /// The engine and Safari level outputs are compiled for; see SafariVersionDetection.
     public static var compilerIdentity: String { SafariVersionDetection.compilerIdentity }
     public static var upgradeSignature: String {
@@ -271,6 +272,11 @@ cbs.com##+js(json-prune, freeWheelAds)
 @@||tubi.video^$media,domain=tubitv.com
 @@||cdn.adrise.tv/js/ads.js$domain=tubitv.com
 tubitv.com#%#//scriptlet('prevent-fetch', 'adrise.tv/js/ads.js')
+! Ad breaks: refuse the ad-server requests and drop ad items from any response that gets through (from AdGuard Base).
+||rainmaker.production-public.tubi.io/*/WEB?app_id=tubitv*&pub_id=*&*vpaid_enabled=
+||rainmaker4.production-public.tubi.io/*/WEB?app_id=tubitv*&pub_id=*&*vpaid_enabled=
+||tubi.io/api/v*/ad_override?
+tubitv.com#%#//scriptlet('trusted-json-set', 'Promise.resolve', '$.items[?(@.ad_id)]', '$remove$', '', 'arg:0')
 
 ! Paramount+ Google DAI playback compatibility (from AdGuard Base for wBlock 4.0's uBO/EasyList defaults, #1278).
 @@||imasdk.googleapis.com/js/sdkloader/ima3_dai.js$domain=cbs.com|paramountplus.com|history.com
