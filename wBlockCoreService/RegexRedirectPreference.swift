@@ -17,7 +17,7 @@ public enum RegexRedirectPreference {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
         guard let value = Int(trimmed), (minPriority...maxPriority).contains(value) else {
-            return "Priority must be a whole number from \(minPriority) to \(maxPriority)."
+            return String(localized: "Priority must be a whole number from \(minPriority) to \(maxPriority).")
         }
         return nil
     }
@@ -376,17 +376,17 @@ public enum RegexRedirectPreference {
         destinationTemplate: String
     ) -> String? {
         let trimmedKeyword = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedKeyword.isEmpty else { return "Enter a keyword." }
+        guard !trimmedKeyword.isEmpty else { return String(localized: "Enter a keyword.") }
         guard trimmedKeyword.rangeOfCharacter(from: .whitespacesAndNewlines) == nil,
               trimmedKeyword.rangeOfCharacter(from: .controlCharacters) == nil
         else {
-            return "Keyword cannot contain spaces."
+            return String(localized: "Keyword cannot contain spaces.")
         }
         guard trimmedKeyword.count <= maxKeywordLength else {
-            return "Keyword must be \(maxKeywordLength) characters or fewer."
+            return String(localized: "Keyword must be \(maxKeywordLength) characters or fewer.")
         }
         guard let pattern = engine.keywordAddressBarPattern(keyword: trimmedKeyword, position: position) else {
-            return "Enter a valid keyword."
+            return String(localized: "Enter a valid keyword.")
         }
         return searchDestinationValidationError(
             engine: engine,
@@ -401,25 +401,25 @@ public enum RegexRedirectPreference {
         destinationTemplate: String
     ) -> String? {
         let trimmed = destinationTemplate.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return "Enter a search URL." }
+        guard !trimmed.isEmpty else { return String(localized: "Enter a search URL.") }
         guard trimmed.rangeOfCharacter(from: .whitespacesAndNewlines) == nil else {
-            return "Enter a valid search URL."
+            return String(localized: "Enter a valid search URL.")
         }
         guard let replacement = searchEngineReplacement(from: trimmed) else {
-            return "Include %s where the search query goes (for example, https://example.com/search?q=%s)."
+            return String(localized: "Include %s where the search query goes (for example, https://example.com/search?q=%s).")
         }
         let sampleURL = replacement.replacingOccurrences(of: "$1", with: "test")
         guard sampleURL.allSatisfy(\.isASCII),
               let components = URLComponents(string: sampleURL),
               let scheme = components.scheme?.lowercased()
         else {
-            return "Enter a valid search URL."
+            return String(localized: "Enter a valid search URL.")
         }
         guard scheme == "http" || scheme == "https" else {
-            return "Enter an http:// or https:// search URL."
+            return String(localized: "Enter an http:// or https:// search URL.")
         }
         guard let host = components.host, !host.isEmpty else {
-            return "Enter a valid search URL."
+            return String(localized: "Enter a valid search URL.")
         }
         let loopPatterns = pattern == engine.addressBarPattern ? [engine.addressBarPattern] : [engine.addressBarPattern, pattern]
         let range = NSRange(sampleURL.startIndex..., in: sampleURL)
@@ -431,7 +431,7 @@ public enum RegexRedirectPreference {
                     return regex.firstMatch(in: sampleURL, range: range) != nil
                 }
                 if loops {
-                    return "Destination URL matches the same Safari search rule and would loop."
+                    return String(localized: "Destination URL matches the same Safari search rule and would loop.")
                 }
             }
         }
@@ -553,7 +553,7 @@ public enum RegexRedirectPreference {
     ) -> String? {
         let trimmedPattern = pattern.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedReplacement = replacement.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedPattern.isEmpty else { return "Enter a regular expression pattern." }
+        guard !trimmedPattern.isEmpty else { return String(localized: "Enter a regular expression pattern.") }
         let useSafariSearchCompiler = isDocumentOnly && isSafariAddressBarSearchPattern(trimmedPattern)
         if useSafariSearchCompiler {
             if case let .failure(error) = compileSafariAddressBarRegex(from: trimmedPattern, isExclude: false) {
@@ -562,7 +562,7 @@ public enum RegexRedirectPreference {
         } else if case let .failure(error) = compileSafariDNRRegex(from: trimmedPattern, isExclude: false) {
             return error.message
         }
-        guard !trimmedReplacement.isEmpty else { return "Enter a destination URL." }
+        guard !trimmedReplacement.isEmpty else { return String(localized: "Enter a destination URL.") }
         let trimmedExclude = excludePattern?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         if !trimmedExclude.isEmpty {
             let result = useSafariSearchCompiler
@@ -584,7 +584,7 @@ public enum RegexRedirectPreference {
         from rawPattern: String,
         isExclude: Bool = false
     ) -> Result<(filters: [String], isCaseSensitive: Bool), CompileFailure> {
-        let invalidMessage = isExclude ? "Invalid exclude regular expression." : "Invalid regular expression."
+        let invalidMessage: String.LocalizationValue = isExclude ? "Invalid exclude regular expression." : "Invalid regular expression."
         guard rawPattern.utf8.count <= maxPatternLength else {
             return .failure(CompileFailure(message: "Safari redirects only support patterns up to \(maxPatternLength) characters."))
         }
@@ -663,6 +663,10 @@ public enum RegexRedirectPreference {
 
     private struct CompileFailure: Error {
         let message: String
+
+        init(message: String.LocalizationValue) {
+            self.message = String(localized: message)
+        }
     }
 
     private static let maxExpandedBranches = 32
@@ -674,7 +678,7 @@ public enum RegexRedirectPreference {
         from rawPattern: String,
         isExclude: Bool = false
     ) -> Result<(filters: [String], isCaseSensitive: Bool), CompileFailure> {
-        let invalidMessage = isExclude ? "Invalid exclude regular expression." : "Invalid regular expression."
+        let invalidMessage: String.LocalizationValue = isExclude ? "Invalid exclude regular expression." : "Invalid regular expression."
         guard rawPattern.utf8.count <= maxPatternLength else {
             return .failure(CompileFailure(message: "Safari redirects only support patterns up to \(maxPatternLength) characters."))
         }
@@ -1073,7 +1077,7 @@ public enum RegexRedirectPreference {
                         case "d": out.append("0-9")
                         case "w": out.append("A-Za-z0-9_")
                         case "s": out.append(" \\t\\r\\n")
-                        case "D", "W", "S": throw CompileFailure(message: "Safari redirects do not support \\\(esc) inside character classes.")
+                        case "D", "W", "S": throw CompileFailure(message: "Safari redirects do not support \\\(String(esc)) inside character classes.")
                         default: out.append("\\"); out.append(esc)
                         }
                     } else { out.append(ch); index += 1 }

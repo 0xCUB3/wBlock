@@ -63,6 +63,18 @@ for (const key of [...presets.flatMap((m) => [m[2], m[3]]), ...scripts.map((m) =
   if (!known.has(key)) failures.push(`wBlockCoreService declares "${key}", which has no translations`);
 }
 
+// Messages wBlockCoreService looks up itself. Interpolated values become placeholders in the key.
+const anyValue = (key) => key.replace(/\\\((?:[^()]|\([^()]*\))*\)|%(?:\d+\$)?(?:@|d|lld)/g, '%@');
+const knownShapes = new Set([...known].map(anyValue));
+for (const file of readdirSync(resolve(root, 'wBlockCoreService')).filter((f) => f.endsWith('.swift'))) {
+  const source = read(`wBlockCoreService/${file}`);
+  const calls = [...source.matchAll(new RegExp(String.raw`(?:String\(\s*localized:|CompileFailure\(\s*message:)\s*${STRING}`, 'g'))];
+  const ternaries = [...source.matchAll(new RegExp(String.raw`isExclude\s*\? ${STRING}\s*: ${STRING}`, 'g'))];
+  for (const raw of [...calls.map((m) => m[1]), ...ternaries.flatMap((m) => [m[1], m[2]])]) {
+    if (!knownShapes.has(unescape(anyValue(raw)))) failures.push(`${file} shows "${raw}", which has no translations`);
+  }
+}
+
 const resources = 'wBlock Scripts (iOS)/Resources';
 const popup = read(`${resources}/pages/popup/popup.js`), html = read(`${resources}/pages/popup/popup.html`);
 const popupKeys = new Set([
