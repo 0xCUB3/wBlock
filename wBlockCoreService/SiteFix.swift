@@ -68,13 +68,18 @@ struct SiteFix: Codable, Equatable, Sendable {
         cosmetic = Scope(excluded: matching(cosmeticSites.excludedSites), selected: matching(cosmeticSites.selectedSites ?? []))
 
         let zapperHost = ProtobufDataManager.normalizedZapperHost(host)
-        let zapperRules = data.extensionData.zapperRulesByHost
-        let hasZapperRules = zapperRules.contains { stored, rules in
-            !rules.selectors.isEmpty && (stored == zapperHost
-                || (!rules.disabled && ZapperContentBlockerRuleGenerator.applies(storedHost: stored, toHost: zapperHost)))
+        let zapperIsOff = data.extensionData.zapperRulesByHost[zapperHost]?.disabled ?? false
+        if zapperIsOff != Self.hasZapperRules(for: host, in: data) { zapperWasOff = zapperIsOff }
+    }
+
+    /// Whether Element Zapper rules, the site's own or a parent's, act on `host` while its switch is on.
+    /// They may be compiled into Safari's blockers, so turning the switch off takes a full apply.
+    static func hasZapperRules(for host: String, in data: Wblock_Data_AppData) -> Bool {
+        let host = ProtobufDataManager.normalizedZapperHost(host)
+        return data.extensionData.zapperRulesByHost.contains { stored, rules in
+            !rules.selectors.isEmpty && (stored == host
+                || (!rules.disabled && ZapperContentBlockerRuleGenerator.applies(storedHost: stored, toHost: host)))
         }
-        let zapperIsOff = zapperRules[zapperHost]?.disabled ?? false
-        if zapperIsOff != hasZapperRules { zapperWasOff = zapperIsOff }
     }
 
     /// Takes the captured entries out of `data`.

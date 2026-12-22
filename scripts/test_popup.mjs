@@ -720,7 +720,7 @@ async function createPopup({ os = "mac", getMessage = () => "", search = "", tab
 
 // Fix This Site (#1289): idle, fixing, done. Native owns the outcome.
 {
-  const makeSiteFix = async ({ os = "mac", incognito = false, siteFix = { done: false }, onFix, pauseState } = {}) => {
+  const makeSiteFix = async ({ os = "mac", incognito = false, siteFix = { done: false }, onFix, onZapper, pauseState } = {}) => {
     const tab = { id: 7, url: "https://shop.example/cart", active: true, windowId: 1, incognito };
     const state = { siteFix, requests: [], started: 0, updateStates: [] };
     const ctx = await createPopup({
@@ -734,6 +734,7 @@ async function createPopup({ os = "mac", getMessage = () => "", search = "", tab
         state.requests.push(request);
         if (request.action === "getPopupState") return { ok: true, response: basePopupState({ siteFix: state.siteFix, zapperState: { ok: true, rules: [".promo"], disabled: state.zapperDisabled === true }, ...(pauseState ? { pauseState } : {}) }) };
         if (request.action === "setSiteFix") return onFix(request, state);
+        if (request.action === "setSiteZapperDisabled") return onZapper(request, state);
         if (request.action === "getSiteReportURL") return { ok: true, response: { ok: true, url: `https://report.example/?host=${request.host ?? ""}` } };
         return { ok: true, response: { ok: true } };
       },
@@ -742,7 +743,12 @@ async function createPopup({ os = "mac", getMessage = () => "", search = "", tab
     const shown = () => ["site-fix", "site-fix-start", "site-fix-result", "site-fix-undo", "site-fix-open", "site-fix-report"]
       .filter((id) => !el(id).hidden && !(/open|report/.test(id) && el("site-fix-result").hidden)).map((id) => id.replace(/^site-fix-?/, "") || "row").join();
     const tap = (id) => el(id).dispatchEvent({ type: "click" });
-    return { ...ctx, state, el, shown, tap, fixes: () => state.requests.filter((r) => r.action === "setSiteFix") };
+    // Safari reports the reload the popover asked for, which refreshes the popover.
+    const pageLoaded = async () => {
+      for (const fn of ctx.tabListeners.updated) fn(tab.id, { status: "complete" }, tab);
+      await ctx.advance();
+    };
+    return { ...ctx, state, el, shown, tap, pageLoaded, fixes: () => state.requests.filter((r) => r.action === "setSiteFix") };
   };
   const reply = (state, siteFix, extra = {}) => {
     state.siteFix = siteFix;
@@ -804,6 +810,42 @@ async function createPopup({ os = "mac", getMessage = () => "", search = "", tab
   phone.tap("site-fix-start");
   await phone.advance();
   check("iPhone asks for the app when only the app can finish", phone.shown() === "row,result,undo,open");
+
+  // The Element Zapper switch has the same limit: rules compiled before it was turned off stay until an apply.
+  const switchZapper = async (popup, on) => {
+    popup.el("zapper-enabled-toggle").checked = on;
+    popup.el("zapper-enabled-toggle").dispatchEvent({ type: "change" });
+    await settle();
+  };
+  const zapperReply = (extra, updates = []) => async (request, state) => {
+    state.zapperDisabled = request.disabled; state.updateStates = updates;
+    return { ok: true, response: { ok: true, disabled: request.disabled, ...(request.disabled ? extra : {}) } };
+  };
+  const macZapper = await makeSiteFix({ onZapper: zapperReply({ requiresFullApply: true, applying: true }, ["running", "running", "running", "succeeded"]) });
+  await switchZapper(macZapper, false);
+  const reloadedNow = macZapper.reloads.length === 1 && macZapper.el("error").textContent === "";
+  for (let i = 0; i < 6; i += 1) await macZapper.advance(500);
+  const reloadedAfter = macZapper.reloads.length === 2 && macZapper.el("error").textContent === "";
+  await switchZapper(macZapper, true);
+  await macZapper.advance(500);
+  check("turning the zapper off on Mac reloads now and again once applied; turning it on reloads once",
+    reloadedNow && reloadedAfter && macZapper.reloads.length === 3 && macZapper.state.requests.find((r) => r.action === "setSiteZapperDisabled").apply === true,
+    `${reloadedNow} ${reloadedAfter} ${macZapper.reloads.length}`);
+  const macFailed = await makeSiteFix({ onZapper: zapperReply({ requiresFullApply: true, applying: true }, ["running", "running", "running", "failed"]) });
+  await switchZapper(macFailed, false);
+  for (let i = 0; i < 6; i += 1) await macFailed.advance(500);
+  const phoneZapper = await makeSiteFix({ os: "ios", onZapper: zapperReply({ requiresFullApply: true, applying: false }) });
+  await switchZapper(phoneZapper, false);
+  await phoneZapper.advance();
+  await macFailed.pageLoaded();
+  await phoneZapper.pageLoaded();
+  const noRules = await makeSiteFix({ os: "ios", onZapper: zapperReply({}) });
+  await switchZapper(noRules, false);
+  await noRules.advance();
+  check("turning the zapper off says when only the app can finish",
+    [macFailed, phoneZapper].every((x) => /Open wBlock to finish/.test(x.el("error").textContent) && x.reloads.length === 1)
+      && noRules.el("error").textContent === "" && noRules.reloads.length === 1,
+    [macFailed, phoneZapper, noRules].map((x) => `${x.el("error").textContent}/${x.reloads.length}`).join(" | "));
 
   const failed = await makeSiteFix({ onFix: async () => ({ ok: true, response: { ok: false, error: "Failed" } }) });
   failed.tap("site-fix-start");

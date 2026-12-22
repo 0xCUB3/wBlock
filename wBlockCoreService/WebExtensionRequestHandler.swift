@@ -1743,9 +1743,21 @@ public enum WebExtensionRequestHandler {
         guard !hostname.isEmpty else { replyError(context, "Missing hostname"); return }
         let disabled = message["disabled"] as? Bool ?? false
         Task { @MainActor in
-            _ = await freshDataManager()
-            await ProtobufDataManager.shared.setZapperRulesDisabled(disabled, forHost: hostname)
-            reply(context, ["ok": true, "disabled": ProtobufDataManager.shared.isZapperDisabled(forHost: hostname)])
+            let manager = await freshDataManager()
+            let needsApply = disabled && !manager.isZapperDisabled(forHost: hostname) && SiteFix.hasZapperRules(for: hostname, in: manager.appData)
+            await manager.setZapperRulesDisabled(disabled, forHost: hostname)
+            let isDisabled = manager.isZapperDisabled(forHost: hostname)
+            guard needsApply, isDisabled else {
+                reply(context, ["ok": true, "disabled": isDisabled]); return
+            }
+            UpgradeStateStore.markUnappliedFilterChanges()
+            #if os(macOS)
+            // Only the popover asks; the page itself also sends this when it migrates an old setting.
+            let applying = message["apply"] as? Bool == true ? await requestUpdateFromApp() : false
+            #else
+            let applying = false
+            #endif
+            reply(context, ["ok": true, "disabled": isDisabled, "requiresFullApply": true, "applying": applying])
         }
     }
 

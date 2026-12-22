@@ -397,7 +397,11 @@ function syncIosPopupPresentation() {
 syncIosPopupPresentation();
 window.addEventListener('resize', syncIosPopupPresentation);
 
+// "Open wBlock to finish" stays true after the page reload that refreshes the popup, so that refresh keeps it.
+let applyNoticeShown = false;
+
 function setError(message, { scrollToTop = true } = {}) {
+    applyNoticeShown = false;
     const el = $('error');
     if (!el) return;
     el.hidden = !message;
@@ -1101,7 +1105,7 @@ async function setUserScriptsSiteDisabled(targetHost, disabled) {
 
 async function setSiteZapperDisabled(targetHost, disabled) {
     if (!targetHost) return { ok: false, disabled: false };
-    const response = await sendNativeMessage({ action: 'setSiteZapperDisabled', hostname: targetHost, disabled: Boolean(disabled) });
+    const response = await sendNativeMessage({ action: 'setSiteZapperDisabled', hostname: targetHost, disabled: Boolean(disabled), apply: true });
     if (!response || response.ok !== true || typeof response.disabled !== 'boolean') {
         throw new Error((response && response.error) || 'Invalid Zapper state response');
     }
@@ -1616,6 +1620,7 @@ async function showYouTubeQuality(siteHost) {
 function reportApplyOutcome(result) {
     if (result && result.requiresFullApply) {
         setError(t('popup_warning_open_app_to_apply', undefined, 'Open wBlock to finish applying filters.'), { scrollToTop: false });
+        applyNoticeShown = true;
     } else if (Number(result && result.failedTargets) > 0) {
         setError(t('popup_error_update_site_setting', undefined, 'Failed to update site setting.'));
     }
@@ -1817,15 +1822,26 @@ function setupListeners() {
         });
     }
 
-    zapperEnabledToggle?.addEventListener('change', () => {
+    zapperEnabledToggle?.addEventListener('change', async () => {
         const nextEnabled = zapperEnabledToggle.checked;
-        void runSiteControlUpdate(zapperEnabledToggle, async () => {
-            const response = await setSiteZapperDisabled(host, !nextEnabled);
+        const targetHost = host;
+        const targetTab = tab;
+        let applying = false;
+        await runSiteControlUpdate(zapperEnabledToggle, async () => {
+            const response = await setSiteZapperDisabled(targetHost, !nextEnabled);
+            applying = response.applying === true;
+            if (!applying) reportApplyOutcome(response);
             const disabled = Boolean(response && response.disabled);
             zapperEnabledToggle.checked = !disabled;
             if (zapperActivate) zapperActivate.disabled = (disableToggle ? !disableToggle.checked : false) || disabled;
-            await reloadActiveTab(tab.id);
+            await reloadActiveTab(targetTab.id);
         }, { label: 'update Zapper state', revert: () => { zapperEnabledToggle.checked = !nextEnabled; } });
+        if (!applying) return;
+        // Rules compiled before the switch keep hiding things until the app has applied.
+        const outcome = await pollFilterUpdateStatus().catch(() => null);
+        if (host !== targetHost) return;
+        if (!outcome || outcome.state === 'failed') reportApplyOutcome({ requiresFullApply: true });
+        else await reloadActiveTab(targetTab.id);
     });
 
     const userscriptsSiteToggle = $('userscripts-site-toggle');
@@ -2009,7 +2025,7 @@ async function refreshUi(options = {}) {
     const generationAtStart = siteToggleGeneration;
     const load = ++popupLoadGeneration;
     const stale = () => load !== popupLoadGeneration;
-    if (!siteToggleInFlight && !options.preserveError) setError('');
+    if (!siteToggleInFlight && !options.preserveError && !applyNoticeShown) setError('');
     const isMac = await isMacPlatform();
     if (stale()) return;
     const updateFiltersButton = $('update-filters');

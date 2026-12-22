@@ -550,6 +550,9 @@ struct SiteAndFeaturePreferencesTests {
         check(capture(zapper).zapperWasOff == true, "an off switch without rules is reset")
         zapper.extensionData.zapperRulesByHost = ["shop.test": .with { $0.selectors = [".promo"] }]
         check(capture(zapper).zapperWasOff == false, "rules from a parent site are switched off here")
+        check(SiteFix.hasZapperRules(for: "www.\(host)", in: zapper) && !SiteFix.hasZapperRules(for: "other.test", in: zapper), "zapper rules act on subdomains only")
+        zapper.extensionData.zapperRulesByHost["shop.test"]?.disabled = true
+        check(!SiteFix.hasZapperRules(for: host, in: zapper) && SiteFix.hasZapperRules(for: "shop.test", in: zapper), "a parent's switched-off rules don't act here")
         check(capture(Wblock_Data_AppData()).isEmpty, "a site on defaults has nothing to fix")
 
         // Undo is always what the site had before the fix, whatever order taps, interruptions,
