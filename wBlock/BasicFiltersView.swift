@@ -290,7 +290,7 @@ struct BasicFiltersView: View {
             // Let the pull-to-refresh control dismiss immediately so the
             // Hero's progress ring is the single indicator during refresh.
             Task {
-                await filterManager.checkForUpdates(scope: .filters, presentation: .refresh, autoApply: true)
+                await filterManager.checkForUpdates(scope: .filters, presentation: .refresh)
             }
         }
         #else

@@ -37,9 +37,11 @@ extension AppFilterManager {
 
     func checkForUpdates(
         scope: UpdateCheckScope = .all,
-        presentation: UpdateCheckPresentation = .blocking,
-        autoApply: Bool = false
+        presentation: UpdateCheckPresentation = .blocking
     ) async {
+        // Standard layout applies updates directly; only Show All Lists reviews them
+        // first (#1150). Decided here so menus, shortcuts and refreshes all agree.
+        let autoApply = UserDefaults.standard.string(forKey: AppMode.storageKey) != AppMode.advanced.rawValue
         // A running auto-update is already checking and applying the same lists;
         // show its progress instead of ignoring the request.
         guard !isAutoUpdateRunning else {

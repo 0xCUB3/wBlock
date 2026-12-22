@@ -440,11 +440,7 @@ struct ContentView: View {
     /// side can be refreshed without touching the other.
     private func checkForUpdates(scope: AppFilterManager.UpdateCheckScope) {
         guard !filterManager.isLoading, !filterManager.showingApplyProgressSheet else { return }
-        if appMode == .basic {
-            Task { await filterManager.checkForUpdates(scope: scope, presentation: .refresh, autoApply: true) }
-        } else {
-            Task { await filterManager.checkForUpdates(scope: scope, presentation: .blocking) }
-        }
+        Task { await filterManager.checkForUpdates(scope: scope) }
     }
 
     private var applyChangesToolbarButton: some View {
@@ -547,7 +543,7 @@ struct ContentView: View {
                     onOpenHealthDetail: { showingHealthDetail = true },
                     onCheckForUpdates: {
                         guard !filterManager.isLoading else { return }
-                        Task { await filterManager.checkForUpdates(scope: .all, presentation: .refresh, autoApply: true) }
+                        Task { await filterManager.checkForUpdates(scope: .all, presentation: .refresh) }
                     },
                     onHealthAction: handleHealthAction,
                     onHeroVisibilityChange: { visible in
@@ -612,7 +608,7 @@ struct ContentView: View {
             onTap: {
                 guard !filterManager.isLoading else { return }
                 Haptics.play(.tap)
-                Task { await filterManager.checkForUpdates(scope: .all, presentation: .refresh, autoApply: true) }
+                Task { await filterManager.checkForUpdates(scope: .all, presentation: .refresh) }
             },
             onBusyTap: filterManager.showBackgroundApplyProgress
         ) {

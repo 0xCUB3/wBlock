@@ -67,6 +67,10 @@ const check = (name, cond, detail = '') => { if (!cond) failures.push(detail ? `
   check('wBlockApp menu toggle routes mode switch through unified notification',
     !wBlockApp.includes('appMode = newMode') && wBlockApp.includes('.wBlockSetAppModeRequest'),
     'wBlockApp menu bar Show All Lists toggle must post .wBlockSetAppModeRequest');
+  check('every update check applies directly in the Standard layout (#1150)',
+    /let autoApply = UserDefaults\.standard\.string\(forKey: AppMode\.storageKey\) != AppMode\.advanced\.rawValue/.test(read('wBlock/AppFilterManager+Updates.swift'))
+      && ['AppFilterManager+Updates', 'AppFilterManager', 'ContentView', 'BasicFiltersView', 'wBlockApp'].every((name) => !read(`wBlock/${name}.swift`).includes('autoApply:')),
+    'checkForUpdates must read the layout itself so no caller can open the update list in Standard');
   check('Basic mode rule-limit presentation does not use an unclosable macOS .sheet',
     !read('wBlock/ContentView.swift').includes('.sheet(isPresented: $showingBasicRuleLimitSheet)'),
     'Use .infoPresentation for Basic rule-limit capacity detail on macOS');
