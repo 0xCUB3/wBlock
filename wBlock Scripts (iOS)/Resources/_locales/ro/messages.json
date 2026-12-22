@@ -385,5 +385,33 @@
   },
   "popup_category_custom": {
     "message": "Personalizat"
+  },
+  "popup_fix_site": {
+    "message": "Repară acest site",
+    "description": "Button that puts the current site back on the default settings and reloads it."
+  },
+  "popup_fixing_site": {
+    "message": "Se repară…",
+    "description": "Shown while the site fix runs."
+  },
+  "popup_fix_done": {
+    "message": "Site resetat",
+    "description": "Shown after the site was put back on the default settings."
+  },
+  "popup_fix_reloaded": {
+    "message": "Pagină reîncărcată",
+    "description": "Shown when the site had no custom settings, so only the page was reloaded."
+  },
+  "popup_fix_undo": {
+    "message": "Anulează",
+    "description": "Reverts the site fix."
+  },
+  "popup_fix_report": {
+    "message": "Tot nu funcționează?",
+    "description": "Opens a prefilled bug report when the site fix did not help."
+  },
+  "popup_fix_finish": {
+    "message": "Deschide wBlock pentru a finaliza",
+    "description": "Opens the app so Safari picks up the site fix."
   }
 }

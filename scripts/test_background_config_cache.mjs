@@ -907,6 +907,11 @@ const loadBg = (opts = {}) => {
     const cDenied = await st.onMessage(combined, s7);
     check(`[${label}] popup relay allows combined site mutation only from popup`,
       cOk.ok && !cDenied.ok && st.nativeMessages.length === cBefore);
+    const fix = { ...req, message: { action: "setSiteFix", host: "example.com", undo: false } };
+    const fixOk = await st.onMessage(fix, popupSender);
+    const fixBefore = st.nativeMessages.length;
+    const fixDenied = await st.onMessage(fix, s7);
+    check(`[${label}] popup relay allows a site fix only from popup`, fixOk.ok && !fixDenied.ok && st.nativeMessages.length === fixBefore);
 
     for (const badSender of [undefined, {}, { origin: "https://example.com" }, { origin: "null", frameId: 0 }, { origin: "null", tab: { id: 7 } }, { url: "about:blank", origin: "null" }, s7, { url: "https://example.com/pages/popup/popup.html" }, { ...popupSender, tab: { id: 7 } }]) {
       const before = st.nativeMessages.filter((m) => m.action === "setSiteZapperDisabled").length;

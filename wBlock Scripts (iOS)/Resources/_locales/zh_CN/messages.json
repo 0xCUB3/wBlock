@@ -385,5 +385,33 @@
   },
   "popup_category_custom": {
     "message": "自定义"
+  },
+  "popup_fix_site": {
+    "message": "修复此网站",
+    "description": "Button that puts the current site back on the default settings and reloads it."
+  },
+  "popup_fixing_site": {
+    "message": "正在修复…",
+    "description": "Shown while the site fix runs."
+  },
+  "popup_fix_done": {
+    "message": "网站已重置",
+    "description": "Shown after the site was put back on the default settings."
+  },
+  "popup_fix_reloaded": {
+    "message": "页面已重新加载",
+    "description": "Shown when the site had no custom settings, so only the page was reloaded."
+  },
+  "popup_fix_undo": {
+    "message": "撤销",
+    "description": "Reverts the site fix."
+  },
+  "popup_fix_report": {
+    "message": "还是不行？",
+    "description": "Opens a prefilled bug report when the site fix did not help."
+  },
+  "popup_fix_finish": {
+    "message": "打开 wBlock 以完成",
+    "description": "Opens the app so Safari picks up the site fix."
   }
 }

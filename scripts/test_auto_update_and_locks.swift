@@ -56,6 +56,14 @@ private final class FakeActivitySystem: @unchecked Sendable {
 @main
 @MainActor
 struct AutoUpdateAndLocksSuite {
+    /// Only popover runs apply waiting settings without a list update (#1289); scheduled ones leave them for Apply.
+    private static func testPendingChangesTriggers() {
+        let popup = ["Popup", "Headless-popup-update"]
+        let others = ["Headless-staged-downloads", "XPCService", "LaunchAgent", "PeriodicTimer", "AppLaunch", "BecomeActive", "BGProcessingTask"]
+        precondition(popup.allSatisfy(SharedAutoUpdateManager.appliesPendingChanges) && !others.contains(where: SharedAutoUpdateManager.appliesPendingChanges),
+                     "only popover runs apply waiting settings")
+    }
+
     static func main() async throws {
         // Subprocess entry points for cross-process / hard-exit tests.
         let args = CommandLine.arguments
@@ -88,6 +96,7 @@ struct AutoUpdateAndLocksSuite {
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
 
+        testPendingChangesTriggers()
         expectEqual([Double.nan, .infinity, -1, 0, 0.5, 3, 200].map(BackgroundUpdateSchedule.intervalHours),
                     [6, 6, 6, 6, 1, 3, 168], "shared scheduler interval")
         let now = Date(timeIntervalSince1970: 100_000)

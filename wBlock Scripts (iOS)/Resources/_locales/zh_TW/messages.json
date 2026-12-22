@@ -385,5 +385,33 @@
   },
   "popup_category_custom": {
     "message": "自訂"
+  },
+  "popup_fix_site": {
+    "message": "修復此網站",
+    "description": "Button that puts the current site back on the default settings and reloads it."
+  },
+  "popup_fixing_site": {
+    "message": "修復中…",
+    "description": "Shown while the site fix runs."
+  },
+  "popup_fix_done": {
+    "message": "網站已重置",
+    "description": "Shown after the site was put back on the default settings."
+  },
+  "popup_fix_reloaded": {
+    "message": "頁面已重新載入",
+    "description": "Shown when the site had no custom settings, so only the page was reloaded."
+  },
+  "popup_fix_undo": {
+    "message": "復原",
+    "description": "Reverts the site fix."
+  },
+  "popup_fix_report": {
+    "message": "還是不行？",
+    "description": "Opens a prefilled bug report when the site fix did not help."
+  },
+  "popup_fix_finish": {
+    "message": "開啟 wBlock 以完成",
+    "description": "Opens the app so Safari picks up the site fix."
   }
 }

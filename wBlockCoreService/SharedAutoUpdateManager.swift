@@ -751,6 +751,11 @@ public actor SharedAutoUpdateManager {
     /// Legacy UserDefaults key migrated into `UpgradeStateStore`.
     public static let lastAppliedUpgradeSignatureKey = "wBlock.lastAppliedUpgradeSignature"
 
+    /// Runs the popover asks for also apply waiting settings, such as a site fix (#1289), when no list has an update.
+    static func appliesPendingChanges(trigger: String) -> Bool {
+        trigger == "Popup" || trigger == "Headless-\(HeadlessLaunch.Reason.popupUpdate.rawValue)"
+    }
+
     public static func appHasAppliedCurrentVersion() -> Bool {
         UpgradeStateStore.lastAppliedUpgradeSignature() == ContentBlockerService.upgradeSignature
     }
@@ -1229,6 +1234,10 @@ public actor SharedAutoUpdateManager {
                     : selectedFilters.filter { stagedIDs.contains($0.id.uuidString) }
                 updatedFilterSet.append(contentsOf: fromMarker.filter { !alreadyIncluded.contains($0.id.uuidString) })
                 appendSharedLog("Applying \(fromMarker.count) filter update(s) staged by the Safari extension.")
+            }
+
+            if updatedFilterSet.isEmpty, unappliedChangesToken != nil, Self.appliesPendingChanges(trigger: trigger) {
+                updatedFilterSet = selectedFilters
             }
 
             guard !updatedFilterSet.isEmpty else {

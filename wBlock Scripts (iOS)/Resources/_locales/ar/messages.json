@@ -385,5 +385,33 @@
   },
   "popup_category_custom": {
     "message": "مخصص"
+  },
+  "popup_fix_site": {
+    "message": "إصلاح هذا الموقع",
+    "description": "Button that puts the current site back on the default settings and reloads it."
+  },
+  "popup_fixing_site": {
+    "message": "جارٍ الإصلاح…",
+    "description": "Shown while the site fix runs."
+  },
+  "popup_fix_done": {
+    "message": "تمت إعادة ضبط الموقع",
+    "description": "Shown after the site was put back on the default settings."
+  },
+  "popup_fix_reloaded": {
+    "message": "تمت إعادة تحميل الصفحة",
+    "description": "Shown when the site had no custom settings, so only the page was reloaded."
+  },
+  "popup_fix_undo": {
+    "message": "تراجع",
+    "description": "Reverts the site fix."
+  },
+  "popup_fix_report": {
+    "message": "ما زال لا يعمل؟",
+    "description": "Opens a prefilled bug report when the site fix did not help."
+  },
+  "popup_fix_finish": {
+    "message": "افتح wBlock للإنهاء",
+    "description": "Opens the app so Safari picks up the site fix."
   }
 }

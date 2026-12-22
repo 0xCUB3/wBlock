@@ -1159,6 +1159,73 @@ async function setSiteCosmeticFilteringState(targetHost, enabled, options = {}) 
     return response;
 }
 
+// Fix This Site (#1289). Native owns the fix and its Undo; the row only shows idle, fixing or done.
+let siteFixInFlight = false;
+let siteFixAvailable = false;
+let siteFix = null;
+
+function renderSiteFix() {
+    const row = $('site-fix');
+    const start = $('site-fix-start');
+    if (!row || !start) return;
+    const done = !siteFixInFlight && siteFix?.done === true;
+    const needsApp = done && siteFix.needsApp === true;
+    row.hidden = !siteFixInFlight && !siteFixAvailable;
+    start.hidden = done;
+    start.disabled = siteFixInFlight;
+    start.setAttribute('aria-busy', String(siteFixInFlight));
+    start.textContent = siteFixInFlight ? t('popup_fixing_site', undefined, 'Fixing…') : t('popup_fix_site', undefined, 'Fix This Site');
+    $('site-fix-result').hidden = !done;
+    $('site-fix-undo').hidden = !done || siteFix.changed !== true;
+    $('site-fix-status').textContent = done && siteFix.changed !== true
+        ? t('popup_fix_reloaded', undefined, 'Page reloaded')
+        : t('popup_fix_done', undefined, 'Site reset');
+    $('site-fix-open').hidden = !needsApp;
+    $('site-fix-report').hidden = needsApp;
+}
+
+async function runSiteFix(undo) {
+    if (siteFixInFlight || !host) return;
+    const targetHost = host;
+    const targetTab = tab;
+    siteFixInFlight = true;
+    setError('');
+    lockSiteControls();
+    renderSiteFix();
+    let failure = '';
+    try {
+        const response = await sendNativeMessage({ action: 'setSiteFix', host: targetHost, undo });
+        if (!response || response.ok !== true) throw new Error((response && response.error) || 'Invalid site fix response');
+        await setSyncMeta(targetHost, { disabled: response.zapperDisabled === true });
+        await clearConfigCache();
+        if (response.applying) {
+            await pollFilterUpdateStatus().catch((error) => console.warn('[wBlock] Site fix is still applying:', error));
+        } else if (!undo && response.siteFix?.changed === false && await isMacPlatform()) {
+            await withTimeout(startFilterUpdate(), 15000).catch((error) => console.warn('[wBlock] Filter update is still running:', error));
+        } else if (undo) {
+            reportApplyOutcome(response);
+        }
+        await reloadActiveTab(targetTab && targetTab.id);
+    } catch (error) {
+        console.error('[wBlock] Failed to fix site:', error);
+        failure = t('popup_error_update_site_setting', undefined, 'Failed to update site setting.');
+    } finally {
+        siteFixInFlight = false;
+        await refreshUi({ preserveError: true });
+        // The native write can finish after the reply is lost, so trust what it says now.
+        if (failure && host === targetHost && Boolean(siteFix?.done) === undo) setError(failure);
+    }
+}
+
+async function openSiteReport() {
+    // A private window's site stays private.
+    const message = { action: 'getSiteReportURL', ...(tab?.incognito ? {} : { host }) };
+    const response = await sendNativeMessage(message);
+    if (!response?.url) throw new Error('No report link');
+    await browser.tabs.create({ url: response.url });
+    window.close();
+}
+
 async function reloadActiveTab(tabId) {
     if (!tabId) return;
     try {
@@ -1632,6 +1699,15 @@ function setupListeners() {
         void runSiteControlUpdate(autoplayOverrideReset, () => setNoAutoplaySiteAllowed(host, false, { reset: true }), { label: 'reset autoplay override' });
     });
 
+    $('site-fix-start')?.addEventListener('click', () => { void runSiteFix(false); });
+    $('site-fix-undo')?.addEventListener('click', () => { void runSiteFix(true); });
+    $('site-fix-open')?.addEventListener('click', () => {
+        openAppWithFallback({ action: 'openApp' }, 'open').catch((error) => console.error('[wBlock] Could not open wBlock:', error));
+    });
+    $('site-fix-report')?.addEventListener('click', () => {
+        openSiteReport().catch((error) => console.error('[wBlock] Could not open the report form:', error));
+    });
+
     $('open-site-overrides')?.addEventListener('click', () => {
         const cleanHost = typeof host === 'string' ? host.trim() : '';
         const message = cleanHost ? { action: 'openApp', destination: 'site-overrides', host: cleanHost } : { action: 'openApp', destination: 'site-overrides' };
@@ -1975,8 +2051,10 @@ async function refreshUi(options = {}) {
     host = pageSupport.host;
     void showYouTubeQuality(host);
     if (hostEl) hostEl.textContent = host || '—';
+    siteFixAvailable = false;
 
     if (!pageSupport.supported) {
+        renderSiteFix();
         setStatus(t('popup_status_unsupported', undefined, 'Unsupported'), 'neutral');
         for (const el of [disableToggle, zapperEnabledToggle, zapperActivate, rulesToggle]) if (el) el.disabled = true;
         if (pausedPrompt) pausedPrompt.hidden = true;
@@ -2045,6 +2123,7 @@ async function refreshUi(options = {}) {
     siteWhitelisted = siteState.whitelisted;
     allSiteComponentsDisabled = siteState.allDisabled;
     if (pauseState.error !== undefined) {
+        renderSiteFix();
         setStatus(t('popup_status_error', undefined, 'Error'), 'disabled');
         // The raw reason tells a support screenshot apart from #896.
         setError(`${t('popup_error_load_popup', undefined, 'Failed to load popup.')} (${pauseState.error})`);
@@ -2056,6 +2135,9 @@ async function refreshUi(options = {}) {
         return;
     }
     siteControlsLocked = false;
+    siteFix = batched.data?.siteFix ?? null;
+    siteFixAvailable = siteFix !== null && !pauseState.paused && pauseState.needsAppUpgrade !== true;
+    renderSiteFix();
 
     const { paused: blockingPaused, resumeAvailable, filtersPaused, userScriptsPaused, elementZapperPaused: zapperPaused } = pauseState;
     const needsAppUpgrade = pauseState.needsAppUpgrade === true;

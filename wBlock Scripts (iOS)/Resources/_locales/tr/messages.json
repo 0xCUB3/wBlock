@@ -385,5 +385,33 @@
   },
   "popup_category_custom": {
     "message": "Özel"
+  },
+  "popup_fix_site": {
+    "message": "Bu Siteyi Düzelt",
+    "description": "Button that puts the current site back on the default settings and reloads it."
+  },
+  "popup_fixing_site": {
+    "message": "Düzeltiliyor…",
+    "description": "Shown while the site fix runs."
+  },
+  "popup_fix_done": {
+    "message": "Site sıfırlandı",
+    "description": "Shown after the site was put back on the default settings."
+  },
+  "popup_fix_reloaded": {
+    "message": "Sayfa yeniden yüklendi",
+    "description": "Shown when the site had no custom settings, so only the page was reloaded."
+  },
+  "popup_fix_undo": {
+    "message": "Geri al",
+    "description": "Reverts the site fix."
+  },
+  "popup_fix_report": {
+    "message": "Hâlâ çalışmıyor mu?",
+    "description": "Opens a prefilled bug report when the site fix did not help."
+  },
+  "popup_fix_finish": {
+    "message": "Tamamlamak için wBlock’u açın",
+    "description": "Opens the app so Safari picks up the site fix."
   }
 }

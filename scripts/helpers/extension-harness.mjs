@@ -340,6 +340,7 @@ export function makeFakeElement(tagName = "div", id = "") {
       [Symbol.iterator]: () => classes.values(),
     },
     appendChild(child) { child.parentNode = this; child.parentElement = this; this.children.push(child); return child; },
+    add(child) { this.appendChild(child); },
     append(...nodes) { for (const n of nodes) this.appendChild(n); },
     replaceChildren(...nodes) { this.innerHtmlSetCount += 1; this.children = []; for (const n of nodes) this.appendChild(n); },
     remove() { this.parentNode = null; this.parentElement = null; },

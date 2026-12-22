@@ -388,5 +388,33 @@
   },
   "popup_category_custom": {
     "message": "سفارشی"
+  },
+  "popup_fix_site": {
+    "message": "رفع مشکل این سایت",
+    "description": "Button that puts the current site back on the default settings and reloads it."
+  },
+  "popup_fixing_site": {
+    "message": "در حال رفع مشکل…",
+    "description": "Shown while the site fix runs."
+  },
+  "popup_fix_done": {
+    "message": "سایت بازنشانی شد",
+    "description": "Shown after the site was put back on the default settings."
+  },
+  "popup_fix_reloaded": {
+    "message": "صفحه دوباره بارگذاری شد",
+    "description": "Shown when the site had no custom settings, so only the page was reloaded."
+  },
+  "popup_fix_undo": {
+    "message": "واگرد",
+    "description": "Reverts the site fix."
+  },
+  "popup_fix_report": {
+    "message": "هنوز کار نمی‌کند؟",
+    "description": "Opens a prefilled bug report when the site fix did not help."
+  },
+  "popup_fix_finish": {
+    "message": "برای تکمیل، wBlock را باز کنید",
+    "description": "Opens the app so Safari picks up the site fix."
   }
 }

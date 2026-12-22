@@ -385,5 +385,33 @@
   },
   "popup_category_custom": {
     "message": "Personnalisé"
+  },
+  "popup_fix_site": {
+    "message": "Réparer ce site",
+    "description": "Button that puts the current site back on the default settings and reloads it."
+  },
+  "popup_fixing_site": {
+    "message": "Réparation…",
+    "description": "Shown while the site fix runs."
+  },
+  "popup_fix_done": {
+    "message": "Site réinitialisé",
+    "description": "Shown after the site was put back on the default settings."
+  },
+  "popup_fix_reloaded": {
+    "message": "Page rechargée",
+    "description": "Shown when the site had no custom settings, so only the page was reloaded."
+  },
+  "popup_fix_undo": {
+    "message": "Annuler",
+    "description": "Reverts the site fix."
+  },
+  "popup_fix_report": {
+    "message": "Toujours un problème ?",
+    "description": "Opens a prefilled bug report when the site fix did not help."
+  },
+  "popup_fix_finish": {
+    "message": "Ouvrez wBlock pour terminer",
+    "description": "Opens the app so Safari picks up the site fix."
   }
 }

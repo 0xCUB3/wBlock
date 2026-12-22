@@ -385,5 +385,33 @@
   },
   "popup_category_custom": {
     "message": "カスタム"
+  },
+  "popup_fix_site": {
+    "message": "このサイトを修復",
+    "description": "Button that puts the current site back on the default settings and reloads it."
+  },
+  "popup_fixing_site": {
+    "message": "修復中…",
+    "description": "Shown while the site fix runs."
+  },
+  "popup_fix_done": {
+    "message": "サイトをリセットしました",
+    "description": "Shown after the site was put back on the default settings."
+  },
+  "popup_fix_reloaded": {
+    "message": "ページを再読み込みしました",
+    "description": "Shown when the site had no custom settings, so only the page was reloaded."
+  },
+  "popup_fix_undo": {
+    "message": "元に戻す",
+    "description": "Reverts the site fix."
+  },
+  "popup_fix_report": {
+    "message": "まだ直りませんか？",
+    "description": "Opens a prefilled bug report when the site fix did not help."
+  },
+  "popup_fix_finish": {
+    "message": "wBlockを開いて完了",
+    "description": "Opens the app so Safari picks up the site fix."
   }
 }

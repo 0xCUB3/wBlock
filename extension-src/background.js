@@ -1488,7 +1488,7 @@
     "getSiteFilterLists", "setSiteFilterCategoryState", "setSiteFilterListState",
     "getSiteCosmeticFilteringState", "setSiteCosmeticFilteringState",
     "getPageUserScripts", "setUserScriptSiteDisabledState", "getNoAutoplayState",
-    "setNoAutoplaySiteAllowed", "setNoAutoplayEnabled"
+    "setNoAutoplaySiteAllowed", "setNoAutoplayEnabled", "setSiteFix", "getSiteReportURL"
   ]);
   const FRAME_ACTIONS = new Set([
     "getUserScripts", "validateUserScriptExecutions", "getUserScriptContentChunk",
@@ -1560,12 +1560,12 @@
         sendError = error;
       }
       // Run cache/warm/script invalidation even after a native timeout because the write may already have committed.
-      if (/^setNoAutoplay/.test(na) || na === "setAllSiteComponentsDisabled") await syncNoAutoplayScripts(true);
-      if (["setSiteDisabledState", "setSiteFilterDisabledState", "setAllSiteComponentsDisabled"].includes(na)) {
+      if (/^setNoAutoplay/.test(na) || na === "setAllSiteComponentsDisabled" || na === "setSiteFix") await syncNoAutoplayScripts(true);
+      if (["setSiteDisabledState", "setSiteFilterDisabledState", "setAllSiteComponentsDisabled", "setSiteFix"].includes(na)) {
         await clearWarmScriptlets();
         await clearWarmProcedural();
       }
-      if (na === "setSiteCosmeticFilteringState") {
+      if (na === "setSiteCosmeticFilteringState" || na === "setSiteFix") {
         configurationGeneration += 1;
         cache.clear();
         dynamicMutationEpoch += 1;
@@ -1589,7 +1589,7 @@
         && pauseReply?.paused === false;
       if (resumeCompleted) sawPausedBlocking = false;
       if (resumeCompleted || ["syncZapperRules", "setSiteZapperDisabled", "pauseBlocking", "resumeBlocking",
-        "setAllSiteComponentsDisabled", "setSiteDisabledState", "setUserScriptsSiteDisabled", "setUserScriptSiteDisabledState"].includes(na)) {
+        "setAllSiteComponentsDisabled", "setSiteDisabledState", "setUserScriptsSiteDisabled", "setUserScriptSiteDisabledState", "setSiteFix"].includes(na)) {
         await syncDynamicContentScripts(true);
       }
       return sendError ? { ok: false, error: errMsg(sendError) } : { ok: true, response };
