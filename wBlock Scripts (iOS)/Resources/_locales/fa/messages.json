@@ -1,0 +1,392 @@
+{
+  "popup_site_enabled": {
+    "message": "wBlock در این سایت"
+  },
+  "context_menu_zap_element": {
+    "message": "حذف‌کنندهٔ عنصر",
+    "description": "Right-click context menu item that activates the Element Zapper on the clicked element."
+  },
+  "extension_name": {
+    "message": "wBlock Scripts",
+    "description": "The display name for the extension."
+  },
+  "extension_description": {
+    "message": "مزاحم‌ترین تبلیغات و روش‌های ردیابی، از جمله در YouTube را مسدود می‌کند.",
+    "description": "Description of what the extension does."
+  },
+  "popup_status_loading": {
+    "message": "در حال بارگذاری…",
+    "description": "Popup status shown while loading state is being resolved."
+  },
+  "popup_element_zapper": {
+    "message": "حذف‌کنندهٔ عنصر",
+    "description": "Section title for the element zapper controls in the popup."
+  },
+  "popup_button_activate": {
+    "message": "فعال‌سازی",
+    "description": "Button label to activate element zapper mode."
+  },
+  "popup_button_clear": {
+    "message": "پاک کردن",
+    "description": "Button label to clear all zapper rules for the current site."
+  },
+  "popup_rules": {
+    "message": "قوانین",
+    "description": "Label for the disclosure button that expands saved zapper rules."
+  },
+  "popup_button_open_short": {
+    "message": "باز کردن wBlock",
+    "description": "Button label in the popup header that opens the wBlock app. Keep the product name wBlock."
+  },
+  "popup_rules_empty": {
+    "message": "قانونی برای حذف‌کنندهٔ عنصر وجود ندارد",
+    "description": "Empty-state text shown when no zapper rules exist for the current site."
+  },
+  "popup_rule_delete_aria": {
+    "message": "حذف قانون",
+    "description": "Accessible label for deleting a saved zapper rule."
+  },
+  "popup_error_load_rules": {
+    "message": "بارگذاری قوانین ناموفق بود.",
+    "description": "Error shown when popup fails to load zapper rules."
+  },
+  "popup_error_delete_rule": {
+    "message": "حذف قانون ناموفق بود.",
+    "description": "Error shown when popup fails to delete a zapper rule."
+  },
+  "popup_status_disabling": {
+    "message": "در حال غیرفعال‌سازی…",
+    "description": "Transient status shown while disabling blocking on the current site."
+  },
+  "popup_status_enabling": {
+    "message": "در حال فعال‌سازی…",
+    "description": "Transient status shown while enabling blocking on the current site."
+  },
+  "popup_status_disabled": {
+    "message": "غیرفعال",
+    "description": "Status label indicating blocking is disabled on the current site."
+  },
+  "popup_status_paused": {
+    "message": "متوقف‌شده",
+    "description": "Status label indicating blocking is globally paused."
+  },
+  "popup_status_partially_paused": {
+    "message": "تا حدی متوقف‌شده",
+    "description": "Status label indicating that some blocking components are paused."
+  },
+  "popup_status_active": {
+    "message": "فعال",
+    "description": "Status label indicating blocking is active on the current site."
+  },
+  "popup_error_update_site_setting": {
+    "message": "به‌روزرسانی تنظیم سایت ناموفق بود.",
+    "description": "Error shown when popup fails to update per-site enabled state."
+  },
+  "popup_warning_open_app_to_apply": {
+    "message": "برای تکمیل اعمال فیلترها، wBlock را باز کنید.",
+    "description": "Warning shown when the site toggle persisted but a full filter apply is still required."
+  },
+  "popup_error_zapper_unavailable": {
+    "message": "حذف‌کنندهٔ عنصر در این صفحه در دسترس نیست.",
+    "description": "Error shown when zapper cannot be activated on the current tab."
+  },
+  "popup_error_clear_rules": {
+    "message": "پاک کردن قوانین حذف‌کنندهٔ عنصر ناموفق بود.",
+    "description": "Error shown when popup fails to clear zapper rules for the current site."
+  },
+  "popup_status_unsupported": {
+    "message": "پشتیبانی‌نشده",
+    "description": "Status label indicating current page does not support popup actions."
+  },
+  "popup_status_unavailable": {
+    "message": "در دسترس نیست",
+    "description": "Status label indicating the current site setting could not be read."
+  },
+  "popup_status_checking": {
+    "message": "در حال بررسی…",
+    "description": "Status label shown while popup checks current page and state."
+  },
+  "popup_error_load_popup": {
+    "message": "بارگذاری پنجره ناموفق بود.",
+    "description": "Error shown if popup initialization fails."
+  },
+  "zapper_aria_label": {
+    "message": "حذف‌کنندهٔ عنصر wBlock",
+    "description": "Accessible label for the in-page element zapper toolbar."
+  },
+  "zapper_button_undo": {
+    "message": "واگرد",
+    "description": "Button label to undo last zapper action."
+  },
+  "zapper_button_redo": {
+    "message": "بازانجام",
+    "description": "Button label to redo the last zapper action that was undone."
+  },
+  "zapper_button_more": {
+    "message": "گزینه‌های بیشتر",
+    "description": "Tooltip label for the overflow menu button in zapper toolbar."
+  },
+  "zapper_button_select_parent": {
+    "message": "انتخاب عنصر والد",
+    "description": "Tooltip for choosing the parent element in refine mode."
+  },
+  "zapper_button_select_child": {
+    "message": "انتخاب عنصر فرزند",
+    "description": "Tooltip for choosing the child element in refine mode."
+  },
+  "zapper_button_add_custom_rule": {
+    "message": "افزودن قانون CSS سفارشی…",
+    "description": "Menu item label for adding a manual CSS selector rule."
+  },
+  "zapper_button_done": {
+    "message": "انجام شد",
+    "description": "Button label to finish zapper mode."
+  },
+  "zapper_button_add_rule": {
+    "message": "افزودن قانون",
+    "description": "Button label that hides the selected element and saves a permanent rule."
+  },
+  "zapper_button_hide_once": {
+    "message": "پنهان کردن یک‌باره",
+    "description": "Button label to hide the selected element until the page reloads, without saving a rule."
+  },
+  "zapper_button_cancel": {
+    "message": "لغو",
+    "description": "Button label to close the element zapper and undo every hide made in this session."
+  },
+  "zapper_error_enter_selector": {
+    "message": "یک انتخابگر CSS وارد کنید.",
+    "description": "Validation error shown when manual selector input is empty."
+  },
+  "zapper_error_rule_syntax_invalid": {
+    "message": "نحو قانون CSS نامعتبر است.",
+    "description": "Validation error shown when manual CSS rule syntax is invalid."
+  },
+  "zapper_error_selector_too_long": {
+    "message": "انتخابگر بیش از حد طولانی است.",
+    "description": "Validation error shown when manual selector exceeds max length."
+  },
+  "zapper_error_selector_syntax_invalid": {
+    "message": "نحو انتخابگر نامعتبر است.",
+    "description": "Validation error shown when selector cannot be parsed."
+  },
+  "zapper_toast_rule_exists": {
+    "message": "این قانون از قبل وجود دارد.",
+    "description": "Toast shown when trying to add a duplicate manual rule."
+  },
+  "zapper_toast_already_hidden": {
+    "message": "از قبل پنهان شده است.",
+    "description": "Toast shown when picked element is already hidden by existing rule."
+  },
+  "zapper_toast_rule_saved": {
+    "message": "قانون برای این سایت ذخیره شد.",
+    "description": "Toast shown after successfully adding a manual rule."
+  },
+  "zapper_toast_hidden_and_saved": {
+    "message": "پنهان شد. قانون برای این سایت ذخیره شد.",
+    "description": "Toast shown after hiding selected element and saving generated rule."
+  },
+  "zapper_toast_hidden_until_reload": {
+    "message": "تا بارگذاری مجدد پنهان است.",
+    "description": "Toast shown after hiding an element that stays hidden only until the page reloads."
+  },
+  "zapper_prompt_enter_selector": {
+    "message": "انتخابگر CSS را برای این سایت وارد کنید",
+    "description": "Prompt text shown when user adds a manual selector rule."
+  },
+  "zapper_toast_undone": {
+    "message": "واگرد شد.",
+    "description": "Toast shown after undoing the last zapper action."
+  },
+  "zapper_toast_unable_create_rule": {
+    "message": "ایجاد قانون برای این عنصر ممکن نیست.",
+    "description": "Toast shown when selector generation fails for selected element."
+  },
+  "zapper_toast_enabled": {
+    "message": "حذف‌کنندهٔ عنصر فعال شد.",
+    "description": "Toast shown when zapper mode is enabled."
+  },
+  "zapper_toast_disabled": {
+    "message": "حذف‌کنندهٔ عنصر غیرفعال شد.",
+    "description": "Toast shown when zapper mode is disabled."
+  },
+  "popup_userscripts": {
+    "message": "اسکریپت‌های کاربر",
+    "description": "Section title for userscripts that match the current page in the popup."
+  },
+  "popup_userscripts_empty": {
+    "message": "هیچ اسکریپت کاربری در این صفحه اجرا نمی‌شود.",
+    "description": "Empty state shown when no userscripts match or run on the current page."
+  },
+  "popup_error_update_userscript": {
+    "message": "به‌روزرسانی تنظیم اسکریپت کاربر ناموفق بود.",
+    "description": "Error shown when popup fails to update a per-site userscript setting."
+  },
+  "popup_paused_prompt_title": {
+    "message": "مسدودسازی متوقف شده است",
+    "description": "Title shown in the popup when global blocking is paused."
+  },
+  "popup_paused_partial_prompt_title": {
+    "message": "برخی از اجزای مسدودسازی متوقف شده‌اند",
+    "description": "Title shown in the popup when only some blocking components are paused."
+  },
+  "popup_paused_prompt_message": {
+    "message": "با ادامه دادن، همهٔ اجزا دوباره فعال می‌شوند.",
+    "description": "Prompt explaining how to restore global blocking."
+  },
+  "popup_button_resume_blocking": {
+    "message": "ادامهٔ مسدودسازی",
+    "description": "Button that requests the containing app to resume global blocking."
+  },
+  "popup_status_resuming": {
+    "message": "در حال ازسرگیری…",
+    "description": "Transient status shown while global blocking is being resumed."
+  },
+  "popup_status_error": {
+    "message": "خطا",
+    "description": "Status shown when popup state cannot be loaded."
+  },
+  "popup_error_resume_blocking": {
+    "message": "ازسرگیری مسدودسازی ناموفق بود.",
+    "description": "Error shown when global blocking cannot be resumed."
+  },
+  "popup_error_resume_unavailable": {
+    "message": "برای ازسرگیری مسدودسازی، wBlock را باز کنید. برنامه باید در حال اجرا باشد.",
+    "description": "Shown when the containing app is unavailable while resuming blocking."
+  },
+  "popup_button_update_filters": {
+    "message": "به‌روزرسانی فیلترها",
+    "description": "Button label for starting a background filter update from the popup."
+  },
+  "popup_error_filter_update": {
+    "message": "به‌روزرسانی فیلترها ناموفق بود.",
+    "description": "Error status shown when a background filter update fails."
+  },
+  "popup_error_filter_update_start": {
+    "message": "شروع به‌روزرسانی فیلترها ممکن نبود.",
+    "description": "Error shown when the background filter update cannot be started."
+  },
+  "popup_content_filtering": {
+    "message": "فیلتر کردن محتوا",
+    "description": "Label for the popup switch that turns filter lists on or off for the current site."
+  },
+  "popup_autoplay": {
+    "message": "مسدود کردن پخش خودکار",
+    "description": "Section title for the Block Autoplay controls in the popup; off by default."
+  },
+  "popup_youtube_quality": {
+    "message": "کیفیت ویدیوی YouTube"
+  },
+  "popup_youtube_wifi": {
+    "message": "Wi-Fi یا Ethernet"
+  },
+  "popup_youtube_mobile": {
+    "message": "تلفن همراه یا هات‌اسپات"
+  },
+  "popup_youtube_auto": {
+    "message": "خودکار"
+  },
+  "popup_autoplay_site": {
+    "message": "مسدود کردن پخش خودکار در این سایت",
+    "description": "Label for the per-site autoplay switch; overrides the global default either way."
+  },
+  "popup_cosmetic_filtering": {
+    "message": "فیلتر کردن ظاهری",
+    "description": "Label for the per-site cosmetic filtering switch inside the popup's More section."
+  },
+  "popup_status_pending": {
+    "message": "در انتظار",
+    "description": "Status label shown when a site toggle is saved but requires opening wBlock to finish applying."
+  },
+  "popup_status_update_pending": {
+    "message": "در انتظار به‌روزرسانی",
+    "description": "Status label shown after an app update before wBlock has been opened to finish rebuilding filters."
+  },
+  "popup_warning_open_app_to_finish_update": {
+    "message": "برای تکمیل به‌روزرسانی و بازگرداندن مسدودسازی اسکریپتی و ظاهری، wBlock را باز کنید.",
+    "description": "Warning shown after an app update when opening wBlock is required to finish rebuilding the filter engine."
+  },
+  "popup_filter_categories_heading": {
+    "message": "دسته‌ها",
+    "description": "Heading inside the Content Filtering popup dropdown when showing filter categories."
+  },
+  "popup_filter_lists_heading": {
+    "message": "فهرست‌های فیلتر",
+    "description": "Heading inside the Content Filtering popup dropdown when showing individual filter lists."
+  },
+  "popup_show_lists": {
+    "message": "نمایش فهرست‌ها",
+    "description": "Button to switch the Content Filtering dropdown from categories to individual filter lists."
+  },
+  "popup_show_categories": {
+    "message": "نمایش دسته‌ها",
+    "description": "Button to switch the Content Filtering dropdown from individual filter lists back to categories."
+  },
+  "popup_override_on_site": {
+    "message": "فقط برای این سایت روشن",
+    "description": "Caption shown under a feature switch that is enabled only for the current site while off globally."
+  },
+  "popup_override_off_site": {
+    "message": "در این سایت خاموش",
+    "description": "Caption shown under a feature switch that is excluded on the current site while on globally."
+  },
+  "popup_override_saved": {
+    "message": "انتخاب سایت ذخیره شد",
+    "description": "Caption shown when a site has a saved override that currently matches the global default."
+  },
+  "popup_override_off_globally": {
+    "message": "در تنظیمات خاموش",
+    "description": "Caption shown when a feature is disabled globally in Settings and has no override for this site."
+  },
+  "popup_follows_settings": {
+    "message": "پیروی از پیش‌فرض‌های تنظیمات",
+    "description": "Footer summary shown when the current site has no per-site overrides."
+  },
+  "popup_override_count_one": {
+    "message": "۱ تنظیم اختصاصی در این سایت",
+    "description": "Footer summary shown when the current site has one per-site override."
+  },
+  "popup_override_count_other": {
+    "message": "$COUNT$ تنظیم اختصاصی در این سایت",
+    "description": "Footer summary shown when the current site has multiple per-site overrides.",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "3"
+      }
+    }
+  },
+  "zapper_button_clear_selection": {
+    "message": "پاک کردن انتخاب"
+  },
+  "zapper_button_show_panel": {
+    "message": "نمایش حذف‌کنندهٔ عنصر"
+  },
+  "popup_site_overrides": {
+    "message": "تنظیمات اختصاصی سایت"
+  },
+  "popup_category_ads": {
+    "message": "تبلیغات"
+  },
+  "popup_category_privacy": {
+    "message": "حریم خصوصی"
+  },
+  "popup_category_security": {
+    "message": "امنیت"
+  },
+  "popup_category_multipurpose": {
+    "message": "چندمنظوره"
+  },
+  "popup_category_annoyances": {
+    "message": "عناصر آزاردهنده"
+  },
+  "popup_category_regional": {
+    "message": "منطقه‌ای"
+  },
+  "popup_category_experimental": {
+    "message": "آزمایشی"
+  },
+  "popup_category_custom": {
+    "message": "سفارشی"
+  }
+}

@@ -372,7 +372,7 @@ body {
   content: "";
   position: absolute;
   top: 2px;
-  left: 2px;
+  inset-inline-start: 2px;
   width: 27px;
   height: 27px;
   border-radius: 50%;
@@ -387,6 +387,10 @@ body {
 
 .switch input:checked + .slider::after {
   transform: translateX(20px);
+}
+
+[dir="rtl"] .switch input:checked + .slider::after {
+  transform: translateX(-20px);
 }
 
 .switch input:focus-visible + .slider {
@@ -581,11 +585,13 @@ body {
   align-items: center;
   gap: 8px;
   min-height: 44px;
-  padding: 0 3px 0 14px;
+  padding-block: 0;
+  padding-inline: 14px 3px;
   box-sizing: border-box;
 }
 
 .rule-text {
+  direction: ltr;
   flex: 1;
   min-width: 0;
   font-size: 12px;
@@ -594,6 +600,10 @@ body {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+[dir="rtl"] .rule-text {
+  text-align: right;
 }
 
 .rule-delete {
@@ -666,7 +676,7 @@ body {
   flex-direction: column;
   align-items: flex-start;
   gap: 2px;
-  text-align: left;
+  text-align: start;
   white-space: normal;
   line-height: 20px;
   min-height: 44px;

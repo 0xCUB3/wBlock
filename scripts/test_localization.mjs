@@ -83,7 +83,12 @@ const popupKeys = new Set([
   ...['ads', 'privacy', 'security', 'multipurpose', 'annoyances', 'regional', 'experimental', 'custom'].map((c) => `popup_category_${c}`),
 ]);
 const englishMessages = JSON.parse(read(`${resources}/_locales/en/messages.json`));
-for (const locale of readdirSync(resolve(root, resources, '_locales'))) {
+const locales = readdirSync(resolve(root, resources, '_locales'));
+const popupLocale = { 'pt-BR': 'pt_BR', 'zh-Hans': 'zh_CN', 'zh-Hant': 'zh_TW' };
+for (const language of Object.keys(tables).map((d) => d.replace('.lproj', ''))) {
+  if (!locales.includes(popupLocale[language] ?? language)) failures.push(`the Safari popup has no ${language} translation`);
+}
+for (const locale of locales) {
   const messages = JSON.parse(read(`${resources}/_locales/${locale}/messages.json`));
   for (const key of new Set([...popupKeys, ...Object.keys(englishMessages)])) {
     if (!messages[key]?.message) failures.push(`_locales/${locale} is missing ${key}`);

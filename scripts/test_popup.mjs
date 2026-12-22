@@ -40,7 +40,7 @@ const basePopupState = (overrides = {}) => ({
   ...overrides,
 });
 
-async function createPopup({ os = "mac", search = "", tabsQuery, tabsGet, tabSendMessage, runtimeSendMessage, sendNativeMessage = async () => { throw new Error("Native messaging is unavailable in the popup"); } } = {}) {
+async function createPopup({ os = "mac", getMessage = () => "", search = "", tabsQuery, tabsGet, tabSendMessage, runtimeSendMessage, sendNativeMessage = async () => { throw new Error("Native messaging is unavailable in the popup"); } } = {}) {
   const timers = createFakeTimers(), elements = new Map(), storage = new Map(), idbDatabases = new Map(), deletedDbs = [], docListeners = new Map(), tabListeners = { activated: [], updated: [] }, reloads = [];
   const getEl = (id) => elements.get(id) || elements.set(id, makeFakeElement("div", id)).get(id);
   for (const id of POPUP_IDS) {
@@ -77,7 +77,7 @@ async function createPopup({ os = "mac", search = "", tabsQuery, tabsGet, tabSen
     },
   };
   const browser = {
-    i18n: { getMessage: () => "" },
+    i18n: { getMessage },
     runtime: { getPlatformInfo: async () => ({ os }), sendMessage: runtimeSendMessage, sendNativeMessage },
     tabs: {
       query: tabsQuery, get: tabsGet, sendMessage: tabSendMessage,
@@ -687,6 +687,21 @@ async function createPopup({ os = "mac", search = "", tabsQuery, tabsGet, tabSen
       && zapperRules.includes("#zapped-ad") && elements.get("zapper-count").textContent === "1"
       && !storage.has("wblock.zapperPendingFallback.v1")
       && insertedCss.some((c) => c.origin === "USER" && c.css.includes("#zapped-ad")));
+}
+
+{
+  const directionFor = async (locale) => {
+    const messages = JSON.parse(fs.readFileSync(path.join(resDir, "_locales", locale, "messages.json"), "utf8"));
+    const tab = { id: 1, url: "https://example.com/", active: true, windowId: 1 };
+    const { sandbox } = await createPopup({
+      getMessage: (key) => messages[key]?.message ?? "",
+      tabsQuery: async () => [tab], tabsGet: async () => tab, tabSendMessage: async () => ({ ok: true, protocol: "https:", host: "example.com" }),
+      runtimeSendMessage: async (msg) => msg?.action === "wblock:popup:nativeMessage" ? { ok: true, response: basePopupState() } : { ok: true, commands: [] },
+    });
+    return sandbox.document.documentElement.dir || "ltr";
+  };
+  const directions = await Promise.all(["en", "ja", "ar", "fa"].map(directionFor));
+  check("popup lays out right to left only in Arabic and Persian", directions.join() === "ltr,ltr,rtl,rtl", directions.join());
 }
 
 {

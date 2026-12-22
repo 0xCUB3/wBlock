@@ -66,6 +66,8 @@ function localizedCategoryName(item) {
 }
 
 function localizeStaticPopupText() {
+    // Arabic and Persian. Follows the text shown, so an RTL system without a translation stays LTR.
+    if (/[\u0590-\u08FF]/.test(t('popup_rules'))) document.documentElement.dir = 'rtl';
     for (const node of document.querySelectorAll('[data-i18n]')) {
         const key = node.getAttribute('data-i18n');
         const localized = key ? t(key, undefined, '') : '';
