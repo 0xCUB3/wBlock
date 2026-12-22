@@ -52,6 +52,7 @@ struct AppTabView<Filters: View, Userscripts: View, Settings: View, Accessory: V
                 legacyTabs
             }
         }
+        .background(MacTabReselectMonitor())
         .modifier(
             MacBottomAccessoryCompat(
                 isEnabled: isBottomAccessoryEnabled,
@@ -510,6 +511,84 @@ private struct LegacyTabBottomAccessory<Accessory: View>: ViewModifier {
 #endif
 
 #if os(macOS)
+/// Clicking the tab that is already selected scrolls its page to the top, as on iOS.
+/// SwiftUI does not report that click, so watch the toolbar's segmented control.
+private struct MacTabReselectMonitor: NSViewRepresentable {
+    func makeNSView(context: Context) -> MonitorView { MonitorView() }
+    func updateNSView(_ nsView: MonitorView, context: Context) {}
+
+    final class MonitorView: NSView {
+        private var monitor: Any?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if let monitor { NSEvent.removeMonitor(monitor) }
+            monitor = window == nil ? nil : NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
+                self?.handleMouseDown(event)
+                return event
+            }
+        }
+
+        deinit { if let monitor { NSEvent.removeMonitor(monitor) } }
+
+        private func handleMouseDown(_ event: NSEvent) {
+            guard let window, event.window === window, let content = window.contentView,
+                  let control = Self.tabControl(at: event.locationInWindow, outside: content) else { return }
+            let clicked = Self.segment(at: control.convert(event.locationInWindow, from: nil), in: control)
+            guard clicked == control.selectedSegment else { return }
+            // Default mode resumes once the control has finished tracking the click.
+            RunLoop.main.perform(inModes: [.default]) { [weak content, weak control] in
+                MainActor.assumeIsolated {
+                    guard let content, control?.selectedSegment == clicked else { return }
+                    Self.scrollToTop(in: content)
+                }
+            }
+        }
+
+        /// The tab picker lives in the toolbar, outside the content view.
+        private static func tabControl(at point: NSPoint, outside content: NSView) -> NSSegmentedControl? {
+            var view = content.superview?.hitTest(point)
+            while let current = view, current !== content {
+                if let control = current as? NSSegmentedControl {
+                    return control.segmentCount == 3 && control.trackingMode == .selectOne ? control : nil
+                }
+                view = current.superview
+            }
+            return nil
+        }
+
+        /// The picker gives its segments equal widths.
+        private static func segment(at point: NSPoint, in control: NSSegmentedControl) -> Int {
+            let index = Int(point.x / (control.bounds.width / CGFloat(control.segmentCount)))
+            let clamped = min(max(index, 0), control.segmentCount - 1)
+            return control.userInterfaceLayoutDirection == .rightToLeft ? control.segmentCount - 1 - clamped : clamped
+        }
+
+        private static func scrollToTop(in content: NSView) {
+            var queue = [content]
+            var page: NSScrollView?
+            while let view = queue.popLast() {
+                guard !view.isHidden, view.alphaValue > 0.01 else { continue }
+                if let scroll = view as? NSScrollView {
+                    let area = scroll.frame.width * scroll.frame.height
+                    if area > (page.map { $0.frame.width * $0.frame.height } ?? 0) { page = scroll }
+                } else {
+                    queue.append(contentsOf: view.subviews)
+                }
+            }
+            guard let page else { return }
+            let clip = page.contentView
+            let top = NSPoint(x: clip.bounds.minX, y: -page.contentInsets.top)
+            guard clip.bounds.minY > top.y + 0.5 else { return }
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : 0.3
+                clip.animator().setBoundsOrigin(top)
+                page.reflectScrolledClipView(clip)
+            }
+        }
+    }
+}
+
 private struct MacBottomAccessoryCompat<Accessory: View>: ViewModifier {
     let isEnabled: Bool
     let accessory: () -> Accessory

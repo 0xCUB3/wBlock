@@ -131,7 +131,7 @@ struct MacOSUISuite {
     static func main() throws {
         NSApplication.shared.setActivationPolicy(.prohibited)
         try runAsync { try await testNativeListReordering(); try await testNativeListHeaderHeightsAndCentering(); await testListDisplayOrderSync() }
-        testInfoPopoverState(); testPopoverWindowShield(); testTabSelectionIsolation(); testMainWindowFrameRestore(); testSwipeBackNavigation()
+        testInfoPopoverState(); testPopoverWindowShield(); testTabSelectionIsolation(); testTabReselectScrollsToTop(); testMainWindowFrameRestore(); testSwipeBackNavigation()
         print("PASS: macOS UI suite (8 sections)")
     }
 
@@ -666,6 +666,40 @@ struct MacOSUISuite {
         model.value = 1; step()
         for t in [1, 2, 0] { selection.value = t; step() }
         expect(counts.values.values.allSatisfy { $0 == 1 } && counts.identities == ids0, "model updates preserve page state")
+    }
+
+    private static func testTabReselectScrollsToTop() {
+        guard #available(macOS 26.0, *) else { return }
+        func page(_ name: String) -> some View { Form { ForEach(0..<80, id: \.self) { Text("\(name) \($0)") } }.formStyle(.grouped) }
+        let selection = AppTabSelection()
+        let host = NSHostingController(rootView: AppTabView(selection: selection, filters: page("Filters"), userscripts: page("Userscripts"), settings: page("Settings")))
+        host.sceneBridgingOptions = [.toolbars]
+        let win = NSWindow(contentRect: NSRect(x: 200, y: 200, width: 700, height: 640), styleMask: [.titled, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
+        win.contentViewController = host; win.makeKeyAndOrderFront(nil)
+        defer { win.orderOut(nil); win.contentViewController = nil }
+        pumpRunLoop(1)
+        let content = win.contentView!
+        guard let tabs = content.superview!.allDescendants.compactMap({ $0 as? NSSegmentedControl }).first else { fail("tab control not found") }
+        func pageScroll() -> NSScrollView { content.allDescendants.compactMap { $0 as? NSScrollView }.first { !$0.isHiddenOrHasHiddenAncestor }! }
+        func scrollDown() { let s = pageScroll(); s.contentView.scroll(to: NSPoint(x: 0, y: 900)); s.reflectScrolledClipView(s.contentView) }
+        func offset() -> CGFloat { pageScroll().contentView.bounds.minY }
+        func click(_ index: Int, times: Int = 1) {
+            let frame = tabs.convert(tabs.bounds, to: nil), point = NSPoint(x: frame.minX + frame.width * (CGFloat(index) + 0.5) / 3, y: frame.midY)
+            for count in 1...times {
+                for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                    NSApp.postEvent(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: win.windowNumber,
+                                                       context: nil, eventNumber: count, clickCount: count, pressure: type == .leftMouseDown ? 1 : 0)!, atStart: false)
+                }
+            }
+            let end = Date().addingTimeInterval(0.8)
+            while Date() < end { if let event = NSApp.nextEvent(matching: .any, until: Date().addingTimeInterval(0.02), inMode: .default, dequeue: true) { NSApp.sendEvent(event) } }
+        }
+        scrollDown(); click(2)
+        expect(selection.value == 2, "clicking another tab selects it")
+        click(0); expect(selection.value == 0 && offset() > 800, "returning to a tab keeps its scroll position")
+        click(0); expect(selection.value == 0 && offset() <= 0, "clicking the selected tab scrolls to the top")
+        click(2); scrollDown(); click(2, times: 2)
+        expect(selection.value == 2 && offset() <= 0, "double-clicking a tab scrolls to the top")
     }
 
     // MARK: - 7. MainWindowFrameRestorer
