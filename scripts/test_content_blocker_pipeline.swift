@@ -517,6 +517,17 @@ struct ContentBlockerPipelineTests {
             check(combinedAdvanced.contains("kameleoonDisplayPageTimeOut"), "Heise Kameleoon set-constant scriptlet emitted (#1284)")
             check(combinedAdvanced.contains("kameleoonLoadingStyleSheet"), "Heise Kameleoon style removal emitted (#1284)")
             check(safariBlocks("https://yxsu5ufd2m.kameleoon.eu/engine.js", on: "www.heise.de", type: "script", in: blockers), "Heise Kameleoon tracker remains blocked (#1284)")
+
+            // 6. XVideos / XNXX rotating-domain VAST video ads and PopUnder/interstitial endpoints are blocked natively + via scriptlets.
+            for site in ["www.xvideos.com", "www.xnxx.com"] {
+                check(safariBlocks("https://s.kghicvk.com/v1/vast.php?ts=123&idz=3761585", on: site, type: "fetch", in: blockers), "\(site) rotating VAST video ad blocked")
+                check(safariBlocks("https://\(site)/capping-manager/p/cr", on: site, type: "fetch", in: blockers), "\(site) popunder capping-manager blocked")
+                check(safariBlocks("https://s.kghicvk.com/venor.php?cookieconsent=true", on: site, type: "fetch", in: blockers), "\(site) venor popunder check blocked")
+                check(safariBlocks("https://a.opoxv.com/popunder1000.js", on: site, type: "script", in: blockers), "\(site) popunder1000.js blocked")
+            }
+            check(combinedAdvanced.contains("xv.conf.dyn.pps"), "XVideos/XNXX PopUnder disable scriptlet emitted")
+            check(combinedAdvanced.contains("xv.sda.pp.bNotCtaClick"), "XVideos/XNXX PopUnder CTA guard scriptlet emitted")
+            check(combinedAdvanced.contains("html5player.disableVideoAds"), "XVideos/XNXX HTML5Player disableVideoAds scriptlet emitted")
         }
     }
 

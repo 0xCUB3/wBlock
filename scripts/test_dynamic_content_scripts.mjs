@@ -632,6 +632,33 @@ for (const [label, dir] of [["extension-src", path.join(repoRoot, "extension-src
     outerAtBoundary && repickedInnerFromBoundary && hidInnerAfterBoundaryRepick
       && arrowUpStillWorks && repickedSiblingInsideParent);
 
+  // Touch scrolling must not be blocked on touchstart/touchmove; only an unmoved single-finger tap selects on touchend.
+  await dispatchCallback({ type: "wblock:zapper:activate", fromContextMenu: false });
+  await settle();
+  const touchTarget = Object.assign(trackEl("DIV"), { id: "touch-banner", isConnected: true });
+  rootEl.appendChild(touchTarget);
+  sandbox.document.elementFromPoint = () => touchTarget;
+  sandbox.document.querySelectorAll = (sel) => (sel === "#touch-banner" ? [touchTarget] : []);
+  const touchClearBtn = findInShadow((n) => n.getAttribute?.("aria-label") === "Clear selection");
+  await new Promise((r) => setTimeout(r, 130));
+  const scrollStart = dispatchDocEvent("touchstart", { target: touchTarget, clientX: undefined, clientY: undefined, touches: [{ clientX: 50, clientY: 200 }] });
+  const scrollPtrDown = dispatchDocEvent("pointerdown", { target: touchTarget, pointerType: "touch", clientX: 50, clientY: 200 });
+  const scrollMove = dispatchDocEvent("touchmove", { target: touchTarget, clientX: undefined, clientY: undefined, touches: [{ clientX: 50, clientY: 140 }] });
+  const scrollEnd = dispatchDocEvent("touchend", { target: touchTarget, clientX: undefined, clientY: undefined, touches: [], changedTouches: [{ clientX: 50, clientY: 140 }] });
+  const scrollAllowed = !scrollStart.defaultPrevented && !scrollPtrDown.defaultPrevented
+    && !scrollMove.defaultPrevented && !scrollEnd.defaultPrevented && touchClearBtn?.disabled === true;
+  await new Promise((r) => setTimeout(r, 130));
+  const tapStart = dispatchDocEvent("touchstart", { target: touchTarget, clientX: undefined, clientY: undefined, touches: [{ clientX: 60, clientY: 200 }] });
+  const tapPtrDown = dispatchDocEvent("pointerdown", { target: touchTarget, pointerType: "touch", clientX: 60, clientY: 200 });
+  const tapEnd = dispatchDocEvent("touchend", { target: touchTarget, clientX: undefined, clientY: undefined, touches: [], changedTouches: [{ clientX: 62, clientY: 202 }] });
+  const syntheticClick = dispatchDocEvent("click", { target: touchTarget, clientX: 62, clientY: 202 });
+  const tapSelected = !tapStart.defaultPrevented && !tapPtrDown.defaultPrevented
+    && tapEnd.defaultPrevented && syntheticClick.defaultPrevented && touchClearBtn?.disabled === false;
+  sandbox.document.elementFromPoint = origElementFromPoint;
+  await dispatchCallback({ type: "wblock:zapper:deactivate" });
+  check(`[${label}] zapper picker allows touch scrolling while still selecting on stationary touch taps`,
+    scrollAllowed && tapSelected);
+
   const stagedWrites = [];
   sandbox.browser.storage.local.set = async (items) => { stagedWrites.push(items); };
   sandbox.browser.runtime.sendMessage = async () => undefined;

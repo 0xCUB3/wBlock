@@ -613,6 +613,44 @@ struct SettingsView: View {
             showSafariSettingsPath = true
         }
     }
+
+    private var safariSettingsFallbackPopover: some View {
+        let content = VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Open Safari Extension Settings")
+                    .font(.headline)
+                safariSettingsPath
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+            HStack(spacing: 10) {
+                Button("OK", role: .cancel) {
+                    showSafariSettingsPath = false
+                }
+                .buttonStyle(.bordered)
+                .frame(maxWidth: .infinity)
+                if #available(iOS 26.2, *) {
+                    Button("Try Again") {
+                        showSafariSettingsPath = false
+                        requestSafariSettings()
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .frame(maxWidth: .infinity)
+                }
+            }
+        }
+        .padding(16)
+        .frame(minWidth: 260, maxWidth: 300)
+        .fixedSize(horizontal: false, vertical: true)
+
+        return Group {
+            if #available(iOS 16.4, *) {
+                content.presentationCompactAdaptation(.popover)
+            } else {
+                content
+            }
+        }
+    }
     #endif
 
     private var openSafariSettingsButton: some View {
@@ -647,13 +685,12 @@ struct SettingsView: View {
             safariSettingsAttempt = nil
             showSafariSettingsPath = true
         }
-        .alert("Open Safari Extension Settings", isPresented: $showSafariSettingsPath) {
-            if #available(iOS 26.2, *) {
-                Button("Try Again") { requestSafariSettings() }
-            }
-            Button("OK", role: .cancel) {}
-        } message: {
-            safariSettingsPath
+        .popover(
+            isPresented: $showSafariSettingsPath,
+            attachmentAnchor: .rect(.bounds),
+            arrowEdge: .bottom
+        ) {
+            safariSettingsFallbackPopover
         }
         #endif
     }

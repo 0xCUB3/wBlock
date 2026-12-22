@@ -572,7 +572,7 @@
     if (event && typeof event.clientX === 'number' && typeof event.clientY === 'number') {
       return { x: event.clientX, y: event.clientY };
     }
-    const touch = event && event.touches && event.touches[0];
+    const touch = event && ((event.touches && event.touches[0]) || (event.changedTouches && event.changedTouches[0]));
     return touch ? { x: touch.clientX, y: touch.clientY } : null;
   }
 
@@ -867,8 +867,11 @@
     focusZapperRoot();
     for (const delay of [0, 50, 150]) setTimeout(focusZapperRoot, delay);
 
+    const TOUCH_TAP_SLOP = 10;
+    let touchGesture = null;
+
     const onMove = (event) => {
-      if (!picker.active || !event || !event.isTrusted || picker.candidateElement || shouldIgnoreTarget(event.target)) return;
+      if (!picker.active || !event || !event.isTrusted || event.pointerType === 'touch' || picker.candidateElement || shouldIgnoreTarget(event.target)) return;
       const point = getPointFromEvent(event);
       if (point) {
         picker.lastPointerX = point.x;
@@ -891,8 +894,47 @@
       selectCandidate(el, true);
     };
 
+    const onPointerDown = (event) => {
+      // Let touch gestures scroll natively; pick on touchend only if the finger stayed still.
+      if (event && event.pointerType === 'touch') return;
+      pickFromEvent(event);
+    };
+
+    const onTouchStart = (event) => {
+      if (!picker.active || !event || !event.isTrusted || shouldIgnoreTarget(event.target)) return;
+      if (picker.isScrolling || !event.touches || event.touches.length !== 1) {
+        touchGesture = { x: 0, y: 0, moved: true };
+        return;
+      }
+      touchGesture = { x: event.touches[0].clientX, y: event.touches[0].clientY, moved: false };
+    };
+
+    const onTouchMove = (event) => {
+      if (!touchGesture) return;
+      if (!event.touches || event.touches.length !== 1) {
+        touchGesture.moved = true;
+        return;
+      }
+      if (Math.hypot(event.touches[0].clientX - touchGesture.x, event.touches[0].clientY - touchGesture.y) > TOUCH_TAP_SLOP) {
+        touchGesture.moved = true;
+      }
+    };
+
+    const onTouchCancel = () => {
+      touchGesture = null;
+    };
+
+    const onTouchEnd = (event) => {
+      const gesture = touchGesture;
+      touchGesture = null;
+      if (!picker.active || !event || !event.isTrusted || shouldIgnoreTarget(event.target)) return;
+      if (!gesture || gesture.moved || picker.isScrolling || (event.touches && event.touches.length > 0)) return;
+      pickFromEvent(event);
+    };
+
     const swallowPageEvent = (event) => {
       if (!picker.active || picker.isScrolling || shouldIgnoreTarget(event && event.target)) return;
+      if (event && event.type === 'pointerup' && event.pointerType === 'touch' && (!touchGesture || touchGesture.moved)) return;
       interceptEvent(event);
     };
 
@@ -930,16 +972,20 @@
 
     const moveEvent = 'PointerEvent' in window ? 'pointermove' : 'mousemove';
     const downEvent = 'PointerEvent' in window ? 'pointerdown' : 'mousedown';
-    const touchOptions = { capture: true, passive: false };
-    const swallowEvents = ['mouseup', 'pointerup', 'dblclick', 'auxclick', 'touchend'];
+    const touchPassiveOptions = { capture: true, passive: true };
+    const touchActiveOptions = { capture: true, passive: false };
+    const swallowEvents = ['mouseup', 'pointerup', 'dblclick', 'auxclick'];
     if (downEvent !== 'mousedown') swallowEvents.unshift('mousedown');
 
     listen(document, moveEvent, onMove, true);
-    listen(document, downEvent, pickFromEvent, true);
+    listen(document, downEvent, onPointerDown, true);
     listen(document, 'click', onClick, true);
-    listen(document, 'touchstart', pickFromEvent, touchOptions);
+    listen(document, 'touchstart', onTouchStart, touchPassiveOptions);
+    listen(document, 'touchmove', onTouchMove, touchPassiveOptions);
+    listen(document, 'touchcancel', onTouchCancel, touchPassiveOptions);
+    listen(document, 'touchend', onTouchEnd, touchActiveOptions);
     for (const type of swallowEvents) {
-      listen(document, type, swallowPageEvent, type === 'touchend' ? touchOptions : true);
+      listen(document, type, swallowPageEvent, true);
     }
     listen(document, 'keydown', onKeyDown, true);
     listen(window, 'keydown', onKeyDown, true);
@@ -964,6 +1010,7 @@
     const onScroll = () => {
       if (!picker.active) return;
       picker.isScrolling = true;
+      if (touchGesture) touchGesture.moved = true;
       clearTimeout(scrollTimer);
       scrollTimer = setTimeout(() => {
         picker.isScrolling = false;
@@ -982,6 +1029,7 @@
     }
     picker.cleanupFns.push(() => {
       clearTimeout(scrollTimer);
+      touchGesture = null;
       picker.isScrolling = false;
     });
     return true;

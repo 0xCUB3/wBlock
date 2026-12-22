@@ -175,7 +175,8 @@ private struct StoredTargetSourceRuleProvenance: Codable, Equatable {
     // 26: block Admiral's rotated truescuba.com CDN, disable uBlock's broad .mp4 media redirect on tubitv.com for Safari native HLS fMP4 playback, and restore Paramount+ Google DAI compatibility rules (#1278).
     // 27: hide Generation-NT's reserved-height GAM ad slots via native Content Blocker CSS so SFSafariViewController leaves no blank gaps (#1281).
     // 28: prevent Heise's Kameleoon anti-flicker stylesheet from holding visibility: hidden across Safari Reader detection when EasyPrivacy blocks kameleoon.eu (#1284).
-    public static let embeddedCompatibilityRulesVersion = "28"
+    // 29: block XVideos / XNXX rotating-domain VAST video ads and PopUnder/interstitial popups (including Private Mode) natively and via scriptlets.
+    public static let embeddedCompatibilityRulesVersion = "29"
     /// The engine and Safari level outputs are compiled for; see SafariVersionDetection.
     public static var compilerIdentity: String { SafariVersionDetection.compilerIdentity }
     public static var upgradeSignature: String {
@@ -288,9 +289,18 @@ pornhub.*###mobileContainer > .noBottom:has(> .adsbytrafficjunky):remove()
 ! The boxes around its ad slots, which keep a "Remove Ads" strip and their size.
 pornhub.*##div:has(> ins.adsbytrafficjunky)
 
-! XVideos / XNXX mobile top ad container (not covered by upstream default lists)
+! XVideos / XNXX mobile top ad container, in-video VAST ads, and PopUnder/interstitial popups.
+! Native Content Blocker rules cover rotating excld domains and Private Mode before JS runs;
+! scriptlets disable the bundled PopUnder loader and HTML5Player video ads even if injected late.
 xnxx.*,xvideos.*###content-ad-top-zone-contener
 xnxx.*,xvideos.*###content-ad-top-zone
+/v1/vast.php?$domain=xnxx.*|xnxx-ru.com|xvideos.*|xvideos2.*|xv-ru.com
+*/capping-manager/*$xmlhttprequest,domain=xnxx.*|xnxx-ru.com|xvideos.*|xvideos2.*|xv-ru.com
+/venor.php?$domain=xnxx.*|xnxx-ru.com|xvideos.*|xvideos2.*|xv-ru.com
+||a.opoxv.com/popunder1000.js$script
+xnxx.*,xnxx-ru.com,xvideos.*,xvideos2.*,xv-ru.com#%#//scriptlet('set-constant', 'xv.conf.dyn.pps', 'false')
+xnxx.*,xnxx-ru.com,xvideos.*,xvideos2.*,xv-ru.com#%#//scriptlet('set-constant', 'xv.sda.pp.bNotCtaClick', 'true')
+xnxx.*,xnxx-ru.com,xvideos.*,xvideos2.*,xv-ru.com#%#//scriptlet('set-constant', 'html5player.disableVideoAds', 'true')
 
 ! Generation-NT reserves 250px min-height on inline GAM ad slots before gpt.js loads (#1281).
 ! Collapse them with native Content Blocker CSS so SFSafariViewController (no Web Extension GPT shim) leaves no blank gaps.
