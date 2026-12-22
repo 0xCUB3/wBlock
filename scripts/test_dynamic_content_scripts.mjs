@@ -219,10 +219,10 @@ for (const [label, bgPath] of BACKGROUND_FILES) {
     await Promise.all(h.events.onStartup.emit());
     await Promise.all(h.events.onInstalled.emit());
     await settle(20);
-    check(`[${label}] Element Zapper context menu avoids selection duplication, updates in place, and skips Cloudflare tabs`,
+    check(`[${label}] Element Zapper context menu covers selected text, updates in place, and skips Cloudflare tabs`,
       ctxOk && skippedCloudflare
         && menuItem?.title === "Element Zapper"
-        && !menuItem?.contexts?.includes("selection")
+        && menuItem?.contexts?.includes("selection")
         && !menuItem?.contexts?.includes("editable")
         && menuItem?.contexts?.includes("page")
         && h.contextMenus.items.size === 1

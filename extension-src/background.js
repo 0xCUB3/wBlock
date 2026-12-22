@@ -3015,7 +3015,9 @@
     const syncZapContextMenu = () => {
       const props = {
         title: browser.i18n?.getMessage?.("context_menu_zap_element") || "Element Zapper",
-        contexts: ["page", "link", "image", "video", "audio", "frame"],
+        // Right-clicking text selects the word, so without "selection" the item seems to
+        // come and go. Safari may list it twice in text boxes; that is the lesser problem.
+        contexts: ["page", "selection", "link", "image", "video", "audio", "frame"],
         documentUrlPatterns: ["http://*/*", "https://*/*"]
       };
       zapMenuSync = zapMenuSync.then(async () => {
