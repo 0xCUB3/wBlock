@@ -1532,7 +1532,7 @@ function lockSiteControls() {
 async function showYouTubeQuality(siteHost) {
     const section = $('youtube-quality');
     if (!section) return;
-    section.hidden = !/(^|\.)youtube\.com$/.test(siteHost);
+    section.hidden = !/(^|\.)youtube\.com$/.test(siteHost) || siteHost === 'music.youtube.com';
     if (section.hidden || section.dataset.ready) return;
     const keys = ['youtubeWifi', 'youtubeMobile'];
     const prefs = await browser.storage.local.get(keys);

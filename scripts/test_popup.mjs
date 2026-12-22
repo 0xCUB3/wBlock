@@ -705,6 +705,19 @@ async function createPopup({ os = "mac", getMessage = () => "", search = "", tab
 }
 
 {
+  const qualityHiddenOn = async (host) => {
+    const tab = { id: 1, url: `https://${host}/`, active: true, windowId: 1 };
+    const { sandbox, elements } = await createPopup({
+      tabsQuery: async () => [tab], tabsGet: async () => tab, tabSendMessage: async () => ({ ok: true, protocol: "https:", host }),
+      runtimeSendMessage: async (msg) => msg?.action === "wblock:popup:nativeMessage" ? { ok: true, response: { ...basePopupState(), host } } : { ok: true, commands: [] },
+    });
+    return elements.get("youtube-quality")?.hidden ?? sandbox.document.getElementById("youtube-quality").hidden;
+  };
+  const hidden = await Promise.all(["www.youtube.com", "m.youtube.com", "music.youtube.com", "example.com"].map(qualityHiddenOn));
+  check("YouTube video quality shows on YouTube but not on YouTube Music", hidden.join() === "false,false,true,true", hidden.join());
+}
+
+{
   const localesDir = path.join(resDir, "_locales");
   const enKeys = Object.keys(JSON.parse(fs.readFileSync(path.join(localesDir, "en", "messages.json"), "utf8")));
   const locales = fs.readdirSync(localesDir).filter((name) => fs.existsSync(path.join(localesDir, name, "messages.json"))).sort();

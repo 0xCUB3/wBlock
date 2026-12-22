@@ -205,7 +205,7 @@
       }
       return;
     }
-    if (window.top === window && /(^|\.)youtube\.com$/.test(window.location.hostname)) {
+    if (window.top === window && /(^|\.)youtube\.com$/.test(window.location.hostname) && window.location.hostname !== 'music.youtube.com') {
       const requestQuality = () => { void browser.runtime.sendMessage({ action: 'wblock:youtubeQuality' }).catch(() => {}); };
       document.addEventListener('playing', event => { if (event.target.matches?.('video.html5-main-video')) requestQuality(); }, true);
       document.addEventListener('yt-navigate-finish', requestQuality);
