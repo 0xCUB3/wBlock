@@ -358,5 +358,32 @@
   },
   "zapper_button_show_panel": {
     "message": "Afișează Element Zapper"
+  },
+  "popup_site_overrides": {
+    "message": "Excepții site-uri"
+  },
+  "popup_category_ads": {
+    "message": "Reclame"
+  },
+  "popup_category_privacy": {
+    "message": "Confidențialitate"
+  },
+  "popup_category_security": {
+    "message": "Securitate"
+  },
+  "popup_category_multipurpose": {
+    "message": "Polivalent"
+  },
+  "popup_category_annoyances": {
+    "message": "Elemente enervante"
+  },
+  "popup_category_regional": {
+    "message": "Regionale"
+  },
+  "popup_category_experimental": {
+    "message": "Experimental"
+  },
+  "popup_category_custom": {
+    "message": "Personalizat"
   }
 }

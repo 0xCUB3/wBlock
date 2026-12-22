@@ -358,5 +358,32 @@
   },
   "zapper_button_show_panel": {
     "message": "إظهار Element Zapper"
+  },
+  "popup_site_overrides": {
+    "message": "استثناءات المواقع"
+  },
+  "popup_category_ads": {
+    "message": "الإعلانات"
+  },
+  "popup_category_privacy": {
+    "message": "الخصوصية"
+  },
+  "popup_category_security": {
+    "message": "الأمان"
+  },
+  "popup_category_multipurpose": {
+    "message": "متعدد الأغراض"
+  },
+  "popup_category_annoyances": {
+    "message": "الإزعاجات"
+  },
+  "popup_category_regional": {
+    "message": "إقليمية"
+  },
+  "popup_category_experimental": {
+    "message": "تجريبي"
+  },
+  "popup_category_custom": {
+    "message": "مخصص"
   }
 }

@@ -358,5 +358,32 @@
   },
   "zapper_button_show_panel": {
     "message": "Element Zapper megjelenítése"
+  },
+  "popup_site_overrides": {
+    "message": "Webhely-felülbírálások"
+  },
+  "popup_category_ads": {
+    "message": "Hirdetések"
+  },
+  "popup_category_privacy": {
+    "message": "Adatvédelem"
+  },
+  "popup_category_security": {
+    "message": "Biztonság"
+  },
+  "popup_category_multipurpose": {
+    "message": "Többcélú"
+  },
+  "popup_category_annoyances": {
+    "message": "Zavaró elemek"
+  },
+  "popup_category_regional": {
+    "message": "Regionális"
+  },
+  "popup_category_experimental": {
+    "message": "Kísérleti"
+  },
+  "popup_category_custom": {
+    "message": "Egyéni"
   }
 }

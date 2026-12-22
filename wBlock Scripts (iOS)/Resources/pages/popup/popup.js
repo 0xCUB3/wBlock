@@ -59,6 +59,12 @@ function t(key, substitutions, fallback = '') {
     return typeof message === 'string' && message.length > 0 ? message : fallback;
 }
 
+// The extension bundle has no Localizable.strings, so native sends English names.
+function localizedCategoryName(item) {
+    const id = item.category === 'Foreign' ? 'regional' : String(item.category || '').toLowerCase();
+    return t(`popup_category_${id}`, undefined, item.categoryName);
+}
+
 function localizeStaticPopupText() {
     for (const node of document.querySelectorAll('[data-i18n]')) {
         const key = node.getAttribute('data-i18n');
@@ -899,7 +905,7 @@ function renderSiteFilterLists(data, locked) {
     for (const item of lists) {
         if (item.categoryName !== lastCat) {
             lastCat = item.categoryName;
-            expectedEntries.push({ kind: 'heading', key: `head:${item.categoryName}`, title: item.categoryName });
+            expectedEntries.push({ kind: 'heading', key: `head:${item.categoryName}`, title: localizedCategoryName(item) });
         }
         expectedEntries.push({
             kind: 'row',

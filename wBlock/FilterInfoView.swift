@@ -215,7 +215,11 @@ struct FilterInfoView: View {
                         InfoMetadataRow(title: "Source Rules", value: ruleDetail)
                     }
                     if isDownloaded, !liveFilter.version.isEmpty {
-                        InfoMetadataRow(title: "Version", value: liveFilter.version)
+                        InfoMetadataRow(
+                            title: "Version",
+                            // The updater stores "Unknown" when a list declares no version.
+                            value: liveFilter.version == "Unknown" ? String(localized: "Unknown") : liveFilter.version
+                        )
                     }
                     if let size = cachedByteCount {
                         InfoMetadataRow(title: "Size", value: ByteCountFormatter.string(fromByteCount: Int64(size), countStyle: .file))

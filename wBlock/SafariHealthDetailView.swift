@@ -89,7 +89,6 @@ struct SafariHealthDetailView: View {
                     Text("Safari Extensions")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.secondary)
-                        .textCase(.uppercase)
                 }
 
                 VStack(spacing: 0) {

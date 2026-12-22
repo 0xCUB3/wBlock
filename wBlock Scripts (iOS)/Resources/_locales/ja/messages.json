@@ -358,5 +358,32 @@
   },
   "zapper_button_show_panel": {
     "message": "要素ブロックを表示"
+  },
+  "popup_site_overrides": {
+    "message": "サイト別の上書き設定"
+  },
+  "popup_category_ads": {
+    "message": "広告"
+  },
+  "popup_category_privacy": {
+    "message": "プライバシー"
+  },
+  "popup_category_security": {
+    "message": "セキュリティ"
+  },
+  "popup_category_multipurpose": {
+    "message": "多目的"
+  },
+  "popup_category_annoyances": {
+    "message": "迷惑要素"
+  },
+  "popup_category_regional": {
+    "message": "地域向け"
+  },
+  "popup_category_experimental": {
+    "message": "実験的"
+  },
+  "popup_category_custom": {
+    "message": "カスタム"
   }
 }

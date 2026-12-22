@@ -1068,7 +1068,7 @@ struct SettingsView: View {
             CompatibleLabeledContent("Version") {
                 Text(
                     Bundle.main.infoDictionary?["CFBundleShortVersionString"]
-                        as? String ?? "Unknown"
+                        as? String ?? String(localized: "Unknown")
                 )
             }
             aboutLinkRow("FAQ", destination: Self.faqURL)

@@ -833,8 +833,8 @@ private struct AddRegexRedirectSheet: View {
         let isAlreadyAdded = existingRules.contains { $0.matchesDefinition(of: preset.rule) }
         let isSelected = selectedPresetIDs.contains(preset.id)
         return SelectableRow(
-            title: Text(preset.title),
-            subtitle: preset.subtitle,
+            title: Text(LocalizedStringKey(preset.title)),
+            subtitle: LocalizedStrings.text(preset.subtitle, comment: "Redirect preset description"),
             isSelected: isAlreadyAdded || isSelected
         ) {
             guard !isAlreadyAdded else { return }

@@ -358,5 +358,32 @@
   },
   "zapper_button_show_panel": {
     "message": "Element Zapper’ı göster"
+  },
+  "popup_site_overrides": {
+    "message": "Site Geçersiz Kılmaları"
+  },
+  "popup_category_ads": {
+    "message": "Reklam"
+  },
+  "popup_category_privacy": {
+    "message": "Gizlilik"
+  },
+  "popup_category_security": {
+    "message": "Güvenlik"
+  },
+  "popup_category_multipurpose": {
+    "message": "Çok amaçlı"
+  },
+  "popup_category_annoyances": {
+    "message": "Can sıkıcı"
+  },
+  "popup_category_regional": {
+    "message": "Bölgesel"
+  },
+  "popup_category_experimental": {
+    "message": "Deneysel"
+  },
+  "popup_category_custom": {
+    "message": "Özel"
   }
 }

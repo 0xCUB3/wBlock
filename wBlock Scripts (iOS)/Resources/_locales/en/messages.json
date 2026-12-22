@@ -361,5 +361,32 @@
   },
   "zapper_button_show_panel": {
     "message": "Show Element Zapper"
+  },
+  "popup_site_overrides": {
+    "message": "Site Overrides"
+  },
+  "popup_category_ads": {
+    "message": "Ads"
+  },
+  "popup_category_privacy": {
+    "message": "Privacy"
+  },
+  "popup_category_security": {
+    "message": "Security"
+  },
+  "popup_category_multipurpose": {
+    "message": "Multipurpose"
+  },
+  "popup_category_annoyances": {
+    "message": "Annoyances"
+  },
+  "popup_category_regional": {
+    "message": "Regional"
+  },
+  "popup_category_experimental": {
+    "message": "Experimental"
+  },
+  "popup_category_custom": {
+    "message": "Custom"
   }
 }

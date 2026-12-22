@@ -358,5 +358,32 @@
   },
   "zapper_button_show_panel": {
     "message": "Показать Element Zapper"
+  },
+  "popup_site_overrides": {
+    "message": "Исключения сайтов"
+  },
+  "popup_category_ads": {
+    "message": "Реклама"
+  },
+  "popup_category_privacy": {
+    "message": "Конфиденциальность"
+  },
+  "popup_category_security": {
+    "message": "Безопасность"
+  },
+  "popup_category_multipurpose": {
+    "message": "Универсальный"
+  },
+  "popup_category_annoyances": {
+    "message": "Раздражители"
+  },
+  "popup_category_regional": {
+    "message": "Региональные"
+  },
+  "popup_category_experimental": {
+    "message": "Экспериментально"
+  },
+  "popup_category_custom": {
+    "message": "Пользовательский"
   }
 }

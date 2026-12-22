@@ -160,6 +160,7 @@ private enum CodeMirrorResources {
             "previous": LocalizedStrings.text("previous", comment: "CodeMirror previous match button"),
             "all": LocalizedStrings.text("all", comment: "CodeMirror all matches button"),
             "match case": LocalizedStrings.text("match case", comment: "CodeMirror match case toggle"),
+            "regexp": LocalizedStrings.text("regexp", comment: "CodeMirror regular expression toggle"),
             "by word": LocalizedStrings.text("by word", comment: "CodeMirror whole word toggle"),
             "replace": LocalizedStrings.text("replace", comment: "CodeMirror replace button"),
             "replace all": LocalizedStrings.text("replace all", comment: "CodeMirror replace all button"),

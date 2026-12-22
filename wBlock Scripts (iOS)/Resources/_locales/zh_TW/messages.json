@@ -358,5 +358,32 @@
   },
   "zapper_button_show_panel": {
     "message": "顯示 Element Zapper"
+  },
+  "popup_site_overrides": {
+    "message": "網站覆寫"
+  },
+  "popup_category_ads": {
+    "message": "廣告"
+  },
+  "popup_category_privacy": {
+    "message": "隱私"
+  },
+  "popup_category_security": {
+    "message": "安全性"
+  },
+  "popup_category_multipurpose": {
+    "message": "多用途"
+  },
+  "popup_category_annoyances": {
+    "message": "惱人內容"
+  },
+  "popup_category_regional": {
+    "message": "區域"
+  },
+  "popup_category_experimental": {
+    "message": "實驗性"
+  },
+  "popup_category_custom": {
+    "message": "自訂"
   }
 }

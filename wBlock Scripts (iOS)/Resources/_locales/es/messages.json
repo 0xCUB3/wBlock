@@ -358,5 +358,32 @@
   },
   "zapper_button_show_panel": {
     "message": "Mostrar Element Zapper"
+  },
+  "popup_site_overrides": {
+    "message": "Excepciones por sitio"
+  },
+  "popup_category_ads": {
+    "message": "Anuncios"
+  },
+  "popup_category_privacy": {
+    "message": "Privacidad"
+  },
+  "popup_category_security": {
+    "message": "Seguridad"
+  },
+  "popup_category_multipurpose": {
+    "message": "Multipropósito"
+  },
+  "popup_category_annoyances": {
+    "message": "Molestias"
+  },
+  "popup_category_regional": {
+    "message": "Regionales"
+  },
+  "popup_category_experimental": {
+    "message": "Experimental"
+  },
+  "popup_category_custom": {
+    "message": "Personalizado"
   }
 }

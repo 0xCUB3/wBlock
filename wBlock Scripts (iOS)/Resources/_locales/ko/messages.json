@@ -358,5 +358,32 @@
   },
   "zapper_button_show_panel": {
     "message": "Element Zapper 표시"
+  },
+  "popup_site_overrides": {
+    "message": "사이트 재정의"
+  },
+  "popup_category_ads": {
+    "message": "광고"
+  },
+  "popup_category_privacy": {
+    "message": "개인정보 보호"
+  },
+  "popup_category_security": {
+    "message": "보안"
+  },
+  "popup_category_multipurpose": {
+    "message": "다목적"
+  },
+  "popup_category_annoyances": {
+    "message": "방해 요소"
+  },
+  "popup_category_regional": {
+    "message": "지역"
+  },
+  "popup_category_experimental": {
+    "message": "실험적 기능"
+  },
+  "popup_category_custom": {
+    "message": "사용자 지정"
   }
 }

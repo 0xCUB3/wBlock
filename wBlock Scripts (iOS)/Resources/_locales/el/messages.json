@@ -358,5 +358,32 @@
   },
   "zapper_button_show_panel": {
     "message": "Εμφάνιση Element Zapper"
+  },
+  "popup_site_overrides": {
+    "message": "Παρακάμψεις ιστοτόπων"
+  },
+  "popup_category_ads": {
+    "message": "Διαφημίσεις"
+  },
+  "popup_category_privacy": {
+    "message": "Απόρρητο"
+  },
+  "popup_category_security": {
+    "message": "Ασφάλεια"
+  },
+  "popup_category_multipurpose": {
+    "message": "Πολλαπλών χρήσεων"
+  },
+  "popup_category_annoyances": {
+    "message": "Ενοχλήσεις"
+  },
+  "popup_category_regional": {
+    "message": "Τοπικά"
+  },
+  "popup_category_experimental": {
+    "message": "Πειραματικό"
+  },
+  "popup_category_custom": {
+    "message": "Προσαρμοσμένο"
   }
 }
