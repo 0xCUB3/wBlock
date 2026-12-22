@@ -590,6 +590,18 @@ for (const [label, dir] of [["extension-src", path.join(repoRoot, "extension-src
   check(`[${label}] zapper picker selects and hides cross-origin iframes (e.g. Vuukle) by shielding pointer-events during picking`,
     iframeShieldRules && shieldWasDisabledDuringHitTest && shieldRestoredAfterHitTest && vuukleIframeHidden);
 
+  // The panel follows its own language, not the direction of the page it is on.
+  const panelDirections = [];
+  for (const done of ["Done", "تم", "انجام شد"]) {
+    sandbox.browser.i18n.getMessage = (key) => (key === "zapper_button_done" ? done : "");
+    await dispatchCallback({ type: "wblock:zapper:activate", fromContextMenu: false });
+    await settle();
+    panelDirections.push(findInShadow((n) => n.id === "wblock-zapper-root")?.dir);
+    await dispatchCallback({ type: "wblock:zapper:deactivate" });
+  }
+  sandbox.browser.i18n.getMessage = () => "";
+  check(`[${label}] zapper panel direction follows its language`, panelDirections.join() === "ltr,rtl,rtl", panelDirections.join());
+
   // Re-picking a child inside a selected ancestor must select that child instead of stepping up or no-oping (#1282).
   await dispatchCallback({ type: "wblock:zapper:activate", fromContextMenu: false });
   await settle();

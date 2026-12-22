@@ -235,10 +235,12 @@
       #${UI_ROOT_ID} .wblock-overflow { display: flex; flex-direction: column; gap: 4px; position: absolute; right: calc(100% + 8px); bottom: 0; min-width: 170px; padding: 4px; border-radius: 14px; background: var(--wb-menu); border: 1px solid var(--wb-line); box-shadow: 0 8px 24px var(--wb-shadow); opacity: 0; transform: scale(0.97); transform-origin: bottom right; transition: opacity var(--dur-fade) var(--ease), transform var(--dur-move) var(--ease); pointer-events: none; }
       #${UI_ROOT_ID} .wblock-overflow.wblock-open { opacity: 1; transform: scale(1); pointer-events: auto; }
       #${UI_ROOT_ID} .wblock-history { display: flex; align-items: center; justify-content: space-between; }
+      #${UI_ROOT_ID}[dir="rtl"] .wblock-history svg { transform: scaleX(-1); }
       #${UI_ROOT_ID} .wblock-rule-form { display: flex; flex-direction: column; gap: 6px; padding: 0; }
       /* iOS zooms the page into a focused field under 16px, so the field is
          16px drawn at 13px to match the panel. */
       #${UI_ROOT_ID} .wblock-rule-form input { all: initial; box-sizing: border-box; width: calc(100% / 0.8125); height: calc(34px / 0.8125); margin: 0 calc(-100% * 0.1875 / 0.8125) calc(34px - 34px / 0.8125) 0; padding: 0 11px; border-radius: 11px; background: var(--wb-fill); color: var(--wb-text); font: 16px -apple-system, system-ui, sans-serif; transform: scale(0.8125); transform-origin: 0 0; cursor: text; -webkit-user-select: text; user-select: text; }
+      #${UI_ROOT_ID} .wblock-rule-form input:not(:placeholder-shown) { direction: ltr; }
       #${UI_ROOT_ID} .wblock-rule-form input:focus-visible { outline: 2px solid AccentColor; outline-offset: -2px; }
       #${UI_ROOT_ID} .wblock-rule-form button { width: 100%; justify-content: center; text-align: center; min-height: 36px; padding: 8px 10px; border-radius: 9px; background: var(--wb-fill); border: 0; font-weight: 600; }
       @media (pointer: coarse) {
@@ -266,6 +268,8 @@
 
     const root = createEl('div', { id: UI_ROOT_ID, tabIndex: -1 });
     root.setAttribute('role', 'dialog');
+    // `all: initial` keeps the page's direction, so follow the panel's own text instead.
+    root.dir = /[\u0590-\u08FF]/.test(t('zapper_button_done')) ? 'rtl' : 'ltr';
     root.setAttribute('aria-label', t('zapper_aria_label', undefined, 'wBlock Element Zapper'));
 
     const grip = createEl('div', { className: 'wblock-grip' });
