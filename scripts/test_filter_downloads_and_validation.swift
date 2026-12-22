@@ -308,6 +308,11 @@ struct FilterDownloadsAndValidationSuite {
         let digest = FilterListNormalizedDigest.load(for: filter, containerURL: container)
         expectEqual(digest, DigestSupport.sha256Hex(FilterListContentProcessing.normalizedContent(from: raw)), "digest before expansion")
         expect(!FilterUpdateResponseClassifier.contentDiffers(remoteData: Data(raw.utf8), localData: savedSource, localNormalizedDigest: digest), "unchanged include body")
+        let bomFilter = FilterList(name: "BOM", url: URL(string: "https://primary.example/bom.txt")!, category: .privacy), bomBody = Data("\u{FEFF}! Title: BOM\n||bom.example^\n".utf8)
+        _ = try await publish(bomBody, sourceURL: bomFilter.url, filter: bomFilter)
+        expect(!FilterUpdateResponseClassifier.contentDiffers(
+            remoteData: bomBody, localData: FilterListContentProcessing.localDataForComparison(filter: bomFilter, containerURL: container),
+            localNormalizedDigest: FilterListNormalizedDigest.load(for: bomFilter, containerURL: container)), "unchanged list with a byte-order mark is not an update")
         let savedRevs = PendingFilterUpdateRevisions.load(storeURL: revStore)
         func expectFailedInclude(_ label: String) async {
             do { _ = try await publish(Data("!#include child.txt\n||replacement.example^\n".utf8), sourceURL: sourceURL, filter: processed.filter, etag: "etag-fail"); fail("\(label) must fail") }

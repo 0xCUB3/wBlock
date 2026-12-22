@@ -88,7 +88,9 @@ public enum FilterUpdateResponseClassifier {
     ) -> Bool {
         guard let localData, !localData.isEmpty else { return true }
         guard remoteData != localData else { return false }
-        let remoteText = String(decoding: remoteData, as: UTF8.self)
+        // Decode as the downloader does. `String(decoding:)` keeps a leading byte-order
+        // mark the saved copy dropped, so those lists always looked changed.
+        let remoteText = String(data: remoteData, encoding: .utf8) ?? String(decoding: remoteData, as: UTF8.self)
         if usedFallbackMirror,
            let remoteVersion = numericVersion(remoteText),
            let localVersion = numericVersion(String(decoding: localData.prefix(16_384), as: UTF8.self)),
