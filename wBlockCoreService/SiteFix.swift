@@ -9,6 +9,22 @@
 
 import Foundation
 
+/// The lists a site fix leaves on. Only the app knows the catalog and the chosen languages, so it
+/// publishes them for the Safari popover.
+public enum DefaultFilterLists {
+    private static let storageKey = "wblock.defaultFilterListIDs"
+
+    public static func publish(_ ids: Set<UUID>, defaults: UserDefaults? = GroupIdentifier.shared.sharedDefaults) {
+        let ids = ids.map(\.uuidString).sorted()
+        if defaults?.stringArray(forKey: storageKey) != ids { defaults?.set(ids, forKey: storageKey) }
+    }
+
+    /// Nil until the app has published, when no list can be called extra.
+    static func published(defaults: UserDefaults? = GroupIdentifier.shared.sharedDefaults) -> Set<String>? {
+        defaults?.stringArray(forKey: storageKey).map(Set.init)
+    }
+}
+
 struct SiteFix: Codable, Equatable, Sendable {
     struct Scope: Codable, Equatable, Sendable {
         var excluded: [String] = []
@@ -35,9 +51,11 @@ struct SiteFix: Codable, Equatable, Sendable {
     /// The Element Zapper switch before the fix, when the fix flips it. Zapper
     /// rules are turned off, never deleted.
     var zapperWasOff: Bool?
+    /// Lists beyond the defaults that the fix turned off on this site.
+    var listsTurnedOff: Set<String> = []
 
     var isEmpty: Bool {
-        whitelist.isEmpty && filtersOff.isEmpty && scriptsOff.isEmpty && autoplayAllowed.isEmpty
+        listsTurnedOff.isEmpty && whitelist.isEmpty && filtersOff.isEmpty && scriptsOff.isEmpty && autoplayAllowed.isEmpty
             && autoplayBlocked.isEmpty && lists.isEmpty && scripts.isEmpty && cosmetic.isEmpty && zapperWasOff == nil
     }
 
@@ -82,7 +100,16 @@ struct SiteFix: Codable, Equatable, Sendable {
         }
     }
 
-    /// Takes the captured entries out of `data`.
+    /// The enabled lists beyond the defaults that still run on `host`.
+    static func extraLists(for host: String, in data: Wblock_Data_AppData, defaultLists: Set<String>?) -> Set<String> {
+        guard let defaultLists else { return [] }
+        return Set(data.filterLists.filter {
+            $0.isSelected && !$0.onlySelectedSites && !defaultLists.contains($0.id)
+                && !CosmeticFilteringPreference.matchesHost(host, entries: $0.excludedSites)
+        }.map(\.id))
+    }
+
+    /// Takes the captured entries out of `data` and turns the extra lists off.
     func clear(from data: inout Wblock_Data_AppData, host: String) {
         data.whitelist.disabledSites.removeAll(where: whitelist.contains)
         data.whitelist.filterDisabledSites.removeAll(where: filtersOff.contains)
@@ -93,6 +120,9 @@ struct SiteFix: Codable, Equatable, Sendable {
             guard let scope = lists[data.filterLists[index].id] else { continue }
             data.filterLists[index].excludedSites.removeAll(where: scope.excluded.contains)
             if !scope.selected.isEmpty { data.filterLists[index].selectedSites.hosts.removeAll(where: scope.selected.contains) }
+        }
+        for index in data.filterLists.indices where listsTurnedOff.contains(data.filterLists[index].id) {
+            data.filterLists[index].excludedSites = Self.union(data.filterLists[index].excludedSites, [host])
         }
         for (id, scope) in scripts {
             if var hosts = data.userScriptDisabledHosts[id] {
@@ -113,6 +143,10 @@ struct SiteFix: Codable, Equatable, Sendable {
         data.whitelist.userScriptsDisabledSites = Self.union(data.whitelist.userScriptsDisabledSites, scriptsOff)
         data.whitelist.noAutoplayAllowedSites = Self.union(data.whitelist.noAutoplayAllowedSites, autoplayAllowed)
         data.whitelist.noAutoplayBlockedSites = Self.union(data.whitelist.noAutoplayBlockedSites, autoplayBlocked)
+        // Before the captured entries go back: one of these lists may have been off here all along.
+        for index in data.filterLists.indices where listsTurnedOff.contains(data.filterLists[index].id) {
+            data.filterLists[index].excludedSites.removeAll { $0 == host }
+        }
         for index in data.filterLists.indices {
             guard let scope = lists[data.filterLists[index].id] else { continue }
             data.filterLists[index].excludedSites = Self.union(data.filterLists[index].excludedSites, scope.excluded)
@@ -157,6 +191,7 @@ struct SiteFix: Codable, Equatable, Sendable {
         scripts.merge(interrupted.scripts, uniquingKeysWith: Self.union)
         cosmetic = Self.union(cosmetic, interrupted.cosmetic)
         zapperWasOff = interrupted.zapperWasOff ?? zapperWasOff
+        listsTurnedOff.formUnion(interrupted.listsTurnedOff)
     }
 
     private static func union(_ lhs: [String], _ rhs: [String]) -> [String] {
@@ -171,15 +206,47 @@ struct SiteFix: Codable, Equatable, Sendable {
 
     /// The fix still being offered. It ends with its hour, or as soon as the site has custom settings again.
     static func active(_ saved: SiteFix?, for host: String, in data: Wblock_Data_AppData, cosmeticSites: CosmeticFilteringPreference.Sites) -> SiteFix? {
-        SiteFix(capturing: host, in: data, cosmeticSites: cosmeticSites).isEmpty ? saved : nil
+        guard let saved else { return nil }
+        var custom = SiteFix(capturing: host, in: data, cosmeticSites: cosmeticSites)
+        custom.ignoreLists(turnedOffBy: saved, for: host)
+        return custom.isEmpty ? saved : nil
+    }
+
+    /// A list the fix turned off isn't one of the site's own settings.
+    private mutating func ignoreLists(turnedOffBy fix: SiteFix, for host: String) {
+        for id in fix.listsTurnedOff {
+            lists[id]?.excluded.removeAll { $0 == host }
+            if lists[id]?.isEmpty == true { lists[id] = nil }
+        }
     }
 
     /// What a tap should save and clear, or nil while a fix is active: capturing then would
     /// replace the saved settings with the ones that fix already cleared.
-    static func starting(for host: String, in data: Wblock_Data_AppData, cosmeticSites: CosmeticFilteringPreference.Sites, saved: SiteFix?) -> SiteFix? {
+    ///
+    /// Extra lists wait for `continuing` unless they are all there is to change, since turning them off takes a full apply.
+    static func starting(
+        for host: String, in data: Wblock_Data_AppData, cosmeticSites: CosmeticFilteringPreference.Sites, saved: SiteFix?, defaultLists: Set<String>?
+    ) -> SiteFix? {
         guard active(saved, for: host, in: data, cosmeticSites: cosmeticSites) == nil else { return nil }
         var fix = SiteFix(capturing: host, in: data, cosmeticSites: cosmeticSites)
-        if let saved, !saved.finished { fix.absorb(saved) }
+        if let saved, !saved.finished {
+            fix.ignoreLists(turnedOffBy: saved, for: host)
+            fix.absorb(saved)
+        }
+        if fix.isEmpty { fix.listsTurnedOff = extraLists(for: host, in: data, defaultLists: defaultLists) }
+        return fix
+    }
+
+    /// The step after a fix that didn't help: turn off the extra lists too. Nil when none are left to try.
+    static func continuing(
+        for host: String, in data: Wblock_Data_AppData, cosmeticSites: CosmeticFilteringPreference.Sites, saved: SiteFix?, defaultLists: Set<String>?
+    ) -> SiteFix? {
+        guard var fix = active(saved, for: host, in: data, cosmeticSites: cosmeticSites) else { return nil }
+        let extra = extraLists(for: host, in: data, defaultLists: defaultLists)
+        guard !extra.isEmpty else { return nil }
+        fix.listsTurnedOff.formUnion(extra)
+        fix.startedAt = Date()
+        fix.finished = false
         return fix
     }
 
@@ -208,13 +275,14 @@ struct SiteFix: Codable, Equatable, Sendable {
 /// The bug report the popover offers when a fix didn't help. The person reviews and sends it.
 enum SiteReport {
     /// `host` is nil in private windows. User-added lists are counted, never named.
-    static func url(host: String?, lists: [FilterList], system: String, version: String) -> URL? {
+    static func url(host: String?, lists: [FilterList], extraListsOff: Bool = false, system: String, version: String) -> URL? {
         let site = host ?? "a site"
         let enabled = lists.filter(\.isSelected)
         var details = "Fix This Site didn't help.\n\nEnabled lists: "
             + enabled.filter { !$0.isCustom }.map(\.name).sorted().joined(separator: ", ")
         let customCount = enabled.filter(\.isCustom).count
         if customCount > 0 { details += "\nLists I added: \(customCount)" }
+        if extraListsOff { details += "\nLists beyond the defaults were off on this site." }
         var components = URLComponents(string: "https://github.com/0xCUB3/wBlock/issues/new")
         components?.queryItems = [
             URLQueryItem(name: "template", value: "bug-report.yml"),

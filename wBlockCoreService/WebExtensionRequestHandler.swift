@@ -565,11 +565,12 @@ public enum WebExtensionRequestHandler {
         return [
             "done": true, "changed": !fix.isEmpty,
             "needsApp": fix.needsApply && UpgradeStateStore.hasUnappliedFilterChanges(),
+            "more": !SiteFix.extraLists(for: host, in: manager.appData, defaultLists: DefaultFilterLists.published()).isEmpty,
         ]
     }
 
     private static func handleSetSiteFix(message: [String: Any?], context: NSExtensionContext) {
-        let undo = message["undo"] as? Bool ?? false
+        let undo = message["undo"] as? Bool ?? false, more = message["more"] as? Bool ?? false
         guard let host = DisabledSitesNormalizer.normalizedDomain(trimmed(message, "host")) else {
             replyError(context, "Invalid host"); return
         }
@@ -577,9 +578,14 @@ public enum WebExtensionRequestHandler {
             let manager = await freshDataManager()
             let cosmeticSites = CosmeticFilteringPreference.sites()
             let saved = SiteFix.saved(for: host)
-            let fix = undo
-                ? SiteFix.active(saved, for: host, in: manager.appData, cosmeticSites: cosmeticSites)
-                : SiteFix.starting(for: host, in: manager.appData, cosmeticSites: cosmeticSites, saved: saved)
+            let defaultLists = DefaultFilterLists.published()
+            let fix = if undo {
+                SiteFix.active(saved, for: host, in: manager.appData, cosmeticSites: cosmeticSites)
+            } else if more {
+                SiteFix.continuing(for: host, in: manager.appData, cosmeticSites: cosmeticSites, saved: saved, defaultLists: defaultLists)
+            } else {
+                SiteFix.starting(for: host, in: manager.appData, cosmeticSites: cosmeticSites, saved: saved, defaultLists: defaultLists)
+            }
             guard let fix, !BlockingPauseStore.isPaused() else {
                 reply(context, siteFixReply(for: host, applying: false, manager: manager)); return
             }
@@ -598,7 +604,7 @@ public enum WebExtensionRequestHandler {
                 UserScriptManager.invalidateDocumentStartExecutionCache()
             }
             // Zapper rules and list scopes are compiled in; only the app can recompile them.
-            var needsApply = !fix.lists.isEmpty || (!undo && fix.zapperWasOff == false)
+            var needsApply = !fix.lists.isEmpty || !fix.listsTurnedOff.isEmpty || (!undo && fix.zapperWasOff == false)
             var cosmeticDisabledSites: [String]?
             if !fix.cosmetic.isEmpty {
                 let nextSites = undo
@@ -612,7 +618,7 @@ public enum WebExtensionRequestHandler {
                     needsApply = true
                 }
             }
-            if fix.changesDisabledSites {
+            if fix.changesDisabledSites, !more {
                 let outcome = await reloadAfterSiteDisabledChange(
                     disabled: false, includeOK: true, cosmeticDisabledSites: cosmeticDisabledSites, manager: manager
                 )
@@ -660,6 +666,7 @@ public enum WebExtensionRequestHandler {
         Task { @MainActor in
             let url = SiteReport.url(
                 host: host, lists: await freshDataManager().getFilterLists(),
+                extraListsOff: host.flatMap { SiteFix.saved(for: $0) }?.listsTurnedOff.isEmpty == false,
                 system: "\(platform) \(os.majorVersion).\(os.minorVersion)", version: version
             )
             reply(context, ["ok": url != nil, "url": url?.absoluteString])

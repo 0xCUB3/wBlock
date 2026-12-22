@@ -786,6 +786,19 @@ async function createPopup({ os = "mac", getMessage = () => "", search = "", tab
     reopened.openedURLs[0] === "https://report.example/?host=shop.example" && privateTab.openedURLs[0] === "https://report.example/?host="
       && !("host" in privateTab.state.requests.find((r) => r.action === "getSiteReportURL")));
 
+  // With extra lists still on, "Still not working?" tries without them before it offers the report.
+  const extra = await makeSiteFix({ siteFix: { ...reset, more: true }, onFix: async (_, state) => reply(state, { ...reset, more: false }) });
+  extra.tap("site-fix-report");
+  await extra.advance();
+  const steppedOnce = extra.fixes().length === 1 && extra.fixes()[0].more === true && extra.fixes()[0].undo === false && extra.openedURLs.length === 0 && extra.reloads.length === 1;
+  extra.tap("site-fix-report");
+  await extra.advance();
+  check("Still not working? turns off extra lists first, then reports", steppedOnce && extra.fixes().length === 1 && extra.openedURLs.length === 1);
+  const extraFailed = await makeSiteFix({ siteFix: { ...reset, more: true }, onFix: async () => ({ ok: true, response: { ok: false, error: "Failed" } }) });
+  extraFailed.tap("site-fix-report");
+  await extraFailed.advance();
+  check("a failed second step says so and keeps Undo", extraFailed.el("error").textContent.length > 0 && extraFailed.shown() === "row,result,undo,report");
+
   const nothing = { done: true, changed: false, needsApp: false };
   const plain = await makeSiteFix({ onFix: async (_, state) => { state.updateStates = ["running", "no_change"]; return reply(state, nothing); } });
   plain.tap("site-fix-start");

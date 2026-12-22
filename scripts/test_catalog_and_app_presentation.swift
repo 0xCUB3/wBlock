@@ -678,6 +678,14 @@ struct CatalogAndAppPresentationSuite {
         let customAds = FilterList(name: "uBlock filters – Ads", url: URL(string: "https://example.com/ca.txt")!, category: .ads, isCustom: true, isSelected: true)
         expect(!BasicBundle.core(.ads).isRecommendedMember(customAds) && !FilterCategorySupport.isDefaultRecommended(customAds), "custom not recommended")
 
+        // Fix This Site (#1289) leaves the setup defaults and malware lists on, and turns everything else off for the site.
+        let catalog = FilterListLoader().getDefaultFilterLists()
+        let kept = { (languages: Set<String>) in Set(catalog.filter { FilterCategorySupport.staysOnInSiteFix($0, selectedLanguages: languages) }.map(\.name)) }
+        let german = kept(["de"])
+        expect(FilterListLoader.recommendedFilterNames.isSubset(of: german) && german.isSuperset(of: ["AdGuard Cookie Notices", "Phishing URL Blocklist", "AdGuard German filter"])
+               && german.isDisjoint(with: ["AdGuard Popups", "Stevo's AI Blocklist", "AdGuard Experimental Filter", "Peter Lowe's Blocklist", "AdGuard Base Filter", "AdGuard French filter"])
+               && kept([]).contains("AdGuard French filter") && !FilterCategorySupport.staysOnInSiteFix(customAds, selectedLanguages: []), "lists a site fix leaves on")
+
         func applyChanges(_ changes: [(id: UUID, selected: Bool)], to arr: inout [FilterList]) {
             for c in changes { if let i = arr.firstIndex(where: { $0.id == c.id }) { arr[i].isSelected = c.selected } }
         }

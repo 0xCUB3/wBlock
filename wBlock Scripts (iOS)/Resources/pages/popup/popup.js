@@ -1188,7 +1188,7 @@ function renderSiteFix() {
     $('site-fix-report').hidden = needsApp;
 }
 
-async function runSiteFix(undo) {
+async function runSiteFix({ undo = false, more = false } = {}) {
     if (siteFixInFlight || !host) return;
     const targetHost = host;
     const targetTab = tab;
@@ -1198,7 +1198,7 @@ async function runSiteFix(undo) {
     renderSiteFix();
     let failure = '';
     try {
-        const response = await sendNativeMessage({ action: 'setSiteFix', host: targetHost, undo });
+        const response = await sendNativeMessage({ action: 'setSiteFix', host: targetHost, undo, more });
         if (!response || response.ok !== true) throw new Error((response && response.error) || 'Invalid site fix response');
         await setSyncMeta(targetHost, { disabled: response.zapperDisabled === true });
         await clearConfigCache();
@@ -1217,7 +1217,8 @@ async function runSiteFix(undo) {
         siteFixInFlight = false;
         await refreshUi({ preserveError: true });
         // The native write can finish after the reply is lost, so trust what it says now.
-        if (failure && host === targetHost && Boolean(siteFix?.done) === undo) setError(failure);
+        const worked = undo ? !siteFix?.done : siteFix?.done === true && !(more && siteFix.more);
+        if (failure && host === targetHost && !worked) setError(failure);
     }
 }
 
@@ -1704,12 +1705,14 @@ function setupListeners() {
         void runSiteControlUpdate(autoplayOverrideReset, () => setNoAutoplaySiteAllowed(host, false, { reset: true }), { label: 'reset autoplay override' });
     });
 
-    $('site-fix-start')?.addEventListener('click', () => { void runSiteFix(false); });
-    $('site-fix-undo')?.addEventListener('click', () => { void runSiteFix(true); });
+    $('site-fix-start')?.addEventListener('click', () => { void runSiteFix(); });
+    $('site-fix-undo')?.addEventListener('click', () => { void runSiteFix({ undo: true }); });
     $('site-fix-open')?.addEventListener('click', () => {
         openAppWithFallback({ action: 'openApp' }, 'open').catch((error) => console.error('[wBlock] Could not open wBlock:', error));
     });
     $('site-fix-report')?.addEventListener('click', () => {
+        // Lists beyond the defaults are the last thing worth trying before a report.
+        if (siteFix?.more === true) { void runSiteFix({ more: true }); return; }
         openSiteReport().catch((error) => console.error('[wBlock] Could not open the report form:', error));
     });
 

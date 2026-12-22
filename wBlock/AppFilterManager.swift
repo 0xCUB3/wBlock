@@ -504,7 +504,15 @@ class AppFilterManager: ObservableObject {
     }
 
     @discardableResult
-    func saveFilterLists() async -> Bool { await dataManager.updateFilterLists(filterLists) }
+    func saveFilterLists() async -> Bool {
+        publishDefaultLists()
+        return await dataManager.updateFilterLists(filterLists)
+    }
+
+    /// Tells the Safari popover which lists Fix This Site leaves on (#1289).
+    func publishDefaultLists() {
+        DefaultFilterLists.publish(Set(filterLists.filter { FilterCategorySupport.staysOnInSiteFix($0) }.map(\.id)))
+    }
 
     var pendingSaveTask: Task<Void, Never>?
 
@@ -1027,6 +1035,8 @@ class AppFilterManager: ObservableObject {
             .sink { [weak self] in
                 Task { @MainActor in self?.refreshRuleCountsFromStore() }
             }
+
+        publishDefaultLists()
 
         // Set up observer for disabled sites changes
         setupDisabledSitesObserver()

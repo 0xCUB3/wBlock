@@ -557,7 +557,7 @@ struct SiteAndFeaturePreferencesTests {
 
         // Undo is always what the site had before the fix, whatever order taps, interruptions,
         // edits and expiry arrive in. Every sequence of six steps runs through the shipping rules.
-        enum Step: CaseIterable { case tap, interruptedTap, undo, edit, expire }
+        enum Step: CaseIterable { case tap, interruptedTap, more, unsavedMore, undo, edit, expire }
         var sequences = 0
         func explore(_ data: Wblock_Data_AppData, _ saved: SiteFix?, _ expected: Wblock_Data_AppData?, _ depth: Int) {
             guard depth > 0 else { sequences += 1; return }
@@ -567,15 +567,21 @@ struct SiteAndFeaturePreferencesTests {
                 case .tap, .interruptedTap:
                     // `expected` is kept apart from the rules under test: only undo, an edit or expiry may end it.
                     expected = expected ?? data
-                    if var next = SiteFix.starting(for: host, in: data, cosmeticSites: .all, saved: saved) {
+                    if var next = SiteFix.starting(for: host, in: data, cosmeticSites: .all, saved: saved, defaultLists: ["default"]) {
                         next.clear(from: &data, host: host)
                         next.finished = step == .tap
+                        saved = next
+                    }
+                case .more, .unsavedMore:
+                    if var next = SiteFix.continuing(for: host, in: data, cosmeticSites: .all, saved: saved, defaultLists: ["default"]) {
+                        // The record is saved first, so a crash can leave it ahead of the settings.
+                        if step == .more { next.clear(from: &data, host: host); next.finished = true }
                         saved = next
                     }
                 case .undo:
                     if let active = SiteFix.active(saved, for: host, in: data, cosmeticSites: .all) {
                         active.restore(to: &data, host: host)
-                        check(expected.map { comparable($0).whitelist == comparable(data).whitelist } == true, "undo returned something else")
+                        check(expected.map { comparable($0) == comparable(data) } == true, "undo returned something else")
                         saved = nil; expected = nil
                     }
                 case .edit:
@@ -595,8 +601,41 @@ struct SiteAndFeaturePreferencesTests {
         }
         var start = Wblock_Data_AppData()
         start.whitelist.userScriptsDisabledSites = [host]
+        for (id, sites) in [("default", []), ("extra", ["other.test"]), ("extra-off", [host])] {
+            start.filterLists.append(.with { $0.id = id; $0.isSelected = true; $0.excludedSites = sites })
+        }
         explore(start, nil, nil, 6)
-        check(sequences == 15625, "explored \(sequences) sequences")
+        check(sequences == 117649, "explored \(sequences) sequences")
+
+        // Extra lists wait for the second step, unless they are all there is to change.
+        let known: Set<String> = ["default"]
+        func begin(_ data: Wblock_Data_AppData, _ defaults: Set<String>?) -> SiteFix? {
+            SiteFix.starting(for: host, in: data, cosmeticSites: .all, saved: nil, defaultLists: defaults)
+        }
+        var first = begin(start, known)!
+        check(first.listsTurnedOff.isEmpty && !first.scriptsOff.isEmpty, "custom settings go first")
+        var stepped = start
+        first.clear(from: &stepped, host: host); first.finished = true
+        guard let second = SiteFix.continuing(for: host, in: stepped, cosmeticSites: .all, saved: first, defaultLists: known) else {
+            check(false, "extra lists are the next step"); return
+        }
+        second.clear(from: &stepped, host: host)
+        check(second.listsTurnedOff == ["extra", "extra-off"] && stepped.filterLists.map(\.excludedSites) == [[], [host, "other.test"], [host]],
+              "only extra lists go off, and only here")
+        check(SiteFix.active(second, for: host, in: stepped, cosmeticSites: .all) == second
+              && SiteFix.continuing(for: host, in: stepped, cosmeticSites: .all, saved: second, defaultLists: known) == nil, "then there is nothing left but a report")
+        var plain = Wblock_Data_AppData(); plain.filterLists = [start.filterLists[0], start.filterLists[1]]
+        check(begin(plain, known)?.listsTurnedOff == ["extra"] && begin(plain, nil)?.isEmpty == true, "with nothing else to change they go off at once, if the app said which are extra")
+        plain.filterLists[1].isSelected = false
+        check(begin(plain, known)?.isEmpty == true, "lists that aren't enabled are left alone")
+        plain.filterLists[1].isSelected = true; plain.filterLists[1].onlySelectedSites = true
+        check(begin(plain, known)?.isEmpty == true, "a list limited to other sites isn't running here")
+        withDefaultsSuite("default-lists") { _, defaults in
+            let id = UUID()
+            check(DefaultFilterLists.published(defaults: defaults) == nil, "unknown before the app publishes")
+            DefaultFilterLists.publish([id], defaults: defaults)
+            check(DefaultFilterLists.published(defaults: defaults) == [id.uuidString], "published ids match stored ones")
+        }
 
         // Storage: one entry per site, gone after an hour or when the clock moves back.
         withDefaultsSuite("site-fix") { _, defaults in
@@ -643,6 +682,8 @@ struct SiteAndFeaturePreferencesTests {
         check(report.items["additional-context"]?.contains("Enabled lists: Ads + Trackers\nLists I added: 1") == true
               && !report.url.contains("Secret") && !report.url.contains("+"), "added lists are counted, never named")
         check(!values(nil).url.contains("shop.test"), "a private window's site is left out")
+        let tried = SiteReport.url(host: "shop.test", lists: lists, extraListsOff: true, system: "iOS", version: "4")?.absoluteString.removingPercentEncoding
+        check(tried?.contains("Lists beyond the defaults were off on this site.") == true, "the report says the defaults were tried")
     }
 
     private static func testAdGuardExtraHostManifest() async throws {

@@ -46,6 +46,16 @@ enum FilterCategorySupport {
         return BasicBundle.core(core).state(in: filterLists, recommendedNames: recommendedNames) != .on
     }
 
+    /// What Fix This Site leaves on: the defaults, the built-in malware and scam lists, and every
+    /// regional list when no languages were ever chosen to tell them apart.
+    static func staysOnInSiteFix(_ filter: FilterList, selectedLanguages: Set<String>? = nil) -> Bool {
+        guard !filter.isCustom else { return false }
+        if filter.category == .security || isDefaultRecommended(filter, selectedLanguages: selectedLanguages) { return true }
+        let languages = selectedLanguages
+            ?? Set(UserDefaults(suiteName: GroupIdentifier.shared.value)?.stringArray(forKey: "onboardingSelectedLanguages") ?? [])
+        return filter.category == .foreign && languages.isEmpty
+    }
+
     /// True for built-in lists enabled in wBlock's out-of-the-box defaults:
     /// Ads, Privacy, Security (`FilterListLoader.recommendedFilterNames`) and
     /// Cookie Notices (`AnnoyanceChoice.recommended`).
