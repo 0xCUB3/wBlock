@@ -492,6 +492,20 @@ for (const [label, dir] of [["extension-src", path.join(repoRoot, "extension-src
   const plainEnter = dispatchDocEvent("keydown", { key: "Enter", shiftKey: false }); await settle();
   const permSaved = plainEnter.defaultPrevented && syncCalls.length === 1 && JSON.stringify(syncCalls[0].added) === '["#promo-slot"]';
 
+  // With nothing picked, Return is Cancel: it closes the panel and reverts the session. A held key is not.
+  dispatchDocEvent("keydown", { key: "Enter", repeat: true }); await settle();
+  const heldIgnored = elementsById.has("wblock-zapper-root") && syncCalls.length === 1;
+  // The panel takes focus when it opens; only its buttons keep Return.
+  const host = elementsById.get("wblock-zapper-root");
+  lastShadow.activeElement = trackEl("BUTTON");
+  dispatchDocEvent("keydown", { key: "Enter", target: host }); await settle();
+  const buttonKeepsEnter = elementsById.has("wblock-zapper-root");
+  lastShadow.activeElement = trackEl("DIV");
+  const cancelEnter = dispatchDocEvent("keydown", { key: "Enter", target: host }); await settle();
+  const enterCancels = heldIgnored && buttonKeepsEnter && cancelEnter.defaultPrevented && !elementsById.has("wblock-zapper-root")
+    && syncCalls.length === 2 && JSON.stringify(syncCalls[1].removed) === '["#promo-slot"]'
+    && !(elementsById.get("wblock-zapper-temp-style")?.textContent || "").includes("#ad-slot");
+
   const deact = await dispatchCallback({ type: "wblock:zapper:deactivate" });
   const unmounted = !elementsById.has("wblock-zapper-root") && !elementsById.has("wblock-zapper-cursor");
 
@@ -700,7 +714,7 @@ for (const [label, dir] of [["extension-src", path.join(repoRoot, "extension-src
     && (elementsById.get("wblock-zapper-style")?.textContent || "").includes("#fail-slot");
   check(`[${label}] split zapper-picker activates, deactivates, and handles asleep background (#1041)`,
     act.ret === true && act.payload?.ok === true && act.payload.handledBy === "zapper-content" && mounted && cursorMounted
-      && allSwallowed && tempHidden && permSaved && deact.ret === true && deact.payload?.ok === true && unmounted
+      && allSwallowed && tempHidden && permSaved && enterCancels && deact.ret === true && deact.payload?.ok === true && unmounted
       && asleepNoToken.ret === true && failedCleanly
       && asleep.ret === true && asleep.payload?.ok === true && asleep.payload.handledBy === "zapper-content"
       && elementsById.has("wblock-zapper-root") && initialApplied && asleepStaged);

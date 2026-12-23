@@ -968,6 +968,10 @@
       } else if (event.key === 'Enter' && picker.candidateElement) {
         interceptEvent(event);
         confirmHide({ temporary: event.shiftKey });
+      } else if (event.key === 'Enter' && !event.repeat && keyTarget?.tagName !== 'BUTTON') {
+        // Nothing is picked, so Return is Cancel. A held key or a focused panel button is not.
+        interceptEvent(event);
+        cancelSession();
       } else if ((event.ctrlKey || event.metaKey) && (event.key === 'z' || event.key === 'Z')) {
         interceptEvent(event);
         (event.shiftKey ? redoLastZap() : undoLastZap()).catch(() => {});
