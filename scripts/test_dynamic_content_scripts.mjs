@@ -726,6 +726,21 @@ for (const [label, dir] of [["extension-src", path.join(repoRoot, "extension-src
   check(`[${label}] zapper picker keeps its pick while the page removes it during scrolling`,
     keptWhileGone && outlinedOnReturn && hidWhileGone, JSON.stringify({ keptWhileGone, outlinedOnReturn, hidWhileGone }));
 
+  // YouTube moves one shared preview player to the hovered video, so hover must not reach the page while picking.
+  await dispatchCallback({ type: "wblock:zapper:activate", fromContextMenu: false });
+  await settle();
+  const hoverReachesPage = (type, target) => {
+    let stopped = false;
+    const event = { type, target, isTrusted: true, pointerType: "mouse", clientX: 5, clientY: 5, stopPropagation() { stopped = true; }, preventDefault() {}, stopImmediatePropagation() { stopped = true; } };
+    for (const map of [winListeners, docListeners]) for (const fn of [...(map.get(type) ?? [])]) fn(event);
+    return !stopped;
+  };
+  const hoverTypes = ["mouseover", "mouseenter", "mousemove", "pointerover", "pointerenter", "pointermove", "mouseout", "mouseleave"];
+  const leakedHover = hoverTypes.filter((type) => hoverReachesPage(type, pickedEl));
+  await dispatchCallback({ type: "wblock:zapper:deactivate" });
+  const stillHeld = hoverTypes.filter((type) => !hoverReachesPage(type, pickedEl));
+  check(`[${label}] zapper picker keeps hover from the page only while picking`, !leakedHover.length && !stillHeld.length, JSON.stringify({ leakedHover, stillHeld }));
+
   const stagedWrites = [];
   sandbox.browser.storage.local.set = async (items) => { stagedWrites.push(items); };
   sandbox.browser.runtime.sendMessage = async () => undefined;

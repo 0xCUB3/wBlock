@@ -945,6 +945,12 @@
       interceptEvent(event);
     };
 
+    // Hover must not reach the page: YouTube moves one shared preview player
+    // over whichever video is under the pointer, and it would be picked instead.
+    const swallowHover = (event) => {
+      if (picker.active && !shouldIgnoreTarget(event.target)) event.stopPropagation();
+    };
+
     const onClick = (event) => {
       if (!picker.active || shouldIgnoreTarget(event && event.target)) return;
       interceptEvent(event);
@@ -989,6 +995,11 @@
     if (downEvent !== 'mousedown') swallowEvents.unshift('mousedown');
 
     listen(document, moveEvent, onMove, true);
+    listen(document, moveEvent, swallowHover, true);
+    for (const type of ['mouseover', 'mouseout', 'mouseenter', 'mouseleave', 'pointerover', 'pointerout', 'pointerenter', 'pointerleave',
+      ...(moveEvent === 'mousemove' ? [] : ['mousemove'])]) {
+      listen(window, type, swallowHover, true);
+    }
     listen(document, downEvent, onPointerDown, true);
     listen(document, 'click', onClick, true);
     listen(document, 'touchstart', onTouchStart, touchPassiveOptions);
