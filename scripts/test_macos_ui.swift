@@ -491,6 +491,22 @@ struct MacOSUISuite {
         var cleared = false; emptyP.clearSelection = { cleared = true }
         emptyP.register(UUID(), id: "row-2", view: orphan); emptyP.select("row-2")
         expect(emptyP.state.presented == nil && cleared, "empty bounds clears selection")
+
+        // Keyboard navigation: focus on a control scrolled off screen moves to the
+        // source view, or closing the popover scrolls the page back to it.
+        final class Focusable: NSView { override var acceptsFirstResponder: Bool { true } }
+        let page = NSView(frame: src.bounds), source = InfoPopoverSourceView(frame: src.bounds)
+        let scroll = NSScrollView(frame: src.bounds), document = NSView(frame: CGRect(x: 0, y: 0, width: 600, height: 1500))
+        let bottom = Focusable(frame: CGRect(x: 20, y: 60, width: 100, height: 30)), top = Focusable(frame: CGRect(x: 20, y: 1400, width: 100, height: 30))
+        let row = InfoPopoverAnchorView(frame: CGRect(x: 40, y: 220, width: 180, height: 24))
+        [bottom, top, row].forEach(document.addSubview); scroll.documentView = document
+        page.addSubview(source); page.addSubview(scroll); win.contentView = page
+        scroll.contentView.scroll(to: .zero)
+        let focusP = InfoPopoverPresenter(); focusP.sourceView = source; focusP.register(UUID(), id: "row-3", view: row)
+        win.makeFirstResponder(bottom); focusP.select("row-3")
+        expect(win.firstResponder === bottom, "visible focus is kept")
+        focusP.select(nil); win.makeFirstResponder(top); focusP.select("row-3")
+        expect(win.firstResponder === source && !source.canBecomeKeyView, "off-screen focus is parked")
     }
 
     // MARK: - 4. PopoverWindowShield & Live Popover Geometry

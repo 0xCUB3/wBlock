@@ -245,6 +245,21 @@ final class InfoPopoverPresenter: ObservableObject {
             return clearSelection()
         }
         presentedAttachmentRect = rect
+        parkOffscreenFocus()
+    }
+
+    /// With keyboard navigation on, a closing popover returns focus to the last
+    /// control and scrolls to it, so one left off screen pulls the page away.
+    /// SwiftUI refocuses it if focus is only cleared; the source view sits
+    /// outside the scrolling content, so returning there moves nothing.
+    private func parkOffscreenFocus() {
+        guard let sourceView, let window = sourceView.window,
+              let focused = window.firstResponder as? NSView, let scroll = focused.enclosingScrollView else { return }
+        let clip = scroll.contentView
+        var visible = clip.bounds
+        visible.origin.y += scroll.contentInsets.top
+        visible.size.height -= scroll.contentInsets.top + scroll.contentInsets.bottom
+        if !visible.contains(clip.convert(focused.bounds, from: focused)) { window.makeFirstResponder(sourceView) }
     }
 
     func clicked(_ token: UUID, id: AnyHashable) {
@@ -396,7 +411,7 @@ private struct InfoPopoverAnchor: ViewModifier {
 private struct InfoPopoverSource: NSViewRepresentable {
     let presenter: InfoPopoverPresenter
     func makeNSView(context: Context) -> NSView {
-        let view = InfoPopoverAnchorView()
+        let view = InfoPopoverSourceView()
         presenter.sourceView = view
         return view
     }
@@ -404,6 +419,12 @@ private struct InfoPopoverSource: NSViewRepresentable {
     static func dismantleNSView(_ view: NSView, coordinator: ()) {
         // Keep weak reference clean on teardown; SwiftUI drops the view shortly after.
     }
+}
+
+final class InfoPopoverSourceView: NSView {
+    override var acceptsFirstResponder: Bool { true }
+    override var canBecomeKeyView: Bool { false }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
 
 private struct InfoPopoverAnchorRegistration: NSViewRepresentable {
