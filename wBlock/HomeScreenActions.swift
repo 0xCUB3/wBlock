@@ -52,6 +52,8 @@ final class ShortcutSceneDelegate: NSObject, UIWindowSceneDelegate {
             completionHandler(false)
             return
         }
+        // Update progress and the paused state show on Filters. A cold launch already starts there.
+        NotificationCenter.default.post(name: .wBlockSelectTabRequest, object: 0)
         HomeScreenActions.shared.pending = action
         completionHandler(true)
     }
