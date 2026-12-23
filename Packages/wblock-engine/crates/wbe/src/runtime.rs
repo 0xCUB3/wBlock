@@ -119,6 +119,9 @@ pub struct PagePayload {
     pub procedural: Vec<String>,
     /// Scriptlet calls, each `[name, args...]`, in rule order.
     pub scriptlets: Vec<Vec<String>>,
+    /// Indices into `scriptlets` of generic (non-site-specific) scriptlet calls.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub generic_scriptlets: Vec<usize>,
     /// True when a `$generichide` exception applies to the page.
     pub generichide: bool,
     #[serde(rename = "urlScoped")]
@@ -790,7 +793,7 @@ impl Scriptlets {
     /// `top`, the host of a subframe's top page, also selects `name>>` rules.
     /// `keys` must hold `host_keys(host)` on entry; this method may append
     /// regex and ancestor keys to it.
-    fn lookup(&self, host: &str, keys: &mut Vec<String>, top: Option<&str>, site_cosmetic: bool, generic_hides: bool) -> Vec<Vec<&str>> {
+    fn lookup(&self, host: &str, keys: &mut Vec<String>, top: Option<&str>, site_cosmetic: bool, generic_hides: bool) -> Vec<(Vec<&str>, bool)> {
         self.extend_regex_keys(host, keys);
         if let Some(top) = top.filter(|_| self.ancestors) {
             keys.extend(host_keys(top).into_iter().skip(1).map(|k| k + ">>"));
@@ -801,7 +804,11 @@ impl Scriptlets {
         let mut budget = LOOKUP_BUDGET;
         let mut chosen = Vec::with_capacity(spec_ids.len() + gen_ids.len());
         let mut seen = HashSet::with_capacity(spec_ids.len() + gen_ids.len());
-        for id in spec_ids.into_iter().chain(gen_ids) {
+        for (id, generic) in spec_ids
+            .into_iter()
+            .map(|id| (id, false))
+            .chain(gen_ids.into_iter().map(|id| (id, true)))
+        {
             if !seen.insert(id) {
                 continue;
             }
@@ -810,10 +817,13 @@ impl Scriptlets {
                 continue;
             }
             budget -= cost;
-            chosen.push(id);
+            chosen.push((id, generic));
         }
-        chosen.sort_unstable();
-        let mut calls: Vec<Vec<&str>> = chosen.into_iter().map(|id| self.call(id)).collect();
+        chosen.sort_unstable_by_key(|&(id, _)| id);
+        let mut calls: Vec<(Vec<&str>, bool)> = chosen
+            .into_iter()
+            .map(|(id, generic)| (self.call(id), generic))
+            .collect();
         // Pair matched response rules with Safari's player requests and watch mode.
         const REQUEST: &str = "trusted-youtube-player-request";
         if matches!(
@@ -822,7 +832,7 @@ impl Scriptlets {
         )
             && !all_scriptlets_excepted
             && !excepted.iter().any(|id| self.call(*id).as_slice() == [REQUEST])
-            && calls.iter().any(|call| {
+            && calls.iter().any(|(call, _)| {
                 call.len() == 4
                     && matches!(
                         call[0],
@@ -832,16 +842,16 @@ impl Scriptlets {
                     && call[2] == "\"no_ads\""
             })
         {
-            if !calls.iter().any(|call| call.as_slice() == [REQUEST]) {
-                calls.push(vec![REQUEST]);
+            if !calls.iter().any(|(call, _)| call.as_slice() == [REQUEST]) {
+                calls.push((vec![REQUEST], false));
             }
             let watch = [
                 "set-constant",
                 "ytcfg.data_.EXPERIMENT_FLAGS.web_streaming_watch",
                 "false",
             ];
-            if !calls.iter().any(|call| call == &watch) && !excepted.iter().any(|id| self.call(*id) == watch) {
-                calls.push(watch.to_vec());
+            if !calls.iter().any(|(call, _)| call == &watch) && !excepted.iter().any(|id| self.call(*id) == watch) {
+                calls.push((watch.to_vec(), false));
             }
         }
         calls
@@ -1134,7 +1144,7 @@ impl Engine {
             keys.truncate(base_len);
             let blocked = !scope.contains(ExceptionScope::DOC)
                 && self.blocks_popup(&host, &mut keys, target, scope.contains(ExceptionScope::GENERICBLOCK));
-            return PagePayload { hide: vec![], styles: vec![], procedural: vec![], scriptlets: vec![], generichide: false, url_scoped: true, scriptlets_host_wide: false, popup_blocked: Some(blocked) };
+            return PagePayload { hide: vec![], styles: vec![], procedural: vec![], scriptlets: vec![], generic_scriptlets: vec![], generichide: false, url_scoped: true, scriptlets_host_wide: false, popup_blocked: Some(blocked) };
         }
         let host = host_of(url).to_ascii_lowercase();
         let mut keys = host_keys(&host);
@@ -1149,13 +1159,16 @@ impl Engine {
             let top = top_url.map(|t| host_of(t).to_ascii_lowercase());
             self.scriptlets.lookup(&host, &mut keys, top.as_deref(), !specific_off, !generic_off)
         };
-        let (mut hide, mut styles, mut procedural, mut scriptlets) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
-        for call in calls {
+        let (mut hide, mut styles, mut procedural, mut scriptlets, mut generic_scriptlets) = (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
+        for (call, generic) in calls {
             let list = match call[0] {
                 "wbe:hide" => &mut hide,
                 "wbe:css" => &mut styles,
                 "wbe:procedural" => &mut procedural,
                 _ => {
+                    if generic {
+                        generic_scriptlets.push(scriptlets.len());
+                    }
                     scriptlets.push(call.into_iter().map(str::to_owned).collect());
                     continue;
                 }
@@ -1163,7 +1176,7 @@ impl Engine {
             if !elemhide { list.push(call[1].to_owned()); }
         }
         hide.sort_unstable();
-        PagePayload { hide, styles, procedural, scriptlets, generichide: elemhide || generic_off, url_scoped, scriptlets_host_wide: !document_by_url, popup_blocked: None }
+        PagePayload { hide, styles, procedural, scriptlets, generic_scriptlets, generichide: elemhide || generic_off, url_scoped, scriptlets_host_wide: !document_by_url, popup_blocked: None }
     }
     fn blocks_popup(&self, host: &str, keys: &mut Vec<String>, target: &str, genericblock: bool) -> bool {
         // As uBO, data: and blob: targets are tested too; about:blank is where
@@ -1770,12 +1783,13 @@ example.com##+js(set-constant, adsEnabled, false)
 
     #[test]
     fn runtime_hides_keep_class_id_generics_and_regex_domains() {
-        let text = "##.adbox\nexample.*#@#.adbox\n~example.*###top > .a\n/exampl[e]\\.com/##.adq\n[$domain=/^www\\.rx\\.(com|net)$/]##.x\n##.g\n/exampl[e]\\.com/#@#.g\n";
+        let text = "##.adbox\nexample.*#@#.adbox\n~/exampl[e]\\.com/###top > .a\n/exampl[e]\\.com/##.adq\n[$domain=/^www\\.rx\\.(com|net)$/]##.x\n##.g\n/exampl[e]\\.com/#@#.g\n";
         let (out, engine) = compiled(text, false);
         assert!(out.stats.dropped.is_empty(), "{:?}", out.stats.dropped);
-        assert_eq!(engine.lookup("https://other.com/").hide, ["#top > .a", ".adbox", ".g"]);
+        assert!(out.webkit.as_str().contains(".adbox"));
+        assert_eq!(engine.lookup("https://other.com/").hide, ["#top > .a", ".g"]);
         assert_eq!(engine.lookup("https://www.example.com/").hide, [".adq"]);
-        assert_eq!(engine.lookup("https://www.rx.net/").hide, ["#top > .a", ".adbox", ".g", ".x"]);
+        assert_eq!(engine.lookup("https://www.rx.net/").hide, ["#top > .a", ".g", ".x"]);
     }
 
     #[test]
@@ -2241,6 +2255,17 @@ example.com##.spaced:style(margin: 0 ! important; padding: 0 !important)
         assert!(eng.lookup("https://other.example/").scriptlets.is_empty());
         // 19F1BCNP: $top= popup allow is dropped rather than widening to every opener.
         assert!(popup_blocked("||ads.example^$popup\n@@||ads.example/ok^$popup,top=partner.example\n", "https://movies.example/", "https://ads.example/ok"));
+    }
+
+    #[test]
+    fn generic_scriptlet_indices_exclude_site_specific_calls() {
+        let eng = roundtrip("*,~skip.example##+js(set, g, 1)\n*,~skip.example##+js(set, g2, 1)\nexample.com##+js(set, s, 2)\nexample.com##+js(set, g, 1)\n");
+        let other = eng.lookup("https://other.example/");
+        assert_eq!((other.scriptlets.as_slice(), other.generic_scriptlets.as_slice()),
+            (&[call(&["set-constant", "g", "1"]), call(&["set-constant", "g2", "1"])][..], &[0usize, 1][..]));
+        let example = eng.lookup("https://example.com/");
+        assert_eq!(example.scriptlets, vec![call(&["set-constant", "g", "1"]), call(&["set-constant", "g2", "1"]), call(&["set-constant", "s", "2"])]);
+        assert_eq!(example.generic_scriptlets, vec![1]);
     }
 
 }

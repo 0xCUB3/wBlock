@@ -92,7 +92,7 @@ check_grep() {
   local label="$1"
   local pattern="$2"
   local file="$3"
-  if grep -q "${pattern}" "${file}"; then
+  if perl -0777 -e 'my $p = shift; my $s = <>; $s =~ s/\\\n//g; exit($s =~ /\Q$p\E/ ? 0 : 1)' "${pattern}" "${file}"; then
     success "${label}: found in $(basename "${file}")"
   else
     error "${label}: NOT found in $(basename "${file}")"

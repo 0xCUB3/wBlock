@@ -163,7 +163,7 @@
     try {
       if (expectedOrigin && location.origin !== expectedOrigin) return '';
       if (warm === null) {
-        try { localStorage.removeItem('__wblock_scriptlets_v1'); } catch (_) {}
+        try { if (localStorage.getItem('__wblock_scriptlets_v1') !== null) localStorage.removeItem('__wblock_scriptlets_v1'); } catch (_) {}
       } else if (warm && Array.isArray(warm.calls)) {
         try { localStorage.setItem('__wblock_scriptlets_v1', JSON.stringify(warm)); } catch (_) {}
       }
@@ -223,13 +223,16 @@
       return executeInFrame({ target, world: 'MAIN', injectImmediately: true, func, args: [{ name, args, engine: 'extension', version: '', verbose: false }, args] });
     }));
   };
-  const runScriptlets = async (target, calls, url, hostWide = false, incognito = false) => {
+  const runScriptlets = async (target, calls, url, config = null, incognito = false) => {
     const adguard = calls.filter(([name]) => name.startsWith(ADGUARD_PREFIX));
     const ubo = adguard.length > 0 ? calls.filter(([name]) => !name.startsWith(ADGUARD_PREFIX)) : calls;
     const expectedOrigin = httpOrigin(url) || '';
     const isTopFrame = Array.isArray(target?.frameIds) && target.frameIds.length === 1 && target.frameIds[0] === 0;
+    const hostWide = config?.scriptlets_host_wide === true;
+    const warmSource = Array.isArray(config?.scriptlets) ? config.scriptlets : calls;
+    const genericSet = config?.generic_scriptlets?.length ? new Set(config.generic_scriptlets) : null;
     const warmCalls = isTopFrame && !incognito
-      ? ubo.filter(([name]) => typeof name === 'string' && name && !name.startsWith('trusted-'))
+      ? warmSource.filter(([name], i) => typeof name === 'string' && name && !name.startsWith(ADGUARD_PREFIX) && !name.startsWith('trusted-') && !genericSet?.has(i))
       : [];
     const warmRegistration = isTopFrame && !incognito && url ? syncWarmScriptlets(url, warmCalls) : null;
     const pending = adguard.map(async call => ((await runAdguardCalls(target, [call], expectedOrigin))[0] ? [] : [call]));
@@ -339,7 +342,7 @@
     const partitioned = partitionProcedural(procedural);
     if (frameId === 0 && !incognito && url) syncWarmProcedural(url, partitioned.isolated);
     const pending = [
-      runScriptlets(target, configuration.scriptlets || [], url, configuration.scriptlets_host_wide === true, incognito)
+      runScriptlets(target, configuration.scriptlets || [], url, configuration, incognito)
     ];
     // WebKit insertCSS with non-zero frameIds leaks user stylesheets into the top frame (WebKit bug 262491),
     // defeating top-frame #@# exceptions when third-party iframes load. Subframes apply styles in-frame instead.
@@ -2036,8 +2039,7 @@
       const exact = cacheKey(sender.url, topUrl);
       const cachedConfig = cache.get(exact) || (hostKey(sender.url, topUrl) && cache.get(hostKey(sender.url, topUrl)));
       const failedScriptlets = await runScriptlets(
-        { tabId, frameIds: [sender.frameId] }, items, sender.url,
-        cachedConfig?.scriptlets_host_wide === true, sender.tab?.incognito === true
+        { tabId, frameIds: [sender.frameId] }, items, sender.url, cachedConfig, sender.tab?.incognito === true
       );
       return { injected: failedScriptlets.length === 0, failedScriptlets };
     }

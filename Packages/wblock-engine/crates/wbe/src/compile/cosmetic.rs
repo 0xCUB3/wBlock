@@ -67,14 +67,14 @@ pub(super) fn compile(
     let keys: Vec<&[Entry]> = entries.chunk_by(|a, b| a.key == b.key).collect();
     let resolved_all = super::parallel_indices(keys.len(), |i| {
         let (hs, es) = keys[i].split_at(keys[i].partition_point(|e| !e.rule.exception));
-        resolve(hs, es)
+        resolve(hs, es, safari)
     });
     let mut resolved: Vec<(&str, Vec<(Tier, Trigger)>)> = Vec::new();
-    for (entries, triggers) in keys.into_iter().zip(resolved_all) {
-        match triggers {
-            Some(triggers) => resolved.push((entries[0].key.0, triggers)),
-            None => runtime_lines.extend(entries.iter().map(|e| e.rule.raw.as_str())),
+    for (entries, (triggers, rt_lines)) in keys.into_iter().zip(resolved_all) {
+        if !triggers.is_empty() {
+            resolved.push((entries[0].key.0, triggers));
         }
+        runtime_lines.extend(rt_lines);
     }
 
     // A specific copy of a generic hide is kept: `$generichide` cancels only
@@ -141,41 +141,44 @@ struct Scope<'a> {
     hosts: Vec<&'a str>,
     entities: Vec<&'a str>,
     excludes: Vec<&'a str>,
+    exclude_entities: Vec<&'a str>,
     skip: Vec<&'a str>,
+    skip_entities: Vec<&'a str>,
     path: Option<&'a str>,
+}
+
+fn split_domains(list: &[DomainMatcher]) -> Option<(Vec<&str>, Vec<&str>)> {
+    let (mut hosts, mut entities) = (Vec::new(), Vec::new());
+    for matcher in list {
+        match matcher {
+            DomainMatcher::Hostname(h) if h.is_ascii() => hosts.push(h.as_str()),
+            DomainMatcher::Entity(e) if e.is_ascii() => entities.push(e.as_str()),
+            _ => return None,
+        }
+    }
+    Some((hosts, entities))
 }
 
 impl<'a> Scope<'a> {
     fn of(rule: &'a CosmeticRule) -> Option<Self> {
-        let ascii_hosts = |list: &'a [DomainMatcher]| -> Option<Vec<&'a str>> {
-            list.iter()
-                .map(|m| match m { DomainMatcher::Hostname(h) if h.is_ascii() => Some(h.as_str()), _ => None })
-                .collect()
-        };
-        let mut scope = Scope { path: rule.matches_path.as_deref(), ..Self::default() };
-        for matcher in &rule.domains.include {
-            match matcher {
-                DomainMatcher::Hostname(h) if h.is_ascii() => scope.hosts.push(h),
-                DomainMatcher::Entity(e) if e.is_ascii() => scope.entities.push(e),
-                _ => return None,
-            }
-        }
-        scope.excludes = ascii_hosts(&rule.domains.exclude)?;
-        scope.skip = ascii_hosts(&rule.domains.skip)?;
-        Some(scope)
+        let (hosts, entities) = split_domains(&rule.domains.include)?;
+        let (excludes, exclude_entities) = split_domains(&rule.domains.exclude)?;
+        let (skip, skip_entities) = split_domains(&rule.domains.skip)?;
+        Some(Scope { hosts, entities, excludes, exclude_entities, skip, skip_entities, path: rule.matches_path.as_deref() })
     }
 
-    fn is_generic(&self) -> bool {
-        self.hosts.is_empty() && self.entities.is_empty()
-    }
+    fn is_generic(&self) -> bool { self.hosts.is_empty() && self.entities.is_empty() }
+    fn has_excludes(&self) -> bool { !self.excludes.is_empty() || !self.exclude_entities.is_empty() }
+    fn has_skip(&self) -> bool { !self.skip.is_empty() || !self.skip_entities.is_empty() }
 }
 
-/// One Safari trigger. `Generic` and `Unless` apply to every page, so they
-/// are generic hides. The rest are specific.
+/// One Safari trigger. `Generic`, `Unless`, and `UnlessTopUrl` apply to every
+/// page, so they are generic hides. The rest are specific.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 enum Trigger {
     Generic,
     Unless(Vec<String>),
+    UnlessTopUrl(Vec<String>),
     IfDomain(Vec<String>),
     Url(String, bool),
 }
@@ -189,6 +192,7 @@ impl Trigger {
         match self {
             Trigger::Generic => return trigger,
             Trigger::Unless(d) => trigger.unless_domain = Some(d.clone()),
+            Trigger::UnlessTopUrl(u) => trigger.unless_top_url = Some(u.clone()),
             Trigger::IfDomain(d) => trigger.if_domain = Some(d.clone()),
             Trigger::Url(r, case_sensitive) => {
                 trigger.url_filter = r.clone();
@@ -204,105 +208,120 @@ impl Trigger {
     }
 }
 
-/// Resolves the hides and exceptions of one key. Returns the triggers the
-/// hides keep, or `None` when the key must go to the runtime.
-fn resolve(hides: &[Entry], exceptions: &[Entry]) -> Option<Vec<(Tier, Trigger)>> {
-    let mut excepted_hosts = Vec::new();
-    let mut global = false;
+/// Resolves the hides and exceptions of one key into native triggers and any
+/// rules that still need the runtime.
+fn resolve<'a>(
+    hides: &[Entry<'a>],
+    exceptions: &[Entry<'a>],
+    safari: SafariVersion,
+) -> (Vec<(Tier, Trigger)>, Vec<&'a str>) {
+    let all_runtime = || (Vec::new(), hides.iter().chain(exceptions).map(|e| e.rule.raw.as_str()).collect());
+    if exceptions.iter().any(|e| e.scope.as_ref().is_some_and(|s| s.is_generic() && !s.has_excludes() && !s.has_skip())) {
+        return (Vec::new(), Vec::new());
+    }
+
+    let mut excepted_hosts: Vec<&'a str> = Vec::new();
+    let mut excepted_entities: Vec<&'a str> = Vec::new();
     for exception in exceptions {
-        let scope = exception.scope.as_ref()?;
-        if !scope.excludes.is_empty() || !scope.skip.is_empty() {
-            return None;
-        }
-        // A wildcard exception only needs Scripts if it can affect a hide.
-        // Compare the registrable label, including for multi-label suffixes.
-        // Keep unknown, generic and potentially overlapping scopes together.
-        if !scope.entities.is_empty() {
-            for hide in hides {
-                let target = hide.scope.as_ref()?;
-                if target.hosts.is_empty() || !target.entities.is_empty() {
-                    return None;
-                }
-                for host in &target.hosts {
-                    let (label, _) = crate::registrable_domain(host)?.split_once('.')?;
-                    if scope.entities.iter().any(|entity| within(entity, label)) {
-                        return None;
-                    }
-                }
-            }
-        }
-        if scope.is_generic() {
-            global = true;
-        }
+        let Some(scope) = exception.scope.as_ref().filter(|s| !s.has_excludes() && !s.has_skip()) else {
+            return all_runtime();
+        };
         excepted_hosts.extend(&scope.hosts);
+        excepted_entities.extend(&scope.entities);
     }
-    if global {
-        return Some(Vec::new());
-    }
-    // uBO compiles a negated hostname of a hide as an exception on that
-    // hostname, so it lifts every hide of the key there. That exception is
-    // turned off with the hide on user-excluded (`skip`) sites.
+
+    // uBO compiles a negated domain of a hide as an exception on that domain,
+    // so it lifts every hide of the key there. That exception is turned off
+    // with the hide on user-excluded (`skip`) sites.
     for hide in hides {
-        let scope = hide.scope.as_ref()?;
-        if scope.skip.is_empty() {
+        let Some(scope) = hide.scope.as_ref() else {
+            if !hide.rule.domains.exclude.is_empty() {
+                return all_runtime();
+            }
+            continue;
+        };
+        if !scope.has_skip() {
             excepted_hosts.extend(&scope.excludes);
-        } else if !scope.excludes.is_empty() {
+            excepted_entities.extend(&scope.exclude_entities);
+        } else if scope.has_excludes() {
+            if !scope.exclude_entities.is_empty() || !scope.skip_entities.is_empty() {
+                return all_runtime();
+            }
             let skipped: HostSet = scope.skip.iter().collect();
             for host in &scope.excludes {
-                if skipped.covers(host) {
-                    continue;
-                }
-                if skipped.related(host) {
-                    return None;
-                }
+                if skipped.covers(host) { continue; }
+                if skipped.related(host) { return all_runtime(); }
                 excepted_hosts.push(*host);
             }
         }
     }
 
     let excepted: HostSet = excepted_hosts.iter().collect();
+    let entity_overlaps = |host: &str| {
+        !excepted_entities.is_empty()
+            && match crate::registrable_domain(host).and_then(|r| r.split_once('.')) {
+                Some((label, _)) => excepted_entities.iter().any(|entity| within(entity, label)),
+                None => true,
+            }
+    };
+
     let mut triggers = Vec::new();
+    let mut runtime_hides = Vec::new();
     let mut generic_done = false;
     for hide in hides {
-        let mut scope = hide.scope.clone()?;
+        let Some(mut scope) = hide.scope.clone() else {
+            runtime_hides.push(hide);
+            continue;
+        };
+        let is_plain_generic = scope.is_generic() && !scope.has_skip();
         if scope.is_generic() {
-            if scope.skip.is_empty() {
-                if generic_done {
-                    continue;
-                }
-                generic_done = true;
+            if is_plain_generic && generic_done {
+                continue;
             }
             scope.excludes = excepted_hosts.clone();
             scope.excludes.append(&mut scope.skip);
+            scope.exclude_entities = excepted_entities.clone();
+            scope.exclude_entities.append(&mut scope.skip_entities);
         } else {
-            if !scope.skip.is_empty() {
-                return None;
+            if scope.has_skip() {
+                runtime_hides.push(hide);
+                continue;
             }
             scope.excludes.clear();
-            if !excepted.is_empty() {
-                if !scope.entities.is_empty() {
-                    return None;
+            scope.exclude_entities.clear();
+            if !excepted.is_empty() || !excepted_entities.is_empty() {
+                if !scope.entities.is_empty()
+                    || scope.hosts.iter().any(|h| !excepted.covers(h) && (excepted.related(h) || entity_overlaps(h)))
+                {
+                    runtime_hides.push(hide);
+                    continue;
                 }
                 let had_hosts = !scope.hosts.is_empty();
-                for host in &scope.hosts {
-                    if excepted.covers(host) {
-                        continue;
-                    }
-                    if excepted.related(host) {
-                        // Pages under the excepted host would need an unless-domain
-                        // on a domain-specific trigger, which Safari cannot combine.
-                        return None;
-                    }
-                }
                 scope.hosts.retain(|host| !excepted.covers(host));
                 if had_hosts && scope.hosts.is_empty() {
                     continue;
                 }
             }
         }
-        triggers.extend(scope_triggers(&scope, hide.key.0)?);
+        match scope_triggers(&scope, hide.key.0, safari) {
+            Some(t) => {
+                triggers.extend(t);
+                generic_done |= is_plain_generic;
+            }
+            None => runtime_hides.push(hide),
+        }
     }
-    Some(triggers)
+
+    if runtime_hides.is_empty() {
+        return (triggers, Vec::new());
+    }
+    if hides.iter().filter(|h| !h.rule.domains.exclude.is_empty()).count()
+        > runtime_hides.iter().filter(|h| !h.rule.domains.exclude.is_empty()).count()
+    {
+        return all_runtime();
+    }
+    let rt = runtime_hides.into_iter().chain(exceptions).map(|e| e.rule.raw.as_str()).collect();
+    (triggers, rt)
 }
 
 /// `child` is `parent` or one of its subdomains.
@@ -317,15 +336,35 @@ fn within(child: &str, parent: &str) -> bool {
 /// Cap on selector + `:matches-path()` bytes copied across per-entity / per-host url-filter triggers.
 const MAX_REPEATED_BYTES: usize = 1 << 16;
 
-fn scope_triggers(scope: &Scope, selector: &str) -> Option<Vec<(Tier, Trigger)>> {
+fn unless_top_urls(hosts: &[&str], entities: &[&str]) -> Option<Vec<String>> {
+    let mut urls = Vec::with_capacity(hosts.len() + entities.len());
+    for d in domains(hosts) {
+        urls.push(super::regex::host_top_url(&d)?);
+    }
+    let mut entities = entities.to_vec();
+    entities.sort_unstable();
+    entities.dedup();
+    for e in entities {
+        urls.extend(super::regex::domain_top_url(&DomainMatcher::Entity(e.to_string()))?);
+    }
+    urls.sort_unstable();
+    urls.dedup();
+    Some(urls)
+}
+
+fn scope_triggers(scope: &Scope, selector: &str, safari: SafariVersion) -> Option<Vec<(Tier, Trigger)>> {
     let path = scope.path;
     let case_sensitive = path.is_some();
     if scope.is_generic() {
-        let trigger = match (path, scope.excludes.is_empty()) {
-            (None, true) => Trigger::Generic,
-            (None, false) => Trigger::Unless(domains(&scope.excludes)),
-            (Some(_), true) => Trigger::Url(url_regex(ANY_HOST, path)?, true),
-            (Some(_), false) => return None,
+        let trigger = match (path, scope.has_excludes()) {
+            (None, false) => Trigger::Generic,
+            (None, true) if scope.exclude_entities.is_empty() => Trigger::Unless(domains(&scope.excludes)),
+            (None, true) if safari.at_least(15, 0) => {
+                Trigger::UnlessTopUrl(unless_top_urls(&scope.excludes, &scope.exclude_entities)?)
+            }
+            (None, true) => return None,
+            (Some(_), false) => Trigger::Url(url_regex(ANY_HOST, path)?, true),
+            (Some(_), true) => return None,
         };
         return Some(vec![(Tier::GenericHide, trigger)]);
     }
@@ -862,7 +901,11 @@ mod tests {
     }
 
     #[test]
-    fn entity_exclude_goes_to_runtime() { assert_runtime(&[hide(".a").off("example.*")], &["~example.*##.a"]); }
+    fn entity_exclude_uses_unless_top_url_from_safari_15() {
+        let (out, runtime) = run_at(&[hide(".a").off("example.*")], safari(17, 0));
+        assert!(runtime.is_empty() && out.contains(r#""unless-top-url":["^[a-z]+://([a-z0-9._-]+\\.)?example\\.(com?\\.)?[^:/.]+[/:?#]"]"#), "{out}");
+        assert_eq!(run_at(&[hide(".a").off("example.*")], safari(14, 0)), ("[]".into(), vec!["~example.*##.a".into()]));
+    }
     #[test]
     fn regex_domain_goes_to_runtime() { assert_runtime(&[hide(".a").on("/ex.*le/")], &["/ex.*le/##.a"]); }
     #[test]
@@ -1011,8 +1054,29 @@ mod tests {
             let (native, runtime) = run(&[hide(".ad").on(domain), exc(".ad").on("news.example.*")]);
             assert_eq!((native.as_str(), runtime.len()), ("[]", 2), "{domain}");
         }
-        assert_eq!((run(&[hide(".ad"), exc(".ad").on("other.*")]).0.as_str(), run(&[hide(".ad"), exc(".ad").on("other.*")]).1.len()), ("[]", 2));
+        let (native, runtime) = run(&[hide(".ad"), exc(".ad").on("other.*")]);
+        assert!(runtime.is_empty() && native.contains(r#""unless-top-url":["^[a-z]+://([a-z0-9._-]+\\.)?other\\.(com?\\.)?[^:/.]+[/:?#]"]"#), "{native}");
+        assert_eq!((run_at(&[hide(".ad"), exc(".ad").on("other.*")], safari(14, 0)).0.as_str(), run_at(&[hide(".ad"), exc(".ad").on("other.*")], safari(14, 0)).1.len()), ("[]", 2));
         assert_eq!(run(&[hide(".ad").on("example.com"), exc(".ad").on("other.*").on("example.com")]), ("[]".into(), vec![]));
+    }
+
+    #[test]
+    fn generic_hide_mixed_exceptions_and_sibling_specific_hides() {
+        let (out, rt) = run(&[hide(".ad"), exc(".ad").on("a.com"), exc(".ad").on("b.*")]);
+        assert!(rt.is_empty() && out.contains(r#""unless-top-url":["^[a-z]+://([a-z0-9._-]+\\.)?a\\.com[/:?#]","^[a-z]+://([a-z0-9._-]+\\.)?b\\.(com?\\.)?[^:/.]+[/:?#]"]"#), "{out}");
+        assert_eq!(run_at(&[hide(".ad"), exc(".ad").on("a.com"), exc(".ad").on("b.*")], safari(14, 0)).1.len(), 3);
+
+        let (out, rt) = run(&[hide(".ad"), hide(".ad").on("example.com"), exc(".ad").on("sub.example.com")]);
+        assert!(out.contains(r#""unless-domain":["*sub.example.com"]"#), "{out}");
+        assert_eq!(rt, vec!["example.com##.ad", "sub.example.com#@#.ad"]);
+
+        let (out, rt) = run(&[hide(".ad"), hide(".ad").on("example.com").off("sub.example.com")]);
+        assert!(out.contains(r#""unless-domain":["*sub.example.com"]"#), "{out}");
+        assert_eq!(rt, vec!["example.com,~sub.example.com##.ad"]);
+
+        assert_eq!(run(&[hide(".ad"), exc(".ad").on("example.*"), exc(".ad")]), ("[]".into(), vec![]));
+        assert_runtime(&[hide(".ad").off("sub.example.com"), hide(".ad").on("example.com")], &["example.com##.ad", "~sub.example.com##.ad"]);
+        assert_runtime(&[hide(".ad"), hide(".ad").off("sub.example.com"), hide(".ad").on("example.com")], &["##.ad", "example.com##.ad", "~sub.example.com##.ad"]);
     }
 
     #[test]

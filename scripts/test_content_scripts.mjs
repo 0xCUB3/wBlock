@@ -58,6 +58,24 @@ const backgroundSource = readRepo("wBlock Scripts (iOS)", "Resources", "backgrou
     styled.styles.length === 1
       && styled.styles[0].textContent === '@media (max-width: 768px) { [data-wblock-r-0="1"] { margin: 0 !important; } }'
       && empty.styles.length === 0 && empty.scripts.length === 0 && empty.applied.length === 0);
+
+  let observerCb = null, queryCalls = 0;
+  const throttled = makeContentHarness({
+    source: contentSource, href: "about:blank", readyState: "loading", fakeTimers: true,
+    sendMessage: (m) => (m?.type === "InitContentScript" ? { type: "InitContentScript", disabled: false, paused: false, payload: { css: [".ad-slot"] } } : {}),
+  });
+  throttled.sandbox.MutationObserver = class { constructor(cb) { observerCb = cb; } observe() {} };
+  throttled.document.querySelectorAll = () => (queryCalls += 1, [{ getAttribute: () => null, setAttribute() {} }]);
+  await settle();
+  observerCb?.([{ addedNodes: [{ nodeType: 3 }, throttled.styles()[0]], removedNodes: [{ nodeType: 1 }] }]);
+  await throttled.timers.advance(20);
+  const afterIgnored = queryCalls;
+  observerCb?.([{ addedNodes: [{ nodeType: 1 }] }]);
+  observerCb?.([{ addedNodes: [{ nodeType: 1 }] }]);
+  const beforeRaf = queryCalls;
+  await throttled.timers.advance(1);
+  check("blank frame observer ignores non-element/own-style mutations and coalesces element bursts into one rAF pass",
+    afterIgnored === 1 && beforeRaf === 1 && queryCalls === 2);
 }
 
 // 2. InitContentScript authoritative handoff & error suppressing removeparam
