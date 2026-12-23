@@ -100,6 +100,10 @@ enum BuiltInUserScripts {
         return false
     }
 
+    static func isRedirectGuard(_ script: UserScript) -> Bool {
+        !script.isLocal && script.url?.absoluteString == redirectGuardURL
+    }
+
     static func isSupportedOnCurrentOS(url: URL?) -> Bool {
         guard let source = url?.absoluteString else { return true }
         if source == redirectGuardURL {

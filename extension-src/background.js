@@ -1256,7 +1256,7 @@
   const isRegisteredScriptCurrent = (existing, active, spec, checkRuntime = false) => (!active ? !existing : Boolean(
     existing && sameStringList(existing.js, spec.js) && sameStringList(existing.matches, spec.matches)
     && sameStringList(existing.excludeMatches, spec.excludeMatches)
-    && (!checkRuntime || (existing.world === spec.world && existing.allFrames === spec.allFrames && existing.runAt === spec.runAt))
+    && (!checkRuntime || ((existing.world ?? "ISOLATED") === spec.world && existing.allFrames === spec.allFrames && existing.runAt === spec.runAt))
   ));
   const reRegisterUserscriptsScript = () => {
     if (!canRegisterNoAutoplay || userScriptsActiveState !== true) return Promise.resolve(false);
@@ -1298,7 +1298,6 @@
         : REDIRECT_GUARD_DEFAULT_MATCHES;
       const redirectGuardActive = response.redirectGuardActive === true && redirectGuardMatches.length > 0
         && !redirectGuardMatches.includes("<all_urls>")
-        && redirectGuardExcludedHosts.length <= ZAPPER_MAX_EXPLICIT_HOSTS
         && redirectGuardExcludedHosts.every(zapperMatchPatternForHost);
       const redirectGuardExcludeMatches = [
         ...CLOUDFLARE_CHALLENGE_EXCLUDES, ...REDIRECT_GUARD_DEFAULT_EXCLUDES,
@@ -1367,7 +1366,7 @@
           }
         }
         const existingRG = byId.get(REDIRECT_GUARD_SCRIPT_ID);
-        const rgSpec = { id: REDIRECT_GUARD_SCRIPT_ID, js: ["redirect-guard.js"], matches: redirectGuardMatches, excludeMatches: redirectGuardExcludeMatches, allFrames: false, runAt: "document_start", world: "MAIN" };
+        const rgSpec = { id: REDIRECT_GUARD_SCRIPT_ID, js: ["redirect-guard.js"], matches: redirectGuardMatches, excludeMatches: redirectGuardExcludeMatches, allFrames: false, runAt: "document_start", world: "ISOLATED" };
         if ((reRegister && redirectGuardActive) || !isRegisteredScriptCurrent(existingRG, redirectGuardActive, rgSpec, true)) {
           if (existingRG) await browser.scripting.unregisterContentScripts({ ids: [REDIRECT_GUARD_SCRIPT_ID] }).catch(() => {});
           if (redirectGuardActive) {
@@ -1612,6 +1611,13 @@
       const height = network.expensive ? prefs.youtubeMobile : prefs.youtubeWifi;
       if (height) await browser.scripting.executeScript({ target: { tabId: sender.tab.id, frameIds: [0] }, world: 'MAIN', func: applyYouTubeQuality, args: [height] }).catch(() => {});
       return;
+    }
+    if (action === "wblock:alwaysAllowRedirects") {
+      const host = sender?.tab && sender.frameId === 0 ? frameHttpHost(sender) : "";
+      if (!host) return { ok: false };
+      const response = await sendPriorityNativeMessage({ action: "alwaysAllowRedirects", host });
+      await syncDynamicContentScripts(true);
+      return { ok: response?.ok === true };
     }
     if (action === "wblock:noAutoplay:injectGate") {
       const tabId = sender?.tab?.id;

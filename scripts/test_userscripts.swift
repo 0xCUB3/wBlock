@@ -1183,6 +1183,23 @@ struct UserScriptsSuite {
             expect(await send(["action": "setUserScriptSiteDisabledState", "scriptId": scriptA.id.uuidString, "host": "classroom.google.com", "disabled": false])["ok"] as? Bool == true, "enable subdomain")
             expect(!ext.isUserScript(scriptA, disabledOnHost: "classroom.google.com"), "enabling subdomain clears covering parent (#1220)")
 
+            // The bundled redirect guard replaces its downloaded copy; "Always Allow" is its per-site switch.
+            var guardScript = makeLocalUS(BuiltInUserScripts.redirectGuardName, content: "// ==UserScript==\n// @name Cross-Site Redirect Protection\n// @match *://*/*\n// ==/UserScript==\n1;", enabled: true)
+            guardScript.isLocal = false; guardScript.url = URL(string: BuiltInUserScripts.redirectGuardURL)
+            try guardScript.content.write(to: scripts.appendingPathComponent("\(guardScript.id.uuidString).user.js"), atomically: true, encoding: .utf8)
+            _ = await appData.replaceUserScripts(app.userScripts.filter { !BuiltInUserScripts.isRedirectGuard($0) } + [guardScript]); _ = await appData.saveDataImmediately()
+            let shop = await send(["action": "getUserScripts", "url": "https://shop.example/", "isTopFrame": true])["userScripts"] as? [[String: Any]] ?? []
+            expect(ext.userScript(withId: guardScript.id) != nil && !shop.contains { $0["id"] as? String == guardScript.id.uuidString }, "downloaded redirect guard is not injected")
+            expect(await send(["action": "alwaysAllowRedirects", "host": ""])["ok"] as? Bool != true, "always allow needs a host")
+            expect(await send(["action": "alwaysAllowRedirects", "host": "shop.example"])["ok"] as? Bool == true, "always allow saves")
+            _ = await appData.refreshFromDiskIfModified(forceRead: true)
+            expectEqual(appData.getUserScriptDisabledHosts(forScriptID: guardScript.id.uuidString), ["shop.example"], "always allow is the script's own site setting")
+            if BuiltInUserScripts.supportsNavigationAPI {
+                WebExtensionRequestHandler.dataManagerOverrideForTesting = appData
+                defer { WebExtensionRequestHandler.dataManagerOverrideForTesting = nil }
+                expect((await send(["action": "getDynamicScriptsState"])["redirectGuardExcludedHosts"] as? [String] ?? []).contains("shop.example"), "guard skips the allowed site")
+            }
+
             // Extension read-only mode, userScriptsRevision stability, coalesced refresh, and lazy resources
             let roStore = ProtobufDataManager.makeIsolatedForTesting(dataDirectoryURL: data)
             await roStore.loadData()

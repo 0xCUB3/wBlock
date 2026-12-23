@@ -195,6 +195,7 @@ public enum WebExtensionRequestHandler {
             case "setUserScriptsSiteDisabled": handleSetUserScriptsSiteDisabled(message: message, context: context); return
             case "setUserScriptSiteDisabledState": handleSetUserScriptSiteDisabledState(message: message, context: context); return
             case "gmXmlhttpRequestNative", "gmXmlhttpRequest": handleNativeGMXmlhttpRequest(message: message, context: context); return
+            case "alwaysAllowRedirects": handleAlwaysAllowRedirects(message: message, context: context); return
             case "getBlockingPausedState": reply(context, blockingPausedStatePayload()); return
             case "getPopupState": handleGetPopupState(message: message, context: context); return
             case "resumeBlocking": handleResumeBlocking(context: context); return
@@ -1196,7 +1197,8 @@ public enum WebExtensionRequestHandler {
         let userScriptManager = activeUserScriptManager
         await userScriptManager.refreshFromDiskForExecution(alreadyRefreshedDataManager: refreshedDataManager)
         let payloadMutationRevision = userScriptManager.payloadMutationRevision
-        let matchedScripts = userScriptManager.getEnabledUserScriptsForURL(urlString)
+        // The extension's own redirect-guard.js runs in place of the downloaded copy.
+        let matchedScripts = userScriptManager.getEnabledUserScriptsForURL(urlString).filter { !BuiltInUserScripts.isRedirectGuard($0) }
         let userScripts = matchedScripts.filter { !$0.noframes || message["isTopFrame"] as? Bool == true }
 
         let documentStartInlineCap = max(maxInlineContentBytes, Self.documentStartInlineContentCap)
@@ -1412,6 +1414,20 @@ public enum WebExtensionRequestHandler {
             await manager.refreshFromDiskForExecution()
             let ok = await manager.setUserScript(withId: scriptID, disabledOnHost: host, disabled: disabled, includingParents: true)
             reply(context, ok ? ["ok": true] : ["ok": false, "error": "Userscript not found"])
+        }
+    }
+
+    /// "Always Allow" on the blocked-redirect banner turns the script off for that
+    /// site, the same setting as its switch in the popup, so it syncs and can be undone there.
+    private static func handleAlwaysAllowRedirects(message: [String: Any?], context: NSExtensionContext) {
+        let host = trimmed(message, "host")
+        Task { @MainActor in
+            let manager = activeUserScriptManager
+            await manager.refreshFromDiskForExecution()
+            guard let script = manager.userScripts.first(where: BuiltInUserScripts.isRedirectGuard) else {
+                replyError(context, "Userscript not found"); return
+            }
+            reply(context, ["ok": await manager.setUserScript(withId: script.id, disabledOnHost: host, disabled: true)])
         }
     }
 
@@ -1809,7 +1825,7 @@ public enum WebExtensionRequestHandler {
         var redirectGuardActive = false, redirectGuardOnlySelected = false
         var redirectGuardAllowedHosts: [String] = [], redirectGuardExcludedHosts: [String] = []
         if BuiltInUserScripts.supportsNavigationAPI,
-           let script = userScripts.first(where: { $0.isEnabled && !$0.isLocal && $0.url?.absoluteString == BuiltInUserScripts.redirectGuardURL }) {
+           let script = userScripts.first(where: { $0.isEnabled && BuiltInUserScripts.isRedirectGuard($0) }) {
             let siteAccess = manager.userScriptSiteAccess(forScriptID: script.id.uuidString)
             let disabledHosts = manager.getUserScriptDisabledHosts()[script.id.uuidString] ?? []
             redirectGuardExcludedHosts = Set((disabledHosts + manager.userScriptsDisabledSites + manager.disabledSites).compactMap(DisabledSitesNormalizer.normalizedDomain)).sorted()

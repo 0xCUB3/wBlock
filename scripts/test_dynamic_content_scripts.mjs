@@ -230,17 +230,33 @@ for (const [label, bgPath] of BACKGROUND_FILES) {
         && h.contextMenus.updateCalls.length >= 2);
   }
 
-  // 5b. Cross-Site Redirect Protection MAIN-world document_start registration
+  // 5b. Cross-Site Redirect Protection isolated-world document_start registration
   {
+    const allowed = [];
     const h = loadDynamicBg({
       source,
       dynamicState: {
         userScriptsActive: true, redirectGuardActive: true, redirectGuardOnlySelected: false,
         redirectGuardAllowedHosts: [], redirectGuardExcludedHosts: ["trusted.example"],
       },
+      // Left by versions that ran the guard in the page's own world.
+      initialRegisteredScripts: [{ id: "wblock-redirect-guard", js: ["redirect-guard.js"], matches: ["http://*/*", "https://*/*"], allFrames: false, runAt: "document_start", world: "MAIN" }],
+      nativeHandler: (m) => {
+        if (m.action !== "alwaysAllowRedirects") return undefined;
+        allowed.push(m.host);
+        h.setDynamicState({ redirectGuardExcludedHosts: [m.host, ...Array.from({ length: 130 }, (_, i) => `s${i}.example`)] });
+        return { ok: true };
+      },
     });
     await settle(20);
     const rg = h.getRegistered().find((s) => s.id === "wblock-redirect-guard");
+    const page = { tab: { id: 5 }, frameId: 0, url: "https://portal.example/login" };
+    const allowReply = await h.onMessage({ action: "wblock:alwaysAllowRedirects", host: "forged.example" }, page);
+    const frameReply = await h.onMessage({ action: "wblock:alwaysAllowRedirects" }, { ...page, frameId: 3, url: "https://ad.example/" });
+    const rgAllowed = h.getRegistered().find((s) => s.id === "wblock-redirect-guard");
+    check(`[${label}] Always Allow saves only the top page's own host and stops the guard there, past 128 sites`,
+      allowReply?.ok === true && frameReply?.ok === false && JSON.stringify(allowed) === '["portal.example"]'
+        && rgAllowed?.excludeMatches.includes("*://*.portal.example/*") && rgAllowed.excludeMatches.includes("*://*.s129.example/*"));
     h.setDynamicState({ redirectGuardOnlySelected: true, redirectGuardAllowedHosts: ["only-here.example"], redirectGuardExcludedHosts: [] });
     h.pushNativePort({ action: "wblock:userscriptsChanged" });
     await settle(20);
@@ -248,9 +264,9 @@ for (const [label, bgPath] of BACKGROUND_FILES) {
     h.setDynamicState({ userScriptsActive: false, redirectGuardActive: false, redirectGuardOnlySelected: false, redirectGuardAllowedHosts: [] });
     h.pushNativePort({ action: "wblock:userscriptsChanged" });
     await settle(20);
-    check(`[${label}] redirect guard registers MAIN document_start, honors host scoping, and unregisters`,
+    check(`[${label}] redirect guard registers isolated document_start, honors host scoping, and unregisters`,
       JSON.stringify(rg?.js) === '["redirect-guard.js"]' && JSON.stringify(rg?.matches) === '["http://*/*","https://*/*"]'
-        && rg?.world === "MAIN" && rg?.runAt === "document_start" && rg?.allFrames === false
+        && rg?.world === "ISOLATED" && rg?.runAt === "document_start" && rg?.allFrames === false
         && rg.excludeMatches.includes("*://*.trusted.example/*") && rg.excludeMatches.includes("*://challenges.cloudflare.com/*")
         && rg.excludeMatches.includes("*://search.brave.com/go/*")
         && rg.excludeMatches.includes("*://youtube.com/redirect*") && rg.excludeMatches.includes("*://*.youtube.com/redirect*")

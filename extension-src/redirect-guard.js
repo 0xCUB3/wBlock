@@ -209,6 +209,7 @@
     var bannerBar = null;
     var bannerScaleCleanup = null;
     var pendingUrl = null;
+    var pendingFormData = null;
     var blockedCount = 0;
 
     function computeBannerScale() {
@@ -235,6 +236,7 @@
 
     function dismissBanner() {
         pendingUrl = null;
+        pendingFormData = null;
         blockedCount = 0;
         if (bannerScaleCleanup) {
             bannerScaleCleanup();
@@ -246,10 +248,45 @@
         bannerBar = null;
     }
 
-    function proceedTo(url) {
+    // Saved by the extension as this script's own "off on this site" setting,
+    // which the page can neither read nor write. The host comes from the
+    // browser's sender URL, never from this message.
+    function alwaysAllow(event) {
+        if (!event.isTrusted) return;
+        var url = pendingUrl, formData = pendingFormData;
+        step({ op: 'trustSite' });
+        dismissBanner();
+        var saved = Promise.resolve().then(function () {
+            return browser.runtime.sendMessage({ action: 'wblock:alwaysAllowRedirects' });
+        }).catch(function () {});
+        // A captive portal can bounce straight back here, so let the setting
+        // land first, but never hold a payment up for it.
+        Promise.race([saved, new Promise(function (resolve) { setTimeout(resolve, 1500); })])
+            .then(function () { proceedTo(url, formData); });
+    }
+
+    function proceedTo(url, formData) {
         if (!url) return;
         step({ op: 'allowOnce' });
         dismissBanner();
+        if (formData) {
+            // Bank and card checks arrive as a POST; reopening the address
+            // alone would drop what the shop sent.
+            var form = document.createElement('form');
+            form.method = 'POST';
+            form.action = url;
+            form.hidden = true;
+            formData.forEach(function (value, name) {
+                var field = document.createElement('input');
+                field.type = 'hidden';
+                field.name = name;
+                field.value = typeof value === 'string' ? value : value.name;
+                form.appendChild(field);
+            });
+            (document.body || document.documentElement).appendChild(form);
+            HTMLFormElement.prototype.submit.call(form);
+            return;
+        }
         try {
             location.assign(url);
         } catch (e) {
@@ -257,7 +294,7 @@
         }
     }
 
-    function showBlockedBanner(url) {
+    function showBlockedBanner(url, formData) {
         var displayHost = url;
         try { displayHost = new URL(url, location.href).hostname || url; } catch (e) {}
 
@@ -267,6 +304,7 @@
             pendingUrl = url;
             blockedCount = 1;
         }
+        pendingFormData = formData || null;
 
         if (!bannerHost) {
             bannerHost = document.createElement('div');
@@ -284,6 +322,7 @@
                 '.actions{display:flex;align-items:center;gap:0.45em;flex-shrink:0}' +
                 'button{font-family:inherit;font-weight:600;font-size:0.93em;line-height:1;border:0;border-radius:0.6em;padding:0.55em 0.85em;cursor:pointer;touch-action:manipulation}' +
                 '.allow{background:#0a84ff;color:#fff}' +
+                '.always{background:rgba(120,120,128,0.18);color:inherit}' +
                 '.close{background:transparent;color:inherit;opacity:0.7;padding:0.45em 0.6em;font-size:1.15em}';
             bannerShadow.appendChild(style);
 
@@ -303,7 +342,13 @@
             allowBtn.type = 'button';
             allowBtn.className = 'allow';
             allowBtn.textContent = 'Allow';
-            allowBtn.addEventListener('click', function () { proceedTo(pendingUrl); });
+            allowBtn.addEventListener('click', function () { proceedTo(pendingUrl, pendingFormData); });
+
+            var alwaysBtn = document.createElement('button');
+            alwaysBtn.type = 'button';
+            alwaysBtn.className = 'always';
+            alwaysBtn.textContent = 'Always Allow';
+            alwaysBtn.addEventListener('click', alwaysAllow);
 
             var closeBtn = document.createElement('button');
             closeBtn.type = 'button';
@@ -313,6 +358,7 @@
             closeBtn.addEventListener('click', dismissBanner);
 
             actions.appendChild(allowBtn);
+            actions.appendChild(alwaysBtn);
             actions.appendChild(closeBtn);
             bar.appendChild(actions);
             bannerShadow.appendChild(bar);
@@ -375,7 +421,7 @@
 
         if (next.block) {
             event.preventDefault();
-            showBlockedBanner(destUrl);
+            showBlockedBanner(destUrl, event.formData);
         }
     });
 
