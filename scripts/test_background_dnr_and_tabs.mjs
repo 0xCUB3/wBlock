@@ -200,6 +200,32 @@ const mkStartupResp = (extra = {}) => ({
   } catch { crashed = true; }
   check("failed updateDynamicRules does not crash bundle loading", !crashed);
 
+  // #1292: Safari can't load the compiled rules. It either throws or reports success after rolling back.
+  const loadRules = Array.from({ length: 200 }, (_, i) => ({ ...twoRedirects[0], id: 1500000 + i }));
+  const loadHarness = (options) => makeBackgroundHarness({
+    source: canonicalSource, permissions: allOrigins(true), isAllowedIncognito: null,
+    removeParamHandler: () => ({ ok: true, version: "load", count: 200, rules: loadRules, ruleIdBase: 1500000, ruleIdLimit: 1650000 }),
+    ...options,
+  });
+  const loadError = () => { throw new Error("Invalid call to declarativeNetRequest.updateDynamicRules(). Unable to load declarativeNetRequest rules."); };
+  const isMain = (u) => u.addRules?.some((r) => r.id === 1500000);
+  let failedOnce = false;
+  const transient = loadHarness({ dnrUpdateHandler: (u) => { if (isMain(u) && !failedOnce) { failedOnce = true; loadError(); } } });
+  const oversized = loadHarness({ dnrUpdateHandler: (u) => { if (isMain(u) && u.addRules.length > 60) loadError(); } });
+  const rolledBack = loadHarness({ onGetDynamicRules: () => {
+    if (rolledBack.getInstalledRules().length > 60) rolledBack.setInstalledRules([]);
+  } });
+  const broken = loadHarness({ dnrUpdateHandler: (u) => { if (isMain(u)) loadError(); } });
+  await settle(60);
+  check("a one-off Safari load failure still installs every rule",
+    failedOnce && transient.getInstalledRules().length === 200 && transient.storage.wblockRemoveParamDNRVersion?.count === 200);
+  for (const [name, h] of [["thrown", oversized], ["silently rolled back", rolledBack]]) {
+    check(`a rule set Safari can't load (${name}) shrinks until it fits`,
+      h.getInstalledRules().length === 50 && h.storage.wblockRemoveParamDNRVersion?.count === 50);
+  }
+  check("a permanent Safari load failure stops after a few tries and isn't recorded as installed",
+    broken.dnrUpdates.filter(isMain).length === 6 && !broken.storage.wblockRemoveParamDNRVersion);
+
   const mixed = makeBackgroundHarness({
     source: canonicalSource, permissions: allOrigins(true), isAllowedIncognito: true,
     removeParamHandler: () => ({

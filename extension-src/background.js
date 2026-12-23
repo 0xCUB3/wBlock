@@ -2630,6 +2630,7 @@
     }
   };
   const DNR_REJECTED_RULE_RETRIES = 16;
+  const DNR_LOAD_RETRIES = 5;
   const DNR_ASCII_CONDITION_KEYS = ["urlFilter", "regexFilter", "domains", "excludedDomains", "requestDomains", "excludedRequestDomains", "initiatorDomains", "excludedInitiatorDomains"];
   const isASCII = s => typeof s === "string" && !/[^\x00-\x7f]/.test(s);
   const hasASCIICondition = rule => {
@@ -2883,7 +2884,7 @@
     }
     const installBatch = async (batchRules, removeRuleIds, { failClosedAllows = false } = {}) => {
       const rejectedIds = [];
-      let rejections = 0, lastRejectError = "";
+      let rejections = 0, loadFailures = 0, lastRejectError = "";
       const halveActions = message => {
         const allows = batchRules.filter(r => r.action?.type === "allow");
         const actions = batchRules.filter(r => r.action?.type !== "allow");
@@ -2893,6 +2894,10 @@
       while (batchRules.length || removeRuleIds) {
         try {
           await dnr.updateDynamicRules({ ...(removeRuleIds && { removeRuleIds }), addRules: batchRules });
+          // Safari can report success after failing to compile the rules and rolling them back.
+          if (batchRules.length && !(await getDynamicRuleById(dnr, batchRules[batchRules.length - 1].id))) {
+            throw new Error("Unable to load declarativeNetRequest rules (rolled back)");
+          }
           break;
         } catch (error) {
           const message = errMsg(error);
@@ -2907,6 +2912,10 @@
             if (++rejections > DNR_REJECTED_RULE_RETRIES && batchRules.some(r => r.action?.type !== "allow")) halveActions(message);
           } else if (/quota|limit|maximum|too many|compiled rule/i.test(message) && batchRules.length) {
             halveActions(message);
+          } else if (/unable to load declarativeNetRequest/i.test(message) && batchRules.length && ++loadFailures <= DNR_LOAD_RETRIES) {
+            // Retry the full set once, then shrink it. If even a small set fails, the rules aren't the problem.
+            if (loadFailures > 1) halveActions(message);
+            if (!batchRules.length) throw error;
           } else {
             logDroppedDNRRules("dnr_rule_rejected", rejectedIds, { error: lastRejectError });
             throw error;
