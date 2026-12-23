@@ -199,7 +199,7 @@
     "description": "Toast shown after undoing the last zapper action."
   },
   "zapper_toast_unable_create_rule": {
-    "message": "その要素のルールを作成できません。",
+    "message": "この要素のルールを作成できません。",
     "description": "Toast shown when selector generation fails for selected element."
   },
   "zapper_toast_enabled": {
@@ -298,10 +298,10 @@
     "message": "保留中"
   },
   "popup_status_update_pending": {
-    "message": "アップデート保留中"
+    "message": "アップデート未完了"
   },
   "popup_warning_open_app_to_finish_update": {
-    "message": "wBlockを開くとアップデートが完了し、スクリプトのブロックとコスメティックフィルタリングが再開されます。"
+    "message": "wBlockを開くとアップデートが完了し、スクリプトによるブロックとコスメティックフィルタリングが再開されます。"
   },
   "popup_filter_categories_heading": {
     "message": "カテゴリ",
@@ -395,7 +395,7 @@
     "description": "Shown while the site fix runs."
   },
   "popup_fix_done": {
-    "message": "サイトをリセットしました",
+    "message": "サイト設定をリセットしました",
     "description": "Shown after the site was put back on the default settings."
   },
   "popup_fix_reloaded": {
