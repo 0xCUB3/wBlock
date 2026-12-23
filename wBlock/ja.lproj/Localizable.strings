@@ -292,7 +292,7 @@
 "Filtering off" = "フィルタリングオフ";
 "Filters" = "フィルター";
 "Filters Auto-Disabled" = "リストが自動でオフになりました";
-"Filters update in the background, but timing is approximate. Force-quitting wBlock from the app switcher may prevent background updates until you reopen the app." = "バックグラウンドでのアップデートはシステムが実行タイミングを決めるため、時間は一定ではありません。アプリスイッチャーからwBlockを強制終了すると、次に開くまでバックグラウンドでのアップデートが止まることがあります。";
+"Filters update in the background, but timing is approximate. Force-quitting wBlock from the app switcher may prevent background updates until you reopen the app." = "バックグラウンドアップデートの実行タイミングはシステムが決めるため、一定ではありません。アプリスイッチャーからwBlockを強制終了すると、次に開くまでバックグラウンドアップデートが止まることがあります。";
 "FilterUpdate" = "フィルターアップデート";
 "Find" = "検索";
 "Finnish ad blocking filter list." = "フィンランド向けの広告ブロックフィルターリストです。";
@@ -347,7 +347,7 @@
 "Lock Portrait Orientation" = "縦向きに固定";
 "Logs" = "ログ";
 "Logs will appear here as the app runs" = "アプリの動作ログがここに表示されます";
-"Content will be checked when you tap Add." = "「追加」をタップすると内容が確認されます。";
+"Content will be checked when you tap Add." = "「追加」をタップすると内容を確認します。";
 "Macedonian adBlock Filters" = "Macedonian adBlock Filters";
 "match case" = "大文字と小文字を区別";
 "Missing conversion result for blocker" = "ブロッカーの変換結果が見つかりません";
@@ -524,11 +524,11 @@
 
 %@
 
-To re-enable these filters, disable other large filters and apply changes again." = "次のフィルターが自動的にオフになりました：
+To re-enable these filters, disable other large filters and apply changes again." = "次のリストが自動的にオフになりました：
 
 %@
 
-再度オンにするには、他の大きなフィルターをオフにしてから変更を再適用してください。";
+再度オンにするには、他の大きなリストをオフにしてから変更を再適用してください。";
 "The following filters were automatically disabled:\\n\\n%@\\n\\nTo re-enable these filters, disable other large filters and apply changes again." = "次のリストが自動的にオフになりました：\\n\\n%@\\n\\n再度オンにするには、他の大きなリストをオフにしてから変更を再適用してください。";
 "This list covers websites for Norway, Denmark, Iceland, Danish territories, and the Sami indigenous population." = "ノルウェー、デンマーク、アイスランド、デンマーク領、およびサーミ人のウェブサイトの広告をブロックします。";
 "This may take a while" = "時間がかかる場合があります";
@@ -566,7 +566,7 @@ To re-enable these filters, disable other large filters and apply changes again.
 "User list added. Apply changes to enable it." = "リストを追加しました。有効にするには変更を適用してください。";
 "User list is empty." = "ユーザーリストが空です。";
 "User list not found." = "ユーザーリストが見つかりません。";
-"User list updated. Apply changes to enable it." = "リストを更新しました。有効にするには変更を適用してください。";
+"User list updated. Apply changes to enable it." = "リストをアップデートしました。有効にするには変更を適用してください。";
 "Userscript" = "ユーザースクリプト";
 "UserScript" = "ユーザースクリプト";
 "Userscripts" = "ユーザースクリプト";
@@ -595,7 +595,7 @@ To re-enable these filters, disable other large filters and apply changes again.
 "On" = "オン";
 "Off" = "オフ";
 "You're already using the latest filters." = "フィルターはすでに最新です。";
-"You have unapplied filter changes in wBlock. Tap to apply them now!" = "wBlockに未適用のフィルター変更があります。今すぐタップして適用してください！";
+"You have unapplied filter changes in wBlock. Tap to apply them now!" = "wBlockに未適用のフィルター変更があります。タップして今すぐ適用してください！";
 "You have unapplied filter changes. Do you want to apply them before quitting?" = "未適用の変更があります。終了する前に適用しますか？";
 "·" = "·";
 "×%d" = "×%d";
@@ -893,11 +893,11 @@ To re-enable these filters, disable other large filters and apply changes again.
 
 "The current allocation for %1$@ needs %2$@ MB. wBlock's size budget is %3$@ MB per content blocker on this version of iOS. Turn off some lists below and try again." = "%1$@の現在の割り当てには%2$@ MBが必要です。このバージョンのiOSでは、wBlockの容量上限はコンテンツブロッカーあたり%3$@ MBです。以下のリストをいくつかオフにして、もう一度お試しください。";
 "The current allocation exceeds wBlock's size budget in %1$@ of %2$@ content blockers. The largest, %3$@, needs %4$@ MB; the budget is %5$@ MB per blocker on this version of iOS. Turn off some lists below and try again." = "現在の割り当ては、%2$@個中%1$@個のコンテンツブロッカーでwBlockの容量上限を超えています。最大の%3$@には%4$@ MBが必要です。このバージョンのiOSでは、上限はブロッカーあたり%5$@ MBです。以下のリストをいくつかオフにして、もう一度お試しください。";
-"The current allocation for %1$@ needs %2$@ rules. Safari allows %3$@ per content blocker. Turn off some lists below and try again." = "%1$@の現在の割り当てには%2$@件のルールが必要です。Safariではコンテンツブロッカーごとに%3$@件まで許可されています。以下のリストをいくつかオフにして、もう一度お試しください。";
+"The current allocation for %1$@ needs %2$@ rules. Safari allows %3$@ per content blocker. Turn off some lists below and try again." = "%1$@の現在の割り当てには%2$@件のルールが必要です。Safariの上限はコンテンツブロッカーあたり%3$@件です。以下のリストをいくつかオフにして、もう一度お試しください。";
 "Turning it off is enough. The largest blocker would be %@ MB." = "これをオフにすれば上限内に収まります。最大のブロッカーは%@ MBになります。";
 "Turning it off isn't enough. The largest blocker would be %@ MB." = "これをオフにするだけでは収まりません。最大のブロッカーは%@ MBになります。";
-"Turning it off is enough. The largest blocker would have %@ rules." = "これをオフにすれば上限内に収まります。最大のブロッカーは%@件のルールになります。";
-"Turning it off isn't enough. The largest blocker would have %@ rules." = "これをオフにするだけでは収まりません。最大のブロッカーは%@件のルールになります。";
+"Turning it off is enough. The largest blocker would have %@ rules." = "これをオフにすれば上限内に収まります。最大のブロッカーのルール数は%@件になります。";
+"Turning it off isn't enough. The largest blocker would have %@ rules." = "これをオフにするだけでは収まりません。最大のブロッカーのルール数は%@件になります。";
 "Across all blockers: %@ MB" = "すべてのブロッカーの合計：%@ MB";
 "Across all blockers: %@ rules" = "すべてのブロッカーの合計：%@件のルール";
 "Turn Off" = "オフにする";
@@ -926,7 +926,7 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Hides overlays, promotions, and other distractions." = "オーバーレイ、宣伝、その他の邪魔な要素を非表示にします。";
 "Hides AI features and AI-generated content." = "AI機能とAI生成コンテンツを非表示にします。";
 "Blocks YouTube's ads and web player and plays videos in Safari's native player, with chapters, picture-in-picture, background playback, and audio-only mode. Includes SponsorBlock, which skips sponsored segments." = "YouTubeの広告とウェブプレーヤーをブロックし、Safariのネイティブプレーヤーで動画を再生します。チャプター、ピクチャ・イン・ピクチャ、バックグラウンド再生、音声のみモードに対応しています。スポンサー区間をスキップするSponsorBlockも含まれます。";
-"Blocks third-party video players on other sites and plays videos with Safari's native controls, adding auto PiP, background playback, subtitles, chapters, and Now Playing info." = "他のサイトのサードパーティ製動画プレーヤーをブロックし、Safariのネイティブコントロールで動画を再生します。自動ピクチャ・イン・ピクチャ、バックグラウンド再生、字幕、チャプター、「再生中」の情報表示に対応します。";
+"Blocks third-party video players on other sites and plays videos with Safari's native controls, adding auto PiP, background playback, subtitles, chapters, and Now Playing info." = "他のサイトのサードパーティ製動画プレーヤーをブロックし、Safariのネイティブコントロールで動画を再生します。自動ピクチャ・イン・ピクチャ、バックグラウンド再生、字幕、チャプター、「再生中」の情報表示に対応しています。";
 
 /* Rewritten descriptions (#1093) */
 "Blocks Swedish ads, trackers, social media widgets, annoyances, and sponsored articles." = "スウェーデンの広告、トラッカー、ソーシャルメディアのウィジェット、迷惑要素、スポンサー記事をブロックします。";
@@ -971,7 +971,7 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Blocks ads, from the uBlock Origin project. Works alongside EasyList." = "広告をブロックします。uBlock Originプロジェクトのリストで、EasyListと併用できます。";
 "Blocks ads, trackers, and other unwanted hosts." = "広告、トラッカー、その他の不要なホストをブロックします。";
 "Blocks ads, trackers, and security threats on Hungarian websites." = "ハンガリー語のウェブサイトの広告、トラッカー、セキュリティ上の脅威をブロックします。";
-"Blocks malware domains, malware redirects, unwanted-software nags, and some scams." = "マルウェアのドメイン、マルウェアのリダイレクト、不要なソフトウェアの誘導表示、一部の詐欺をブロックします。";
+"Blocks malware domains, malware redirects, unwanted-software nags, and some scams." = "マルウェアのドメインやリダイレクト、不要なソフトウェアの誘導表示、一部の詐欺をブロックします。";
 "Blocks phishing pages, using data from OpenPhish, IPThreat, and PhishTank." = "フィッシングページをブロックします。OpenPhish、IPThreat、PhishTankのデータを使用します。";
 "Blocks sites known to spread adware or malware or to steal logins, from the uBlock Origin project." = "アドウェアやマルウェアを拡散したり、ログイン情報を盗んだりする既知のサイトをブロックします。uBlock Originプロジェクトのリストです。";
 "Blocks trackers, from the EasyList project. Works alongside EasyList." = "トラッカーをブロックします。EasyListプロジェクトのリストで、EasyListと併用できます。";
@@ -988,15 +988,15 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Hides social media buttons and widgets, from the EasyList project." = "ソーシャルメディアのボタンとウィジェットを非表示にします。EasyListプロジェクトのリストです。";
 "Hides social media buttons and widgets, such as Like and Share, from the AdGuard project." = "「いいね」や「シェア」などのソーシャルメディアのボタンとウィジェットを非表示にします。AdGuardプロジェクトのリストです。";
 "Hides third-party widgets such as assistants and support chats, from the AdGuard project." = "アシスタントやサポートチャットなどのサードパーティのウィジェットを非表示にします。AdGuardプロジェクトのリストです。";
-"Keeps sites working when other lists break them, from the uBlock Origin project." = "他のリストで動作しなくなったサイトを正常に動作させます。uBlock Originプロジェクトのリストです。";
+"Keeps sites working when other lists break them, from the uBlock Origin project." = "他のリストで不具合が出たサイトを正常に使えるようにします。uBlock Originプロジェクトのリストです。";
 "Removes tracking parameters from URLs, from the AdGuard and uBlock Origin projects." = "URLからトラッキング用のパラメータを削除します。AdGuardとuBlock Originプロジェクトのリストです。";
-"Removes unneeded parameters from URLs, so links are cleaner to copy and share." = "URLから不要なパラメータを削除し、リンクをコピーや共有しやすくします。";
+"Removes unneeded parameters from URLs, so links are cleaner to copy and share." = "URLから不要なパラメータを削除し、コピー・共有しやすいすっきりしたリンクにします。";
 "Short-term rules that fix sites broken by other lists, from the uBlock Origin project." = "他のリストで正常に表示・動作しなくなったサイトを修正する短期的なルールです。uBlock Originプロジェクトのリストです。";
 "Stops public websites from reaching devices on your local network, from the uBlock Origin project." = "公開ウェブサイトによるローカルネットワーク上のデバイスへのアクセスを防ぎます。uBlock Originプロジェクトのリストです。";
 "Tests new rules before they reach the main lists, from the AdGuard project. It may break sites." = "新しいルールを主要なリストに反映する前にテストします。AdGuardプロジェクトのリストです。サイトが正常に動作しなくなる場合があります。";
 "Tests new rules before they reach the main lists, from the uBlock Origin project. It may break sites." = "新しいルールを主要なリストに反映する前にテストします。uBlock Originプロジェクトのリストです。サイトが正常に動作しなくなる場合があります。";
 "Makes websites dark by restyling their colors, from the Dark Reader project. Some sites may look off, since it doesn't include Dark Reader's site fixes." = "ウェブサイトの色を変更してダーク表示にします。Dark Readerプロジェクトによる機能です。Dark Readerのサイト別修正は含まれないため、一部のサイトの表示がおかしくなる場合があります。";
-"Blocks Twitch ads and handles complicated anti-adblock cases on supported sites, from the AdGuard project." = "対応サイトでTwitchの広告をブロックし、複雑なアドブロック対策も処理します。AdGuardプロジェクトのスクリプトです。";
+"Blocks Twitch ads and handles complicated anti-adblock cases on supported sites, from the AdGuard project." = "Twitchの広告をブロックし、対応サイトでの複雑なアドブロック対策も処理します。AdGuardプロジェクトのスクリプトです。";
 "Shows dislike counts on YouTube again, using data from the Return YouTube Dislike community." = "Return YouTube Dislikeコミュニティのデータを使い、YouTubeの低評価数を再び表示します。";
 "Gets past paywalls on English-language news sites, and some in other languages." = "英語のニュースサイトと、一部の他言語のニュースサイトでペイウォールを回避します。";
 "Blocks Twitch ads." = "Twitchの広告をブロックします。";
@@ -1032,14 +1032,14 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Got It" = "OK";
 "A new engine" = "新しいエンジン";
 "What stays the same" = "変わらないもの";
-"Your custom lists, userscripts, Element Zapper rules, and site settings stay with you, aside from a few retired lists removed for compatibility. Most AdGuard lists remain available under Show All Lists if you want them back." = "互換性のため削除された一部の廃止リストを除き、カスタムリスト、ユーザースクリプト、要素ブロックのルール、サイト設定はそのまま残ります。ほとんどのAdGuardリストも「すべてのリストを表示」から引き続き利用できます。";
+"Your custom lists, userscripts, Element Zapper rules, and site settings stay with you, aside from a few retired lists removed for compatibility. Most AdGuard lists remain available under Show All Lists if you want them back." = "互換性のため廃止・削除された一部のリストを除き、カスタムリスト、ユーザースクリプト、要素ブロックのルール、サイト設定はそのまま残ります。ほとんどのAdGuardリストも「すべてのリストを表示」から引き続き利用できます。";
 "Resuming blocking timed out. Try again." = "ブロックの再開がタイムアウトしました。もう一度お試しください。";
 "If a site breaks" = "サイトが正常に動作しない場合";
 "Turn wBlock off for that site using the wBlock button in Safari, then report it on [GitHub](https://github.com/0xCUB3/wBlock/issues)." = "SafariのwBlockボタンから、そのサイトのwBlockをオフにしてから、[GitHub](https://github.com/0xCUB3/wBlock/issues)で報告してください。";
 "Duplicate Filter Lists" = "重複したフィルターリスト";
 "Remove Copy" = "コピーを削除";
 "Keep Both" = "両方残す";
-"\"%@\" has almost the same rules as \"%@\", so wBlock is applying them twice. Remove the copy?" = "「%1$@」は「%2$@」とほぼ同じルールのため、wBlockが同じルールを2回適用しています。コピーを削除しますか？";
+"\"%@\" has almost the same rules as \"%@\", so wBlock is applying them twice. Remove the copy?" = "「%1$@」は「%2$@」とほぼ同じ内容のため、wBlockでルールが2回適用されています。コピーを削除しますか？";
 
 
 /* Basic / Advanced mode (#404) */
@@ -1447,8 +1447,8 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Safari redirects do not support lookaheads or lookbehinds." = "Safariのリダイレクトは先読みと後読みに対応していません。";
 "Safari redirects do not support lookaheads or lookbehinds. Use the exclude pattern field instead." = "Safariのリダイレクトは先読みと後読みに対応していません。代わりに除外パターンの欄を使用してください。";
 "Safari redirects only support ASCII characters in patterns." = "Safariのリダイレクトのパターンに使用できるのはASCII文字のみです。";
-"Pattern expands into too many Safari redirect rules (maximum %lld alternatives)." = "パターンの展開後のSafariリダイレクトルールが多すぎます（選択肢は最大%lld個）。";
-"Pattern expands into a Safari redirect rule that is too long (maximum %lld characters)." = "パターンの展開後のSafariリダイレクトルールが長すぎます（最大%lld文字）。";
+"Pattern expands into too many Safari redirect rules (maximum %lld alternatives)." = "パターン展開後のSafariリダイレクトルールが多すぎます（選択肢は最大%lld個）。";
+"Pattern expands into a Safari redirect rule that is too long (maximum %lld characters)." = "パターン展開後のSafariリダイレクトルールが長すぎます（最大%lld文字）。";
 "Safari redirects do not support repeating alternations (such as (a|b)+ or (a|b)*)." = "Safariのリダイレクトは選択肢の繰り返し（(a|b)+や(a|b)*など）に対応していません。";
 "Safari redirects do not support {m,n} repetition on capturing groups." = "Safariのリダイレクトはキャプチャグループに対する{m,n}の繰り返しに対応していません。";
 "Safari redirects only allow ^ at the start of a pattern." = "Safariのリダイレクトでは、^はパターンの先頭でのみ使用できます。";
