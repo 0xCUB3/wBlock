@@ -701,6 +701,31 @@ for (const [label, dir] of [["extension-src", path.join(repoRoot, "extension-src
   check(`[${label}] zapper picker allows touch scrolling while still selecting on stationary touch taps`,
     scrollAllowed && tapSelected);
 
+  // Reddit takes an off-screen post out of the page and puts the same one back: the pick must survive,
+  // and hiding it meanwhile must use the selector from when it was in the page.
+  await dispatchCallback({ type: "wblock:zapper:activate", fromContextMenu: false });
+  await settle();
+  const feedPost = Object.assign(trackEl("ARTICLE"), { id: "feed-post", isConnected: true });
+  sandbox.document.body.appendChild(feedPost);
+  sandbox.document.elementFromPoint = () => feedPost;
+  sandbox.document.querySelectorAll = (sel) => (sel === "#feed-post" && feedPost.isConnected ? [feedPost] : []);
+  const feedClearBtn = findInShadow((n) => n.getAttribute?.("aria-label") === "Clear selection");
+  const feedHighlight = findInShadow((n) => n.id === "wblock-zapper-highlight") ?? elementsById.get("wblock-zapper-highlight");
+  const scrollPage = () => { for (const fn of winListeners.get("scroll") ?? []) fn({ type: "scroll" }); };
+  await new Promise((r) => setTimeout(r, 130));
+  dispatchDocEvent("pointerdown", { target: feedPost });
+  feedPost.isConnected = false; scrollPage();
+  const keptWhileGone = feedClearBtn?.disabled === false && feedHighlight?.style.display === "none";
+  feedPost.isConnected = true; scrollPage();
+  const outlinedOnReturn = feedClearBtn?.disabled === false && feedHighlight?.style.display === "block";
+  feedPost.isConnected = false; scrollPage();
+  dispatchDocEvent("keydown", { key: "Enter", shiftKey: true }); await settle();
+  const hidWhileGone = (elementsById.get("wblock-zapper-temp-style")?.textContent || "").includes("#feed-post");
+  sandbox.document.elementFromPoint = origElementFromPoint;
+  await dispatchCallback({ type: "wblock:zapper:deactivate" });
+  check(`[${label}] zapper picker keeps its pick while the page removes it during scrolling`,
+    keptWhileGone && outlinedOnReturn && hidWhileGone, JSON.stringify({ keptWhileGone, outlinedOnReturn, hidWhileGone }));
+
   const stagedWrites = [];
   sandbox.browser.storage.local.set = async (items) => { stagedWrites.push(items); };
   sandbox.browser.runtime.sendMessage = async () => undefined;

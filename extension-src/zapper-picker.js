@@ -55,6 +55,7 @@
     lastPickAt: 0,
     pressPicked: false,
     candidateElement: null,
+    candidateSelector: null,
     traversalPath: [],
     cleanupFns: [],
     lastPointerX: -1,
@@ -767,18 +768,20 @@
 
   function syncPanelState() {
     const ready = Boolean(picker.candidateElement);
+    const inPage = ready && picker.candidateElement.isConnected;
     for (const button of [picker.ui.addRuleButton, picker.ui.hideOnceButton]) {
       if (!button) continue;
       button.disabled = !ready;
       button.classList.toggle('wblock-ready', ready);
     }
-    if (picker.ui.parentButton) picker.ui.parentButton.disabled = !ready || isZapperBoundary(picker.candidateElement.parentElement);
-    if (picker.ui.childButton) picker.ui.childButton.disabled = picker.traversalPath.length === 0;
+    if (picker.ui.parentButton) picker.ui.parentButton.disabled = !inPage || isZapperBoundary(picker.candidateElement.parentElement);
+    if (picker.ui.childButton) picker.ui.childButton.disabled = !inPage || picker.traversalPath.length === 0;
     if (picker.ui.clearSelectionButton) picker.ui.clearSelectionButton.disabled = !ready;
   }
 
   function selectCandidate(element, resetPath) {
     picker.candidateElement = element || null;
+    picker.candidateSelector = element ? selectorForElement(element) : null;
     if (resetPath) picker.traversalPath = [];
     if (element) setHighlightForElement(element);
     else clearHighlight();
@@ -787,20 +790,20 @@
 
   function navigateParent() {
     const candidate = picker.candidateElement;
-    if (!candidate || isZapperBoundary(candidate.parentElement)) return;
+    if (!candidate?.isConnected || isZapperBoundary(candidate.parentElement)) return;
     picker.traversalPath.push(candidate);
     selectCandidate(candidate.parentElement, false);
   }
 
   function navigateChild() {
-    if (!picker.traversalPath.length) return;
+    if (!picker.candidateElement?.isConnected || !picker.traversalPath.length) return;
     selectCandidate(picker.traversalPath.pop(), false);
   }
 
   function confirmHide(options = {}) {
     const el = picker.candidateElement;
     if (!el) return;
-    const selector = selectorForElement(el);
+    const selector = el.isConnected ? selectorForElement(el) : picker.candidateSelector;
     selectCandidate(null, true);
     if (!selector) {
       showToast(t('zapper_toast_unable_create_rule', undefined, 'Unable to create a rule for that element.'));
@@ -1003,8 +1006,10 @@
       if (!picker.active) return;
       picker.ui.reclampPanel?.();
       if (picker.candidateElement) {
-        if (!picker.candidateElement.isConnected) selectCandidate(null, true);
-        else setHighlightForElement(picker.candidateElement);
+        // Reddit takes posts out of the page while they are off screen and puts
+        // the same ones back, so a missing element stays picked.
+        setHighlightForElement(picker.candidateElement);
+        syncPanelState();
         return;
       }
       if (picker.lastPointerX >= 0 && picker.lastPointerY >= 0) {
