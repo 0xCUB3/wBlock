@@ -62,6 +62,10 @@ pub struct ListSpec {
     pub trusted: bool,
     #[serde(default)]
     pub scope: SiteScope,
+    /// A list the user added. When it holds nothing but hosts (`||host^`), it
+    /// blocks those sites' own pages too, as it would in a DNS blocker.
+    #[serde(default)]
+    pub blocks_pages: bool,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -199,6 +203,8 @@ struct ParsedList {
     has_affinity: bool,
     /// A `!#` directive anywhere keeps the list out of #681 dedupe, as before.
     has_directive: bool,
+    /// Every rule is an untyped `||host^` block or exception.
+    hosts_only: bool,
     stats: Stats,
 }
 
@@ -714,7 +720,8 @@ impl Plan {
     /// Sets the wide blocker, the #681 duplicates, and the capacity: from the
     /// packing kept for these inputs when it is the same, else by packing.
     fn decide(&mut self, keys: &[ParseKey], skip_pack: bool) {
-        let key = hash(&(keys, format!("{:?}{:?}{:?}{:?}{:?}", self.opts, self.targets, self.cosmetics, self.limits, self.extras)));
+        let pages: Vec<bool> = self.lists.iter().map(|l| l.blocks_pages).collect();
+        let key = hash(&(keys, pages, format!("{:?}{:?}{:?}{:?}{:?}", self.opts, self.targets, self.cosmetics, self.limits, self.extras)));
         let kept = PACK_CACHE.lock().unwrap_or_else(PoisonError::into_inner).as_ref().filter(|d| d.key == key).cloned();
         if let Some(decision) = kept {
             self.wide = decision.wide;
@@ -966,8 +973,23 @@ impl Plan {
             list: list as u32,
             line: p.line,
         };
-        parse_one(self.line(list, p), source, spec.trusted, &mut Stats::default())
-            .expect("indexed record parses back")
+        let mut rule = parse_one(self.line(list, p), source, spec.trusted, &mut Stats::default())
+            .expect("indexed record parses back");
+        // The user's own exception for a host lifts the page block too. Another
+        // list's would only lift the page's hides.
+        if let Rule::Network(r) = &mut rule {
+            let pages = self.blocks_pages(list)
+                || r.exception && spec.blocks_pages && (0..self.lists.len()).any(|l| self.blocks_pages(l));
+            if pages && is_bare_host(r) {
+                r.types = ResourceTypes::all().difference(ResourceTypes::POPUP);
+            }
+        }
+        rule
+    }
+
+    /// Whether `list`'s blocks cover top-level pages (`ListSpec::blocks_pages`).
+    fn blocks_pages(&self, list: usize) -> bool {
+        self.lists[list].blocks_pages && self.parsed[list].hosts_only
     }
 
     /// The line of the rule at `p`.
@@ -1101,19 +1123,17 @@ impl Plan {
     /// Whether blocker `target` holds the rule at `p` of `list`: its affinity
     /// types, the blocker the plan's blocks go to, or else its shard.
     fn holds(&self, target: usize, list: usize, p: &Parsed) -> bool {
+        // Hides share one blocker, affinity or not: one in another blocker would
+        // cost it the barrier.
+        if let Some(ct) = self.wide.as_ref().and_then(|w| w.cosmetic_target).filter(|_| p.cosmetic) {
+            return target == ct && self.wide.as_ref().is_some_and(|w| w.selected[list]);
+        }
         if let (true, Some(mask)) = (self.parsed[list].has_affinity, p.affinity) {
             return mask & slot_types(self.targets[target].slot) != 0;
         }
         // A block goes where the plan's blocks go, whatever its list's blockers.
-        if let Some(wide) = self.wide.as_ref() {
-            if p.network && !p.shared {
-                return target == wide.holder(p.route, p.identity) && wide.selected[list];
-            }
-            if p.cosmetic {
-                if let Some(ct) = wide.cosmetic_target {
-                    return target == ct && wide.selected[list];
-                }
-            }
+        if let Some(wide) = self.wide.as_ref().filter(|_| p.network && !p.shared) {
+            return target == wide.holder(p.route, p.identity) && wide.selected[list];
         }
         self.assigned(target, list).is_some_and(|a| p.shared || a.shard.map_or(true, |(i, n)| p.identity % n as u64 == i as u64))
     }
@@ -1272,7 +1292,8 @@ impl Plan {
         let mut owner: HashMap<(u64, u64), usize> = HashMap::new();
         for list in 0..self.lists.len() {
             let parsed = &self.parsed[list];
-            if parsed.has_affinity || parsed.has_directive {
+            // A page block is no duplicate of the same line in a list without one.
+            if parsed.has_affinity || parsed.has_directive || self.blocks_pages(list) {
                 continue;
             }
             for t in 0..self.targets.len() {
@@ -1314,6 +1335,7 @@ impl Plan {
         let mut h = DefaultHasher::new();
         crate::OUTPUT_VERSION.hash(&mut h);
         format!("{:?}{:?}", self.opts, self.cosmetics).hash(&mut h);
+        (0..self.lists.len()).any(|l| self.blocks_pages(l)).hash(&mut h);
         // Which blocks this blocker holds follows from the wide blocker.
         self.wide.hash(&mut h);
         self.targets[target].slot.hash(&mut h);
@@ -1331,7 +1353,7 @@ impl Plan {
                         self.line(list, p).hash(&mut h);
                     }
                 }
-                (list, spec.trusted, &spec.id).hash(&mut h);
+                (list, spec.trusted, spec.blocks_pages, &spec.id).hash(&mut h);
                 format!("{:?}", spec.scope).hash(&mut h);
                 assignment.map(|a| a.shard).hash(&mut h);
                 let owned = &self.duplicates[target][list];
@@ -1571,6 +1593,7 @@ impl Plan {
                     && scope.exclude.iter().all(|s| can_ignore_site(s))
                     && scope.only.is_none()
                     && !self.parsed[l].has_affinity
+                    && !self.blocks_pages(l)
                     && self.duplicates[target][l].is_empty()
                     && self.parsed[l].records().any(|p| p.plain && self.keeps(target, l, p))
             })
@@ -1709,11 +1732,13 @@ fn parse_chunked(list: &ListSpec, text: &str, chunk_bytes: usize) -> ParsedList 
         chunks: Vec::with_capacity(parts.len()),
         has_affinity: false,
         has_directive: false,
+        hosts_only: true,
         stats: Stats::default(),
     };
     for part in parts {
         merged.has_affinity |= part.has_affinity;
         merged.has_directive |= part.has_directive;
+        merged.hosts_only &= part.hosts_only;
         merged.stats.merge(&part.stats);
         merged.chunks.extend(part.chunks);
     }
@@ -1760,6 +1785,7 @@ fn parse_lines(
     let mut rules = Vec::with_capacity(line_count);
     let mut has_affinity = false;
     let mut has_directive = false;
+    let mut hosts_only = true;
     // Lines are parsed one at a time so affinity blocks can be tracked.
     for (n, line) in text.lines().enumerate() {
         if let Some(types) = affinity_directive(line) {
@@ -1775,6 +1801,7 @@ fn parse_lines(
         let source = SourceRef { list: 0, line: line_no };
         if let Some(rule) = parse_one(line, source, list.trusted, &mut stats) {
             let in_context = matches!(&rule, Rule::Network(r) if NetworkContext::holds(r));
+            hosts_only = hosts_only && matches!(&rule, Rule::Network(r) if is_bare_host(r));
             rules.push(Parsed {
                 offset,
                 line: line_no,
@@ -1795,6 +1822,7 @@ fn parse_lines(
         chunks: vec![rules],
         has_affinity,
         has_directive,
+        hosts_only,
         stats,
     }
 }
@@ -2141,6 +2169,12 @@ impl Route {
     }
 }
 
+/// `||host^` or `@@||host^` with no options.
+fn is_bare_host(r: &NetworkRule) -> bool {
+    crate::compile::split_host(&r.pattern).is_some_and(|(_, rest)| rest.is_empty() || rest == "^")
+        && *r == NetworkRule { pattern: r.pattern.clone(), exception: r.exception, raw: r.raw.clone(), source: r.source, ..Default::default() }
+}
+
 fn is_plain_block(rule: &Rule) -> bool {
     // Explicit `$document` blocks are excluded so they stay in Phase 3
     // post-barrier tiers when the `top-document` barrier is active.
@@ -2360,6 +2394,7 @@ mod tests {
             cache_key: None,
             trusted: false,
             scope: SiteScope::default(),
+            blocks_pages: false,
         };
         let records = |parsed: &ParsedList| -> Vec<(usize, u32, u64, bool, bool, Option<u8>)> {
             parsed
@@ -3975,6 +4010,42 @@ mod tests {
         }
     }
 
+    /// #1234 keeps untyped hosts off top-level pages; a list the user added
+    /// that is nothing but hosts (a DNS-style NSFW list) still blocks its sites.
+    #[test]
+    fn user_host_lists_block_their_sites_pages() {
+        let ads: String = (0..20).map(|i| format!("||ad{i}.example^\n")).collect::<String>() + "||both.example^\n@@||listed.example^\n##.ad\n";
+        let blocked = |nsfw: &str, own: &str, flag: bool, scope: Value, slots: usize, safari: [u16; 2], url: &str| {
+            let plan = Plan::new(serde_json::from_value(json!({
+                "safari": safari,
+                "lists": [
+                    { "id": "ads", "text": ads },
+                    { "id": "nsfw", "text": nsfw, "blocks_pages": flag, "scope": scope },
+                    { "id": "own", "text": own, "blocks_pages": flag },
+                ],
+                "targets": (1..=slots).map(|slot| json!({ "slot": slot, "lists": if slot == 1 { json!([{ "list": 0 }]) } else { json!([]) } }))
+                    .enumerate().map(|(i, mut t)| { if i == slots - 1 { let l = t["lists"].as_array_mut().unwrap(); l.push(json!({ "list": 1 })); l.push(json!({ "list": 2 })); } t }).collect::<Vec<_>>(),
+            })).unwrap());
+            let blockers = compiled_blockers(&plan, &[]);
+            assert!(judge(&blockers, "https://ad1.example/a.js", "https://news.example/", "script", false).blocked);
+            assert!(!judge(&blockers, "https://ad1.example/", "https://ad1.example/", "document", false).blocked);
+            judge(&blockers, url, url, "document", false).blocked
+        };
+        let hosts = "! Title: NSFW\n||adult.example^\n||both.example^\n||listed.example^\n";
+        for (slots, safari) in [(1, [16, 4]), (3, [16, 4]), (1, [26, 0]), (3, [26, 0])] {
+            let at = |list, own, flag, scope, url| blocked(list, own, flag, scope, slots, safari, url);
+            for url in ["https://adult.example/", "https://www.adult.example/a", "https://both.example/", "https://listed.example/"] {
+                assert!(at(hosts, "", true, json!({}), url), "{url} {slots} {safari:?}");
+                assert!(!at(hosts, "", false, json!({}), url), "{url} {slots} {safari:?}");
+            }
+            let adult = "https://adult.example/";
+            assert!(!at(hosts, "@@||adult.example^", true, json!({}), adult), "the user's exception");
+            assert!(!at(hosts, "", true, json!({ "exclude": ["adult.example"] }), adult), "an excluded site");
+            assert!(at(hosts, "", true, json!({ "exclude": ["other.example"] }), adult), "another excluded site");
+            assert!(!at(&format!("{hosts}/banner/*\n"), "", true, json!({}), adult), "a mixed list");
+        }
+    }
+
     /// With >= 500 network blocks across multiple targets, cosmetics isolate onto
     /// one slot so network slots can use the `top-document` barrier and omit
     /// `resource-type` without changing any verdict across page or subresource loads.
@@ -4150,6 +4221,7 @@ mod tests {
                     cache_key: None,
                     trusted: false,
                     scope,
+                    blocks_pages: false,
                 }
             })
             .collect();
@@ -4275,6 +4347,7 @@ mod tests {
                     cache_key: None,
                     trusted: false,
                     scope: SiteScope::default(),
+                    blocks_pages: false,
                 },
                 ListSpec {
                     id: "right".into(),
@@ -4283,6 +4356,7 @@ mod tests {
                     cache_key: None,
                     trusted: false,
                     scope: SiteScope::default(),
+                    blocks_pages: false,
                 },
             ],
             targets: vec![
@@ -4442,6 +4516,7 @@ mod tests {
                 cache_key: None,
                 trusted: false,
                 scope: SiteScope::default(),
+                blocks_pages: false,
             }],
             targets: vec![
                 TargetSpec { slot: 1, lists: vec![TargetList { list: 0, shard: None }], extras: Vec::new() },

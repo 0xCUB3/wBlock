@@ -2465,7 +2465,7 @@ web.facebook.com,www.facebook.com,m.facebook.com##+js(trusted-prevent-dom-bypass
         for (filter, url) in available {
             let fileKey = CompilationScope.reading("list-file-key|\(url.path)") { WBEngine.Plan.fileKey(url.path) }
             var entry: [String: Any] = [
-                "id": filter.id.uuidString, "path": url.path, "trusted": filter.isTrustedSource,
+                "id": filter.id.uuidString, "path": url.path, "trusted": filter.isTrustedSource, "blocks_pages": filter.isCustom,
                 "scope": ["exclude": FilterListSiteExclusion.normalizedDomains(from: filter.appliedExcludedSites),
                           "only": filter.appliedSelectedSites.map { FilterListSiteExclusion.normalizedDomains(from: $0) } as Any? ?? NSNull()]
             ]

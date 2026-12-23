@@ -72,7 +72,11 @@ pub(crate) struct Shape {
 const ALL_TYPES: u16 = (1 << 13) - 1;
 
 fn type_bit(t: WkResourceType) -> u16 {
-    1 << t as u16
+    use WkResourceType::{ChildDocument, Document, TopDocument};
+    match t {
+        Document => 1 << Document as u16 | 1 << TopDocument as u16 | 1 << ChildDocument as u16,
+        _ => 1 << t as u16,
+    }
 }
 
 impl Shape {
@@ -443,6 +447,15 @@ mod tests {
         assert_eq!(a(&format!("{HS}google\\.(com?\\.)?[^:/.]+[/:?#]")), None);
         assert_eq!(a("/ads/"), None);
         assert_eq!(a("^https://ads\\.com/"), None);
+    }
+
+    #[test]
+    fn document_meets_top_and_child_documents() {
+        let typed = |t: T| Shape::new(false, ".*", Some(&[t]), None, None, Page::Any);
+        for t in [T::TopDocument, T::ChildDocument] {
+            assert!(overlaps(typed(t), typed(T::Document)) && overlaps(typed(T::Document), typed(t)));
+        }
+        assert!(!overlaps(typed(T::TopDocument), typed(T::ChildDocument)));
     }
 
     #[test]

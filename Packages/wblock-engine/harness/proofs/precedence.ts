@@ -34,9 +34,6 @@ const TIERS = [
   ['denyallowException', { cancel: ['blocked'] }],
   ['block', { add: 'blocked' }],
   ['exception', {}],
-  // `$important,$denyallow`: the same, ahead of the other important blocks.
-  ['importantDenyallowBlock', { add: 'blocked' }],
-  ['importantDenyallowException', { cancel: ['blocked'] }],
   ['importantBlock', { add: 'blocked' }],
   ['importantException', {}],
   ['documentException', {}],
@@ -68,8 +65,8 @@ function moved(order: readonly Tier[], name: Input, before: Input): Tier[] {
 const laws = (m: any) => [
   m.law('an important block beats exceptions', (e: any) => e.importantBlock.and(e.documentException.not(), e.importantException.not()), (o: any) => o.blocked),
   m.law('an important exception lifts every block', (e: any) => e.importantException, (o: any) => o.blocked.not()),
-  m.law('an exception lifts an ordinary block', (e: any) => e.exception.and(e.importantBlock.not(), e.importantDenyallowBlock.not()), (o: any) => o.blocked.not()),
-  m.law('nothing is blocked without a blocking filter', (e: any) => e.block.not().and(e.denyallowBlock.not(), e.importantBlock.not(), e.importantDenyallowBlock.not()), (o: any) => o.blocked.not()),
+  m.law('an exception lifts an ordinary block', (e: any) => e.exception.and(e.importantBlock.not()), (o: any) => o.blocked.not()),
+  m.law('nothing is blocked without a blocking filter', (e: any) => e.block.not().and(e.denyallowBlock.not(), e.importantBlock.not()), (o: any) => o.blocked.not()),
   m.law('$document lifts everything on the page', (e: any) => e.documentException, (o: any) => o.blocked.not().and(o.generic.not(), o.specific.not())),
   m.law('$generichide keeps specific hides', (e: any) => e.specificHide.and(e.elemHideException.not(), e.exception.not(), e.importantException.not(), e.documentException.not()), (o: any) => o.specific),
   // WebKit limit, not uBO: an exception matching the page load itself also lifts
@@ -80,10 +77,8 @@ const laws = (m: any) => [
   m.law('$elemhide lifts every hide', (e: any) => e.elemHideException, (o: any) => o.generic.not().and(o.specific.not())),
   // A `$denyallow` exclusion lifts its own block (and the blocks above it),
   // but no block placed after it.
-  m.law('a denyallow exclusion lifts its own block', (e: any) => e.denyallowBlock.and(e.denyallowException, e.block.not(), e.importantBlock.not(), e.importantDenyallowBlock.not()), (o: any) => o.blocked.not()),
-  m.law('a denyallow exclusion does not lift an unrelated block', (e: any) => e.denyallowException.and(e.block, e.exception.not(), e.importantDenyallowException.not(), e.importantException.not(), e.documentException.not()), (o: any) => o.blocked),
-  m.law('a denyallow exclusion lifts its own important block', (e: any) => e.importantDenyallowBlock.and(e.importantDenyallowException, e.importantBlock.not(), e.importantException.not(), e.documentException.not()), (o: any) => o.blocked.not()),
-  m.law('a denyallow exclusion does not lift an unrelated important block', (e: any) => e.importantDenyallowException.and(e.importantBlock, e.importantException.not(), e.documentException.not()), (o: any) => o.blocked),
+  m.law('a denyallow exclusion lifts its own block', (e: any) => e.denyallowBlock.and(e.denyallowException, e.block.not(), e.importantBlock.not()), (o: any) => o.blocked.not()),
+  m.law('a denyallow exclusion does not lift an unrelated block', (e: any) => e.denyallowException.and(e.block, e.exception.not(), e.importantException.not(), e.documentException.not()), (o: any) => o.blocked),
 ];
 
 const precedence = model('precedence', TIERS);
@@ -107,15 +102,15 @@ assert.equal(refusal.stuck, 'sat', JSON.stringify(refusal));
 // The bug the denyallow tiers rule out: exclusions placed ahead of their block,
 // as when they sat in the ordinary exception tier. The exclusion then cancels
 // nothing it should.
-const early = moved(TIERS, 'importantDenyallowException', 'importantDenyallowBlock');
+const early = moved(TIERS, 'denyallowException', 'denyallowBlock');
 const earlyRefusal = proveDecision(laws(model('early exclusions', early)).at(-2)!);
 assert.equal(earlyRefusal.proven, false, 'exclusions ahead of their block must be refused');
 assert.equal(earlyRefusal.stuck, 'sat', JSON.stringify(earlyRefusal));
 
 // The same for an ordinary `$denyallow` rule whose block and exclusions sit in
 // the block and exception tiers: the exclusion lifts other rules' blocks.
-const late = moved(moved(TIERS, 'denyallowBlock', 'exception'), 'denyallowException', 'importantDenyallowBlock');
-const lateRefusal = proveDecision(laws(model('late exclusions', late)).at(-3)!);
+const late = moved(moved(TIERS, 'denyallowBlock', 'exception'), 'denyallowException', 'importantBlock');
+const lateRefusal = proveDecision(laws(model('late exclusions', late)).at(-1)!);
 assert.equal(lateRefusal.proven, false, 'exclusions after other blocks must be refused');
 assert.equal(lateRefusal.stuck, 'sat', JSON.stringify(lateRefusal));
 
@@ -145,11 +140,9 @@ const page = 'https://page.example/';
 let checked = 0;
 for (let mask = 0; mask < 1 << names.length; mask++) {
   const env = Object.fromEntries(names.map((n, k) => [n, Boolean(mask & (1 << k))])) as Record<Input, boolean>;
-  if (env.importantDenyallowException && !env.importantDenyallowBlock) continue;
   if (env.denyallowException && !env.denyallowBlock) continue;
   const lines = names.filter((n) => env[n]).flatMap((n) => {
     if (n === 'denyallowBlock') return [env.denyallowException ? DENYALLOW.excluded : DENYALLOW.block];
-    if (n === 'importantDenyallowBlock') return [`${env.importantDenyallowException ? DENYALLOW.excluded : DENYALLOW.block},important`];
     const filter = FILTERS[n];
     return filter === undefined ? [] : [filter];
   });
@@ -169,10 +162,9 @@ for (let mask = 0; mask < 1 << names.length; mask++) {
   checked++;
 }
 
-// Barrier mode (cosmetic-free network blockers): untyped pre-barrier rules omit
-// `resource-type` and therefore match top-document loads too, until the single
-// `topDocBarrier` cancels them on top-document loads only; explicit `$document`
-// / `$all` rules run in the post-barrier `topDoc*` tiers.
+// Barrier mode (cosmetic-free network blockers): untyped blocks omit
+// `resource-type` and so match top-level pages too, until `topDocBarrier`
+// cancels them there. Every tier after it names the loads it covers.
 const BARRIER_INPUTS = {
   isTopDoc: bool,
   block: bool,
@@ -187,35 +179,29 @@ const BARRIER_INPUTS = {
 } as const;
 type BarrierInput = keyof typeof BARRIER_INPUTS;
 
-type BarrierStep =
-  | { kind: 'add'; input: BarrierInput; topDocOnly?: boolean }
-  | { kind: 'cancel'; input: BarrierInput; topDocOnly?: boolean }
-  | { kind: 'barrier'; topDocOnly: boolean };
+type BarrierStep = { add?: BarrierInput; cancel?: BarrierInput | 'barrier'; on?: 'page' | 'subresource' };
 
 const BARRIER_ORDER: readonly BarrierStep[] = [
-  { kind: 'add', input: 'block' },
-  { kind: 'cancel', input: 'exception' },
-  { kind: 'add', input: 'importantBlock' },
-  { kind: 'cancel', input: 'importantException' },
-  { kind: 'barrier', topDocOnly: true },
-  { kind: 'add', input: 'topDocBlock', topDocOnly: true },
-  { kind: 'cancel', input: 'topDocException', topDocOnly: true },
-  { kind: 'add', input: 'importantTopDocBlock', topDocOnly: true },
-  { kind: 'cancel', input: 'importantTopDocException', topDocOnly: true },
-  { kind: 'cancel', input: 'documentException' },
+  { add: 'block' },
+  { cancel: 'barrier', on: 'page' },
+  { add: 'topDocBlock', on: 'page' },
+  { cancel: 'exception', on: 'subresource' },
+  { cancel: 'topDocException', on: 'page' },
+  { add: 'importantBlock', on: 'subresource' },
+  { add: 'importantTopDocBlock', on: 'page' },
+  { cancel: 'importantException', on: 'subresource' },
+  { cancel: 'importantTopDocException', on: 'page' },
+  { cancel: 'documentException' },
 ];
 
 function barrierModel(name: string, steps: readonly BarrierStep[]) {
   return fun(name).inputs(BARRIER_INPUTS).returns((e: any) => {
     let blocked = e.block.and(e.block.not());
-    for (const s of steps) {
-      if (s.kind === 'barrier') {
-        const fires = s.topDocOnly ? e.isTopDoc : e.isTopDoc.or(e.isTopDoc.not());
-        blocked = blocked.and(fires.not());
-      } else {
-        const fires = s.topDocOnly ? e[s.input].and(e.isTopDoc) : e[s.input];
-        blocked = s.kind === 'add' ? blocked.or(fires) : blocked.and(fires.not());
-      }
+    for (const { add, cancel, on } of steps) {
+      const load = on === 'page' ? e.isTopDoc : on ? e.isTopDoc.not() : e.isTopDoc.or(e.isTopDoc.not());
+      const input = add ?? cancel;
+      const fires = input === 'barrier' ? load : e[input!].and(load);
+      blocked = add ? blocked.or(fires) : blocked.and(fires.not());
     }
     return { blocked };
   });
@@ -268,19 +254,17 @@ for (const law of barrierLaws(barrier)) {
 }
 
 // Broken barrier variants must all be refused.
-const noBarrier = barrierModel('no-barrier', BARRIER_ORDER.filter((s) => s.kind !== 'barrier'));
-assert.equal(proveDecision(barrierLaws(noBarrier)[0]).proven, false, 'missing barrier must be refused');
-const lateBarrierSteps = [...BARRIER_ORDER.filter((s) => s.kind !== 'barrier')];
-lateBarrierSteps.splice(lateBarrierSteps.findIndex((s) => s.kind === 'add' && s.input === 'topDocBlock') + 1, 0, { kind: 'barrier', topDocOnly: true });
-assert.equal(proveDecision(barrierLaws(barrierModel('late-barrier', lateBarrierSteps))[1]).proven, false, 'barrier after topDocBlock must be refused');
-const wideBarrierSteps = BARRIER_ORDER.map((s) => (s.kind === 'barrier' ? { kind: 'barrier' as const, topDocOnly: false } : s));
-assert.equal(proveDecision(barrierLaws(barrierModel('wide-barrier', wideBarrierSteps))[3]).proven, false, 'barrier firing on subresources must be refused');
+const bare = BARRIER_ORDER.filter((s) => s.cancel !== 'barrier');
+assert.equal(proveDecision(barrierLaws(barrierModel('no-barrier', bare))[0]).proven, false, 'missing barrier must be refused');
+const lateBarrier = [bare[0], bare[1], BARRIER_ORDER[1], ...bare.slice(2)];
+assert.equal(proveDecision(barrierLaws(barrierModel('late-barrier', lateBarrier))[1]).proven, false, 'barrier after topDocBlock must be refused');
+const wide = BARRIER_ORDER.map((s) => (s.cancel === 'barrier' ? { cancel: s.cancel } : s));
+assert.equal(proveDecision(barrierLaws(barrierModel('wide-barrier', wide))[3]).proven, false, 'barrier firing on subresources must be refused');
 
 // Exhaustively cross-check barrier mode through `wbe compile --barrier` on
 // Safari 18.0 and 26.0 against the WebKit simulator.
-// Note: `@@||t.example^$all` (and `$all,important`) emit both a pre-barrier
-// subresource exception and a post-barrier `top-document` exception, while
-// `@@||t.example^$document` emits a `DocumentException` that cancels everything.
+// Note: `@@||t.example^$all` (and `$all,important`) lift subresource and page
+// loads alike, while `@@||t.example^$document` cancels everything on its page.
 const BARRIER_FILTERS: Record<Exclude<BarrierInput, 'isTopDoc'>, string> = {
   block: '||t.example^',
   exception: '@@||t.example^',

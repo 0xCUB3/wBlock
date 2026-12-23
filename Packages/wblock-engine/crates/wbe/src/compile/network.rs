@@ -20,11 +20,13 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// uBO's default for a rule without `$type`: every type except the main
 /// document, popups and inline resources (static-net-filtering.js,
-/// `typeNameToTypeValue`).
+/// `typeNameToTypeValue`), and WebRTC, which WebKit cannot match and `$all`
+/// leaves out.
 const DEFAULT_TYPES: ResourceTypes = ResourceTypes::all().difference(
     ResourceTypes::DOC
         .union(ResourceTypes::POPUP)
         .union(ResourceTypes::POPUNDER)
+        .union(ResourceTypes::WEBRTC)
         .union(ResourceTypes::INLINE_SCRIPT)
         .union(ResourceTypes::INLINE_FONT),
 );
@@ -444,166 +446,15 @@ fn compile_rule(
     let is_third_party = party == Some(WkLoadType::ThirdParty);
     let bare_third_party_base = unconstrained_base && is_third_party;
 
-    if use_barrier {
-        let has_doc = types.contains(ResourceTypes::DOC);
-        let sub_types = types.difference(ResourceTypes::DOC);
-        let covers_default = sub_types.contains(DEFAULT_TYPES);
-        let mut emitted_any = false;
-
-        // Phase 1: non-top-document part. Default/untyped rules omit
-        // `resource-type` completely and rely on the single `TopDocBarrier`
-        // rule to prevent top-level navigation blocking.
-        if !sub_types.is_empty() {
-            if covers_default {
-                emitted_any = true;
-                if !ignore {
-                    out.used_barrier = true;
-                }
-                let bare_default = unconstrained;
-                let bare_3p = bare_third_party_base;
-                for url in &urls {
-                    for cond in &conds {
-                        if let Some(host) = &anchor {
-                            out.anchored.push(Anchored {
-                                entry: out.entries.len(),
-                                host: host.as_str().into(),
-                                bare_all: false,
-                                bare_default,
-                                bare_third_party: bare_3p,
-                                is_third_party,
-                                top_doc_phase: false,
-                                needs_all_to_subsume: false,
-                            });
-                        }
-                        emit(
-                            out,
-                            tier,
-                            &Trigger {
-                                url,
-                                case_sensitive: r.match_case,
-                                types: None,
-                                load_type: party,
-                                load_context: None,
-                                cond: cond.as_ref(),
-                            },
-                            ignore,
-                            v,
-                        );
-                    }
-                }
-            } else {
-                let sub_triggers = type_triggers(sub_types, v);
-                if !sub_triggers.is_empty() {
-                    emitted_any = true;
-                    for url in &urls {
-                        for (t_slice, context) in sub_triggers.iter() {
-                            for cond in &conds {
-                                if let Some(host) = &anchor {
-                                    out.anchored.push(Anchored {
-                                        entry: out.entries.len(),
-                                        host: host.as_str().into(),
-                                        bare_all: false,
-                                        bare_default: false,
-                                        bare_third_party: false,
-                                        is_third_party,
-                                        top_doc_phase: false,
-                                        needs_all_to_subsume: false,
-                                    });
-                                }
-                                emit(
-                                    out,
-                                    tier,
-                                    &Trigger {
-                                        url,
-                                        case_sensitive: r.match_case,
-                                        types: Some(t_slice),
-                                        load_type: party,
-                                        load_context: context,
-                                        cond: cond.as_ref(),
-                                    },
-                                    ignore,
-                                    v,
-                                );
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // Phase 3: explicit `$document` / `$all` top-document rules sit after
-        // the barrier so they still block top-level navigation.
-        if has_doc {
-            emitted_any = true;
-            let top_tier = tier.top_doc();
-            let (doc_types, doc_context): (&[WkResourceType], Option<WkLoadContext>) =
-                if v.at_least(26, 0) {
-                    (&[WkResourceType::TopDocument], None)
-                } else {
-                    (&[WkResourceType::Document], Some(WkLoadContext::TopFrame))
-                };
-            for url in &urls {
-                for cond in &conds {
-                    if let Some(host) = &anchor {
-                        out.anchored.push(Anchored {
-                            entry: out.entries.len(),
-                            host: host.as_str().into(),
-                            bare_all: unconstrained,
-                            bare_default: false,
-                            bare_third_party: bare_third_party_base,
-                            is_third_party,
-                            top_doc_phase: true,
-                            needs_all_to_subsume: true,
-                        });
-                    }
-                    emit(
-                        out,
-                        top_tier,
-                        &Trigger {
-                            url,
-                            case_sensitive: r.match_case,
-                            types: Some(doc_types),
-                            load_type: party,
-                            load_context: doc_context,
-                            cond: cond.as_ref(),
-                        },
-                        ignore,
-                        v,
-                    );
-                }
-            }
-        }
-
-        if !emitted_any {
-            return if exception {
-                Ok(())
-            } else {
-                Err(type_drop_reason(types, v))
-            };
-        }
-        return Ok(());
-    }
-
-    // Non-barrier path (slots carrying `css-display-none`, Safari < 15, or tiny rule sets):
-    // untyped `||host^` rules never target top-level `document` navigation (#1234),
-    // while still blocking child-frame documents on Safari 15+.
-    let triggers = type_triggers(types, v);
-    if triggers.is_empty() {
-        // An exception without a type WebKit can match cancels nothing.
-        return if exception {
-            Ok(())
-        } else {
-            Err(type_drop_reason(types, v))
-        };
-    }
     let bare_all = unconstrained && types.contains(ResourceTypes::DOC | NETWORK_TYPES);
     let bare_default = bare_host_default && unconstrained;
-    let bare_3p = bare_third_party_base && types.contains(DEFAULT_TYPES);
-    for url in &urls {
-        for (t_slice, context) in triggers.iter() {
-            let needs_all_to_subsume = t_slice.contains(&WkResourceType::Document)
-                || t_slice.contains(&WkResourceType::TopDocument)
-                || (!v.at_least(26, 0) && t_slice.contains(&WkResourceType::ChildDocument));
+    let bare_third_party = bare_third_party_base && types.contains(DEFAULT_TYPES);
+    let mut place = |tier: Tier, types: Option<&[WkResourceType]>, context: Option<WkLoadContext>| {
+        // Only a bare `$all` block covers a rule that matches top-level pages.
+        let needs_all_to_subsume = context != Some(WkLoadContext::ChildFrame)
+            && types.is_none_or(|t| t.contains(&WkResourceType::Document) || t.contains(&WkResourceType::TopDocument))
+            && tier != Tier::DefaultBlock;
+        for url in &urls {
             for cond in &conds {
                 if let Some(host) = &anchor {
                     out.anchored.push(Anchored {
@@ -611,30 +462,57 @@ fn compile_rule(
                         host: host.as_str().into(),
                         bare_all,
                         bare_default,
-                        bare_third_party: bare_3p && !needs_all_to_subsume,
+                        bare_third_party: bare_third_party && !needs_all_to_subsume,
                         is_third_party,
-                        top_doc_phase: false,
                         needs_all_to_subsume,
                     });
                 }
-                emit(
-                    out,
-                    tier,
-                    &Trigger {
-                        url,
-                        case_sensitive: r.match_case,
-                        types: (!t_slice.is_empty()).then_some(t_slice),
-                        load_type: party,
-                        load_context: context,
-                        cond: cond.as_ref(),
-                    },
-                    ignore,
-                    v,
-                );
+                let trigger = Trigger {
+                    url,
+                    case_sensitive: r.match_case,
+                    types,
+                    load_type: party,
+                    load_context: context,
+                    cond: cond.as_ref(),
+                };
+                emit(out, tier, &trigger, ignore, v);
             }
         }
-    }
-    Ok(())
+    };
+    // Untyped `||host^` rules never block top-level navigation (#1234). Ahead
+    // of the barrier they can still omit `resource-type`.
+    let early = match tier {
+        Tier::GenericBlock => Some((Tier::DefaultBlock, tier)),
+        Tier::DenyallowBlock => Some((tier, Tier::TopDocDenyallowBlock)),
+        Tier::DenyallowException => Some((tier, Tier::TopDocDenyallowException)),
+        _ => None,
+    };
+    let mut place_typed = |tier: Tier, types: ResourceTypes| {
+        let triggers = type_triggers(types, v);
+        for (types, context) in triggers.iter() {
+            place(tier, Some(types), context);
+        }
+        !triggers.is_empty()
+    };
+    let placed = match early {
+        Some((before, _)) if use_barrier && types.contains(DEFAULT_TYPES) && !types.contains(ResourceTypes::DOC) => {
+            place(before, None, None);
+            true
+        }
+        // The barrier would cancel the page part of a `$denyallow` pair, so it
+        // goes after it.
+        Some((before, after)) if use_barrier && before != Tier::DefaultBlock && types.contains(ResourceTypes::DOC) => {
+            let rest = place_typed(before, types.difference(ResourceTypes::DOC));
+            place_typed(after, ResourceTypes::DOC) || rest
+        }
+        _ if v.at_least(15, 0) && types.contains(DEFAULT_TYPES | ResourceTypes::DOC) => {
+            place(tier, None, None);
+            true
+        }
+        _ => place_typed(tier, types),
+    };
+    // An exception without a type WebKit can match cancels nothing.
+    if placed || exception { Ok(()) } else { Err(type_drop_reason(types, v)) }
 }
 
 /// uBO blocks what the rule matches except requests to the `$denyallow`
@@ -658,11 +536,7 @@ fn compile_denyallow(
     if !r.pattern.is_match_all() || r.from.include.is_empty() {
         return Err("dnr:denyallow".into());
     }
-    let (block_tier, allow_tier) = if r.from.include.iter().any(|d| ctx.generic_page(d)) {
-        (Tier::Block, Tier::Exception)
-    } else {
-        (Tier::DenyallowBlock, Tier::DenyallowException)
-    };
+    let (block_tier, allow_tier) = pair_tiers(r, ctx);
     let block = NetworkRule {
         denyallow: Vec::new(),
         ..r.clone()
@@ -691,6 +565,15 @@ fn compile_denyallow(
         out.anchored.retain(|a| a.entry < mark.1);
     }
     result
+}
+
+/// The tiers of a block and the exclusions that lift only it.
+fn pair_tiers(r: &NetworkRule, ctx: &Context) -> (Tier, Tier) {
+    if r.from.include.iter().any(|d| ctx.generic_page(d)) {
+        (Tier::Block, Tier::Exception)
+    } else {
+        (Tier::DenyallowBlock, Tier::DenyallowException)
+    }
 }
 
 /// Splits a block regex `prefix(?!exclude)suffix` that WebKit cannot express
@@ -729,11 +612,7 @@ fn compile_negative_lookahead(
     if url_filter(&block.pattern).is_none() || url_filter(&allow.pattern).is_none() {
         return Err("dnr:url-filter".into());
     }
-    let (block_tier, allow_tier) = if r.from.include.iter().any(|d| ctx.generic_page(d)) {
-        (Tier::Block, Tier::Exception)
-    } else {
-        (Tier::DenyallowBlock, Tier::DenyallowException)
-    };
+    let (block_tier, allow_tier) = pair_tiers(r, ctx);
     let arena = out.arena();
     let mark = (out.arenas[arena].len(), out.entries.len());
     let result = compile_rule(&block, v, ctx, out, Some(block_tier), use_barrier)
@@ -759,61 +638,12 @@ fn compile_scope(
     let generic = r.scope.contains(ExceptionScope::GENERICBLOCK);
     if let Some(host) = genericblock_host(r).filter(|_| generic) {
         let cond = Cond::IfDomain(vec![format!("*{host}")]);
-        if use_barrier {
-            // Cosmetic-free barrier blocker: omitting `resource-type` saves bytes
-            // and covers subframes without touching hides, while the post-barrier
-            // tier lifts matching generic `$document` blocks.
-            emit(
-                out,
-                Tier::GenericBlockException,
-                &Trigger {
-                    url: ".*",
-                    case_sensitive: false,
-                    types: None,
-                    load_type: None,
-                    load_context: None,
-                    cond: Some(&cond),
-                },
-                true,
-                v,
-            );
-            let (doc_types, doc_context): (&[WkResourceType], Option<WkLoadContext>) =
-                if v.at_least(26, 0) {
-                    (&[WkResourceType::TopDocument], None)
-                } else {
-                    (&[WkResourceType::Document], Some(WkLoadContext::TopFrame))
-                };
-            emit(
-                out,
-                Tier::TopDocGenericBlockException,
-                &Trigger {
-                    url: ".*",
-                    case_sensitive: false,
-                    types: Some(doc_types),
-                    load_type: None,
-                    load_context: doc_context,
-                    cond: Some(&cond),
-                },
-                true,
-                v,
-            );
-        } else {
-            for (types, context) in type_triggers(DEFAULT_TYPES.difference(ResourceTypes::FRAME), v).iter() {
-                emit(
-                    out,
-                    Tier::GenericBlockException,
-                    &Trigger {
-                        url: ".*",
-                        case_sensitive: false,
-                        types: Some(types),
-                        load_type: None,
-                        load_context: context,
-                        cond: Some(&cond),
-                    },
-                    true,
-                    v,
-                );
-            }
+        // Every type where no hide can be lifted with the blocks.
+        let typed = type_triggers(DEFAULT_TYPES.difference(ResourceTypes::FRAME), v);
+        let triggers: Vec<_> = if use_barrier { vec![(None, None)] } else { typed.iter().map(|(t, c)| (Some(t), c)).collect() };
+        for (types, load_context) in triggers {
+            let trigger = Trigger { url: ".*", case_sensitive: false, types, load_type: None, load_context, cond: Some(&cond) };
+            emit(out, Tier::GenericBlockException, &trigger, true, v);
         }
     }
     let remaining = r.scope.difference(ExceptionScope::GENERICBLOCK);
@@ -942,8 +772,6 @@ pub(super) struct Anchored {
     bare_third_party: bool,
     /// True when this rule itself is `$3p` (eligible to be subsumed by `bare_third_party`).
     is_third_party: bool,
-    /// True for Phase 3 (`TopDoc*`) entries; kept disjoint from Phase 1 subsumption.
-    top_doc_phase: bool,
     /// Requires `bare_all` (not just `bare_default`) to be safely subsumed.
     needs_all_to_subsume: bool,
 }
@@ -956,17 +784,14 @@ fn drop_subsumed(entries: &[Entry], anchored: &[Anchored], keep: &mut [bool]) {
     let mut bare_all: HashMap<&str, Tier> = HashMap::new();
     let mut bare_default: HashMap<&str, Tier> = HashMap::new();
     let mut bare_3p: HashMap<&str, Tier> = HashMap::new();
-    let mut bare_top_doc: HashMap<&str, Tier> = HashMap::new();
-    let mut bare_top_doc_3p: HashMap<&str, Tier> = HashMap::new();
+    // No exception sits between the default blocks and the generic ones.
+    let rank = |a: &Anchored| match entries[a.entry].tier {
+        Tier::DefaultBlock => Tier::GenericBlock,
+        tier => tier,
+    };
     for a in anchored {
-        let tier = entries[a.entry].tier;
-        if a.top_doc_phase {
-            if a.bare_all {
-                bare_top_doc.entry(&a.host).and_modify(|t| *t = (*t).max(tier)).or_insert(tier);
-            } else if a.bare_third_party {
-                bare_top_doc_3p.entry(&a.host).and_modify(|t| *t = (*t).max(tier)).or_insert(tier);
-            }
-        } else if a.bare_all {
+        let tier = rank(a);
+        if a.bare_all {
             bare_all.entry(&a.host).and_modify(|t| *t = (*t).max(tier)).or_insert(tier);
             bare_default.entry(&a.host).and_modify(|t| *t = (*t).max(tier)).or_insert(tier);
         } else if a.bare_default {
@@ -976,22 +801,8 @@ fn drop_subsumed(entries: &[Entry], anchored: &[Anchored], keep: &mut [bool]) {
         }
     }
     for a in anchored {
-        let tier = entries[a.entry].tier;
+        let tier = rank(a);
         let covered = crate::host_labels(&a.host).any(|h| {
-            if a.top_doc_phase {
-                let by_all = {
-                    let self_same = h == &*a.host && a.bare_all;
-                    bare_top_doc.get(h).is_some_and(|&t| t > tier || (t == tier && !self_same))
-                };
-                if by_all {
-                    return true;
-                }
-                if a.is_third_party {
-                    let self_same = h == &*a.host && a.bare_third_party;
-                    return bare_top_doc_3p.get(h).is_some_and(|&t| t > tier || (t == tier && !self_same));
-                }
-                return false;
-            }
             let map = if a.needs_all_to_subsume { &bare_all } else { &bare_default };
             let self_same = h == &*a.host && (a.bare_all || (!a.needs_all_to_subsume && a.bare_default && !bare_all.get(h).is_some_and(|&t| t >= tier)));
             if map.get(h).is_some_and(|&t| t > tier || (t == tier && !self_same)) {
@@ -1469,6 +1280,12 @@ where
     }
     let mut emitted = Emitted::absorb(arenas);
     dedupe_and_merge(&mut emitted);
+    if use_barrier {
+        for (types, load_context) in type_triggers(ResourceTypes::DOC, safari).iter() {
+            let trigger = Trigger { url: ".*", case_sensitive: false, types: Some(types), load_type: None, load_context, cond: None };
+            emit(&mut emitted, Tier::TopDocBarrier, &trigger, true, safari);
+        }
+    }
     (emitted, stats, page)
 }
 
@@ -1785,10 +1602,16 @@ mod tests {
     }
 
     #[test]
-    fn all_types_keeps_documents_and_drops_popups() {
+    fn all_types_is_one_trigger_over_every_load() {
         let (out, _) = run(&[with_types(net("||x.com^"), RT::all())], V15);
         assert_eq!(out.len(), 1, "{}", json(&out));
-        assert!((json(&out).contains(r#""document","#) || json(&out).contains(r#""document"]"#)) && !json(&out).contains("popup"));
+        assert!(!json(&out).contains("resource-type"), "{}", json(&out));
+        for v in [V15, V26] {
+            let rules: Vec<serde_json::Value> = serde_json::from_str(super::super::compile(&[super::super::ListInput { text: "||x.com^$document\n@@||x.com^$all\n||y.com/a$all", trusted: false }],
+                &super::super::CompileOptions { safari: v }).webkit.as_str()).unwrap();
+            assert_eq!(rules.len(), 3, "{rules:?}");
+            assert_eq!(rules.iter().filter(|r| r["trigger"]["resource-type"].is_null()).count(), 2, "{rules:?}");
+        }
     }
 
     #[test]
@@ -2297,7 +2120,7 @@ mod tests {
     #[test]
     fn all_types_exception_keeps_documents_in_one_trigger() {
         check(&[with_types(exc("@@||x.com^"), RT::all())], V15,
-            r#"[{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?x\\.com[/:?#]","resource-type":["document","image","style-sheet","script","font","raw","media"]},"action":{"type":"ignore-previous-rules"}}]"#);
+            r#"[{"trigger":{"url-filter":"^[a-z]+://([a-z0-9._-]+\\.)?x\\.com[/:?#]"},"action":{"type":"ignore-previous-rules"}}]"#);
     }
 
     #[test]

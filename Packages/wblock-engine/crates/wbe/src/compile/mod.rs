@@ -34,65 +34,31 @@ pub enum Tier {
     /// The exclusions of a `$denyallow` block. Each cancels only the blocks
     /// before it, so they sit ahead of every other block.
     DenyallowException = 5,
+    /// Generic blocks of the default types. They omit `resource-type`, so in a
+    /// cosmetic-free blocker they sit ahead of the barrier.
+    DefaultBlock = 6,
+    /// Cancels every match so far on top-level pages, which only the rules
+    /// after it can block.
+    TopDocBarrier = 7,
+    /// The page part of a `$denyallow` pair, which the barrier would cancel.
+    TopDocDenyallowBlock = 8,
+    TopDocDenyallowException = 9,
     /// Blocks with no page domains, which `$genericblock` lifts.
-    GenericBlock = 6,
-    /// `$genericblock`: cancels the generic blocks before it on the page's
-    /// subresources, leaving its hides and the blocks after it in place.
-    GenericBlockException = 7,
-    Block = 8,
-    Exception = 9,
-    /// `$important` with `$denyallow`: the block, then its exclusions.
-    ImportantDenyallowBlock = 10,
-    /// The exclusions of an important `$denyallow` block, ahead of every
-    /// other important block for the same reason.
-    ImportantDenyallowException = 11,
-    ImportantBlock = 12,
+    GenericBlock = 10,
+    /// `$genericblock`: cancels the generic blocks before it on the page,
+    /// leaving its hides and the blocks after it in place.
+    GenericBlockException = 11,
+    Block = 12,
+    Exception = 13,
+    ImportantBlock = 14,
     /// AdGuard `$important` exceptions override important blocks.
-    ImportantException = 13,
-    /// Single `top-document` `ignore-previous-rules` barrier in cosmetic-free
-    /// blockers so pre-barrier untyped network rules can omit `resource-type`.
-    TopDocBarrier = 14,
-    /// Explicit `$document` / `$all` top-document rules placed after the barrier.
-    TopDocDenyallowBlock = 15,
-    TopDocDenyallowException = 16,
-    TopDocGenericBlock = 17,
-    TopDocGenericBlockException = 18,
-    TopDocBlock = 19,
-    TopDocException = 20,
-    ImportantTopDocDenyallowBlock = 21,
-    ImportantTopDocDenyallowException = 22,
-    ImportantTopDocBlock = 23,
-    ImportantTopDocException = 24,
+    ImportantException = 15,
     /// `@@...$document`: cancels everything on the page.
-    DocumentException = 25,
+    DocumentException = 16,
 }
 
 impl Tier {
-    const COUNT: usize = 26;
-
-    /// The post-barrier `top-document` equivalent of a pre-barrier network tier.
-    #[inline]
-    pub(crate) fn top_doc(self) -> Tier {
-        match self {
-            Tier::DenyallowBlock => Tier::TopDocDenyallowBlock,
-            Tier::DenyallowException => Tier::TopDocDenyallowException,
-            Tier::GenericBlock => Tier::TopDocGenericBlock,
-            Tier::GenericBlockException => Tier::TopDocGenericBlockException,
-            Tier::Block => Tier::TopDocBlock,
-            Tier::Exception => Tier::TopDocException,
-            Tier::ImportantDenyallowBlock => Tier::ImportantTopDocDenyallowBlock,
-            Tier::ImportantDenyallowException => Tier::ImportantTopDocDenyallowException,
-            Tier::ImportantBlock => Tier::ImportantTopDocBlock,
-            Tier::ImportantException => Tier::ImportantTopDocException,
-            other => other,
-        }
-    }
-
-    #[inline]
-    fn is_top_doc_phase(self) -> bool {
-        (self as u8) >= (Tier::TopDocDenyallowBlock as u8)
-            && (self as u8) <= (Tier::ImportantTopDocException as u8)
-    }
+    const COUNT: usize = 17;
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -147,9 +113,6 @@ pub(crate) struct Emitted {
     entries: Vec<Entry>,
     /// The blocks anchored at a hostname, for `network::drop_subsumed`.
     anchored: Vec<network::Anchored>,
-    /// True when at least one pre-barrier rule omitted `resource-type` and
-    /// requires the `TopDocBarrier` rule to avoid blocking top-level navigation.
-    pub(crate) used_barrier: bool,
 }
 
 #[derive(Debug)]
@@ -231,25 +194,16 @@ const TIERS: [Tier; Tier::COUNT] = [
     Tier::ElemHideException,
     Tier::DenyallowBlock,
     Tier::DenyallowException,
+    Tier::DefaultBlock,
+    Tier::TopDocBarrier,
+    Tier::TopDocDenyallowBlock,
+    Tier::TopDocDenyallowException,
     Tier::GenericBlock,
     Tier::GenericBlockException,
     Tier::Block,
     Tier::Exception,
-    Tier::ImportantDenyallowBlock,
-    Tier::ImportantDenyallowException,
     Tier::ImportantBlock,
     Tier::ImportantException,
-    Tier::TopDocBarrier,
-    Tier::TopDocDenyallowBlock,
-    Tier::TopDocDenyallowException,
-    Tier::TopDocGenericBlock,
-    Tier::TopDocGenericBlockException,
-    Tier::TopDocBlock,
-    Tier::TopDocException,
-    Tier::ImportantTopDocDenyallowBlock,
-    Tier::ImportantTopDocDenyallowException,
-    Tier::ImportantTopDocBlock,
-    Tier::ImportantTopDocException,
     Tier::DocumentException,
 ];
 
@@ -261,7 +215,6 @@ impl Emitted {
             arenas: vec![Vec::with_capacity(rules * 256)],
             entries: Vec::with_capacity(rules + rules / 4),
             anchored: Vec::new(),
-            used_barrier: false,
         }
     }
 
@@ -280,12 +233,10 @@ impl Emitted {
             arenas: Vec::with_capacity(parts.len()),
             entries: Vec::with_capacity(rules),
             anchored: Vec::new(),
-            used_barrier: false,
         };
         for part in parts {
             let base = out.arenas.len() as u32;
             let first = out.entries.len();
-            out.used_barrier |= part.used_barrier;
             out.arenas.extend(part.arenas);
             out.anchored.extend(part.anchored.into_iter().map(|mut a| {
                 a.entry += first;
@@ -390,7 +341,6 @@ impl Emitted {
         mut self,
         seen: &mut prune::Seen,
         network_front: &WebkitJson,
-        safari: SafariVersion,
     ) -> WebkitJson {
         let mut buckets: [Vec<usize>; Tier::COUNT] = std::array::from_fn(|_| Vec::new());
         for (i, entry) in self.entries.iter().enumerate() {
@@ -398,19 +348,10 @@ impl Emitted {
         }
         let mut order = Vec::with_capacity(self.entries.len());
         let mut front_at = 0;
-        let mut barrier_at: Option<usize> = None;
-        let mut seen_top_doc = prune::Seen::default();
         for tier in TIERS {
             if tier == Tier::DenyallowBlock {
                 front_at = order.len();
             }
-            if tier == Tier::TopDocBarrier {
-                if self.used_barrier {
-                    barrier_at = Some(order.len());
-                }
-                continue;
-            }
-            let top_phase = tier.is_top_doc_phase();
             for &i in &buckets[tier as usize] {
                 let entry = &mut self.entries[i];
                 if let Some(span) = entry.domain.as_deref().filter(|s| s.top) {
@@ -419,22 +360,10 @@ impl Emitted {
                 if matches!(tier, Tier::GenericHide | Tier::SpecificHide) {
                     seen.add_hide(&entry.shape);
                 } else if !entry.shape.ignore {
-                    if top_phase {
-                        seen_top_doc.add(&entry.shape);
-                    } else {
-                        seen.add(&entry.shape);
-                    }
-                } else if tier == Tier::DocumentException {
-                    if !seen.overlaps(&entry.shape, true) && !seen_top_doc.overlaps(&entry.shape, false) {
-                        continue;
-                    }
-                } else if top_phase {
-                    if !seen_top_doc.overlaps(&entry.shape, false) {
-                        continue;
-                    }
+                    seen.add(&entry.shape);
                 } else if !seen.overlaps(
                     &entry.shape,
-                    matches!(tier, Tier::GenericHideException | Tier::ElemHideException),
+                    matches!(tier, Tier::GenericHideException | Tier::ElemHideException | Tier::DocumentException),
                 ) {
                     continue;
                 }
@@ -449,18 +378,11 @@ impl Emitted {
                 }
             }
         }
-        let barrier_json: &'static [u8] = if safari.at_least(26, 0) {
-            br#"{"trigger":{"url-filter":".*","resource-type":["top-document"]},"action":{"type":"ignore-previous-rules"}}"#
-        } else {
-            br#"{"trigger":{"url-filter":".*","resource-type":["document"],"load-context":["top-frame"]},"action":{"type":"ignore-previous-rules"}}"#
-        };
         // Sized up front so the output is never copied to grow.
         let front = network_front.as_str();
         let front = &front[1..front.len() - 1];
-        let barrier_extra = if barrier_at.is_some() { barrier_json.len() + 1 } else { 0 };
         let size = order.iter().map(|&i| self.rendered_len(&self.entries[i]) + 1).sum::<usize>()
             + front.len()
-            + barrier_extra
             + 3;
         let mut json = Vec::with_capacity(size);
         json.push(b'[');
@@ -474,17 +396,13 @@ impl Emitted {
                 comma(&mut json);
                 json.extend_from_slice(front.as_bytes());
             }
-            if barrier_at == Some(n) {
-                comma(&mut json);
-                json.extend_from_slice(barrier_json);
-            }
             if let Some(&i) = order.get(n) {
                 comma(&mut json);
                 self.render(&self.entries[i], &mut json);
             }
         }
         json.push(b']');
-        let total_rules = order.len() + network_front.rules() + usize::from(barrier_at.is_some());
+        let total_rules = order.len() + network_front.rules();
         WebkitJson::from_ascii_bytes(json, total_rules)
     }
 
@@ -901,7 +819,7 @@ where
     stats.runtime_rules = runtime.len() as u64;
 
     crate::cancel::check();
-    let webkit = emitted.into_webkit(seen, network_front, opts.safari);
+    let webkit = emitted.into_webkit(seen, network_front);
     stats.native_rules = webkit.rules() as u64;
     CompileOutput {
         webkit,
