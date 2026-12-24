@@ -295,8 +295,20 @@ pub(super) fn parse(line: &str, source: SourceRef) -> Option<ParsedLine> {
     if body.starts_with("^responseheader(") {
         return Some(unsupported("response header removal: Safari DNR does not support responseHeaders"));
     }
-    if body.starts_with('^') {
-        return Some(unsupported("HTML filtering"));
+    if let Some(html) = body.strip_prefix('^') {
+        // Safari cannot edit a response, so `##^script:has-text(x)` becomes
+        // `##+js(rmnt, script, x)`, as uBO's own lists do for such browsers.
+        let Some(text) = script_text(html).filter(|_| exception || !domains.include.is_empty()) else {
+            return Some(unsupported("HTML filtering"));
+        };
+        return Some(ParsedLine::Rule(Rule::Scriptlet(ScriptletRule {
+            source,
+            raw: line.to_string(),
+            exception,
+            domains,
+            name: "remove-node-text".into(),
+            args: vec!["script".into(), text],
+        })));
     }
     let (matches_path, selector) = split_matches_path(body.trim());
     let body = match classify(selector) {
@@ -320,6 +332,43 @@ pub(super) fn parse(line: &str, source: SourceRef) -> Option<ParsedLine> {
         matches_path,
         body,
     })))
+}
+
+/// The text of an HTML filter that is exactly `script:has-text(text)`.
+/// `None` too for a regex that may not compile in Safari: the scriptlet would
+/// then match, and empty, every script.
+fn script_text(html: &str) -> Option<String> {
+    const HEAD: &str = "script:has-text";
+    let html = html.trim();
+    if !html.starts_with(HEAD) || find_close(html.as_bytes(), HEAD.len()).ok()? + 1 != html.len() {
+        return None;
+    }
+    let text = unquote_text(html[HEAD.len() + 1..html.len() - 1].trim())?;
+    let compiles = js_regex_source(&text).is_none_or(|src| regex::Regex::new(src).is_ok());
+    (!text.is_empty() && compiles).then_some(text)
+}
+
+/// uBO's `compileText`: drops the quotes around `s` and their escapes.
+fn unquote_text(s: &str) -> Option<String> {
+    let Some(quote) = s.chars().next().filter(|c| matches!(c, '"' | '\'')) else {
+        return Some(s.to_string());
+    };
+    let mut out = String::new();
+    let mut chars = s[1..].chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' => {
+                let next = chars.next()?;
+                if next != '\\' && next != quote {
+                    out.push('\\');
+                }
+                out.push(next);
+            }
+            c if c == quote => return chars.as_str().is_empty().then_some(out),
+            c => out.push(c),
+        }
+    }
+    None
 }
 
 fn invalid(reason: impl Into<String>) -> ParsedLine {
@@ -1712,9 +1761,26 @@ mod tests {
     }
 
     #[test]
+    fn html_script_text_filters_remove_the_script_text() {
+        check(&[
+            ("unito.life##^script:has-text(KeenTracking)", "[h:unito.life] js remove-node-text[script | KeenTracking]"),
+            ("example.com##^script:has-text(/pop(state|Magic), a/i)", "[h:example.com] js remove-node-text[script | /pop(state|Magic), a/i]"),
+            ("example.com##^script:has-text('a\\'b\\d')", "[h:example.com] js remove-node-text[script | a'b\\d]"),
+            ("example.com##^script:has-text(decodeURIComponent(escape(r)))", "[h:example.com] js remove-node-text[script | decodeURIComponent(escape(r))]"),
+            ("#@#^script:has-text(ads)", "@js remove-node-text[script | ads]"),
+        ]);
+    }
+
+    #[test]
     fn html_and_adguard_markers_are_unsupported() {
         check(&[
             ("##^script[tag-content=\"x\"]", "unsupported: HTML filtering"),
+            ("##^script:has-text(ads)", "unsupported: HTML filtering"),
+            ("example.com##^script[type]:has-text(ads)", "unsupported: HTML filtering"),
+            ("example.com##^script:has-text(a):has-text(b)", "unsupported: HTML filtering"),
+            ("example.com##^script:has-text(/a(/)", "unsupported: HTML filtering"),
+            ("example.com##^script:has-text(/(?<=a)b/)", "unsupported: HTML filtering"),
+            ("example.com##^script:has-text(\"\")", "unsupported: HTML filtering"),
             ("example.com##^responseheader(set-cookie)", "unsupported: response header removal: Safari DNR does not support responseHeaders"),
             ("example.com$$script[tag-content=\"x\"]", "unsupported: AdGuard HTML filtering"),
             ("example.com$@$script[tag-content=\"x\"]", "unsupported: AdGuard HTML filtering"),

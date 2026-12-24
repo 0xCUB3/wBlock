@@ -36,7 +36,7 @@ pub enum ParsedLine {
     /// directive (directives are evaluated before the engine sees the text).
     Ignored,
     Rule(Rule),
-    /// Valid syntax that cannot be enforced in Safari (HTML filtering `##^`,
+    /// Valid syntax that cannot be enforced in Safari (most HTML filtering `##^`,
     /// `$replace`, raw `#%#` JavaScript, ...). Counted, never compiled.
     Unsupported {
         reason: String,
