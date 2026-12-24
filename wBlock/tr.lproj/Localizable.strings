@@ -1459,3 +1459,4 @@ Bu filtreleri yeniden etkinleştirmek için diğer büyük filtreleri devre dı�
 "Safari redirects do not support word boundary assertions (\\b). Use [/?#] or end-of-URL anchors instead." = "Safari yönlendirmeleri kelime sınırlarını (\\b) desteklemez. Bunun yerine [/?#] veya URL sonu çapalarını kullanın.";
 "Safari redirects do not support word boundary assertions (\\B)." = "Safari yönlendirmeleri olumsuz kelime sınırlarını (\\B) desteklemez.";
 "Safari redirects only support {m,n} counts up to %lld." = "Safari yönlendirmeleri {m,n} için en fazla %lld değerini destekler.";
+"New Tab" = "Yeni Sekme";

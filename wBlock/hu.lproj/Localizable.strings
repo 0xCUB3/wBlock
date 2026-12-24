@@ -1450,3 +1450,4 @@ Az újbóli engedélyezésükhöz tilts le más nagy szűrőket, majd alkalmazd 
 "Safari redirects do not support word boundary assertions (\\b). Use [/?#] or end-of-URL anchors instead." = "A Safari átirányításai nem támogatják a szóhatárokat (\\b). Használd helyette a [/?#] kifejezést vagy az URL végére illeszkedő horgonyt.";
 "Safari redirects do not support word boundary assertions (\\B)." = "A Safari átirányításai nem támogatják a negált szóhatárokat (\\B).";
 "Safari redirects only support {m,n} counts up to %lld." = "A Safari átirányításai a {m,n} ismétlésben legfeljebb %lld értéket támogatnak.";
+"New Tab" = "Új lap";

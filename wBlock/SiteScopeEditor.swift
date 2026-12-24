@@ -39,9 +39,47 @@ struct SiteScopeEditor: View {
     }
 
     @ViewBuilder
+    private var labeledModePicker: some View {
+        if isInSettingsForm {
+            CompatibleLabeledContent {
+                modePicker.fixedSize()
+            } label: {
+                Text(title)
+            }
+        } else if #available(iOS 16.0, macOS 13.0, *) {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 12) {
+                    Text(title)
+                        .fixedSize(horizontal: true, vertical: false)
+                    Spacer(minLength: 8)
+                    modePicker.fixedSize()
+                }
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(title)
+                    modePicker
+                }
+            }
+        } else {
+            #if os(macOS)
+            HStack(spacing: 12) {
+                Text(title)
+                    .fixedSize(horizontal: true, vertical: false)
+                Spacer(minLength: 8)
+                modePicker.fixedSize()
+            }
+            #else
+            VStack(alignment: .leading, spacing: 8) {
+                Text(title)
+                modePicker
+            }
+            #endif
+        }
+    }
+
+    @ViewBuilder
     private var groups: some View {
         SettingsGroup {
-            modePicker.disabled(isSaving)
+            labeledModePicker.disabled(isSaving)
         }
         if onlySelectedSites {
             SettingsGroup(

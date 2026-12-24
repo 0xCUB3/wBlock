@@ -1450,3 +1450,4 @@ Para reativá-los, desative outros filtros grandes e aplique as alterações nov
 "Safari redirects do not support word boundary assertions (\\b). Use [/?#] or end-of-URL anchors instead." = "Os redirecionamentos do Safari não aceitam limites de palavra (\\b). Use [/?#] ou âncoras de fim de URL.";
 "Safari redirects do not support word boundary assertions (\\B)." = "Os redirecionamentos do Safari não aceitam limites de palavra negados (\\B).";
 "Safari redirects only support {m,n} counts up to %lld." = "Os redirecionamentos do Safari só aceitam valores de {m,n} até %lld.";
+"New Tab" = "Nova Aba";

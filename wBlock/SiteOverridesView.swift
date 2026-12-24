@@ -5,6 +5,9 @@ import wBlockCoreService
 /// New per-site overrides are configured from the Safari extension popover;
 /// this page lets users audit, filter, and undo them in one place.
 struct SiteOverridesView: View {
+    #if os(macOS)
+    @Environment(\.appearsActive) private var appearsActive
+    #endif
     @ObservedObject var filterManager: AppFilterManager
     var initialHost: String? = nil
 
@@ -169,6 +172,7 @@ struct SiteOverridesView: View {
                 redo: redoMutation,
                 searchText: $searchText
             ) {
+                filterMenu
                 Menu {
                     Button {
                         showingAddSheet = true
@@ -241,22 +245,52 @@ struct SiteOverridesView: View {
             }
     }
 
+    private var isFiltering: Bool { selectedFilter != .all }
+
+    @ViewBuilder
+    private var filterMenu: some View {
+        #if os(iOS)
+        if !isFiltering {
+            filterMenuButton
+        } else if #available(iOS 16.0, *) {
+            filterMenuButton.menuStyle(.button).glassButtonStyleCompat(prominent: true)
+        } else {
+            filterMenuButton
+        }
+        #else
+        filterMenuButton
+        #endif
+    }
+
+    private var filterMenuButton: some View {
+        Menu {
+            Picker("Show", selection: $selectedFilter) {
+                ForEach(OverrideFeatureFilter.allCases) { option in
+                    Text(option.title).tag(option)
+                }
+            }
+            .pickerStyle(.inline)
+            .labelsHidden()
+        } label: {
+            #if os(macOS)
+            if isFiltering {
+                Label("Show", systemImage: "line.3.horizontal.decrease.circle.fill")
+                    .foregroundStyle(appearsActive ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
+            } else {
+                Label("Show", systemImage: "line.3.horizontal.decrease")
+            }
+            #else
+            Label("Show", systemImage: "line.3.horizontal.decrease")
+            #endif
+        }
+        .help("Show")
+        .disabled(allEntries.isEmpty || isMutationInFlight)
+    }
+
     @ViewBuilder
     private var page: some View {
         SettingsPage {
             let entries = filteredEntries
-            if !allEntries.isEmpty {
-                SettingsGroup {
-                    Picker("Show", selection: $selectedFilter) {
-                        ForEach(OverrideFeatureFilter.allCases) { option in
-                            Text(option.title).tag(option)
-                        }
-                    }
-                    .pickerStyle(.menu)
-                }
-                .disabled(isMutationInFlight)
-            }
-
             if !entries.isEmpty {
                 SettingsGroup(footer: ["Removing an item returns that setting to your global default. Add overrides here or from the wBlock button in Safari."]) {
                     ForEach(entries) { entry in
@@ -492,8 +526,12 @@ struct SiteOverridesView: View {
         Button {
             addingZapperRule = AddingZapperRule(domain: entry.domain)
         } label: {
-            Label("Add Element Zapper Rule", systemImage: "wand.and.stars")
+            Text("Add Element Zapper Rule")
+                .foregroundStyle(Color.accentColor)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
 
         Button(role: .destructive) {
             pendingConfirmation = .reset(domain: entry.domain)

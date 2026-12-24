@@ -70,6 +70,9 @@ struct ContentView: View {
     @State private var showingCapacityPopover = false
     // Only AppTabView observes selection. A tab click must not invalidate every row.
     @State private var tabSelection = AppTabSelection()
+    #if os(macOS)
+    @State private var hostingWindow: NSWindow?
+    #endif
     private var selectedTab: Int {
         get { tabSelection.value }
         nonmutating set { tabSelection.value = newValue }
@@ -259,8 +262,28 @@ struct ContentView: View {
         }
     }
 
+    private var isActiveWindow: Bool {
+        #if os(macOS)
+        guard let hostingWindow else { return true }
+        let active = NSApp.keyWindow ?? NSApp.mainWindow
+        return active == nil || hostingWindow === active
+        #else
+        true
+        #endif
+    }
+
     var body: some View {
         tabRootView
+            #if os(macOS)
+            .background(MacWindowTabHook { window in
+                AppDelegate.current?.attachPendingTabIfNeeded(window)
+                DispatchQueue.main.async {
+                    if hostingWindow !== window {
+                        hostingWindow = window
+                    }
+                }
+            })
+            #endif
             .onReceive(tabSelection.$value.removeDuplicates().dropFirst()) { _ in
                 selectedFilterInfo = nil
                 selectedCategoryInfo = nil
@@ -268,17 +291,17 @@ struct ContentView: View {
                 showFilterSearch = false
             }
             .onReceive(NotificationCenter.default.publisher(for: .wBlockAddFilterListRequest)) { _ in
-                guard appMode == .advanced else { return }
+                guard isActiveWindow, appMode == .advanced else { return }
                 selectedTab = 0
                 addFilterSheetPresentation = .manual
             }
             .onReceive(NotificationCenter.default.publisher(for: .wBlockAddUserScriptRequest)) { _ in
-                guard appMode == .advanced else { return }
+                guard isActiveWindow, appMode == .advanced else { return }
                 selectedTab = 1
                 addUserScriptRequest += 1
             }
             .onReceive(NotificationCenter.default.publisher(for: .wBlockSearchRequest)) { _ in
-                guard appMode == .advanced else { return }
+                guard isActiveWindow, appMode == .advanced else { return }
                 if selectedTab == 1 {
                     userScriptSearchRequest += 1
                 } else {
@@ -286,21 +309,36 @@ struct ContentView: View {
                     showFilterSearch = true
                 }
             }
-            .onReceive(NotificationCenter.default.publisher(for: .wBlockCheckFilterUpdatesRequest)) { _ in checkForUpdates(scope: .filters) }
-            .onReceive(NotificationCenter.default.publisher(for: .wBlockCheckScriptUpdatesRequest)) { _ in checkForUpdates(scope: .scripts) }
+            .onReceive(NotificationCenter.default.publisher(for: .wBlockCheckFilterUpdatesRequest)) { _ in
+                guard isActiveWindow else { return }
+                checkForUpdates(scope: .filters)
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .wBlockCheckScriptUpdatesRequest)) { _ in
+                guard isActiveWindow else { return }
+                checkForUpdates(scope: .scripts)
+            }
             .onReceive(NotificationCenter.default.publisher(for: .wBlockSelectTabRequest)) { note in
+                guard isActiveWindow else { return }
                 if let tab = note.object as? Int { selectedTab = tab }
             }
-            .onReceive(NotificationCenter.default.publisher(for: .wBlockScrollFiltersToTopRequest)) { _ in filtersScrollToTopToken += 1 }
+            .onReceive(NotificationCenter.default.publisher(for: .wBlockScrollFiltersToTopRequest)) { _ in
+                guard isActiveWindow else { return }
+                filtersScrollToTopToken += 1
+            }
             .onReceive(NotificationCenter.default.publisher(for: .wBlockUpdateRequest)) { _ in
-                guard !filterManager.isLoading, !filterManager.showingApplyProgressSheet else { return }
+                guard isActiveWindow, !filterManager.isLoading, !filterManager.showingApplyProgressSheet else { return }
                 applyPendingChanges()
             }
             .onReceive(NotificationCenter.default.publisher(for: .wBlockToggleEnabledOnlyRequest)) { _ in
+                guard isActiveWindow else { return }
                 if appMode == .advanced && selectedTab == 0 { showOnlyEnabledLists.toggle() }
             }
-            .onReceive(NotificationCenter.default.publisher(for: .wBlockShowLogsRequest)) { _ in showingLogs = true }
+            .onReceive(NotificationCenter.default.publisher(for: .wBlockShowLogsRequest)) { _ in
+                guard isActiveWindow else { return }
+                showingLogs = true
+            }
             .onReceive(NotificationCenter.default.publisher(for: .wBlockOpenSiteOverridesRequest)) { note in
+                guard isActiveWindow else { return }
                 siteOverridesLink = SiteOverridesLink(host: note.object as? String)
                 selectedTab = 2
             }

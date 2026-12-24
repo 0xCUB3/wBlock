@@ -662,13 +662,9 @@ struct SettingsView: View {
             #endif
         } label: {
             #if os(iOS)
-            Label {
-                rowLabel("Open Safari Extension Settings", detail: safariSettingsPath)
-            } icon: {
-                Image(systemName: "gear")
-            }
+            rowLabel("Open Safari Extension Settings", detail: safariSettingsPath)
             #else
-            SettingsRowLabel("Open Safari Extension Settings", systemImage: "gear", accessory: .app)
+            SettingsRowLabel("Open Safari Extension Settings", accessory: .app)
             #endif
         }
         #if os(macOS)
@@ -772,10 +768,10 @@ struct SettingsView: View {
         }
         #else
         Button { exportBackup() } label: {
-            Label("Export Settings…", systemImage: "square.and.arrow.up")
+            Text("Export Settings…")
         }
         Button { showingImportDialog = true } label: {
-            Label("Import Settings…", systemImage: "square.and.arrow.down")
+            Text("Import Settings…")
         }
         #endif
     }
@@ -1029,7 +1025,7 @@ struct SettingsView: View {
                     Task { await syncManager.syncNow(trigger: "Manual") }
                 } label: {
                     HStack {
-                        Label("Sync Now", systemImage: "arrow.triangle.2.circlepath")
+                        Text("Sync Now")
                         Spacer()
                         if syncManager.isSyncing {
                             ProgressView()
@@ -1181,14 +1177,15 @@ struct SettingsView: View {
                 showingRestartConfirmation = true
             } label: {
                 HStack(alignment: .center, spacing: 12) {
-                    Image(systemName: isRestarting ? "hourglass" : "arrow.counterclockwise")
-                        .font(.body)
-                        .foregroundStyle(.red)
-                        .frame(width: 24, alignment: .center)
                     rowLabel(
                         isRestarting ? "Restarting…" : "Restart Onboarding",
                         detail: Text("This will remove all filters, userscripts, and preferences, then relaunch the onboarding flow.")
                     )
+                    if isRestarting {
+                        Spacer(minLength: 8)
+                        ProgressView()
+                            .controlSize(.small)
+                    }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }

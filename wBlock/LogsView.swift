@@ -109,7 +109,42 @@ struct LogsView: View {
     /// The same controls on both platforms (#1099): search, a Filter menu
     /// holding level, category and time zone, then Export and Clear. The
     /// count scrolls with the entries instead of sitting under the bar.
-    private var content: some View {
+    @ViewBuilder
+    private var logsBody: some View {
+        #if os(macOS)
+        ScrollView {
+            if !filteredEntries.isEmpty {
+                let firstID = filteredEntries.first?.id
+                VStack(alignment: .leading, spacing: 8) {
+                    statsLabel
+                        .padding(.horizontal, 4)
+
+                    LazyVStack(alignment: .leading, spacing: 0) {
+                        ForEach(filteredEntries) { entry in
+                            if entry.id != firstID {
+                                Divider()
+                                    .padding(.horizontal, 12)
+                            }
+                            LogEntryRow(entry: entry, showDate: showDate, timeZoneIdentifier: logTimeZoneIdentifier)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 8)
+                        }
+                    }
+                    .background(Color.groupFill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                }
+                .padding(.horizontal, 20)
+                .padding(.vertical, 16)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .overlay {
+            if !hasLoadedLogs {
+                ProgressView()
+            } else if filteredEntries.isEmpty {
+                emptyStateView
+            }
+        }
+        #else
         // One List throughout: swapping in an empty state while the entries
         // loaded showed "No logs found" on every push, then the list.
         List {
@@ -132,6 +167,11 @@ struct LogsView: View {
                 emptyStateView
             }
         }
+        #endif
+    }
+
+    private var content: some View {
+        logsBody
         #if os(iOS)
         .navigationTitle("Logs")
         .navigationBarTitleDisplayMode(.inline)
@@ -188,13 +228,11 @@ struct LogsView: View {
         #endif
     }
 
+    #if os(iOS)
     private func rowInsets(vertical: CGFloat) -> EdgeInsets {
-        #if os(macOS)
-        EdgeInsets(top: vertical, leading: 8, bottom: vertical, trailing: 16)
-        #else
         EdgeInsets(top: vertical, leading: 16, bottom: vertical, trailing: 16)
-        #endif
     }
+    #endif
 
     /// The plain toolbar icon, filled with the accent color while a filter
     /// is on (#1107).
@@ -454,7 +492,7 @@ struct LogEntryRow: View {
     }
 
     private var summaryContent: some View {
-        HStack(alignment: .top, spacing: 10) {
+        HStack(alignment: .center, spacing: 10) {
             VStack(spacing: 2) {
                 Image(systemName: levelSymbol)
                     .font(.body)

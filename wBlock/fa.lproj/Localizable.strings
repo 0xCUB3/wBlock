@@ -1459,3 +1459,4 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Safari redirects do not support word boundary assertions (\\b). Use [/?#] or end-of-URL anchors instead." = "تغییر مسیرهای Safari از مرز واژه (⁦\\b⁩) پشتیبانی نمی‌کنند. به‌جای آن از ⁦[/?#]⁩ یا لنگر انتهای نشانی استفاده کنید.";
 "Safari redirects do not support word boundary assertions (\\B)." = "تغییر مسیرهای Safari از نفی مرز واژه (⁦\\B⁩) پشتیبانی نمی‌کنند.";
 "Safari redirects only support {m,n} counts up to %lld." = "تغییر مسیرهای Safari فقط از مقادیر ⁦{m,n}⁩ تا %lld پشتیبانی می‌کنند.";
+"New Tab" = "برگهٔ جدید";

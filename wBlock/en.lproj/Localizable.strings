@@ -1459,3 +1459,4 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Safari redirects do not support word boundary assertions (\\b). Use [/?#] or end-of-URL anchors instead." = "Safari redirects do not support word boundary assertions (\\b). Use [/?#] or end-of-URL anchors instead.";
 "Safari redirects do not support word boundary assertions (\\B)." = "Safari redirects do not support word boundary assertions (\\B).";
 "Safari redirects only support {m,n} counts up to %lld." = "Safari redirects only support {m,n} counts up to %lld.";
+"New Tab" = "New Tab";

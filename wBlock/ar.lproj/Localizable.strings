@@ -1450,3 +1450,4 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Safari redirects do not support word boundary assertions (\\b). Use [/?#] or end-of-URL anchors instead." = "لا تدعم إعادة التوجيه في Safari حدود الكلمات (⁦\\b⁩). استخدم ⁦[/?#]⁩ أو علامة نهاية الرابط بدلاً من ذلك.";
 "Safari redirects do not support word boundary assertions (\\B)." = "لا تدعم إعادة التوجيه في Safari نفي حدود الكلمات (⁦\\B⁩).";
 "Safari redirects only support {m,n} counts up to %lld." = "لا تدعم إعادة التوجيه في Safari قيم ⁦{m,n}⁩ الأكبر من %lld.";
+"New Tab" = "علامة تبويب جديدة";

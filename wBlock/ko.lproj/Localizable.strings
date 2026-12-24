@@ -1450,3 +1450,4 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Safari redirects do not support word boundary assertions (\\b). Use [/?#] or end-of-URL anchors instead." = "Safari 리디렉션은 단어 경계(\\b)를 지원하지 않습니다. 대신 [/?#] 또는 URL 끝 앵커를 사용하세요.";
 "Safari redirects do not support word boundary assertions (\\B)." = "Safari 리디렉션은 비단어 경계(\\B)를 지원하지 않습니다.";
 "Safari redirects only support {m,n} counts up to %lld." = "Safari 리디렉션은 {m,n} 횟수를 최대 %lld까지만 지원합니다.";
+"New Tab" = "새로운 탭";

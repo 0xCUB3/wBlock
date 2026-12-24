@@ -67,7 +67,7 @@ struct SitePageToolbar<Trailing: View>: ViewModifier {
                     }
                     if hasTrailing {
                         ToolbarSpacer(.fixed, placement: .topBarTrailing)
-                        ToolbarItem(placement: .topBarTrailing) {
+                        ToolbarItemGroup(placement: .topBarTrailing) {
                             trailing()
                         }
                     }
@@ -95,7 +95,7 @@ struct SitePageToolbar<Trailing: View>: ViewModifier {
                     }
                     if hasTrailing {
                         ToolbarSpacer(.fixed, placement: .automatic)
-                        ToolbarItem(placement: .automatic) {
+                        ToolbarItemGroup(placement: .automatic) {
                             trailing()
                         }
                     }

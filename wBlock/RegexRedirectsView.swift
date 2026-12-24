@@ -142,10 +142,10 @@ struct RegexRedirectsView: View {
                     .padding(.vertical, 32)
                 }
             } header: {
-                HStack {
-                    Text("Redirects")
-                    Spacer()
-                    if !filterManager.hasUnappliedChanges && !filterManager.pausedComponents.contains(.filters) {
+                if !filterManager.hasUnappliedChanges && !filterManager.pausedComponents.contains(.filters),
+                   syncStatus == .syncing || syncStatus == .saved {
+                    HStack {
+                        Spacer()
                         if syncStatus == .syncing {
                             ProgressView()
                                 .controlSize(.small)
@@ -658,7 +658,7 @@ private struct AddRegexRedirectSheet: View {
                 TextField(
                     "Search URL",
                     text: $searchURLInput,
-                    prompt: Text("https://searx.example/search?q=%s")
+                    prompt: Text(verbatim: "https://searx.example/search?q=%s")
                 )
                 .labelsHidden()
                 .font(.system(.body, design: .monospaced))
@@ -699,7 +699,7 @@ private struct AddRegexRedirectSheet: View {
                 TextField(
                     "Search URL",
                     text: $keywordURLInput,
-                    prompt: Text("https://en.wikipedia.org/wiki/Special:Search?search=%s")
+                    prompt: Text(verbatim: "https://en.wikipedia.org/wiki/Special:Search?search=%s")
                 )
                 .labelsHidden()
                 .font(.system(.body, design: .monospaced))

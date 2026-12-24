@@ -118,6 +118,8 @@ class AppDelegate: NSObject {
     private var autoUpdateSaveObserver: AnyCancellable?
     private var lastObservedLaunchAgentDesiredState: Bool?
     private var mainWindowFrameRestorer: MainWindowFrameRestorer?
+    var openNewTabHandler: (() -> Void)?
+    private weak var pendingTabParentWindow: NSWindow?
     #endif
 
     #if os(iOS)
@@ -482,6 +484,36 @@ extension AppDelegate: NSApplicationDelegate {
         // users complain about. Everything else still brings the app forward.
         if url.scheme?.lowercased() == "wblockapp", url.host == "update-filters" { return }
         NSApp.activate(ignoringOtherApps: true)
+    }
+
+    @objc func newWindowForTab(_ sender: Any?) {
+        requestNewTab()
+    }
+
+    func requestNewTab() {
+        guard let openNewTabHandler else { return }
+        if let candidate = NSApp.keyWindow ?? NSApp.mainWindow,
+           !(candidate is NSPanel),
+           candidate.styleMask.contains(.titled),
+           candidate.sheetParent == nil {
+            pendingTabParentWindow = candidate
+        } else {
+            pendingTabParentWindow = nil
+        }
+        openNewTabHandler()
+    }
+
+    func attachPendingTabIfNeeded(_ window: NSWindow) {
+        window.tabbingIdentifier = "wBlock.main"
+        guard let parent = pendingTabParentWindow,
+              parent !== window,
+              !(window is NSPanel),
+              window.styleMask.contains(.titled),
+              window.sheetParent == nil else { return }
+        pendingTabParentWindow = nil
+        guard window.tabGroup !== parent.tabGroup else { return }
+        parent.addTabbedWindow(window, ordered: .above)
+        window.makeKeyAndOrderFront(nil)
     }
 
 }

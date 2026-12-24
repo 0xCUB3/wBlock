@@ -1450,3 +1450,4 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Safari redirects do not support word boundary assertions (\\b). Use [/?#] or end-of-URL anchors instead." = "Safari 重新導向不支援單字邊界斷言（\\b）。請改用 [/?#] 或 URL 結尾錨點。";
 "Safari redirects do not support word boundary assertions (\\B)." = "Safari 重新導向不支援非單字邊界斷言（\\B）。";
 "Safari redirects only support {m,n} counts up to %lld." = "Safari 重新導向的 {m,n} 次數最多為 %lld。";
+"New Tab" = "新增標籤頁";
