@@ -23,7 +23,7 @@ struct ContentBlockerPipelineTests {
         try testSiteExclusionIgnoreSegment()
         try testDomainCaseNormalization()
         try testSpotifyAdFallback()
-        try testAdmiralTubiParamountCompatibility()
+        try testSiteCompatibilityRules()
         try testCookieNoticesSgCookieOptinCompatibility()
         try testSlotOverflowAndBudgetRejection()
         try testCompilationProvenanceAndMigration()
@@ -445,7 +445,7 @@ struct ContentBlockerPipelineTests {
         }
     }
 
-    private static func testAdmiralTubiParamountCompatibility() throws {
+    private static func testSiteCompatibilityRules() throws {
         try withTempContainer("issue-1278-compat") { container, group in
             let targets = ContentBlockerTargetManager.shared.allTargets(forPlatform: .iOS)
             let ads = mkFilter("Ads", cat: .ads, rules: 10)
@@ -454,6 +454,7 @@ struct ContentBlockerPipelineTests {
                 ||g.doubleclick.net^
                 ||ad.doubleclick.net^
                 ||imasdk.googleapis.com^
+                ||html-load.com^$important,domain=kurashiru.com
                 ||ads.adrise.tv^$3p
                 .mp4$media,redirect=noopmp3-0.1s,domain=tubitv.com
                 """, in: container)
@@ -481,9 +482,11 @@ struct ContentBlockerPipelineTests {
             for host in ["rainmaker", "rainmaker4"] {
                 check(safariBlocks("https://\(host).production-public.tubi.io/v2/rev/vod/WEB?app_id=tubitv&app_mode=DEFAULT_MODE&content_id=1&now_pos=0&pub_id=05e&vpaid_enabled=false&os=Mac%20OS", on: "tubitv.com", type: "raw", in: blockers), "Tubi \(host) ad-break request blocked")
             }
-            let tubiAdvanced = try FileManager.default.contentsOfDirectory(at: container, includingPropertiesForKeys: nil)
+            let advancedRules = try FileManager.default.contentsOfDirectory(at: container, includingPropertiesForKeys: nil)
                 .filter { $0.lastPathComponent.hasSuffix(".advanced.txt") }.map { try String(contentsOf: $0, encoding: .utf8) }.joined(separator: "\n")
-            check(tubiAdvanced.contains("$.items[?(@.ad_id)]"), "Tubi ad-item scriptlet emitted")
+            check(safariBlocks("https://html-load.com/sdk.js", on: "www.kurashiru.com", type: "script", in: blockers), "Kurashiru keeps AdGuard Base SDK block")
+            check(advancedRules.contains("kurashiru.com#%#window.addEventListener"), "Kurashiru recovery guard emitted")
+            check(advancedRules.contains("$.items[?(@.ad_id)]"), "Tubi ad-item scriptlet emitted")
 
             typealias Rule = RemoveParamDNRRuleGenerator.DeclarativeRule
             _ = try RemoveParamDNRRuleGenerator.saveRules(for: selected, disabledSites: [], blockedCount: false, groupIdentifier: "unused", containerURL: container)

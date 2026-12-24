@@ -177,7 +177,7 @@ private struct StoredTargetSourceRuleProvenance: Codable, Equatable {
     // 28: prevent Heise's Kameleoon anti-flicker stylesheet from holding visibility: hidden across Safari Reader detection when EasyPrivacy blocks kameleoon.eu (#1284).
     // 29: block XVideos / XNXX rotating-domain VAST video ads and PopUnder/interstitial popups (including Private Mode) natively and via scriptlets.
     // 30: block Tubi's ad-break requests, lost when the defaults moved from AdGuard Base to uBlock's lists.
-    public static let embeddedCompatibilityRulesVersion = "30"
+    public static let embeddedCompatibilityRulesVersion = "31"
     /// The engine and Safari level outputs are compiled for; see SafariVersionDetection.
     public static var compilerIdentity: String { SafariVersionDetection.compilerIdentity }
     public static var upgradeSignature: String {
@@ -234,6 +234,9 @@ open.spotify.com#%#//scriptlet('trusted-spotify-ad-media')
 /js/pagead.js$script
 /widget/pagead.js$script
 ##.adbox.banner_ads.adsbox
+
+! Kurashiru's inline recovery handler runs when AdGuard Base blocks the SDK.
+kurashiru.com#%#window.addEventListener('error', e => { if (e.target instanceof HTMLScriptElement && e.target.src === 'https://html-load.com/sdk.js') e.stopPropagation(); }, true);
 
 ! Urban Dictionary AdShield compatibility
 ! Keep the loader sentinel: suppressing eval outright triggers a reporting-page redirect.

@@ -28,12 +28,12 @@ public actor FilterPreprocessor {
         return expanded.joined(separator: "\n")
     }
 
-    /// For LF input within both limits, removing conditionals can only
+    /// Plain LF lists already passed the download limits. Only apply the
+    /// expansion budget when processing directives. Removing conditionals can only
     /// shrink the result. Group consecutive ordinary lines into one string
     /// so the evaluator only has to visit directives and the runs between.
     /// Includes and other line endings still need the full expansion path.
     private static func conditionalChunks(_ content: String) -> [String]? {
-        guard content.utf8.count < IncludeResolver.maxExpandedBytes else { return nil }
         var text = content
         return text.withUTF8 { bytes in
             var chunks: [String] = []
@@ -56,6 +56,8 @@ public actor FilterPreprocessor {
                         if tail.starts(with: "!#include".utf8) { return nil }
                         if tail.starts(with: "!#if".utf8) || tail.starts(with: "!#else".utf8)
                             || tail.starts(with: "!#endif".utf8) {
+                            guard bytes.count < IncludeResolver.maxExpandedBytes,
+                                  lineBreaks < IncludeResolver.maxExpandedLines else { return nil }
                             if runStart < lineStart {
                                 chunks.append(String(decoding: bytes[runStart..<(lineStart - 1)], as: UTF8.self))
                             }
@@ -69,7 +71,7 @@ public actor FilterPreprocessor {
                 switch byte {
                 case 0x0A:
                     lineBreaks += 1
-                    if lineBreaks >= IncludeResolver.maxExpandedLines { return nil }
+                    if !chunks.isEmpty && lineBreaks >= IncludeResolver.maxExpandedLines { return nil }
                     lineStart = index + 1
                     atLineStart = true
                 case 0x0B...0x0D:

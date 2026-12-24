@@ -370,6 +370,12 @@ struct FilterDownloadsAndValidationSuite {
             expectEqual(try FileManager.default.contentsOfDirectory(atPath: blockedDir.path).filter { $0.hasPrefix(".pending-filter-") && $0.hasSuffix(".txt") }, [], "staged file cleaned up")
         }
 
+        // AdGuard Tracking Protection #1294 is larger than the include expansion budget.
+        let count = IncludeResolver.maxExpandedLines + 1
+        let large = String(repeating: "||tracker.example^\r\n", count: count)
+        let imported = try await publish(Data(large.utf8), sourceURL: sourceURL, filter: filter)
+        expectEqual(imported.filter.sourceRuleCount, count, "plain custom list keeps every rule")
+
         let manyUnsupported = (0..<64).map { "!#unsupported \($0)" }.joined(separator: "\n") + "\n||ok.example^\n"
         expectEqual((try await publish(Data(manyUnsupported.utf8), sourceURL: opt.url, filter: opt)).strippedDirectives.count, FilterDownloadProcessor.maxReportedStrippedDirectives, "caps reported stripped directives")
         do {
