@@ -1,6 +1,9 @@
 <div align="center">
 
-<img src="docs/media/img/wblock_logo.png" alt="wBlock logo" width="112" />
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/media/readme/header-still.svg" />
+  <img src="docs/media/readme/header.svg" alt="wBlock is active ad cancellation for Safari." width="900" />
+</picture>
 
 # wBlock
 
@@ -30,7 +33,7 @@ A free, open-source ad blocker for Safari on Mac, iPhone, iPad, and Apple Vision
 
 <br>
 
-<img src="docs/media/img/hero_image.png" alt="wBlock in Standard mode on Mac and Show All Lists on iPhone" width="900" />
+<img src="docs/media/readme/standard.webp" alt="wBlock in Standard mode on a Mac" width="760" />
 
 <br>
 <br>
@@ -115,9 +118,14 @@ wBlock collects no data. Safari applies the rules outside the app, and idle memo
 
 ## Screenshots
 
-| Standard | Advanced | Safari toolbar |
-| :---: | :---: | :---: |
-| [![Standard mode with category switches on Mac](docs/media/img/showcase-standard.png)](docs/media/img/showcase-standard.png) | [![Show All Lists with enabled filters and rule counts on Mac](docs/media/img/showcase-screenshot-1.png)](docs/media/img/showcase-screenshot-1.png) | [![Element Zapper and per-site controls](docs/media/img/showcase-settings.png)](docs/media/img/showcase-settings.png) |
+<p align="center">
+  <picture><source media="(prefers-color-scheme: dark)" srcset="docs/media/readme/advanced-dark.webp" /><img src="docs/media/readme/advanced-light.webp" alt="Show All Lists on a Mac, with each filter list and its rule count" width="760" /></picture>
+</p>
+<p align="center">
+  <picture><source media="(prefers-color-scheme: dark)" srcset="docs/media/readme/toolbar-dark.webp" /><img src="docs/media/readme/toolbar-light.webp" alt="The Safari toolbar menu, with per-site switches and Element Zapper" width="360" /></picture>
+  &nbsp;
+  <picture><source media="(prefers-color-scheme: dark)" srcset="docs/media/readme/iphone-dark.webp" /><img src="docs/media/readme/iphone-light.webp" alt="Filter lists on iPhone" width="235" /></picture>
+</p>
 
 [iPhone: Standard](AppStoreScreenshots/4.0.2/iphone/02-standard.png) · [iPhone: Advanced](AppStoreScreenshots/4.0.2/iphone/03-advanced.png) · [iPad filters](docs/media/img/filters_ipados_light.png) · [Mac settings](docs/media/img/settings_macos_light.png)
 
