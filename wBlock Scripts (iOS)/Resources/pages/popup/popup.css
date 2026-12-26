@@ -789,7 +789,9 @@ body {
   cursor: default;
 }
 
-html:not(.keyboard-used) .icon-button:focus-visible {
+html:not(.keyboard-used) :is(button, select):focus,
+html:not(.keyboard-used) :is(button, select):focus-visible,
+html:not(.keyboard-used) .switch input:focus-visible + .slider {
   outline: none;
 }
 
