@@ -180,25 +180,19 @@ struct ContentView: View {
         safariHealth.status(filterManager: filterManager, lastUpdatedDate: latestFilterUpdateDate)
     }
 
-    private var showPausedBottomAccessory: Bool {
-        // Basic Filters already surfaces paused protection in ProtectionHero with its own Resume button.
-        filterManager.isBlockingPaused && !(appMode == .basic && tabSelection.value == 0)
-    }
-
-    private var showBasicBottomAccessory: Bool {
+    private func showsBottomAccessory(on tab: Int) -> Bool {
+        // Basic Filters already surfaces paused protection and Safari problems in ProtectionHero.
+        if appMode == .basic && tab == 0 { return false }
+        if filterManager.isBlockingPaused { return true }
         #if os(iOS)
-        appMode == .basic
+        return appMode == .basic
             && !healthStatus.isProtected
             && healthStatus != .applying
             && healthStatus != .checkingForUpdates
-            && tabSelection.value != 0
-            && !healthStatus.isPaused
         #else
-        false
+        return false
         #endif
     }
-
-    private var showBottomAccessory: Bool { showPausedBottomAccessory || showBasicBottomAccessory }
 
     private func handleHealthAction(_ action: SafariHealthStatus.Action) {
         switch action {
@@ -369,9 +363,9 @@ struct ContentView: View {
             settings: settingsView,
             secondTabTitle: appMode == .basic ? "Extras" : "Userscripts",
             tabBarIdentity: appMode.rawValue,
-            isBottomAccessoryEnabled: showBottomAccessory
+            showsBottomAccessory: showsBottomAccessory(on:)
         ) {
-            if showPausedBottomAccessory {
+            if filterManager.isBlockingPaused {
                 PauseBlockingBanner(filterManager: filterManager)
             } else {
                 SafariHealthBottomAccessory(

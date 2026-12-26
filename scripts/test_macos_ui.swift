@@ -87,7 +87,7 @@ private struct HeaderPopoverFixture: View {
     }
 }
 
-@MainActor private final class TabCounts { var parents = 0; var pages: [String: Int] = [:]; var values: [String: Int] = [:]; var identities: [String: UUID] = [:] }
+@MainActor private final class TabCounts { var parents = 0; var bannerTab = -1; var pages: [String: Int] = [:]; var values: [String: Int] = [:]; var identities: [String: UUID] = [:] }
 @MainActor private final class TabContentModel: ObservableObject { @Published var value = 0 }
 private struct TabPage: View {
     let name: String; let value: Int; let counts: TabCounts; @State private var identity = UUID()
@@ -101,7 +101,8 @@ private struct TabFixture: View {
     var body: some View {
         let _ = { counts.parents += 1 }()
         AppTabView(selection: selection, filters: TabPage(name: "Filters", value: model.value, counts: counts),
-                   userscripts: TabPage(name: "Userscripts", value: model.value, counts: counts), settings: TabPage(name: "Settings", value: model.value, counts: counts))
+                   userscripts: TabPage(name: "Userscripts", value: model.value, counts: counts), settings: TabPage(name: "Settings", value: model.value, counts: counts),
+                   showsBottomAccessory: { counts.bannerTab = $0; return $0 != 0 }) { Text("Banner") }
     }
 }
 private final class NavModel: ObservableObject { @Published var pushed = false }
@@ -677,7 +678,10 @@ struct MacOSUISuite {
         for t in [1, 2, 0] { selection.value = t; step() }
         let p0 = counts.parents, pages0 = counts.pages, ids0 = counts.identities
         expect(Set(pages0.keys) == ["Filters", "Userscripts", "Settings"], "all tabs realized")
-        for t in [1, 2, 0, 2, 1, 0] { selection.value = t; step() }
+        for t in [1, 2, 0, 2, 1, 0] {
+            selection.value = t; step()
+            expect(counts.bannerTab == t, "bottom banner follows the selected tab")
+        }
         expect(counts.parents == p0 && counts.pages == pages0 && counts.identities == ids0, "tab switching isolated")
         model.value = 1; step()
         for t in [1, 2, 0] { selection.value = t; step() }

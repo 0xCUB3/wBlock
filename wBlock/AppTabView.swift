@@ -17,7 +17,9 @@ struct AppTabView<Filters: View, Userscripts: View, Settings: View, Accessory: V
     let settings: Settings
     var secondTabTitle: LocalizedStringKey = "Userscripts"
     var tabBarIdentity: String = "advanced"
-    var isBottomAccessoryEnabled: Bool = false
+    /// Takes the selected tab because only this view observes it. A caller that
+    /// decided up front kept showing or hiding the banner for the previous tab.
+    var showsBottomAccessory: (Int) -> Bool = { _ in false }
     let bottomAccessory: () -> Accessory
     #if os(iOS)
     @State private var tabReselectToken = 0
@@ -30,7 +32,7 @@ struct AppTabView<Filters: View, Userscripts: View, Settings: View, Accessory: V
         settings: Settings,
         secondTabTitle: LocalizedStringKey = "Userscripts",
         tabBarIdentity: String = "advanced",
-        isBottomAccessoryEnabled: Bool = false,
+        showsBottomAccessory: @escaping (Int) -> Bool = { _ in false },
         @ViewBuilder bottomAccessory: @escaping () -> Accessory
     ) {
         self.selection = selection
@@ -39,9 +41,11 @@ struct AppTabView<Filters: View, Userscripts: View, Settings: View, Accessory: V
         self.settings = settings
         self.secondTabTitle = secondTabTitle
         self.tabBarIdentity = tabBarIdentity
-        self.isBottomAccessoryEnabled = isBottomAccessoryEnabled
+        self.showsBottomAccessory = showsBottomAccessory
         self.bottomAccessory = bottomAccessory
     }
+
+    private var isBottomAccessoryEnabled: Bool { showsBottomAccessory(selection.value) }
 
     var body: some View {
         #if os(macOS)
@@ -218,7 +222,6 @@ extension AppTabView where Accessory == EmptyView {
             userscripts: userscripts,
             settings: settings,
             secondTabTitle: secondTabTitle,
-            isBottomAccessoryEnabled: false,
             bottomAccessory: { EmptyView() }
         )
     }

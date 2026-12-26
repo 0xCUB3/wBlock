@@ -109,11 +109,6 @@ struct SettingsView: View {
         } message: {
             Text("Safari counts matching rules, not individual blocked elements. Counts include repeated requests and may be much lower than expected. wBlock applies the same blocking rules regardless of this count.")
         }
-        .alert("iCloud Sync", isPresented: Binding(isPresented: $syncProbeError)) {
-            Button("OK", role: .cancel) { syncProbeError = nil }
-        } message: {
-            Text(syncProbeError ?? "")
-        }
         .alert("Backup", isPresented: $showingBackupStatus) {
             Button("OK", role: .cancel) {}
         } message: {
@@ -968,6 +963,9 @@ struct SettingsView: View {
                             .foregroundStyle(.red)
                     }
                 }
+            } else if let syncProbeError {
+                Text(syncProbeError)
+                    .foregroundStyle(.red)
             }
         }
     }
@@ -991,13 +989,6 @@ struct SettingsView: View {
             }
             .buttonStyle(.plain)
             .background(MacHelpMenuAnchorView())
-            #else
-            NavigationLink {
-                helpAndSupportDetail
-                    .swipeBackNavigationCompat()
-            } label: {
-                SettingsRowLabel("Help & Support", accessory: .push)
-            }
             #endif
             if appMode == .advanced {
                 aboutLinkRow("Source Code", destination: Self.sourceCodeURL)
@@ -1025,23 +1016,14 @@ struct SettingsView: View {
     }
 
     #if os(iOS)
-    private var helpAndSupportDetail: some View {
-        List {
-            Section {
-                Link(destination: Self.reportIssueURL) {
-                    Label("Report an Issue", systemImage: "exclamationmark.triangle")
-                }
-                Link(destination: Self.featureRequestURL) {
-                    Label("Request a Feature", systemImage: "lightbulb")
-                }
-                Link(destination: Self.contactURL) {
-                    Label("Discord", systemImage: "bubble.left")
-                }
-            }
+    private var helpSection: some View {
+        Section {
+            aboutLinkRow("Report an Issue", destination: Self.reportIssueURL)
+            aboutLinkRow("Request a Feature", destination: Self.featureRequestURL)
+            aboutLinkRow("Discord", destination: Self.contactURL)
+        } header: {
+            sectionHeader(.help)
         }
-        .unifiedTabListStyle()
-        .topScrollEdgeEffectCompat()
-        .pageTitle("Help & Support")
     }
     #endif
 
@@ -1181,6 +1163,9 @@ struct SettingsView: View {
         autoUpdateSection
         syncSection
         advancedSection
+        #if os(iOS)
+        helpSection
+        #endif
         aboutSection
         dangerZoneSection
     }
@@ -1192,6 +1177,7 @@ struct SettingsView: View {
 
     private func probeAndEnableSync() {
         guard syncManager.isCloudKitAvailable else { return }
+        syncProbeError = nil
         Task {
             let probe = await CloudSyncManager.shared.probeRemoteConfig()
             if let error = probe.error {
@@ -1684,7 +1670,7 @@ private struct SiteOverridesDeepLinkModifier: ViewModifier {
 
 /// Settings' sections in page order.
 enum SettingsSection {
-    case general, protection, websites, autoUpdate, sync, advanced, about, reset
+    case general, protection, websites, autoUpdate, sync, advanced, help, about, reset
 
     var title: LocalizedStringKey {
         switch self {
@@ -1694,6 +1680,7 @@ enum SettingsSection {
         case .autoUpdate: "Auto-Update"
         case .sync: "Sync & Backup"
         case .advanced: "Diagnostics"
+        case .help: "Help & Support"
         case .about: "About"
         case .reset: "Reset"
         }
