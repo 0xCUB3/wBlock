@@ -34,34 +34,16 @@ public enum ContentBlockerMappingService {
         }
     }
 
-    /// Order in which a target's lists are fed to the converter (#645). Safari's
-    /// converter keeps the first rules and drops the rest when a target overflows,
-    /// so the most recently updated lists go first and stale content is what gets
-    /// cut. Ties fall back to the distribution order for determinism.
+    /// Stable compile order by list ID so routine list updates do not shift
+    /// list indices or `#681` duplicate ownership across unrelated blockers.
     public static func orderedForCompilation(_ selectedFilters: [FilterList]) -> [FilterList] {
-        orderedForDistribution(selectedFilters).enumerated()
-            .sorted { lhs, rhs in
-                let lhsDate = lhs.element.lastUpdated ?? .distantPast
-                let rhsDate = rhs.element.lastUpdated ?? .distantPast
-                if lhsDate != rhsDate { return lhsDate > rhsDate }
-                return lhs.offset < rhs.offset
-            }
-            .map(\.element)
+        let latestByID = Dictionary(selectedFilters.map { ($0.id, $0) }, uniquingKeysWith: { _, newer in newer })
+        return ContentBlockerIncrementalCache.canonicalFilterOrder(Array(latestByID.values))
     }
 
     public static func orderedForDistribution(_ selectedFilters: [FilterList]) -> [FilterList] {
-        var latestByID: [UUID: FilterList] = [:]
-        var firstIDs = Set<UUID>()
-        for filter in selectedFilters {
-            latestByID[filter.id] = filter
-            firstIDs.insert(filter.id)
-        }
-        let uniqueFilters = firstIDs.compactMap { latestByID[$0] }
-        return uniqueFilters.sorted { lhs, rhs in
-            let lhsCount = lhs.sourceRuleCount ?? 0
-            let rhsCount = rhs.sourceRuleCount ?? 0
-            if lhsCount != rhsCount { return lhsCount > rhsCount }
-            return lhs.id.uuidString < rhs.id.uuidString
+        orderedForCompilation(selectedFilters).sorted {
+            ($1.sourceRuleCount ?? 0, $0.id.uuidString) < ($0.sourceRuleCount ?? 0, $1.id.uuidString)
         }
     }
 

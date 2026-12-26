@@ -397,7 +397,7 @@ public enum FilterListContentProcessing {
 }
 
 public enum ContentBlockerIncrementalCache {
-    private static let inputSignatureSchemaVersion = "13"
+    private static let inputSignatureSchemaVersion = "14"
     private struct State: Codable { var inputSignature: String; var updatedAt: Int64 }
 
     private static func resolvedContainerURL(groupIdentifier: String, override: URL?) -> URL? {
@@ -411,7 +411,7 @@ public enum ContentBlockerIncrementalCache {
     public static func computeInputSignature(
         filters: [FilterList], affinityContributors: [FilterList] = [], groupIdentifier: String,
         extraRulesText: String? = nil, cosmeticSites: CosmeticFilteringPreference.Sites = .all,
-        compileOrder: [FilterList] = [], containerURL explicitContainerURL: URL? = nil
+        containerURL explicitContainerURL: URL? = nil
     ) -> String? {
         guard let containerURL = resolvedContainerURL(groupIdentifier: groupIdentifier, override: explicitContainerURL) else { return nil }
         var canonical = "schema=\(inputSignatureSchemaVersion)\ncompiler=\(SafariVersionDetection.compilerIdentity)\ncount=\(filters.count)\njsonBudget=\(ContentBlockerService.safariContentBlockerJSONSizeLimit)\n"
@@ -430,7 +430,6 @@ public enum ContentBlockerIncrementalCache {
         for filter in canonicalFilterOrder(filters + affinityContributors) {
             canonical.append("distribution=\(filter.id.uuidString)|\(filter.sourceRuleCount ?? 0)|\(filter.sourceSizeBytes ?? 0)\n")
         }
-        if !compileOrder.isEmpty { canonical.append("compileOrder=\(compileOrder.map(\.id.uuidString).joined(separator: ","))\n") }
         if let marker = cosmeticSites.cacheMarker { canonical.append("cosmetic=\(marker)\n") }
         return DigestSupport.sha256Hex(canonical)
     }

@@ -17,6 +17,7 @@ struct ContentBlockerPipelineTests {
         try testRuleAnalysisAndAppliedRuleCounts()
         testURLIdentityAndSiteExclusionMetadata()
         testCompileOrderAndDistribution()
+        try testSingleListUpdateDirtyScan()
         try testAffinityReorderCacheAndDisplayOrder()
         try testDedupBehavior()
         try testCrossTargetExceptions()
@@ -156,20 +157,18 @@ struct ContentBlockerPipelineTests {
                        lastUpdated: updated.map { Date(timeIntervalSince1970: $0) })
         }
         let big = list("big-old", rules: 100_000, updated: 1_000)
-        let small = list("small-new", rules: 1_000, updated: 5_000)
+        var small = list("small-new", rules: 1_000, updated: 5_000)
         let never = list("never-checked", rules: 50_000, updated: nil)
         let mid = list("mid", rules: 20_000, updated: 3_000)
         checkEqual(ContentBlockerMappingService.orderedForDistribution([small, never, mid, big]).map(\.name),
                    ["big-old", "never-checked", "mid", "small-new"], "distribution packs largest first")
-        checkEqual(ContentBlockerMappingService.orderedForCompilation([small, never, mid, big]).map(\.name),
-                   ["small-new", "mid", "big-old", "never-checked"], "compile order is newest first")
-
-        let pasted = list("pasted", rules: 2, updated: 6_000, url: URL(string: "wblock://userlist/local")!)
-        let fileImported = list("file", rules: 2, updated: 4_000, url: URL(fileURLWithPath: "/Users/example/list.txt"))
-        checkEqual(ContentBlockerMappingService.orderedForCompilation([big, pasted, fileImported]).map(\.name),
-                   ["pasted", "file", "big-old"], "local imports use stored update dates")
-        checkEqual(ContentBlockerMappingService.orderedForCompilation([list("tie-a", rules: 10, updated: 7_000), list("tie-b", rules: 20, updated: 7_000)]).map(\.name),
-                   ["tie-b", "tie-a"], "equal dates fall back to distribution order")
+        let idSorted = [small, never, mid, big].sorted { $0.id.uuidString < $1.id.uuidString }.map(\.id)
+        checkEqual(ContentBlockerMappingService.orderedForCompilation([small, never, mid, big]).map(\.id),
+                   idSorted, "compile order is deterministic by ID")
+        small.lastUpdated = Date(timeIntervalSince1970: 500)
+        small.sourceRuleCount = 900_000
+        checkEqual(ContentBlockerMappingService.orderedForCompilation([small, never, mid, big]).map(\.id),
+                   idSorted, "compile order stays stable across date and size updates")
 
         let dup = list("duplicate-id", rules: 1, updated: 8_000)
         let dupCopy = FilterList(id: dup.id, name: "duplicate-id-copy", url: URL(string: "https://example.com/dup.txt")!,
@@ -190,6 +189,34 @@ struct ContentBlockerPipelineTests {
         let loads = targets.map { (mapping[$0] ?? []).reduce(0) { $0 + ($1.sourceRuleCount ?? 0) } }
         checkEqual(loads, [100_000, 90_000, 80_000, 70_000, 110_000], "metadata refresh balances counts")
         checkEqual(refreshed.map(\.isSelected), stale.map(\.isSelected), "metadata refresh preserves selection")
+    }
+
+    private static func testSingleListUpdateDirtyScan() throws {
+        try withTempContainer("single-list-dirty-scan") { container, group in
+            let targets = ContentBlockerTargetManager.shared.allTargets(forPlatform: .iOS)
+            let ads = mkFilter("ads", cat: .ads, rules: 20, updated: 1_000)
+            let priv = mkFilter("privacy", cat: .privacy, rules: 10, updated: 2_000)
+            var aff = mkFilter("affinity", cat: .security, rules: 5, updated: 3_000)
+            try writeFilter(ads, (0..<20).map { "||ad\($0).example^" }.joined(separator: "\n") + "\n##.ad-box\n", in: container)
+            try writeFilter(priv, "||priv.example^\n@@||priv.example^\n", in: container)
+            try writeFilter(aff, "!#safari_cb_affinity(security)\n||sec0.example^\n@@||sec-ok.example^\n!#safari_cb_affinity\n", in: container)
+
+            func recompiled(_ selection: [FilterList]) throws -> Int {
+                let ordered = ContentBlockerMappingService.orderedForCompilation(selection)
+                let mapping = ContentBlockerMappingService.distribute(selectedFilters: selection, across: targets)
+                return try targets.filter { try !compileTarget(mapping[$0] ?? [], ordered: ordered, target: $0, all: targets, group: group, container: container).reusedCachedBase }.count
+            }
+            _ = try recompiled([ads, priv, aff])
+
+            aff.lastUpdated = Date(timeIntervalSince1970: 9_000)
+            try writeFilter(aff, "!#safari_cb_affinity(security)\n||sec1.example^\n||sec0.example^\n@@||sec-ok.example^\n!#safari_cb_affinity\n", in: container, bumpMtime: true)
+            let scan = try ContentBlockerService.targetRebuildScan(
+                orderedSelectedFilters: [ads, priv, aff], allTargets: targets, disabledSites: [],
+                extraRulesText: { _ in nil }, groupIdentifier: group, containerURL: container
+            )
+            check(scan.fitsLimits && scan.dirtyIndices.count == 1, "1-list affinity update should dirty 1 blocker, got \(scan.dirtyIndices)")
+            checkEqual(try recompiled([ads, priv, aff]), 1, "only 1 blocker recompiles on 1-list update")
+        }
     }
 
     // MARK: - Affinity Cache, Reorder Cache & ListDisplayOrder (#679, #683)
@@ -633,15 +660,15 @@ struct ContentBlockerPipelineTests {
         try withTempContainer("provenance") { container, group in
             CosmeticFilteringPreference.setEnabled(false, groupIdentifier: group)
             let target = ContentBlockerTargetManager.shared.allTargets(forPlatform: .macOS)[0]
-            var newest = FilterList(name: "newest", url: URL(string: "https://example.com/newest.txt")!, category: .ads, isSelected: true, lastUpdated: Date(timeIntervalSince1970: 2_000))
-            var older = FilterList(name: "older", url: URL(string: "https://example.com/older.txt")!, category: .ads, isSelected: true, lastUpdated: Date(timeIntervalSince1970: 1_000))
-            newest.sourceRuleCount = 3; older.sourceRuleCount = 3
-            try writeFilter(newest, "||shared.example^\nnewest.example##.ad\n||newest.example^\n", in: container)
-            try writeFilter(older, "||shared.example^\nolder.example##.ad\n||older.example^\n", in: container)
+            var listA = FilterList(id: UUID(uuidString: "00000000-0000-0000-0000-000000000001")!, name: "listA", url: URL(string: "https://example.com/a.txt")!, category: .ads, isSelected: true)
+            var listB = FilterList(id: UUID(uuidString: "00000000-0000-0000-0000-000000000002")!, name: "listB", url: URL(string: "https://example.com/b.txt")!, category: .ads, isSelected: true)
+            listA.sourceRuleCount = 3; listB.sourceRuleCount = 3
+            try writeFilter(listA, "||shared.example^\nfirst.example##.ad\n||first.example^\n", in: container)
+            try writeFilter(listB, "||shared.example^\nsecond.example##.ad\n||second.example^\n", in: container)
 
             func compile() throws -> ContentBlockerService.ContentBlockerTargetOutcome {
                 try ContentBlockerService.compileTargetRules(
-                    filters: [older, newest], orderedSelectedFilters: ContentBlockerMappingService.orderedForCompilation([older, newest]),
+                    filters: [listB, listA], orderedSelectedFilters: ContentBlockerMappingService.orderedForCompilation([listB, listA]),
                     targetInfo: target, allTargets: [target], disabledSites: [], extraRulesText: nil, groupIdentifier: group, containerURL: container)
             }
             let first = try compile()
@@ -656,7 +683,7 @@ struct ContentBlockerPipelineTests {
             let scratchEmpty = try !FileManager.default.fileExists(atPath: scratch.path) || FileManager.default.contentsOfDirectory(atPath: scratch.path).isEmpty
             let savedCount = try readRules(target.rulesFilename, in: container).count
             check(scratchEmpty, "scratch cleaned")
-            check(first.admittedSourceRuleCountsByFilterID[newest.id] == 2 && first.admittedSourceRuleCountsByFilterID[older.id] == 1
+            check(first.admittedSourceRuleCountsByFilterID[listA.id] == 2 && first.admittedSourceRuleCountsByFilterID[listB.id] == 1
                   && savedCount == first.safariRulesCount, "provenance counts & saved JSON match")
 
             let second = try compile()

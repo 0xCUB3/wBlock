@@ -1997,8 +1997,7 @@ web.facebook.com,www.facebook.com,m.facebook.com##+js(trusted-prevent-dom-bypass
         if Task.isCancelled || isCancelled?() == true {
             throw CancellationError()
         }
-        // Normalize display ordering without losing newest-first overflow
-        // priority. Both cache identity and conversion use this same order.
+        // Use a stable ID order so updating one list does not shift indices or #681 ownership.
         let orderedSelectedFilters = ContentBlockerMappingService.orderedForCompilation(orderedSelectedFilters)
         let filters = ContentBlockerIncrementalCache.canonicalFilterOrder(filters)
         let rulesFilename = targetInfo.rulesFilename
@@ -2020,7 +2019,6 @@ web.facebook.com,www.facebook.com,m.facebook.com##+js(trusted-prevent-dom-bypass
             groupIdentifier: groupIdentifier,
             extraRulesText: signatureExtras,
             cosmeticSites: cosmeticSites,
-            compileOrder: orderedSelectedFilters,
             containerURL: containerURL
         )
         let storedSignature = ContentBlockerIncrementalCache.loadInputSignature(
