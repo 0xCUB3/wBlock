@@ -972,16 +972,22 @@ for (const [label, source] of [['source', canonicalSource], ['bundle', bundleSou
   check("redirect-guard scales blocked banner for zoomed-out non-viewport pages (#1287)",
     rgStyles.some((p) => p.left === "40px") && rgStyles.some((p) => p["--s"] === "2.5"));
 
-  const ytBounceCtx = vm.createContext({
-    location: { protocol: "https:", hostname: "www.youtube.com", pathname: "/redirect", href: "https://www.youtube.com/redirect?q=https%3A%2F%2Fstore.steampowered.com%2F&html_redirect=1" },
-    navigation: { addEventListener() {} },
-    document: { documentElement: null, body: null, addEventListener() {}, querySelectorAll: () => [] },
-    MutationObserver: class { observe() {} }, addEventListener() {}, URL, Object, Date, Math, performance: { now: () => 1000 },
-  });
-  ytBounceCtx.window = ytBounceCtx.top = ytBounceCtx.globalThis = ytBounceCtx;
-  vm.runInContext(rgSrc, ytBounceCtx);
+  const guardInstallsOn = (href) => {
+    const { protocol, hostname, pathname } = new URL(href);
+    const ctx = vm.createContext({
+      location: { protocol, hostname, pathname, href },
+      navigation: { addEventListener() {} },
+      document: { documentElement: null, body: null, addEventListener() {}, querySelectorAll: () => [] },
+      MutationObserver: class { observe() {} }, addEventListener() {}, URL, Object, Date, Math, performance: { now: () => 1000 },
+    });
+    ctx.window = ctx.top = ctx.globalThis = ctx;
+    vm.runInContext(rgSrc, ctx);
+    return ctx.__wblockRedirectGuardInstalled === true;
+  };
   check("redirect-guard skips YouTube /redirect outbound bounce pages (#1287)",
-    !ytBounceCtx.__wblockRedirectGuardInstalled);
+    !guardInstallsOn("https://www.youtube.com/redirect?q=https%3A%2F%2Fstore.steampowered.com%2F&html_redirect=1"));
+  check("redirect-guard skips t.co link pages but still covers X and lookalike hosts (#1297)",
+    !guardInstallsOn("https://t.co/fvPnva7p4Y") && guardInstallsOn("https://x.com/home") && guardInstallsOn("https://not-t.co/fvPnva7p4Y"));
 }
 
 // 10. Safari address-bar search redirects respect per-rule priority (keyword rules beat general search redirect, #1270).

@@ -1196,7 +1196,7 @@
   const REDIRECT_GUARD_DEFAULT_MATCHES = ["http://*/*", "https://*/*"];
   const REDIRECT_GUARD_DEFAULT_EXCLUDES = [
     "*://search.brave.com/go/*", "*://www.bing.com/ck/a*", "*://duckduckgo.com/l/*", "*://*.duckduckgo.com/l/*",
-    "*://youtube.com/redirect*", "*://*.youtube.com/redirect*"
+    "*://youtube.com/redirect*", "*://*.youtube.com/redirect*", "*://t.co/*"
   ];
   const ZAPPER_HAS_RULES_CACHE_KEY = "wblock.zapperHasRules.v1";
   const ZAPPER_MAX_EXPLICIT_HOSTS = 128;

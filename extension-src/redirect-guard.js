@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Cross-Site Redirect Protection
 // @namespace    com.skula.wblock
-// @version      0.1.4
+// @version      0.1.5
 // @description  Blocks unsolicited cross-site redirects on Safari 26.2+ while allowing normal clicks, same-site navigation, and per-site exceptions.
 // @description:ar  يحظر عمليات إعادة التوجيه غير المرغوب فيها بين المواقع على Safari 26.2 والأحدث مع السماح بالنقرات العادية والتنقل داخل الموقع نفسه والاستثناءات الخاصة بكل موقع.
 // @description:de  Blockiert unerwünschte websiteübergreifende Weiterleitungen ab Safari 26.2 und erlaubt gleichzeitig normale Klicks, Navigation innerhalb derselben Website sowie websitebezogene Ausnahmen.
@@ -30,6 +30,7 @@
 // @exclude      *://*.duckduckgo.com/l/*
 // @exclude      *://youtube.com/redirect*
 // @exclude      *://*.youtube.com/redirect*
+// @exclude      *://t.co/*
 // @run-at       document-start
 // @grant        none
 // @downloadURL  https://raw.githubusercontent.com/0xCUB3/wBlock-userscripts/main/packages/redirect-guard/dist/redirect-guard.user.js
@@ -43,8 +44,8 @@
     if (!/^https?:$/.test(location.protocol)) return;
 
     // Skip client-side outbound bounce pages (for example Brave Search's WASM
-    // URL-cloak /go/v1#<token> page or YouTube's /redirect?html_redirect=1
-    // app-handoff page) whose sole purpose is to forward a clicked link to its
+    // URL-cloak /go/v1#<token> page, YouTube's /redirect?html_redirect=1
+    // app-handoff page, or X's t.co link wrapper) whose sole purpose is to forward a clicked link to its
     // destination on a fresh document.
     var pageHost = location.hostname.toLowerCase();
     var pagePath = location.pathname;
@@ -52,7 +53,8 @@
         (pageHost === 'search.brave.com' && pagePath.indexOf('/go/') === 0) ||
         (pageHost === 'www.bing.com' && (pagePath === '/ck/a' || pagePath.indexOf('/ck/a/') === 0)) ||
         ((pageHost === 'duckduckgo.com' || pageHost.endsWith('.duckduckgo.com')) && pagePath.indexOf('/l/') === 0) ||
-        ((pageHost === 'youtube.com' || pageHost.endsWith('.youtube.com')) && (pagePath === '/redirect' || pagePath.indexOf('/redirect/') === 0))
+        ((pageHost === 'youtube.com' || pageHost.endsWith('.youtube.com')) && (pagePath === '/redirect' || pagePath.indexOf('/redirect/') === 0)) ||
+        pageHost === 't.co'
     ) return;
 
     // Requires Safari 26.2+ Navigation API. On older Safari versions, do
