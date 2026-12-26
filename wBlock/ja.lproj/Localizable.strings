@@ -797,11 +797,7 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Reset" = "リセット";
 "When on, userscript on/off choices sync through iCloud. Turn this off to keep those choices on this device." = "オンにすると、ユーザースクリプトの有効／無効の状態がiCloud経由で同期されます。オフにすると、このデバイス上だけに保存されます。";
 "Rule Capacity" = "ルール容量";
-"Next Update" = "次回のアップデート";
-"Syncing…" = "同期中…";
 "Never" = "なし";
-"Just now" = "たった今";
-"Due Now" = "今すぐ実行";
 "Capacity" = "容量";
 
 "Languages" = "言語";

@@ -788,11 +788,7 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Reset" = "Επαναφορά";
 "When on, userscript on/off choices sync through iCloud. Turn this off to keep those choices on this device." = "Όταν είναι ενεργό, οι καταστάσεις ενεργοποίησης των κωδίκων χρήστη συγχρονίζονται μέσω iCloud. Απενεργοποιήστε το για να παραμείνουν αυτές οι ρυθμίσεις μόνο σε αυτή τη συσκευή.";
 "Rule Capacity" = "Χωρητικότητα κανόνων";
-"Next Update" = "Επόμενη ενημέρωση";
-"Syncing…" = "Συγχρονισμός…";
 "Never" = "Ποτέ";
-"Just now" = "Μόλις τώρα";
-"Due Now" = "Εκκρεμεί τώρα";
 "Capacity" = "Χωρητικότητα";
 
 "Languages" = "Γλώσσες";

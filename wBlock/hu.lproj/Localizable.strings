@@ -788,11 +788,7 @@ Az újbóli engedélyezésükhöz tilts le más nagy szűrőket, majd alkalmazd 
 "Reset" = "Visszaállítás";
 "When on, userscript on/off choices sync through iCloud. Turn this off to keep those choices on this device." = "Bekapcsolva az iCloud szinkronizálja a userscriptek be- és kikapcsolt állapotát. Kapcsold ki, ha ezeket a beállításokat csak ezen az eszközön szeretnéd megtartani.";
 "Rule Capacity" = "Szabálykapacitás";
-"Next Update" = "Következő frissítés";
-"Syncing…" = "Szinkronizálás…";
 "Never" = "Soha";
-"Just now" = "Épp most";
-"Due Now" = "Esedékes";
 "Capacity" = "Kapacitás";
 
 "Languages" = "Nyelvek";

@@ -23,9 +23,6 @@ struct SettingsView: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var safariSettingsAttempt: UUID?
     @State private var showSafariSettingsPath = false
-    @State private var showsStatusPills = UserDefaults.standard.string(forKey: AppMode.storageKey) == AppMode.advanced.rawValue
-    @State private var deferStatusPillsSyncOnModeChange = false
-    @State private var isListNearTop = false
     #endif
     #if os(macOS)
     @Environment(\.openURL) private var openURL
@@ -39,8 +36,6 @@ struct SettingsView: View {
     static let faqURL = URL(string: "https://github.com/0xCUB3/wBlock#faq")!
     static let contactURL = URL(string: "https://discord.gg/5kmuEbwsut")!
     @State private var nextScheduleLine = String(localized: "Waiting")
-    /// Short form of the schedule for the Next Update pill.
-    @State private var nextUpdateValue = String(localized: "Waiting")
     @State private var isOverdue = false
     #if os(macOS)
     @State private var launchAgentStatusLine = String(localized: "Checking background agent…")
@@ -58,7 +53,6 @@ struct SettingsView: View {
     @State private var syncAdoptTimestamp: String?
     @State private var showingBlockedCountWarning = false
     @State private var isAutoUpdateCategoriesExpanded = false
-    @State private var scrollTarget: SettingsSection?
     @AppStorage(AppAppearance.storageKey) private var appearance = AppAppearance.system
     #if os(iOS)
         @State private var backupDocument: BackupDocument? = nil
@@ -89,12 +83,6 @@ struct SettingsView: View {
                 do { try await Task.sleep(nanoseconds: 30_000_000_000) } catch { return }
                 await updateScheduleLine(shouldTriggerOverdue: false)
             }
-        }
-        .onDisappear {
-            #if os(iOS)
-            showsStatusPills = (appMode == .advanced)
-            deferStatusPillsSyncOnModeChange = false
-            #endif
         }
         .alert("Restart Onboarding?", isPresented: $showingRestartConfirmation) {
             Button("Cancel", role: .cancel) {}
@@ -260,9 +248,6 @@ struct SettingsView: View {
             set: { showAll in
                 let newMode: AppMode = showAll ? .advanced : .basic
                 showAllListsSwitch = showAll
-                #if os(iOS)
-                deferStatusPillsSyncOnModeChange = (newMode != appMode)
-                #endif
                 if let onSwitchAppMode {
                     onSwitchAppMode(newMode)
                 } else if newMode != appMode {
@@ -303,18 +288,7 @@ struct SettingsView: View {
 
             openSafariSettingsButton
         } header: {
-            #if os(macOS)
-            // Keep status pills visible in both modes with matching header bleed so
-            // cards align flush and toggling Show All Lists never shifts the switch.
-            VStack(alignment: .leading, spacing: 16) {
-                statusPills
-                    .frame(maxWidth: .infinity)
-                    .formHeaderBleed()
-                sectionHeader(.general)
-            }
-            #else
             sectionHeader(.general)
-            #endif
         }
     }
 
@@ -467,7 +441,6 @@ struct SettingsView: View {
                     : "These defaults apply to every website. To make an exception for one site, open it in Safari and use the wBlock button."
             )
         }
-        .settingsAnchor(.protection)
     }
 
     private func expandableToggleRow<Label: View>(
@@ -689,64 +662,6 @@ struct SettingsView: View {
             safariSettingsFallbackPopover
         }
         #endif
-    }
-
-    /// Equal-width status cards at the top of Settings (#924, #1170).
-    private var statusPills: some View {
-        // Relative times in the cards age while Settings stays open.
-        TimelineView(.periodic(from: .now, by: 30)) { context in
-            StatsCardsView {
-                pillButton(to: .autoUpdate) {
-                    StatCard(
-                        title: "Next Update",
-                        value: nextUpdateValue,
-                        icon: "clock.arrow.circlepath",
-                        valueColor: isAutoUpdateScheduleActive ? .primary : .secondary
-                    )
-                }
-
-                if syncManager.isCloudKitAvailable {
-                    pillButton(to: .sync) {
-                        StatCard(
-                            title: "iCloud Sync",
-                            value: syncPillValue(now: context.date),
-                            icon: syncManager.status == .error ? "exclamationmark.icloud" : "icloud",
-                            valueColor: syncManager.status == .error ? .red
-                                : (syncManager.isEnabled ? .primary : .secondary)
-                        )
-                    }
-                }
-            }
-        }
-    }
-
-    /// A card that scrolls to the section it summarizes (#999).
-    private func pillButton<Label: View>(to section: SettingsSection, @ViewBuilder label: () -> Label) -> some View {
-        Button {
-            Haptics.play(.toggle)
-            scrollTarget = section
-        } label: {
-            label()
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-        }
-        .buttonStyle(.plain)
-        .noFocusRingCompat()
-    }
-
-    private func syncPillValue(now: Date) -> String {
-        guard syncManager.isEnabled else { return String(localized: "Off") }
-        switch syncManager.status {
-        case .error:
-            return String(localized: "Error")
-        case .checking, .downloading, .uploading, .working:
-            return String(localized: "Syncing…")
-        default:
-            break
-        }
-        guard let date = syncManager.lastSyncDate else { return String(localized: "Never") }
-        if now.timeIntervalSince(date) < 60 { return String(localized: "Just now") }
-        return LocalizedFormatting.relativeDateTimeFormatter(unitsStyle: .abbreviated)
-            .localizedString(for: date, relativeTo: now)
     }
 
     @ViewBuilder
@@ -1202,86 +1117,46 @@ struct SettingsView: View {
     }
 
     private var settingsRootContent: some View {
-        // Section headers carry ids, so the pills
-        // can scroll to them in a page that has grown long (#999).
-        ScrollViewReader { proxy in
-            settingsList
-                .swipeBackRootCompat()
-                .toolbar {
-                    PauseBlockingToolbarItem(filterManager: filterManager)
+        settingsList
+            .swipeBackRootCompat()
+            .toolbar {
+                PauseBlockingToolbarItem(filterManager: filterManager)
+            }
+            .onAppear {
+                let isAdvanced = (appMode == .advanced)
+                showAllListsSwitch = isAdvanced
+                syncCosmeticFilteringState()
+            }
+            .onChangeCompat(of: dataManager.hasCompletedOnboarding) { _, completed in
+                syncCosmeticFilteringState()
+                if !completed {
+                    nextScheduleLine = String(localized: "Waiting")
+                    isOverdue = false
                 }
-                .onChangeCompat(of: scrollTarget) { _, target in
-                    guard let target else { return }
-                    withMotion(.layout, reduceMotion: reduceMotion) { proxy.scrollTo(target, anchor: Self.sectionScrollAnchor) }
-                    scrollTarget = nil
-                }
-                .onAppear {
-                    let isAdvanced = (appMode == .advanced)
+            }
+            .modifier(SiteOverridesDeepLinkModifier(
+                isPresented: Binding(
+                    get: { siteOverridesLink != nil },
+                    set: { if !$0 { siteOverridesLink = nil } }
+                ),
+                host: siteOverridesLink?.host,
+                filterManager: filterManager
+            ))
+            .onChangeCompat(of: appMode) { _, newMode in
+                let isAdvanced = (newMode == .advanced)
+                if showAllListsSwitch != isAdvanced {
                     showAllListsSwitch = isAdvanced
-                    syncCosmeticFilteringState()
-                    #if os(iOS)
-                    showsStatusPills = isAdvanced
-                    deferStatusPillsSyncOnModeChange = false
-                    #endif
                 }
-                .onChangeCompat(of: dataManager.hasCompletedOnboarding) { _, completed in
-                    syncCosmeticFilteringState()
-                    if !completed {
-                        nextScheduleLine = String(localized: "Waiting")
-                        nextUpdateValue = String(localized: "Waiting")
-                        isOverdue = false
-                    }
-                }
-                .modifier(SiteOverridesDeepLinkModifier(
-                    isPresented: Binding(
-                        get: { siteOverridesLink != nil },
-                        set: { if !$0 { siteOverridesLink = nil } }
-                    ),
-                    host: siteOverridesLink?.host,
-                    filterManager: filterManager
-                ))
-                .onChangeCompat(of: appMode) { _, newMode in
-                    let isAdvanced = (newMode == .advanced)
-                    if showAllListsSwitch != isAdvanced {
-                        showAllListsSwitch = isAdvanced
-                    }
-                    #if os(iOS)
-                    if deferStatusPillsSyncOnModeChange {
-                        deferStatusPillsSyncOnModeChange = false
-                        if isListNearTop, showsStatusPills != isAdvanced {
-                            withMotion(.fade, reduceMotion: reduceMotion) {
-                                showsStatusPills = isAdvanced
-                            }
-                        }
-                    } else if showsStatusPills != isAdvanced {
-                        showsStatusPills = isAdvanced
-                    }
-                    #endif
-                }
-        }
+            }
     }
 
     @ViewBuilder
     private var settingsList: some View {
         #if os(iOS)
         List {
-            if showsStatusPills {
-                Section {
-                    statusPills
-                        .unifiedTabCardSectionRow()
-                }
-            }
             settingsSections
         }
         .unifiedTabListStyle()
-        .modifier(SettingsTopTrackingModifier(isNearTop: $isListNearTop) {
-            let isAdvanced = (appMode == .advanced)
-            if showsStatusPills != isAdvanced {
-                withMotion(.fade, reduceMotion: reduceMotion) {
-                    showsStatusPills = isAdvanced
-                }
-            }
-        })
         .topScrollEdgeEffectCompat()
         .navigationTitle("Settings")
         .navigationBarTitleDisplayMode(.inline)
@@ -1294,35 +1169,20 @@ struct SettingsView: View {
         #endif
     }
 
-    /// An iOS List scrolls a section's first row to the top of its frame,
-    /// behind the translucent bar, so the target sits a header's height lower.
-    #if os(iOS)
-    private static let sectionScrollAnchor = UnitPoint(x: 0.5, y: 0.17)
-    #else
-    private static let sectionScrollAnchor = UnitPoint.top
-    #endif
-
-    /// The scroll target: the header in the Mac card list, which draws
-    /// headers as plain views, and the whole section in an iOS List, where a
-    /// header id scrolled to the wrong place.
     private func sectionHeader(_ section: SettingsSection) -> some View {
-        #if os(macOS)
-        Text(section.title).id(section)
-        #else
         Text(section.title)
-        #endif
     }
 
     @ViewBuilder
     private var settingsSections: some View {
-        generalSection.settingsAnchor(.general)
+        generalSection
         protectionSection
-        websitesSection.settingsAnchor(.websites)
-        autoUpdateSection.settingsAnchor(.autoUpdate)
-        syncSection.settingsAnchor(.sync)
-        advancedSection.settingsAnchor(.advanced)
-        aboutSection.settingsAnchor(.about)
-        dangerZoneSection.settingsAnchor(.reset)
+        websitesSection
+        autoUpdateSection
+        syncSection
+        advancedSection
+        aboutSection
+        dangerZoneSection
     }
 
     private func handleAutoUpdateConfigChange() async {
@@ -1464,7 +1324,6 @@ extension SettingsView {
             await MainActor.run {
                 syncCosmeticFilteringState()
                 nextScheduleLine = String(localized: "Waiting")
-                nextUpdateValue = String(localized: "Waiting")
             }
         }
     }
@@ -1512,16 +1371,6 @@ extension SettingsView {
             NSLocalizedString(key, comment: "Auto-update interval"),
             count
         )
-    }
-
-    private func shortSchedule(_ status: SharedAutoUpdateManager.AutoUpdateStatus) -> String {
-        if status.isRunning { return String(localized: "Updating…") }
-        guard let scheduledAt = status.scheduledAt, let remaining = status.remaining else {
-            return String(localized: "Waiting")
-        }
-        if status.isOverdue || remaining < 60 { return String(localized: "Due Now") }
-        return LocalizedFormatting.relativeDateTimeFormatter(unitsStyle: .abbreviated)
-            .localizedString(for: scheduledAt, relativeTo: Date())
     }
 
     private func formatSchedule(scheduledAt: Date?, remaining: TimeInterval?, isOverdue: Bool, isRunning: Bool)
@@ -1679,12 +1528,10 @@ extension SettingsView {
         let scheduleDescription = status.map {
             formatSchedule(scheduledAt: $0.scheduledAt, remaining: $0.remaining, isOverdue: $0.isOverdue, isRunning: $0.isRunning)
         } ?? String(localized: "Disabled")
-        let shortDescription = status.map(shortSchedule) ?? String(localized: "Off")
         let overdue = status?.isOverdue ?? false
 
         await MainActor.run {
             nextScheduleLine = scheduleDescription
-            nextUpdateValue = shortDescription
             isOverdue = overdue
             #if os(macOS)
             launchAgentStatusLine = launchAgentDetail
@@ -1835,8 +1682,8 @@ private struct SiteOverridesDeepLinkModifier: ViewModifier {
     }
 }
 
-/// Settings' sections in page order, for the pills.
-enum SettingsSection: Hashable {
+/// Settings' sections in page order.
+enum SettingsSection {
     case general, protection, websites, autoUpdate, sync, advanced, about, reset
 
     var title: LocalizedStringKey {
@@ -1852,37 +1699,6 @@ enum SettingsSection: Hashable {
         }
     }
 }
-
-private extension View {
-    @ViewBuilder
-    func settingsAnchor(_ section: SettingsSection) -> some View {
-        #if os(iOS)
-        id(section)
-        #else
-        self
-        #endif
-    }
-}
-
-#if os(iOS)
-private struct SettingsTopTrackingModifier: ViewModifier {
-    @Binding var isNearTop: Bool
-    let onReachTop: () -> Void
-
-    func body(content: Content) -> some View {
-        if #available(iOS 18.0, *) {
-            content.onScrollGeometryChange(for: Bool.self) {
-                $0.contentOffset.y + $0.contentInsets.top <= 40
-            } action: { _, nearTop in
-                if isNearTop != nearTop { isNearTop = nearTop }
-                if nearTop { onReachTop() }
-            }
-        } else {
-            content
-        }
-    }
-}
-#endif
 
 #if os(macOS)
 @MainActor

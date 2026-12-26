@@ -788,11 +788,7 @@ Per riattivarli, disattiva altri filtri grandi e applica di nuovo le modifiche."
 "Reset" = "Reimposta";
 "When on, userscript on/off choices sync through iCloud. Turn this off to keep those choices on this device." = "Quando è attiva, questa opzione sincronizza tramite iCloud lo stato di attivazione degli userscript. Disattivala per mantenere queste scelte solo su questo dispositivo.";
 "Rule Capacity" = "Capacità regole";
-"Next Update" = "Prossimo aggiornamento";
-"Syncing…" = "Sincronizzazione…";
 "Never" = "Mai";
-"Just now" = "Proprio ora";
-"Due Now" = "In scadenza";
 "Capacity" = "Capacità";
 
 "Languages" = "Lingue";

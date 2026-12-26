@@ -788,11 +788,7 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Reset" = "重設";
 "When on, userscript on/off choices sync through iCloud. Turn this off to keep those choices on this device." = "開啟後，使用者腳本的啟用狀態會透過 iCloud 同步。關閉後，這些狀態只保留在這部裝置上。";
 "Rule Capacity" = "規則容量";
-"Next Update" = "下次更新";
-"Syncing…" = "正在同步…";
 "Never" = "從未";
-"Just now" = "剛剛";
-"Due Now" = "現在到期";
 "Capacity" = "容量";
 
 "Languages" = "語言";

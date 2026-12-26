@@ -788,11 +788,7 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Reset" = "Сбросить";
 "When on, userscript on/off choices sync through iCloud. Turn this off to keep those choices on this device." = "При включении выбор включения и выключения пользовательских скриптов синхронизируется через iCloud. Отключите этот параметр, чтобы сохранить этот выбор только на этом устройстве.";
 "Rule Capacity" = "Ёмкость правил";
-"Next Update" = "Следующее обновление";
-"Syncing…" = "Синхронизация…";
 "Never" = "Никогда";
-"Just now" = "Только что";
-"Due Now" = "Сейчас";
 "Capacity" = "Ёмкость";
 
 "Languages" = "Языки";

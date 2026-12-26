@@ -788,11 +788,7 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Reset" = "초기화";
 "When on, userscript on/off choices sync through iCloud. Turn this off to keep those choices on this device." = "켜면 유저스크립트의 켬/끔 상태가 iCloud로 동기화됩니다. 끄면 이 기기에만 유지됩니다.";
 "Rule Capacity" = "규칙 용량";
-"Next Update" = "다음 업데이트";
-"Syncing…" = "동기화 중…";
 "Never" = "없음";
-"Just now" = "방금";
-"Due Now" = "지금 예정";
 "Capacity" = "용량";
 
 "Languages" = "언어";

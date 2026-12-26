@@ -797,11 +797,7 @@ Bu filtreleri yeniden etkinleştirmek için diğer büyük filtreleri devre dı�
 "Reset" = "Sıfırla";
 "When on, userscript on/off choices sync through iCloud. Turn this off to keep those choices on this device." = "Etkinleştirildiğinde, kullanıcı betiği durum tercihleri iCloud ile eşitlenir. Tercihlerinizi sadece bu cihazda saklamak için bu ayarı kapatın.";
 "Rule Capacity" = "Kural Kapasitesi";
-"Next Update" = "Sonraki Güncelleme";
-"Syncing…" = "Eşitleniyor…";
 "Never" = "Hiçbir zaman";
-"Just now" = "Az önce";
-"Due Now" = "Şimdi";
 "Capacity" = "Kapasite";
 
 "Languages" = "Diller";

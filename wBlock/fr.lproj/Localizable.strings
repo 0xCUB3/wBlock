@@ -788,11 +788,7 @@ Pour les réactiver, désactivez d’autres gros filtres puis appliquez à nouve
 "Reset" = "Réinitialiser";
 "When on, userscript on/off choices sync through iCloud. Turn this off to keep those choices on this device." = "Lorsqu’elle est activée, cette option synchronise via iCloud l’état activé ou désactivé des scripts utilisateur. Désactivez-la pour conserver ces choix uniquement sur cet appareil.";
 "Rule Capacity" = "Capacité des règles";
-"Next Update" = "Prochaine mise à jour";
-"Syncing…" = "Synchronisation…";
 "Never" = "Jamais";
-"Just now" = "À l’instant";
-"Due Now" = "Maintenant";
 "Capacity" = "Capacité";
 
 "Languages" = "Langues";

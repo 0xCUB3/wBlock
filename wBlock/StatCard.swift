@@ -64,17 +64,7 @@ struct StatCard: View {
                         .hidden()
                         .accessibilityHidden(true)
                     HStack(spacing: 4) {
-                        Text(LocalizedStringKey({
-                            #if os(iOS)
-                            switch title {
-                            case "Next Update": "Updates"
-                            case "iCloud Sync": "iCloud"
-                            default: title
-                            }
-                            #else
-                            title
-                            #endif
-                        }()))
+                        Text(LocalizedStringKey(title))
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)

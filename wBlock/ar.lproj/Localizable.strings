@@ -788,11 +788,7 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Reset" = "إعادة تعيين";
 "When on, userscript on/off choices sync through iCloud. Turn this off to keep those choices on this device." = "عند تفعيل هذا الخيار، تتم مزامنة حالات تشغيل وإيقاف سكربتات المستخدم عبر iCloud. أوقفه للاحتفاظ بهذه الحالات على هذا الجهاز فقط.";
 "Rule Capacity" = "سعة القواعد";
-"Next Update" = "التحديث التالي";
-"Syncing…" = "جارٍ المزامنة…";
 "Never" = "أبدًا";
-"Just now" = "الآن";
-"Due Now" = "مستحق الآن";
 "Capacity" = "السعة";
 
 "Languages" = "اللغات";
