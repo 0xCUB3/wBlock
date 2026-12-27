@@ -184,10 +184,8 @@ struct AnnoyanceTopicPicker: View {
     @Binding var selection: AnnoyanceTopic
 
     var body: some View {
-        Picker("Subcategory", selection: $selection) {
-            ForEach(AnnoyanceTopic.allCases) { topic in
-                Text(LocalizedStringKey(topic.title)).tag(topic)
-            }
+        CompatibleMenuPicker("Subcategory", selection: $selection, options: AnnoyanceTopic.allCases) {
+            NSLocalizedString($0.title, comment: "Annoyance filter subcategory")
         }
         .pickerStyle(.menu)
     }
@@ -354,10 +352,8 @@ struct ContentCategoryPicker: View {
     var categoryName: (FilterListCategory) -> String = { $0.localizedName }
 
     var body: some View {
-        Picker("Category", selection: $selection) {
-            ForEach(categories) { Text(categoryName($0)).tag($0) }
-        }
-        .pickerStyle(.menu)
+        CompatibleMenuPicker("Category", selection: $selection, options: categories, optionTitle: categoryName)
+            .pickerStyle(.menu)
     }
 }
 

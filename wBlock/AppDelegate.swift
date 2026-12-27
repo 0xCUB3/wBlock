@@ -301,7 +301,8 @@ extension AppDelegate: NSApplicationDelegate {
     }
 
     private func flushPendingSavesBeforeTerminate() -> NSApplication.TerminateReply {
-        guard filterManager?.pendingSaveTask != nil || CloudSyncManager.shared.hasPendingUpload else { return .terminateNow }
+        guard filterManager?.pendingSaveTask != nil || ProtobufDataManager.shared.hasPendingSave
+            || CloudSyncManager.shared.hasPendingUpload else { return .terminateNow }
         finishTerminationAfterFlushing(applyFirst: false)
         return .terminateLater
     }
@@ -483,7 +484,7 @@ extension AppDelegate: NSApplicationDelegate {
                 if let popupClaim { FilterUpdatePopupStatus.finish(outcome, claim: popupClaim) }
             }
             await ConcurrentLogManager.shared.persistNow()
-            ProtobufDataManager.shared.saveData()
+            _ = await ProtobufDataManager.shared.saveDataImmediately()
             NSApp.terminate(nil)
         }
     }

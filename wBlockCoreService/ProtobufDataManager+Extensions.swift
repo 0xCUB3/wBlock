@@ -526,7 +526,8 @@ extension ProtobufDataManager {
 
     @discardableResult
     public func clearEmbeddedUserScriptContentIfPresent() async -> Bool {
-        var updatedData = await latestAppDataSnapshot()
+        _ = await refreshFromDiskIfModified()
+        var updatedData = appData
         var didChange = false
         for index in updatedData.userScripts.indices where !updatedData.userScripts[index].content.isEmpty {
             updatedData.userScripts[index].content = ""

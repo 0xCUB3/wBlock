@@ -288,11 +288,7 @@ struct SettingsView: View {
     }
 
     private var appearancePicker: some View {
-        Picker("Appearance", selection: $appearance) {
-            ForEach(AppAppearance.allCases) { option in
-                Text(option.title).tag(option)
-            }
-        }
+        CompatibleMenuPicker("Appearance", selection: $appearance, options: AppAppearance.allCases) { $0.title }
     }
 
     private var masterProtectionBinding: Binding<Bool> {
@@ -719,36 +715,9 @@ struct SettingsView: View {
         }
     }
 
-    @ViewBuilder
     private var autoUpdateIntervalPicker: some View {
-        #if os(macOS)
-        if #available(macOS 13.0, *) {
-            intervalPicker
-        } else {
-            // Monterey disables Picker items inside the inset Settings list (#1259).
-            HStack {
-                Text("Update Interval")
-                Spacer()
-                Menu(intervalDescription(hours: autoUpdateIntervalBinding.wrappedValue)) {
-                    ForEach(Self.autoUpdateIntervalPresets, id: \.self) { hours in
-                        Button(intervalDescription(hours: hours)) {
-                            autoUpdateIntervalBinding.wrappedValue = hours
-                        }
-                    }
-                }
-                .fixedSize()
-            }
-        }
-        #else
-        intervalPicker
-        #endif
-    }
-
-    private var intervalPicker: some View {
-        Picker("Update Interval", selection: autoUpdateIntervalBinding) {
-            ForEach(Self.autoUpdateIntervalPresets, id: \.self) { hours in
-                Text(intervalDescription(hours: hours)).tag(hours)
-            }
+        CompatibleMenuPicker("Update Interval", selection: autoUpdateIntervalBinding, options: Self.autoUpdateIntervalPresets) {
+            intervalDescription(hours: $0)
         }
     }
 

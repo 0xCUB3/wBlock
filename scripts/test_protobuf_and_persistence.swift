@@ -37,13 +37,14 @@ struct ProtobufAndPersistenceSuite {
         await testUserScriptMetadataOverrides(root: root.appendingPathComponent("metadata-overrides"))
         await testLegacyBpcURLMigration(root: root.appendingPathComponent("bpc-url"))
         await testDebouncedEditSurvivesExternalWrite(root: root.appendingPathComponent("debounced"))
+        await testUpdateIntervalSurvivesOtherSaves(root: root.appendingPathComponent("update-interval"))
         await testAutoUpdateCategorySeparationAndOptIn(root: root.appendingPathComponent("auto-update-sep"))
 
         try testIssue508Contracts()
         testStableRecordIdentifiers()
         testUserScriptPersistenceRaces()
 
-        print("PASS: protobuf and persistence suite (21 sections)")
+        print("PASS: protobuf and persistence suite (22 sections)")
     }
 
     private static func makeManager(root: URL) -> ProtobufDataManager { ProtobufDataManager.makeIsolatedForTesting(dataDirectoryURL: root) }
@@ -413,6 +414,34 @@ struct ProtobufAndPersistenceSuite {
         let app = await openManager(root: root), ext = await openManager(root: root)
         await app.setIsForeignFiltersExpanded(true); await ext.setZapperRules(forHost: "example.com", rules: ["#ad"]); await app.setIsBadgeCounterEnabled(true)
         expect(app.isForeignFiltersExpanded && app.getZapperRules(forHost: "example.com") == ["#ad"], "debounced edit merges with external write")
+    }
+
+    private static func testUpdateIntervalSurvivesOtherSaves(root: URL) async {
+        // Another save is on its way to disk when the interval changes (#1259).
+        let overlap = root.appendingPathComponent("overlap"), app = await openManager(root: overlap)
+        let otherSave = Task { @MainActor in _ = await app.setBlockedRequestCountEnabled(true) }
+        await Task.yield()
+        await app.setAutoUpdateIntervalHours(168)
+        expect(app.hasPendingSave, "quitting now must wait for the interval")
+        await otherSave.value
+        expect(app.autoUpdateIntervalHours == 168, "overlapping save keeps the new interval")
+        _ = await app.saveDataImmediately()
+        expect(!app.hasPendingSave, "an immediate save leaves nothing pending")
+        let reopened = await openManager(root: overlap)
+        expect(reopened.autoUpdateIntervalHours == 168 && reopened.isBlockedRequestCountEnabled, "both overlapping edits reach disk")
+
+        // Two overlapping saves of one setting still end on the later value.
+        let first = Task { @MainActor in _ = await app.setBlockedRequestCountEnabled(false) }
+        await Task.yield()
+        await app.setBlockedRequestCountEnabled(true); await first.value
+        expect(app.isBlockedRequestCountEnabled, "the later of two overlapping saves wins")
+
+        // A helper holding older data must not write the old interval back.
+        let shared = root.appendingPathComponent("shared"), writer = await openManager(root: shared), helper = await openManager(root: shared)
+        await writer.setAutoUpdateIntervalHours(168); _ = await writer.saveDataImmediately()
+        _ = await helper.clearEmbeddedUserScriptContentIfPresent(); _ = await helper.saveDataImmediately()
+        let final = await openManager(root: shared)
+        expect(final.autoUpdateIntervalHours == 168, "a stale helper save keeps the new interval")
     }
 
     private static func testAutoUpdateCategorySeparationAndOptIn(root: URL) async {

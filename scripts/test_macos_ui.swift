@@ -132,8 +132,35 @@ struct MacOSUISuite {
     static func main() throws {
         NSApplication.shared.setActivationPolicy(.prohibited)
         try runAsync { try await testNativeListReordering(); try await testNativeListHeaderHeightsAndCentering(); await testListDisplayOrderSync() }
-        testInfoPopoverState(); testPopoverWindowShield(); testTabSelectionIsolation(); testTabReselectScrollsToTop(); testMainWindowFrameRestore(); testSwipeBackNavigation()
-        print("PASS: macOS UI suite (8 sections)")
+        testInfoPopoverState(); testPopoverWindowShield(); testTabSelectionIsolation(); testTabReselectScrollsToTop(); testMainWindowFrameRestore(); testSwipeBackNavigation(); testPopUpButtonPicker()
+        print("PASS: macOS UI suite (9 sections)")
+    }
+
+    // MARK: - Monterey pop-up picker (#1259)
+
+    private static func testPopUpButtonPicker() {
+        var stored = 168
+        func show() -> (NSWindow, NSPopUpButton) {
+            let row = List {
+                HStack {
+                    Text("Update Interval"); Spacer()
+                    PopUpButtonPicker(selection: Binding(get: { stored }, set: { stored = $0 }), options: [1, 6, 168]) { "Every \($0)" }.fixedSize()
+                }
+            }.listStyle(.inset)
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 200), styleMask: [.titled], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.contentView = NSHostingView(rootView: row); window.layoutIfNeeded(); pumpRunLoop()
+            guard let button = window.contentView?.allDescendants.compactMap({ $0 as? NSPopUpButton }).first else { fail("pop-up button missing") }
+            return (window, button)
+        }
+        var (window, button) = show()
+        expect(button.titleOfSelectedItem == "Every 168" && stored == 168, "shows the stored value and writes nothing on creation")
+        expect(!button.pullsDown && button.itemArray.allSatisfy(\.isEnabled), "every choice can be picked")
+        button.selectItem(at: 1); button.sendAction(button.action, to: button.target)
+        expect(stored == 6, "picking a row stores its own value")
+        window.close(); (window, button) = show()
+        expect(button.titleOfSelectedItem == "Every 6" && stored == 6, "a rebuilt picker shows the stored value, not the first item")
+        window.close()
     }
 
     // MARK: - 1. MacReorderableList Reordering, Layout, Press & Appearance

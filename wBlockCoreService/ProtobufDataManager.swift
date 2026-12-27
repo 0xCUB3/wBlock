@@ -1147,7 +1147,7 @@ public class ProtobufDataManager: ObservableObject {
 
     /// Returns the most recent app data snapshot from disk if available; otherwise, returns the in-memory value.
     /// This helps avoid clobbering concurrent writes from other processes that share the app group file.
-    func latestAppDataSnapshot(forceReadFromDisk: Bool = false) async -> Wblock_Data_AppData {
+    private func latestAppDataSnapshot(forceReadFromDisk: Bool = false) async -> Wblock_Data_AppData {
         await refreshAutoUpdateStateFromDiskIfNeeded(forceRead: forceReadFromDisk)
         let currentStamp = FileStamp.capture(atPath: dataFilePath)
 
@@ -1279,7 +1279,7 @@ public class ProtobufDataManager: ObservableObject {
         explicitlyDeletedFilterIDs: Set<String> = [],
         with block: @escaping @Sendable (inout Wblock_Data_AppData) -> Void
     ) async -> Bool {
-        pendingSaveTask?.cancel()
+        cancelPendingSave()
         let writeGeneration = storageGeneration
         let pendingSnapshot = appData
         let pendingBaseline = lastSavedData
@@ -1308,6 +1308,19 @@ public class ProtobufDataManager: ObservableObject {
             }
 
             guard writeGeneration == storageGeneration else { return false }
+            // Debounced edits made while the write was in flight are still waiting to be
+            // saved. Replacing `appData` outright dropped them (#1259).
+            if appData != pendingSnapshot, let lastSavedData,
+               let saved = try? decodeAppData(lastSavedData), saved != appData {
+                var merged = appData
+                mergePersistedChanges(in: &merged, comparedTo: saved, from: finalAppData, explicitlyDeletedFilterIDs: explicitlyDeletedFilterIDs)
+                if userScriptsAreAuthoritative {
+                    merged.userScripts = finalAppData.userScripts
+                    merged.userScriptDisabledHosts = finalAppData.userScriptDisabledHosts
+                    merged.userScriptAllowedHosts = finalAppData.userScriptAllowedHosts
+                }
+                finalAppData = merged
+            }
             setAppDataIfChanged(finalAppData)
             lastSavedData = finalRawData
             lastLoadedFileStamp = finalStamp
@@ -1471,6 +1484,8 @@ public class ProtobufDataManager: ObservableObject {
 
     // MARK: - Data Saving (debounced)
     private var pendingSaveTask: Task<Void, Never>?
+    /// True while an edit waits on the save debounce. Quitting must flush it first.
+    public var hasPendingSave: Bool { pendingSaveTask != nil }
     private let saveDebounceDelay: AsyncDelay = .milliseconds(500)
     private var lastSavedData: Data?
 
@@ -1488,8 +1503,13 @@ public class ProtobufDataManager: ObservableObject {
 
     @MainActor @discardableResult
     public func saveDataImmediately() async -> Bool {
-        pendingSaveTask?.cancel()
+        cancelPendingSave()
         return await performSaveData()
+    }
+
+    private func cancelPendingSave() {
+        pendingSaveTask?.cancel()
+        pendingSaveTask = nil
     }
 
     @discardableResult

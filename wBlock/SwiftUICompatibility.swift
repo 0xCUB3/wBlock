@@ -74,6 +74,88 @@ struct CompatibleGroupedForm<Content: View>: View {
     }
 }
 
+/// A labeled menu picker for `CompatibleGroupedForm` rows. Monterey disables SwiftUI
+/// `Picker` items inside the inset list, so it gets a native pop-up button (#1259).
+struct CompatibleMenuPicker<Value: Hashable>: View {
+    let titleKey: LocalizedStringKey
+    @Binding var selection: Value
+    let options: [Value]
+    let optionTitle: (Value) -> String
+
+    init(_ titleKey: LocalizedStringKey, selection: Binding<Value>, options: [Value], optionTitle: @escaping (Value) -> String) {
+        self.titleKey = titleKey
+        _selection = selection
+        self.options = options
+        self.optionTitle = optionTitle
+    }
+
+    var body: some View {
+        #if os(macOS)
+        if #available(macOS 13.0, *) {
+            picker
+        } else {
+            CompatibleLabeledContent {
+                PopUpButtonPicker(selection: $selection, options: options, optionTitle: optionTitle)
+                    .fixedSize()
+                    .accessibilityLabel(Text(titleKey))
+            } label: {
+                Text(titleKey)
+            }
+        }
+        #else
+        picker
+        #endif
+    }
+
+    private var picker: some View {
+        Picker(titleKey, selection: $selection) {
+            ForEach(options, id: \.self) { Text(optionTitle($0)).tag($0) }
+        }
+    }
+}
+
+#if os(macOS)
+/// Always shows the bound value. A SwiftUI `Menu` is a pull-down button, which can
+/// fall back to its first item's title when Settings is rebuilt.
+struct PopUpButtonPicker<Value: Hashable>: NSViewRepresentable {
+    @Binding var selection: Value
+    let options: [Value]
+    let optionTitle: (Value) -> String
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeNSView(context: Context) -> NSPopUpButton {
+        let button = NSPopUpButton(frame: .zero, pullsDown: false)
+        button.autoenablesItems = false
+        button.target = context.coordinator
+        button.action = #selector(Coordinator.selectionChanged(_:))
+        return button
+    }
+
+    func updateNSView(_ button: NSPopUpButton, context: Context) {
+        context.coordinator.parent = self
+        let titles = options.map(optionTitle)
+        if button.itemTitles != titles {
+            button.menu?.items = titles.map { NSMenuItem(title: $0, action: nil, keyEquivalent: "") }
+        }
+        button.selectItem(at: options.firstIndex(of: selection) ?? -1)
+        button.isEnabled = context.environment.isEnabled
+    }
+
+    @MainActor
+    final class Coordinator: NSObject {
+        var parent: PopUpButtonPicker
+
+        init(_ parent: PopUpButtonPicker) { self.parent = parent }
+
+        @objc func selectionChanged(_ sender: NSPopUpButton) {
+            guard parent.options.indices.contains(sender.indexOfSelectedItem) else { return }
+            parent.selection = parent.options[sender.indexOfSelectedItem]
+        }
+    }
+}
+#endif
+
 struct CompatibleNavigationStack<Content: View>: View {
     /// Pre-Tahoe non-navigation tabs must not own stacks because SwiftUI can
     /// duplicate their window toolbar contributions after closing panels.
