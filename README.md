@@ -5,12 +5,8 @@
   <img src="docs/media/readme/header.svg" alt="wBlock is active ad cancellation for Safari." width="900" />
 </picture>
 
-# wBlock
-
-### The end of Safari ad-blocking B.S.
-
-A free, open-source ad blocker for Safari on Mac, iPhone, iPad, and Apple Vision Pro.
-
+<br>
+<br>
 
 <a href="https://apps.apple.com/us/app/wblock/id6746388723?itscg=30200&itsct=apps_box_badge&mttnsubad=6746388723">
   <picture>
