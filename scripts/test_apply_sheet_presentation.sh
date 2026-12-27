@@ -13,7 +13,8 @@ app="$work/ApplySheetProbe.app"
 mkdir -p "$app"
 xcrun --sdk iphonesimulator swiftc -parse-as-library -target "$(uname -m)-apple-ios17.0-simulator" \
     -sdk "$(xcrun --sdk iphonesimulator --show-sdk-path)" \
-    "$source" "$root/scripts/test_apply_sheet_presentation.swift" -o "$app/ApplySheetProbe"
+    "$source" "$root/wBlock/LiquidGlassDesignSystem.swift" "$root/wBlock/Haptics.swift" \
+    "$root/scripts/test_apply_sheet_presentation.swift" -o "$app/ApplySheetProbe"
 /usr/libexec/PlistBuddy -c "Add :CFBundleIdentifier string $bundle" \
     -c 'Add :CFBundleExecutable string ApplySheetProbe' \
     -c 'Add :CFBundlePackageType string APPL' \
