@@ -132,6 +132,16 @@ class AppDelegate: NSObject {
         skipReason == "awaiting_app_upgrade" || skipReason == "foreground_apply"
     }
 
+    nonisolated static func shouldLogAutoUpdateSchedule(
+        logSchedule: Bool,
+        isScheduleActive: Bool,
+        outcome: SharedAutoUpdateManager.AutoUpdateRunOutcome
+    ) -> Bool {
+        guard logSchedule, isScheduleActive else { return false }
+        if case .skipped(let reason) = outcome, reason == "auto_update_disabled" { return false }
+        return true
+    }
+
     func triggerDeferredForegroundCatchUpIfNeeded() {
         guard let trigger = deferredForegroundCatchUpTrigger else { return }
         deferredForegroundCatchUpTrigger = nil
@@ -179,6 +189,7 @@ private extension AppDelegate {
         // Yield CPU so catch-up compilation doesn't stall scrolling right after launch.
         Task(priority: .utility) {
             await self.waitForFilterManagerReady()
+            guard await MainActor.run(body: { ProtobufDataManager.shared.isAutoUpdateScheduleActive }) else { return }
             let status = await SharedAutoUpdateManager.shared.nextScheduleStatus()
             let isDueSoon = status.remaining.map { $0 < self.dueSoonThresholdSeconds } ?? false
             let shouldForce: Bool
@@ -205,7 +216,8 @@ private extension AppDelegate {
             }
 
             await self.showOverLimitFailure(after: outcome)
-            if logSchedule {
+            let isScheduleActive = await MainActor.run { ProtobufDataManager.shared.isAutoUpdateScheduleActive }
+            if Self.shouldLogAutoUpdateSchedule(logSchedule: logSchedule, isScheduleActive: isScheduleActive, outcome: outcome) {
                 let postRunStatus = await SharedAutoUpdateManager.shared.nextScheduleStatus()
                 await ConcurrentLogManager.shared.info(.autoUpdate, scheduleMessage(from: postRunStatus), metadata: [:])
             }
@@ -444,6 +456,8 @@ extension AppDelegate: NSApplicationDelegate {
 
 
     private func runMacOSBackgroundUpdate(trigger: String) async {
+        await ProtobufDataManager.shared.waitUntilLoaded()
+        guard await MainActor.run(body: { ProtobufDataManager.shared.isAutoUpdateScheduleActive }) else { return }
         let status = await SharedAutoUpdateManager.shared.nextScheduleStatus()
         _ = await SharedAutoUpdateManager.shared.maybeRunAutoUpdate(trigger: trigger, force: status.isOverdue && !status.isRunning)
     }
