@@ -59,17 +59,6 @@ struct LogsView: View {
 
     var body: some View {
         navigationContainer
-        .alert("Clear Logs?", isPresented: $showingClearConfirmation) {
-            Button("Cancel", role: .cancel) {}
-            Button("Clear", role: .destructive) {
-                Task {
-                    await ConcurrentLogManager.shared.clearLogs()
-                    await loadLogs()
-                }
-            }
-        } message: {
-            Text("This deletes every log entry.")
-        }
         .task {
             await loadLogs()
             updateFilteredEntries()
@@ -300,6 +289,9 @@ struct LogsView: View {
             Label("Log Options", systemImage: "ellipsis.circle")
             #endif
         }
+        #if os(macOS)
+        .menuIndicator(.hidden)
+        #endif
         .help("Log Options")
     }
 
@@ -315,6 +307,17 @@ struct LogsView: View {
             Label("Clear", systemImage: "trash")
         }
         .accessibilityLabel("Clear")
+        .modifier(AnchoredConfirmation(
+            isPresented: $showingClearConfirmation,
+            title: Text("Clear Logs?"),
+            message: Text("This deletes every log entry."),
+            confirmLabel: Text("Clear")
+        ) {
+            Task {
+                await ConcurrentLogManager.shared.clearLogs()
+                await loadLogs()
+            }
+        })
     }
 
     /// Lives with the logs it formats rather than in Settings (#999).

@@ -69,10 +69,54 @@ struct CompatibleGroupedForm<Content: View>: View {
         if #available(macOS 13.0, *) { Form { content }.formStyle(.grouped) }
         else { List { content }.listStyle(.inset) }
         #else
-        Form { content }.groupedFormStyleCompat()
+        Form { content }
+            .groupedFormStyleCompat()
+            .scrollDismissesKeyboardCompat()
+            .background(BlankTapKeyboardDismissal())
         #endif
     }
 }
+
+#if os(iOS)
+/// Closes the keyboard when a tap lands outside a text field. The recognizer
+/// sits on the page's own view and never cancels touches, so rows and buttons
+/// still get their taps; a SwiftUI tap gesture on the form would swallow them.
+private struct BlankTapKeyboardDismissal: UIViewRepresentable {
+    func makeUIView(context: Context) -> TapView { TapView() }
+    func updateUIView(_ view: TapView, context: Context) {}
+
+    final class TapView: UIView, UIGestureRecognizerDelegate {
+        private lazy var tap: UITapGestureRecognizer = {
+            let tap = UITapGestureRecognizer(target: self, action: #selector(dismissKeyboard))
+            tap.cancelsTouchesInView = false
+            tap.delegate = self
+            return tap
+        }()
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            tap.view?.removeGestureRecognizer(tap)
+            guard window != nil else { return }
+            var responder: UIResponder? = next
+            while let current = responder, !(current is UIViewController) { responder = current.next }
+            (responder as? UIViewController)?.view.addGestureRecognizer(tap)
+        }
+
+        @objc private func dismissKeyboard() { tap.view?.endEditing(true) }
+
+        func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            var view = touch.view
+            while let current = view, current !== recognizer.view {
+                if current is UITextInput || current is UIControl { return false }
+                view = current.superview
+            }
+            return true
+        }
+
+        func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
+    }
+}
+#endif
 
 /// A labeled menu picker for `CompatibleGroupedForm` rows. Monterey disables SwiftUI
 /// `Picker` items inside the inset list, so it gets a native pop-up button (#1259).
@@ -476,6 +520,46 @@ struct PendingItemDeletion {
             ),
             confirm: confirm
         )
+    }
+}
+
+/// A destructive confirmation that closes when you click or tap outside it.
+/// Attach it to the button that asks: on a whole page, iPadOS points the
+/// popover at the top bar.
+struct AnchoredConfirmation: ViewModifier {
+    @Binding var isPresented: Bool
+    let title: Text
+    let message: Text
+    let confirmLabel: Text
+    let onConfirm: () -> Void
+
+    func body(content: Content) -> some View {
+        #if os(macOS)
+        // A Mac confirmation dialog is a sheet that ignores outside clicks.
+        content.popover(isPresented: $isPresented, arrowEdge: .bottom) {
+            VStack(alignment: .leading, spacing: 8) {
+                title.font(.headline)
+                message.foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                HStack {
+                    Spacer()
+                    Button("Cancel", role: .cancel) { isPresented = false }
+                        .keyboardShortcut(.cancelAction)
+                    Button(role: .destructive) {
+                        isPresented = false
+                        onConfirm()
+                    } label: { confirmLabel.foregroundColor(.red) }
+                }
+                .padding(.top, 4)
+            }
+            .padding(16)
+            .frame(width: 280)
+        }
+        #else
+        content.confirmationDialog(title, isPresented: $isPresented, titleVisibility: .visible) {
+            Button(role: .destructive, action: onConfirm) { confirmLabel }
+            Button("Cancel", role: .cancel) {}
+        } message: { message }
+        #endif
     }
 }
 

@@ -84,14 +84,6 @@ struct SettingsView: View {
                 await updateScheduleLine(shouldTriggerOverdue: false)
             }
         }
-        .alert("Restart Onboarding?", isPresented: $showingRestartConfirmation) {
-            Button("Cancel", role: .cancel) {}
-            Button("Restart", role: .destructive) { restartOnboarding() }
-        } message: {
-            Text(
-                "This will remove all filters, userscripts, and preferences, then relaunch the onboarding flow."
-            )
-        }
         .alert("Restore Settings?", isPresented: $showingRestoreBackupConfirmation, presenting: pendingBackup) { _ in
             Button("Cancel", role: .cancel) { pendingBackup = nil }
             Button("Restore", role: .destructive) { performRestore() }
@@ -1019,6 +1011,16 @@ struct SettingsView: View {
     }
     #endif
 
+    private var restartConfirmation: AnchoredConfirmation {
+        AnchoredConfirmation(
+            isPresented: $showingRestartConfirmation,
+            title: Text("Restart Onboarding?"),
+            message: Text("This will remove all filters, userscripts, and preferences, then relaunch the onboarding flow."),
+            confirmLabel: Text("Restart"),
+            onConfirm: restartOnboarding
+        )
+    }
+
     @ViewBuilder
     private var dangerZoneSection: some View {
         Section {
@@ -1030,6 +1032,7 @@ struct SettingsView: View {
                 .buttonStyle(.bordered)
                 .foregroundStyle(.red)
                 .disabled(isRestarting)
+                .modifier(restartConfirmation)
                 .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] }
             } label: {
                 rowLabel(
@@ -1057,6 +1060,7 @@ struct SettingsView: View {
             }
             .tint(.red)
             .disabled(isRestarting)
+            .modifier(restartConfirmation)
             #endif
         } header: {
             sectionHeader(.reset)

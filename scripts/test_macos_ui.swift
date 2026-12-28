@@ -132,8 +132,8 @@ struct MacOSUISuite {
     static func main() throws {
         NSApplication.shared.setActivationPolicy(.prohibited)
         try runAsync { try await testNativeListReordering(); try await testNativeListHeaderHeightsAndCentering(); await testListDisplayOrderSync() }
-        testInfoPopoverState(); testPopoverWindowShield(); testTabSelectionIsolation(); testTabReselectScrollsToTop(); testMainWindowFrameRestore(); testSwipeBackNavigation(); testPopUpButtonPicker()
-        print("PASS: macOS UI suite (9 sections)")
+        testInfoPopoverState(); testPopoverWindowShield(); testTabSelectionIsolation(); testTabReselectScrollsToTop(); testMainWindowFrameRestore(); testSwipeBackNavigation(); testPopUpButtonPicker(); testAnchoredConfirmation()
+        print("PASS: macOS UI suite (10 sections)")
     }
 
     // MARK: - Monterey pop-up picker (#1259)
@@ -161,6 +161,33 @@ struct MacOSUISuite {
         window.close(); (window, button) = show()
         expect(button.titleOfSelectedItem == "Every 6" && stored == 6, "a rebuilt picker shows the stored value, not the first item")
         window.close()
+    }
+
+    // MARK: - Confirmations close on an outside click
+
+    /// A sheet or alert ignores clicks outside it; a popover doesn't.
+    private static func testAnchoredConfirmation() {
+        final class Model: ObservableObject { @Published var shown = false }
+        struct Fixture: View {
+            @ObservedObject var model: Model
+            var body: some View {
+                Button("Clear") { model.shown = true }
+                    .modifier(AnchoredConfirmation(isPresented: $model.shown, title: Text("Clear Logs?"), message: Text("Message"), confirmLabel: Text("Clear")) {})
+                    .frame(width: 400, height: 200)
+            }
+        }
+        let model = Model()
+        let window = NSWindow(contentRect: NSRect(x: 300, y: 300, width: 400, height: 200), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = NSHostingView(rootView: Fixture(model: model)); window.makeKeyAndOrderFront(nil)
+        defer { window.close() }
+        func popups() -> Int { NSApp.windows.filter { $0 !== window && $0.isVisible }.count }
+        pumpRunLoop(0.35)
+        let before = popups()
+        model.shown = true; pumpRunLoop(0.5)
+        expect(popups() == before + 1 && window.attachedSheet == nil, "confirmation opens as a popover, not a sheet")
+        model.shown = false; pumpRunLoop(0.5)
+        expect(popups() == before, "confirmation closes")
     }
 
     // MARK: - 1. MacReorderableList Reordering, Layout, Press & Appearance
