@@ -1372,6 +1372,7 @@ Bu filtreleri yeniden etkinleştirmek için diğer büyük filtreleri devre dı�
 "wBlock Scripts must be enabled and set to 'Always Allow on Every Website' for userscripts and advanced blocking." = "Kullanıcı betikleri ve gelişmiş engelleme için wBlock Scripts etkinleştirilmeli ve “Tüm Web Sitelerinde Her Zaman İzin Ver” olarak ayarlanmalıdır.";
 "Already done this? Toggle the switches above." = "Bunu zaten yaptınız mı? Yukarıdaki anahtarları açın.";
 "Use a regular expression (with or without /…/) and $1, $2, … for capture groups. Add an exclude pattern to skip URLs and avoid loops." = "Bir düzenli ifade (/…/ ile veya olmadan) ve yakalama grupları için $1, $2, … kullanın. URL’leri atlamak ve döngüleri önlemek için bir hariç tutma deseni ekleyin.";
+"Use ${decode:1} instead of $1 when the destination is percent-encoded inside the original URL." = "Hedef, özgün URL’nin içinde yüzde kodlamasıyla yer alıyorsa $1 yerine ${decode:1} kullanın.";
 "Redirects Safari address-bar searches to your chosen engine while still letting you visit the default engine directly. Use %s for the query, and turn off Search Engine Suggestions in Safari settings to stop typed queries from reaching the default engine." = "Safari adres çubuğu aramalarını seçtiğiniz arama motoruna yönlendirir; varsayılan motoru yine doğrudan ziyaret edebilirsiniz. Sorgu için %s kullanın ve yazdıklarınızın varsayılan motora ulaşmasını önlemek için Safari ayarlarında Arama Motoru Önerileri’ni kapatın.";
 "Redirect Rule" = "Yönlendirme Kuralı";
 "Turns all protection on or off." = "Tüm korumayı açar veya kapatır.";
@@ -1437,6 +1438,7 @@ Bu filtreleri yeniden etkinleştirmek için diğer büyük filtreleri devre dı�
 "Destination URL matches the same Safari search rule and would loop." = "Hedef URL aynı Safari arama kuralıyla eşleşiyor ve döngüye neden olur.";
 "Enter a regular expression pattern." = "Bir düzenli ifade deseni girin.";
 "Enter a destination URL." = "Bir hedef URL girin.";
+"Turn on Pages only to use ${decode:1}." = "${decode:1} kullanmak için “Yalnızca sayfalar” seçeneğini açın.";
 "Invalid exclude regular expression." = "Geçersiz hariç tutma düzenli ifadesi.";
 "Invalid regular expression." = "Geçersiz düzenli ifade.";
 "Safari redirects only support patterns up to %lld characters." = "Safari yönlendirmeleri en fazla %lld karakterlik desenleri destekler.";

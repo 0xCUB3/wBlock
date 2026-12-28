@@ -1030,4 +1030,36 @@ for (const [label, source] of [["extension-src", canonicalSource], ["bundle", bu
       && byTab.get(12) === "https://kagi.com/search?q=hello+world");
 }
 
+// 11. `${decode:1}` redirects decode the destination a forwarding page carries (#1299).
+for (const [label, source] of [["extension-src", canonicalSource], ["bundle", bundleSource]]) {
+  const rule = (pattern, replacement) => ({ patterns: [pattern], isCaseSensitive: false, replacement, excludePatterns: [], priority: 1 });
+  const h = makeBackgroundHarness({
+    source,
+    removeParamHandler: (m) => rpPage("sr-decode", [], { ...(m.offset === 0 ? { searchRedirects: [
+      rule("^https://forward\\.example/\\?(?:.*&)?url=([^&#]+).*$", "${decode:1}"),
+      rule("^https://two\\.example/([a-z]+)/([^/]+)$", "https://$1${decode:2}/x"),
+      rule("^https://copy\\.example/(.+)$", "https://copied.example/$1"),
+    ] } : {}) })(m),
+  });
+  await settle(25);
+  const visit = (id, url) => h.events.onTabUpdated.emit(id, { url }, { id, url });
+  visit(20, "https://forward.example/?a=1&url=https%3A%2F%2Fexample.com%2Fa%2Fb.html%3Fq%3D1%2526&b=2");
+  visit(21, "https://forward.example/?url=https%3A%2F%2Fexample.com%2F%E0%A4%A");
+  visit(22, "https://forward.example/?url=javascript%3Aalert(1)");
+  visit(23, "https://forward.example/?url=not-a-url");
+  visit(24, "https://two.example/sub/%2Eexample");
+  visit(25, "https://copy.example/a%2Fb");
+  // Nested forwarders unwrap one level at a time.
+  visit(26, "https://forward.example/?url=https%3A%2F%2Fforward.example%2F%3Furl%3Dhttps%253A%252F%252Fexample.com%252Fc");
+  await settle(25);
+  const byTab = new Map(h.tabUpdates.map((u) => [u.tabId, u.props?.url]));
+  check(`[${label}] \${decode:1} redirects to the decoded destination and leaves $1 encoded (#1299)`,
+    byTab.get(20) === "https://example.com/a/b.html?q=1%26"
+      && byTab.get(24) === "https://sub.example/x"
+      && byTab.get(25) === "https://copied.example/a%2Fb"
+      && byTab.get(26) === "https://forward.example/?url=https%3A%2F%2Fexample.com%2Fc");
+  check(`[${label}] \${decode:1} ignores broken encoding and non-web destinations (#1299)`,
+    !byTab.has(21) && !byTab.has(22) && !byTab.has(23));
+}
+
 suite.finish();

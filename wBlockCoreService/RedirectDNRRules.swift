@@ -1155,7 +1155,7 @@ extension RemoveParamDNRRuleGenerator {
     /// Compiles a user-defined `RegexRedirectPreference.Rule` into Safari DNR rules.
     static func regexRedirectDeclarativeRules(for rule: RegexRedirectPreference.Rule) -> [DeclarativeRule] {
         guard rule.isEnabled,
-              !rule.isSafariAddressBarSearchRedirect,
+              !rule.runsInBackground,
               let parsed = RegexRedirectPreference.parsedRegexFilters(from: rule.pattern),
               let substitution = RegexRedirectPreference.normalizedSubstitution(from: rule.replacement)
         else { return [] }

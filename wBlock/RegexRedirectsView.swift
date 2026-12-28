@@ -597,6 +597,7 @@ private struct AddRegexRedirectSheet: View {
                     text: "Use a regular expression (with or without /…/) and $1, $2, … for capture groups. Add an exclude pattern to skip URLs and avoid loops.",
                     error: customValidationError
                 )
+                AddContentNote(text: "Use ${decode:1} instead of $1 when the destination is percent-encoded inside the original URL.")
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Example")
                         .fontWeight(.medium)

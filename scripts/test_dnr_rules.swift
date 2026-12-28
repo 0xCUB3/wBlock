@@ -723,6 +723,21 @@ struct DNRRulesSuite {
         let unicodeRule = RegexRedirectPreference.makeKeywordSearchRule(engine: .duckduckgo, keyword: "维基", position: .prefix, destinationTemplate: "https://zh.wikipedia.org/wiki/Special:Search?search=%s")!
         let unicodePatterns = RegexRedirectPreference.safariAddressBarRedirectEntries(from: [unicodeRule])[0]["patterns"] as? [String] ?? []
         expectEqual(applySearch(unicodePatterns, replacement: unicodeRule.replacement, url: "https://duckduckgo.com/?q=%E7%BB%B4%E5%9F%BA+Safari&t=osx"), "https://zh.wikipedia.org/wiki/Special:Search?search=Safari", "non-ASCII keyword match")
+        // `${decode:1}` redirects skip DNR, which can only copy a capture (#1299)
+        let decodeRule = RegexRedirectPreference.Rule(pattern: #"^https://forward\.example/\?(?:.*&)?url=([^&#]+).*$"#, replacement: "${decode:1}", excludePattern: #"^https://forward\.example/\?keep"#)
+        var plainRule = decodeRule; plainRule.replacement = "$1"
+        let decodeEntries = RegexRedirectPreference.safariAddressBarRedirectEntries(from: [decodeRule, plainRule])
+        expect(G.generateRules(from: "", regexRedirects: [decodeRule]).rules.isEmpty
+               && !G.generateRules(from: "", regexRedirects: [plainRule]).rules.isEmpty
+               && decodeEntries.count == 1
+               && (decodeEntries[0]["replacement"] as? String) == "${decode:1}"
+               && (decodeEntries[0]["excludePatterns"] as? [String])?.count == 1, "decoded capture runs in the background instead of DNR")
+        func decodeError(_ replacement: String, pagesOnly: Bool = true) -> String? {
+            RegexRedirectPreference.validationError(pattern: decodeRule.pattern, replacement: replacement, isDocumentOnly: pagesOnly)
+        }
+        expect(decodeError("${decode:1}") == nil && decodeError("https://a.example/${decode:1}?x=$1") == nil
+               && decodeError("${decode:0}") != nil && decodeError("${decode:x}") != nil && decodeError("${decode:1") != nil
+               && decodeError("${decode:1}", pagesOnly: false) != nil && decodeError("$1", pagesOnly: false) == nil, "decoded capture validation")
         verifyWebKitCompilesRegexFilters(webkitRules)
 
         // No bare TLD collision blowup on host-less $redirect

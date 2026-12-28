@@ -1372,6 +1372,7 @@ To re-enable these filters, disable other large filters and apply changes again.
 "wBlock Scripts must be enabled and set to 'Always Allow on Every Website' for userscripts and advanced blocking." = "ユーザースクリプトと高度なブロックを使うには、wBlock Scriptsをオンにして「すべてのウェブサイトで許可」に設定する必要があります。";
 "Already done this? Toggle the switches above." = "すでにお済みですか？上のスイッチをオンにしてください。";
 "Use a regular expression (with or without /…/) and $1, $2, … for capture groups. Add an exclude pattern to skip URLs and avoid loops." = "正規表現（/…/で囲んでも囲まなくても可）を使用し、キャプチャグループは$1、$2、…で指定します。除外パターンを追加すると、特定のURLを対象外にしてループを防げます。";
+"Use ${decode:1} instead of $1 when the destination is percent-encoded inside the original URL." = "リダイレクト先が元のURLの中でパーセントエンコードされている場合は、$1の代わりに${decode:1}を使用します。";
 "Redirects Safari address-bar searches to your chosen engine while still letting you visit the default engine directly. Use %s for the query, and turn off Search Engine Suggestions in Safari settings to stop typed queries from reaching the default engine." = "Safariのアドレスバー検索を選択した検索エンジンにリダイレクトします。デフォルトの検索エンジンのサイトには引き続き直接アクセスできます。検索語の位置には%sを使用してください。入力中の検索語がデフォルトの検索エンジンに送信されないようにするには、Safariの設定で「検索エンジンの候補」をオフにしてください。";
 "Redirect Rule" = "リダイレクトルール";
 "Turns all protection on or off." = "すべての保護機能をオンまたはオフにします。";
@@ -1437,6 +1438,7 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Destination URL matches the same Safari search rule and would loop." = "リダイレクト先のURLが同じSafari検索ルールに一致するため、ループが発生します。";
 "Enter a regular expression pattern." = "正規表現パターンを入力してください。";
 "Enter a destination URL." = "リダイレクト先のURLを入力してください。";
+"Turn on Pages only to use ${decode:1}." = "${decode:1}を使用するには、「ページのみ」をオンにしてください。";
 "Invalid exclude regular expression." = "除外パターンの正規表現が無効です。";
 "Invalid regular expression." = "正規表現が無効です。";
 "Safari redirects only support patterns up to %lld characters." = "Safariのリダイレクトで使用できるパターンは%lld文字までです。";

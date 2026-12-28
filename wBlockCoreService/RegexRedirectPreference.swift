@@ -86,6 +86,12 @@ public enum RegexRedirectPreference {
         public var isSafariAddressBarSearchRedirect: Bool {
             isDocumentOnly && RegexRedirectPreference.isSafariAddressBarSearchPattern(pattern)
         }
+
+        /// True for rules `background.js` runs with `tabs.update`. DNR's
+        /// `regexSubstitution` can only copy a capture, so `${decode:1}` needs it too.
+        public var runsInBackground: Bool {
+            isSafariAddressBarSearchRedirect || RegexRedirectPreference.usesDecodedCapture(replacement)
+        }
     }
 
     /// Check only newly active matches, including presets submitted together.
@@ -302,6 +308,11 @@ public enum RegexRedirectPreference {
         KeywordSearchTemplate(id: "duckduckgo", title: "DuckDuckGo", keyword: "ddg", urlTemplate: "https://duckduckgo.com/?q=%s"),
     ]
 
+    /// `${decode:1}` inserts capture group 1 percent-decoded (#1299).
+    static func usesDecodedCapture(_ replacement: String) -> Bool {
+        replacement.contains("${decode:")
+    }
+
     public static func isSafariAddressBarSearchPattern(_ rawPattern: String) -> Bool {
         guard let unwrapped = unwrapRegexLiteral(from: rawPattern) else { return false }
         let normalized = unwrapped.body.lowercased().replacingOccurrences(of: "\\", with: "")
@@ -487,8 +498,8 @@ public enum RegexRedirectPreference {
         )
     }
 
-    /// Serialized Safari address-bar search redirect rules for `background.js`
-    /// (`tabs.onUpdated` -> `tabs.update`), avoiding Safari's DNR bug where
+    /// Serialized `${decode:1}` and Safari address-bar search redirect rules for `background.js`
+    /// (`tabs.onUpdated` -> `tabs.update`). For searches this avoids Safari's DNR bug where
     /// redirecting Safari's default search engine via DNR breaks the address bar
     /// after the first search ("A problem repeatedly occurred").
     public static func safariAddressBarRedirectEntries(
@@ -505,16 +516,18 @@ public enum RegexRedirectPreference {
         }.map(\.element)
 
         return ordered.compactMap { rule in
+            // The DNR compiler rejects syntax JavaScript lacks, such as `(?i)`, that the address-bar one lets through.
+            let parse = rule.isSafariAddressBarSearchRedirect ? parsedSafariAddressBarRegexFilters : parsedRegexFilters
             guard rule.isEnabled,
-                  rule.isSafariAddressBarSearchRedirect,
-                  let parsed = parsedSafariAddressBarRegexFilters(from: rule.pattern),
+                  rule.runsInBackground,
+                  let parsed = parse(rule.pattern),
                   !parsed.filters.isEmpty
             else { return nil }
             let replacement = rule.replacement.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !replacement.isEmpty else { return nil }
             var excludePatterns: [String] = []
             if let rawExclude = rule.normalizedExcludePattern {
-                guard let parsedExclude = parsedSafariAddressBarRegexFilters(from: rawExclude) else { return nil }
+                guard let parsedExclude = parse(rawExclude) else { return nil }
                 excludePatterns = parsedExclude.filters
             }
             return [
@@ -563,6 +576,11 @@ public enum RegexRedirectPreference {
             return error.message
         }
         guard !trimmedReplacement.isEmpty else { return String(localized: "Enter a destination URL.") }
+        if usesDecodedCapture(trimmedReplacement) {
+            let rest = trimmedReplacement.replacingOccurrences(of: #"\$\{decode:[1-9][0-9]?\}"#, with: "", options: .regularExpression)
+            guard !usesDecodedCapture(rest) else { return String(localized: "Enter a destination URL.") }
+            guard isDocumentOnly else { return String(localized: "Turn on Pages only to use ${decode:1}.") }
+        }
         let trimmedExclude = excludePattern?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         if !trimmedExclude.isEmpty {
             let result = useSafariSearchCompiler

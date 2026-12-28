@@ -1363,6 +1363,7 @@ To re-enable these filters, disable other large filters and apply changes again.
 "wBlock Scripts must be enabled and set to 'Always Allow on Every Website' for userscripts and advanced blocking." = "若要使用使用者腳本和進階封鎖，必須啟用 wBlock Scripts 並設為「在所有網站上一律允許」。";
 "Already done this? Toggle the switches above." = "已經完成了嗎？開啟上方開關即可。";
 "Use a regular expression (with or without /…/) and $1, $2, … for capture groups. Add an exclude pattern to skip URLs and avoid loops." = "使用正規表示式（可加或不加 /…/），並以 $1、$2、… 引用擷取群組。加入排除模式可略過特定 URL 並避免迴圈。";
+"Use ${decode:1} instead of $1 when the destination is percent-encoded inside the original URL." = "如果目的地以百分號編碼的形式包含在原始 URL 中，請用 ${decode:1} 代替 $1。";
 "Redirects Safari address-bar searches to your chosen engine while still letting you visit the default engine directly. Use %s for the query, and turn off Search Engine Suggestions in Safari settings to stop typed queries from reaching the default engine." = "將 Safari 網址列搜尋重新導向至你選擇的搜尋引擎，同時仍可直接造訪預設搜尋引擎。以 %s 代表搜尋字詞，並在 Safari 設定中關閉「搜尋引擎建議」，避免輸入的內容傳送至預設搜尋引擎。";
 "Redirect Rule" = "重新導向規則";
 "Turns all protection on or off." = "開啟或關閉所有保護。";
@@ -1428,6 +1429,7 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Destination URL matches the same Safari search rule and would loop." = "目的地 URL 符合同一條 Safari 搜尋規則，會造成迴圈。";
 "Enter a regular expression pattern." = "請輸入正規表示式模式。";
 "Enter a destination URL." = "請輸入目的地 URL。";
+"Turn on Pages only to use ${decode:1}." = "要使用 ${decode:1}，請開啟「僅限頁面」。";
 "Invalid exclude regular expression." = "排除正規表示式無效。";
 "Invalid regular expression." = "正規表示式無效。";
 "Safari redirects only support patterns up to %lld characters." = "Safari 重新導向僅支援最多 %lld 個字元的模式。";

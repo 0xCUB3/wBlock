@@ -1363,6 +1363,7 @@ To re-enable these filters, disable other large filters and apply changes again.
 "wBlock Scripts must be enabled and set to 'Always Allow on Every Website' for userscripts and advanced blocking." = "유저스크립트와 고급 차단을 사용하려면 wBlock Scripts를 활성화하고 '모든 웹사이트에서 항상 허용'으로 설정해야 합니다.";
 "Already done this? Toggle the switches above." = "이미 완료하셨나요? 위 스위치를 켜세요.";
 "Use a regular expression (with or without /…/) and $1, $2, … for capture groups. Add an exclude pattern to skip URLs and avoid loops." = "정규 표현식(/…/ 포함 여부 무관)을 사용하고 캡처 그룹은 $1, $2, …로 지정하세요. 제외 패턴을 추가하면 특정 URL을 건너뛰고 반복을 방지할 수 있습니다.";
+"Use ${decode:1} instead of $1 when the destination is percent-encoded inside the original URL." = "대상 URL이 원래 URL 안에 퍼센트 인코딩되어 있으면 $1 대신 ${decode:1}을 사용하세요.";
 "Redirects Safari address-bar searches to your chosen engine while still letting you visit the default engine directly. Use %s for the query, and turn off Search Engine Suggestions in Safari settings to stop typed queries from reaching the default engine." = "Safari 주소창 검색을 선택한 검색 엔진으로 리디렉션하며, 기본 검색 엔진에는 계속 직접 방문할 수 있습니다. 검색어 자리에는 %s를 사용하고, 입력한 검색어가 기본 검색 엔진으로 전송되지 않게 하려면 Safari 설정에서 검색 엔진 제안을 끄세요.";
 "Redirect Rule" = "리디렉션 규칙";
 "Turns all protection on or off." = "모든 보호 기능을 켜거나 끕니다.";
@@ -1428,6 +1429,7 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Destination URL matches the same Safari search rule and would loop." = "대상 URL이 동일한 Safari 검색 규칙과 일치하여 무한 반복이 발생합니다.";
 "Enter a regular expression pattern." = "정규 표현식 패턴을 입력하세요.";
 "Enter a destination URL." = "대상 URL을 입력하세요.";
+"Turn on Pages only to use ${decode:1}." = "${decode:1}을 사용하려면 ‘페이지만’을 켜세요.";
 "Invalid exclude regular expression." = "제외 정규 표현식이 잘못되었습니다.";
 "Invalid regular expression." = "정규 표현식이 잘못되었습니다.";
 "Safari redirects only support patterns up to %lld characters." = "Safari 리디렉션은 최대 %lld자의 패턴만 지원합니다.";

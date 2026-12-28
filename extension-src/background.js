@@ -2408,7 +2408,7 @@
       if (current()) checkingShutOutTabs.delete(tab.id);
     }
   };
-  // Default search-engine address-bar redirects run via tabs.update instead of DNR.
+  // Default search-engine address-bar redirects and ${decode:1} redirects run via tabs.update instead of DNR.
   const SEARCH_REDIRECTS_STORAGE_KEY = "wblockSearchRedirectsV1";
   let compiledSearchRedirects = null, searchRedirectsHydration = null;
   const recentSearchRedirects = new Map();
@@ -2435,13 +2435,28 @@
     }
     return searchRedirectsHydration;
   };
+  const redirectTarget = (url, re, replacement) => {
+    if (!replacement.includes("${decode:")) return url.replace(re, replacement);
+    const match = re.exec(url), head = url.slice(0, match.index), tail = url.slice(match.index + match[0].length);
+    // Expand the text around each token on its own, so `$1${decode:2}` cannot merge into `$10`.
+    const expand = text => {
+      const expanded = url.replace(re, text);
+      return expanded.slice(head.length, expanded.length - tail.length);
+    };
+    try {
+      const parts = replacement.split(/\$\{decode:([1-9]\d?)\}/)
+        .map((part, i) => (i % 2 ? decodeURIComponent(match[part] ?? "") : expand(part)));
+      // Serialized like the URLs tabs.onUpdated reports, so a rule cannot redirect a page to itself.
+      return new URL(head + parts.join("") + tail).href;
+    } catch { return null; }
+  };
   const matchSearchRedirect = (url, rules) => {
     if (!url || !rules?.length) return null;
     for (const rule of rules) {
       if (rule.excludes.some(re => re.test(url))) continue;
       for (const re of rule.patterns) {
         if (!re.test(url)) continue;
-        const target = url.replace(re, rule.replacement);
+        const target = redirectTarget(url, re, rule.replacement);
         if (target && target !== url && /^https?:\/\//i.test(target)) return target;
       }
     }

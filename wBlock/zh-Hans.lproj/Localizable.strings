@@ -1363,6 +1363,7 @@ To re-enable these filters, disable other large filters and apply changes again.
 "wBlock Scripts must be enabled and set to 'Always Allow on Every Website' for userscripts and advanced blocking." = "要使用用户脚本和高级拦截，必须启用 wBlock Scripts 并设为“在每个网站上始终允许”。";
 "Already done this? Toggle the switches above." = "已经完成这一步？打开上方开关即可。";
 "Use a regular expression (with or without /…/) and $1, $2, … for capture groups. Add an exclude pattern to skip URLs and avoid loops." = "使用正则表达式（可带或不带 /…/），并用 $1、$2、… 引用捕获组。添加排除模式可跳过特定 URL 并避免循环。";
+"Use ${decode:1} instead of $1 when the destination is percent-encoded inside the original URL." = "如果目标地址以百分号编码的形式包含在原始 URL 中，请用 ${decode:1} 代替 $1。";
 "Redirects Safari address-bar searches to your chosen engine while still letting you visit the default engine directly. Use %s for the query, and turn off Search Engine Suggestions in Safari settings to stop typed queries from reaching the default engine." = "将 Safari 地址栏搜索重定向到你选择的搜索引擎，同时仍可直接访问默认搜索引擎。用 %s 表示搜索词，并在 Safari 设置中关闭“搜索引擎建议”，以免输入的内容发送到默认搜索引擎。";
 "Redirect Rule" = "重定向规则";
 "Turns all protection on or off." = "开启或关闭所有保护。";
@@ -1428,6 +1429,7 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Destination URL matches the same Safari search rule and would loop." = "目标 URL 与同一条 Safari 搜索规则匹配，会造成循环。";
 "Enter a regular expression pattern." = "请输入正则表达式模式。";
 "Enter a destination URL." = "请输入目标 URL。";
+"Turn on Pages only to use ${decode:1}." = "要使用 ${decode:1}，请打开“仅页面”。";
 "Invalid exclude regular expression." = "排除正则表达式无效。";
 "Invalid regular expression." = "正则表达式无效。";
 "Safari redirects only support patterns up to %lld characters." = "Safari 重定向仅支持最多 %lld 个字符的模式。";

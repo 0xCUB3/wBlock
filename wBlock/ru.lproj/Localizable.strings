@@ -1363,6 +1363,7 @@ To re-enable these filters, disable other large filters and apply changes again.
 "wBlock Scripts must be enabled and set to 'Always Allow on Every Website' for userscripts and advanced blocking." = "Для пользовательских скриптов и расширенной блокировки нужно включить wBlock Scripts и выбрать «Всегда разрешать на всех веб-сайтах».";
 "Already done this? Toggle the switches above." = "Уже сделали это? Включите переключатели выше.";
 "Use a regular expression (with or without /…/) and $1, $2, … for capture groups. Add an exclude pattern to skip URLs and avoid loops." = "Используйте регулярное выражение (с /…/ или без) и $1, $2, … для групп захвата. Добавьте шаблон исключения, чтобы пропускать URL и избегать циклов.";
+"Use ${decode:1} instead of $1 when the destination is percent-encoded inside the original URL." = "Используйте ${decode:1} вместо $1, если целевой адрес записан в исходном URL в процентной кодировке.";
 "Redirects Safari address-bar searches to your chosen engine while still letting you visit the default engine directly. Use %s for the query, and turn off Search Engine Suggestions in Safari settings to stop typed queries from reaching the default engine." = "Перенаправляет запросы из адресной строки Safari в выбранный поисковик; поисковик по умолчанию по-прежнему можно открыть напрямую. Используйте %s для запроса и отключите предложения поисковой машины в настройках Safari, чтобы вводимый текст не отправлялся поисковику по умолчанию.";
 "Redirect Rule" = "Правило перенаправления";
 "Turns all protection on or off." = "Включает или отключает всю защиту.";
@@ -1428,6 +1429,7 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Destination URL matches the same Safari search rule and would loop." = "Целевой URL соответствует тому же правилу поиска Safari, поэтому возникнет цикл.";
 "Enter a regular expression pattern." = "Введите шаблон регулярного выражения.";
 "Enter a destination URL." = "Введите целевой URL.";
+"Turn on Pages only to use ${decode:1}." = "Включите «Только страницы», чтобы использовать ${decode:1}.";
 "Invalid exclude regular expression." = "Некорректное регулярное выражение исключения.";
 "Invalid regular expression." = "Некорректное регулярное выражение.";
 "Safari redirects only support patterns up to %lld characters." = "Перенаправления Safari поддерживают шаблоны ограниченной длины (макс. символов: %lld).";

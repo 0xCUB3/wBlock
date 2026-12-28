@@ -1372,6 +1372,7 @@ To re-enable these filters, disable other large filters and apply changes again.
 "wBlock Scripts must be enabled and set to 'Always Allow on Every Website' for userscripts and advanced blocking." = "wBlock Scripts must be enabled and set to 'Always Allow on Every Website' for userscripts and advanced blocking.";
 "Already done this? Toggle the switches above." = "Already done this? Toggle the switches above.";
 "Use a regular expression (with or without /…/) and $1, $2, … for capture groups. Add an exclude pattern to skip URLs and avoid loops." = "Use a regular expression (with or without /…/) and $1, $2, … for capture groups. Add an exclude pattern to skip URLs and avoid loops.";
+"Use ${decode:1} instead of $1 when the destination is percent-encoded inside the original URL." = "Use ${decode:1} instead of $1 when the destination is percent-encoded inside the original URL.";
 "Redirects Safari address-bar searches to your chosen engine while still letting you visit the default engine directly. Use %s for the query, and turn off Search Engine Suggestions in Safari settings to stop typed queries from reaching the default engine." = "Redirects Safari address-bar searches to your chosen engine while still letting you visit the default engine directly. Use %s for the query, and turn off Search Engine Suggestions in Safari settings to stop typed queries from reaching the default engine.";
 "Redirect Rule" = "Redirect Rule";
 "Turns all protection on or off." = "Turns all protection on or off.";
@@ -1437,6 +1438,7 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Destination URL matches the same Safari search rule and would loop." = "Destination URL matches the same Safari search rule and would loop.";
 "Enter a regular expression pattern." = "Enter a regular expression pattern.";
 "Enter a destination URL." = "Enter a destination URL.";
+"Turn on Pages only to use ${decode:1}." = "Turn on Pages only to use ${decode:1}.";
 "Invalid exclude regular expression." = "Invalid exclude regular expression.";
 "Invalid regular expression." = "Invalid regular expression.";
 "Safari redirects only support patterns up to %lld characters." = "Safari redirects only support patterns up to %lld characters.";

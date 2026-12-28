@@ -1363,6 +1363,7 @@ Az újbóli engedélyezésükhöz tilts le más nagy szűrőket, majd alkalmazd 
 "wBlock Scripts must be enabled and set to 'Always Allow on Every Website' for userscripts and advanced blocking." = "A felhasználói szkriptekhez és a fejlett blokkoláshoz a wBlock Scripts bővítményt engedélyezni kell, és a „Mindig engedélyezve minden webhelyen” beállításra kell állítani.";
 "Already done this? Toggle the switches above." = "Már megvan? Kapcsold be a fenti kapcsolókat.";
 "Use a regular expression (with or without /…/) and $1, $2, … for capture groups. Add an exclude pattern to skip URLs and avoid loops." = "Használj reguláris kifejezést (/…/ jelekkel vagy anélkül), a rögzítési csoportokhoz pedig a $1, $2, … jelölést. Kizárási minta megadásával kihagyhatsz URL-eket, és elkerülheted a hurkokat.";
+"Use ${decode:1} instead of $1 when the destination is percent-encoded inside the original URL." = "Használd a ${decode:1} jelölést a $1 helyett, ha a cél százalékkódolva szerepel az eredeti URL-ben.";
 "Redirects Safari address-bar searches to your chosen engine while still letting you visit the default engine directly. Use %s for the query, and turn off Search Engine Suggestions in Safari settings to stop typed queries from reaching the default engine." = "A Safari címsorából indított kereséseket a választott keresőmotorhoz irányítja, miközben az alapértelmezett keresőt közvetlenül továbbra is megnyithatod. A keresőkifejezés helyén használd a %s jelölést, és kapcsold ki a keresőmotor javaslatait a Safari beállításaiban, hogy a beírt szöveg ne jusson el az alapértelmezett keresőhöz.";
 "Redirect Rule" = "Átirányítási szabály";
 "Turns all protection on or off." = "Be- vagy kikapcsolja a teljes védelmet.";
@@ -1428,6 +1429,7 @@ Az újbóli engedélyezésükhöz tilts le más nagy szűrőket, majd alkalmazd 
 "Destination URL matches the same Safari search rule and would loop." = "A cél-URL ugyanarra a Safari keresési szabályra illeszkedik, ezért hurkot okozna.";
 "Enter a regular expression pattern." = "Adj meg egy reguláris kifejezést mintaként.";
 "Enter a destination URL." = "Adj meg egy cél-URL-t.";
+"Turn on Pages only to use ${decode:1}." = "A ${decode:1} használatához kapcsold be a „Csak oldalak” beállítást.";
 "Invalid exclude regular expression." = "Érvénytelen kizárási reguláris kifejezés.";
 "Invalid regular expression." = "Érvénytelen reguláris kifejezés.";
 "Safari redirects only support patterns up to %lld characters." = "A Safari átirányításai legfeljebb %lld karakteres mintákat támogatnak.";

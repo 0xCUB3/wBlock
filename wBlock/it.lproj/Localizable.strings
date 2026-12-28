@@ -1363,6 +1363,7 @@ Per riattivarli, disattiva altri filtri grandi e applica di nuovo le modifiche."
 "wBlock Scripts must be enabled and set to 'Always Allow on Every Website' for userscripts and advanced blocking." = "wBlock Scripts deve essere attivo e impostato su «Consenti sempre su tutti i siti web» per gli userscript e il blocco avanzato.";
 "Already done this? Toggle the switches above." = "Già fatto? Attiva gli interruttori qui sopra.";
 "Use a regular expression (with or without /…/) and $1, $2, … for capture groups. Add an exclude pattern to skip URLs and avoid loops." = "Usa un’espressione regolare (con o senza /…/) e $1, $2, … per i gruppi di cattura. Aggiungi un modello di esclusione per ignorare determinati URL ed evitare loop.";
+"Use ${decode:1} instead of $1 when the destination is percent-encoded inside the original URL." = "Usa ${decode:1} al posto di $1 quando la destinazione è codificata in percentuale all’interno dell’URL originale.";
 "Redirects Safari address-bar searches to your chosen engine while still letting you visit the default engine directly. Use %s for the query, and turn off Search Engine Suggestions in Safari settings to stop typed queries from reaching the default engine." = "Reindirizza le ricerche dalla barra degli indirizzi di Safari al motore scelto, lasciandoti comunque visitare direttamente quello predefinito. Usa %s per la ricerca e disattiva i suggerimenti del motore di ricerca nelle impostazioni di Safari per evitare che il testo digitato arrivi al motore predefinito.";
 "Redirect Rule" = "Regola di reindirizzamento";
 "Turns all protection on or off." = "Attiva o disattiva tutta la protezione.";
@@ -1428,6 +1429,7 @@ Per riattivarli, disattiva altri filtri grandi e applica di nuovo le modifiche."
 "Destination URL matches the same Safari search rule and would loop." = "L’URL di destinazione corrisponde alla stessa regola di ricerca di Safari e creerebbe un loop.";
 "Enter a regular expression pattern." = "Inserisci un modello di espressione regolare.";
 "Enter a destination URL." = "Inserisci un URL di destinazione.";
+"Turn on Pages only to use ${decode:1}." = "Attiva “Solo pagine” per usare ${decode:1}.";
 "Invalid exclude regular expression." = "Espressione regolare di esclusione non valida.";
 "Invalid regular expression." = "Espressione regolare non valida.";
 "Safari redirects only support patterns up to %lld characters." = "I reindirizzamenti di Safari supportano solo modelli fino a %lld caratteri.";

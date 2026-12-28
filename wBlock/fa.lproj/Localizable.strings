@@ -1372,6 +1372,7 @@ To re-enable these filters, disable other large filters and apply changes again.
 "wBlock Scripts must be enabled and set to 'Always Allow on Every Website' for userscripts and advanced blocking." = "برای اسکریپت‌های کاربر و مسدودسازی پیشرفته، wBlock Scripts باید فعال و روی «Always Allow on Every Website» تنظیم شده باشد.";
 "Already done this? Toggle the switches above." = "قبلاً این کار را انجام داده‌اید؟ کلیدهای بالا را روشن کنید.";
 "Use a regular expression (with or without /…/) and $1, $2, … for capture groups. Add an exclude pattern to skip URLs and avoid loops." = "از یک عبارت باقاعده (با ⁦/…/⁩ یا بدون آن) و از ⁦$1⁩، ⁦$2⁩، … برای گروه‌های گیرنده استفاده کنید. برای رد کردن نشانی‌ها و جلوگیری از حلقه، الگوی استثنا اضافه کنید.";
+"Use ${decode:1} instead of $1 when the destination is percent-encoded inside the original URL." = "وقتی مقصد با کدگذاری درصدی درون نشانی اصلی آمده است، به‌جای ⁦$1⁩ از ⁦${decode:1}⁩ استفاده کنید.";
 "Redirects Safari address-bar searches to your chosen engine while still letting you visit the default engine directly. Use %s for the query, and turn off Search Engine Suggestions in Safari settings to stop typed queries from reaching the default engine." = "جستجوهای نوار آدرس Safari را به موتور انتخابی شما هدایت می‌کند و همچنان می‌توانید موتور پیش‌فرض را مستقیماً باز کنید. برای عبارت جستجو از ⁦%s⁩ استفاده کنید و Search Engine Suggestions را در تنظیمات Safari خاموش کنید تا نوشته‌های شما به موتور پیش‌فرض نرسد.";
 "Redirect Rule" = "قانون تغییر مسیر";
 "Turns all protection on or off." = "همهٔ محافظت‌ها را روشن یا خاموش می‌کند.";
@@ -1437,6 +1438,7 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Destination URL matches the same Safari search rule and would loop." = "نشانی مقصد با همان قانون جستجوی Safari مطابقت دارد و باعث حلقه می‌شود.";
 "Enter a regular expression pattern." = "یک الگوی عبارت باقاعده وارد کنید.";
 "Enter a destination URL." = "یک نشانی URL مقصد وارد کنید.";
+"Turn on Pages only to use ${decode:1}." = "برای استفاده از ⁦${decode:1}⁩، «فقط صفحه‌ها» را روشن کنید.";
 "Invalid exclude regular expression." = "عبارت باقاعدهٔ استثنا نامعتبر است.";
 "Invalid regular expression." = "عبارت باقاعده نامعتبر است.";
 "Safari redirects only support patterns up to %lld characters." = "تغییر مسیرهای Safari فقط از الگوهای حداکثر %lld نویسه‌ای پشتیبانی می‌کنند.";

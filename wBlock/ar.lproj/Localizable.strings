@@ -1363,6 +1363,7 @@ To re-enable these filters, disable other large filters and apply changes again.
 "wBlock Scripts must be enabled and set to 'Always Allow on Every Website' for userscripts and advanced blocking." = "يجب تفعيل wBlock Scripts وضبطه على «السماح دائمًا على كل موقع ويب» لسكربتات المستخدم والحظر المتقدم.";
 "Already done this? Toggle the switches above." = "هل أنجزت هذا بالفعل؟ شغّل المفاتيح أعلاه.";
 "Use a regular expression (with or without /…/) and $1, $2, … for capture groups. Add an exclude pattern to skip URLs and avoid loops." = "استخدم تعبيرًا نمطيًا (مع ⁦/…/⁩ أو بدونها) و⁦$1⁩ و⁦$2⁩ و… لمجموعات الالتقاط. أضف نمط استثناء لتخطي روابط معينة وتجنب الحلقات.";
+"Use ${decode:1} instead of $1 when the destination is percent-encoded inside the original URL." = "استخدم ⁦${decode:1}⁩ بدلًا من ⁦$1⁩ عندما تكون الوجهة مرمّزة بالنسبة المئوية داخل الرابط الأصلي.";
 "Redirects Safari address-bar searches to your chosen engine while still letting you visit the default engine directly. Use %s for the query, and turn off Search Engine Suggestions in Safari settings to stop typed queries from reaching the default engine." = "يعيد توجيه عمليات البحث من شريط عنوان Safari إلى المحرك الذي اخترته، مع إمكانية زيارة المحرك الافتراضي مباشرةً. استخدم ⁦%s⁩ لعبارة البحث، وأوقف اقتراحات محرك البحث في إعدادات Safari لمنع وصول ما تكتبه إلى المحرك الافتراضي.";
 "Redirect Rule" = "قاعدة إعادة توجيه";
 "Turns all protection on or off." = "يشغّل كل أنواع الحماية أو يوقفها.";
@@ -1428,6 +1429,7 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Destination URL matches the same Safari search rule and would loop." = "يطابق رابط الوجهة قاعدة بحث Safari نفسها وسيسبب حلقة لا تنتهي.";
 "Enter a regular expression pattern." = "أدخل نمط تعبير نمطي.";
 "Enter a destination URL." = "أدخل رابط الوجهة.";
+"Turn on Pages only to use ${decode:1}." = "فعّل «الصفحات فقط» لاستخدام ⁦${decode:1}⁩.";
 "Invalid exclude regular expression." = "التعبير النمطي للاستثناء غير صالح.";
 "Invalid regular expression." = "التعبير النمطي غير صالح.";
 "Safari redirects only support patterns up to %lld characters." = "لا تدعم إعادة التوجيه في Safari الأنماط التي تتجاوز الحد الأقصى لعدد الأحرف (%lld).";

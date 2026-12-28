@@ -285,7 +285,7 @@ public enum RemoveParamDNRRuleGenerator {
             var seen = Set(resolvedRedirects.rules)
             for entry in regexRedirects {
                 if customRegexRedirectRules.count >= availableSourceCapacity {
-                    if entry.isEnabled, !entry.isSafariAddressBarSearchRedirect { customRegexTruncated += 1 }
+                    if entry.isEnabled, !entry.runsInBackground { customRegexTruncated += 1 }
                     continue
                 }
                 let fresh = regexRedirectDeclarativeRules(for: entry).filter { seen.insert($0).inserted }

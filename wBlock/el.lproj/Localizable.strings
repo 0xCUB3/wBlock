@@ -1363,6 +1363,7 @@ To re-enable these filters, disable other large filters and apply changes again.
 "wBlock Scripts must be enabled and set to 'Always Allow on Every Website' for userscripts and advanced blocking." = "Το wBlock Scripts πρέπει να είναι ενεργό και ρυθμισμένο σε «Να επιτρέπονται πάντα σε κάθε ιστότοπο» για τους κώδικες χρήστη και τον προηγμένο αποκλεισμό.";
 "Already done this? Toggle the switches above." = "Το έχετε ήδη κάνει αυτό; Ενεργοποιήστε τους παραπάνω διακόπτες.";
 "Use a regular expression (with or without /…/) and $1, $2, … for capture groups. Add an exclude pattern to skip URLs and avoid loops." = "Χρησιμοποιήστε μια κανονική έκφραση (με ή χωρίς /…/) και $1, $2, … για τις ομάδες σύλληψης. Προσθέστε ένα μοτίβο εξαίρεσης για να παραλείπονται διευθύνσεις URL και να αποφεύγονται βρόχοι.";
+"Use ${decode:1} instead of $1 when the destination is percent-encoded inside the original URL." = "Χρησιμοποιήστε ${decode:1} αντί για $1 όταν ο προορισμός βρίσκεται μέσα στην αρχική διεύθυνση URL με κωδικοποίηση ποσοστού.";
 "Redirects Safari address-bar searches to your chosen engine while still letting you visit the default engine directly. Use %s for the query, and turn off Search Engine Suggestions in Safari settings to stop typed queries from reaching the default engine." = "Ανακατευθύνει τις αναζητήσεις από τη γραμμή διευθύνσεων του Safari στη μηχανή που επιλέξατε, ενώ μπορείτε ακόμα να επισκέπτεστε απευθείας την προεπιλεγμένη μηχανή. Χρησιμοποιήστε %s για το ερώτημα και απενεργοποιήστε τις προτάσεις μηχανής αναζήτησης στις ρυθμίσεις του Safari, ώστε όσα πληκτρολογείτε να μη φτάνουν στην προεπιλεγμένη μηχανή.";
 "Redirect Rule" = "Κανόνας ανακατεύθυνσης";
 "Turns all protection on or off." = "Ενεργοποιεί ή απενεργοποιεί όλη την προστασία.";
@@ -1428,6 +1429,7 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Destination URL matches the same Safari search rule and would loop." = "Η διεύθυνση URL προορισμού ταιριάζει με τον ίδιο κανόνα αναζήτησης του Safari και θα δημιουργούσε βρόχο.";
 "Enter a regular expression pattern." = "Εισαγάγετε ένα μοτίβο κανονικής έκφρασης.";
 "Enter a destination URL." = "Εισαγάγετε μια διεύθυνση URL προορισμού.";
+"Turn on Pages only to use ${decode:1}." = "Ενεργοποιήστε το «Μόνο σελίδες» για να χρησιμοποιήσετε το ${decode:1}.";
 "Invalid exclude regular expression." = "Μη έγκυρη κανονική έκφραση εξαίρεσης.";
 "Invalid regular expression." = "Μη έγκυρη κανονική έκφραση.";
 "Safari redirects only support patterns up to %lld characters." = "Οι ανακατευθύνσεις του Safari υποστηρίζουν μόνο μοτίβα έως %lld χαρακτήρες.";
