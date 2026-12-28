@@ -531,6 +531,7 @@ struct AnchoredConfirmation: ViewModifier {
     let title: Text
     let message: Text
     let confirmLabel: Text
+    var isDestructive = true
     let onConfirm: () -> Void
 
     func body(content: Content) -> some View {
@@ -544,10 +545,10 @@ struct AnchoredConfirmation: ViewModifier {
                     Spacer()
                     Button("Cancel", role: .cancel) { isPresented = false }
                         .keyboardShortcut(.cancelAction)
-                    Button(role: .destructive) {
+                    Button(role: isDestructive ? .destructive : nil) {
                         isPresented = false
                         onConfirm()
-                    } label: { confirmLabel.foregroundColor(.red) }
+                    } label: { confirmLabel.foregroundColor(isDestructive ? .red : nil) }
                 }
                 .padding(.top, 4)
             }
@@ -556,7 +557,7 @@ struct AnchoredConfirmation: ViewModifier {
         }
         #else
         content.confirmationDialog(title, isPresented: $isPresented, titleVisibility: .visible) {
-            Button(role: .destructive, action: onConfirm) { confirmLabel }
+            Button(role: isDestructive ? .destructive : nil, action: onConfirm) { confirmLabel }
             Button("Cancel", role: .cancel) {}
         } message: { message }
         #endif

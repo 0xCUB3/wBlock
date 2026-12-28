@@ -90,17 +90,6 @@ struct SettingsView: View {
         } message: { backup in
             Text(backup.restoreConfirmation)
         }
-        .alert("Turn On Blocked Request Count?", isPresented: $showingBlockedCountWarning) {
-            Button("Cancel", role: .cancel) {}
-            Button("Turn On") {
-                Task {
-                    await dataManager.setBlockedRequestCountEnabled(true)
-                    await filterManager.refreshDNRRules()
-                }
-            }
-        } message: {
-            Text("Safari counts matching rules, not individual blocked elements. Counts include repeated requests and may be much lower than expected. wBlock applies the same blocking rules regardless of this count.")
-        }
         .alert("Backup", isPresented: $showingBackupStatus) {
             Button("OK", role: .cancel) {}
         } message: {
@@ -272,6 +261,18 @@ struct SettingsView: View {
                     detail: Text("Shows on the toolbar icon how many requests wBlock blocked on the current page. Only some blocks are counted.")
                 )
             }
+            .modifier(AnchoredConfirmation(
+                isPresented: $showingBlockedCountWarning,
+                title: Text("Turn On Blocked Request Count?"),
+                message: Text("Safari counts matching rules, not individual blocked elements. Counts include repeated requests and may be much lower than expected. wBlock applies the same blocking rules regardless of this count."),
+                confirmLabel: Text("Turn On"),
+                isDestructive: false
+            ) {
+                Task {
+                    await dataManager.setBlockedRequestCountEnabled(true)
+                    await filterManager.refreshDNRRules()
+                }
+            })
 
             openSafariSettingsButton
         } header: {
