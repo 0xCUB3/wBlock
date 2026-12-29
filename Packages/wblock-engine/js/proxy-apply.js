@@ -130,6 +130,11 @@ function proxyApplyFn(
             return handler(state.CtorContext.factory(targetFn, args));
         };
     }
+    if ( options.wrapTrap ) {
+        for ( const trap of Object.keys(proxyDetails) ) {
+            proxyDetails[trap] = options.wrapTrap(proxyDetails[trap]);
+        }
+    }
     const proxiedTarget = new Proxy(fn, proxyDetails);
     state.proxies.set(proxiedTarget, fn);
     context[prop] = proxiedTarget;

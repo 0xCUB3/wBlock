@@ -190,6 +190,14 @@ patch('abort-on-stack-trace.js', [
   ['}\n                    return v;\n                },', '}\n                } }),'],
   ['}\n                    v = a;\n                },', '}\n                } }),'],
 ]);
+// These decide from the call's arguments, so background.js's injected wrapper throws once they return.
+for (const name of ['trusted-suppress-native-method.js', 'trusted-override-element-method.js']) {
+  patch(name, [
+    ['proxyApplyFn(methodPath, function(context) {', 'const abortMark = {};\n    proxyApplyFn(methodPath, function(context) {'],
+    ['throw new ReferenceError();', 'return abortMark;'],
+    ['\n    });\n}', '\n    }, { wrapTrap: trap => calls.throwOnMark(trap, abortMark) });\n}'],
+  ]);
+}
 patch('abort-current-script.fn', [
   ['throw new ReferenceError(exceptionToken);', 'return abortNatively(exceptionToken);'],
   ['get: function() {\n            validate();', 'abort: validate,\n        get: function() {'],

@@ -7,7 +7,7 @@ import test from 'node:test';
 import { JSDOM } from 'jsdom';
 
 const dir = mkdtempSync(join(tmpdir(), 'wbe-abort-'));
-const names = ['abort-current-script', 'abort-on-property-read', 'abort-on-property-write', 'abort-on-stack-trace'];
+const names = ['abort-current-script', 'abort-on-property-read', 'abort-on-property-write', 'abort-on-stack-trace', 'trusted-suppress-native-method', 'trusted-override-element-method'];
 let sources;
 try {
     execFileSync(process.execPath, [new URL('../build-scriptlets.mjs', import.meta.url).pathname, dir]);
@@ -68,4 +68,32 @@ test('abort-on-stack-trace aborts matching callers only', () => {
     assert.equal(nativeThrows(), 2);
     assert.equal(script('(function ok() { adVar = 3; window.read = adVar; })()'), true);
     assert.equal(window.read, 3);
+});
+
+test('trusted method scriptlets leave the throw to the injected wrapper', () => {
+    // The wrapper background.js injects, taken from its source.
+    const background = readFileSync(new URL('../../../../extension-src/background.js', import.meta.url), 'utf8');
+    const wrapper = /const throwOnMark = ([^]*?\n {6}\});/.exec(background)[1];
+    const start = (name, args) => {
+        const { window } = new JSDOM('<!doctype html><p class="ad"></p><b></b>', { runScripts: 'dangerously' });
+        window.Request = Request;
+        const calls = [args];
+        calls.throwOnMark = window.eval(`(${wrapper})`);
+        window.eval('function load(url) { return "loaded " + url; } class Ad { constructor(url) { this.url = url; } }; window.Ad = Ad;');
+        window.__wbeScriptletCalls = { [name]: calls };
+        window.eval(sources[name]);
+        return window;
+    };
+    const suppress = start('trusted-suppress-native-method', ['load', '"ads"', 'abort']);
+    assert.throws(() => suppress.load('ads.js'), { name: 'ReferenceError' });
+    assert.equal(suppress.load('app.js'), 'loaded app.js');
+    const quiet = start('trusted-suppress-native-method', ['load', '"ads"', 'prevent']);
+    assert.equal(quiet.load('ads.js'), undefined);
+    const construct = start('trusted-suppress-native-method', ['Ad', '"ads"', 'abort']);
+    assert.throws(() => new construct.Ad('ads.js'), { name: 'ReferenceError' });
+    assert.equal(new construct.Ad('app.js').url, 'app.js');
+    const override = start('trusted-override-element-method', ['Element.prototype.remove', '.ad', 'throw']);
+    assert.throws(() => override.document.querySelector('.ad').remove(), { name: 'ReferenceError' });
+    override.document.querySelector('b').remove();
+    assert.equal(override.document.querySelector('b'), null);
 });

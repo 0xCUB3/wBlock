@@ -169,12 +169,20 @@
       }
       const ran = globalThis[Symbol.for('wbe.warmScriptletKeys')];
       const queue = globalThis.__wbeScriptletCalls || (globalThis.__wbeScriptletCalls = {});
+      // Safari lists uncaught errors thrown from an extension's file under its errors. Functions injected
+      // from here have no file, so scriptlets that abort a call return `mark` and this throws for them.
+      const throwOnMark = (trap, mark) => (target, a, b) => {
+        const result = trap(target, a, b);
+        if (result === mark) throw new ReferenceError();
+        return result;
+      };
       const needed = [];
       for (const call of calls) {
         if (ran) { try { if (ran.has(JSON.stringify(call))) continue; } catch (_) {} }
         const [name, ...args] = call;
         const pending = queue[name] || (queue[name] = []);
         if (!pending.some(item => item.length === args.length && item.every((value, i) => value === args[i]))) pending.push(args);
+        pending.throwOnMark = throwOnMark;
         if (!needed.includes(name)) needed.push(name);
       }
       return needed.join('\n');
