@@ -165,6 +165,53 @@ preventDomBypass.content = preventDomBypassSrc.replace(
                 } else {`
 );
 
+// Let native code do the throw that aborts a page script (see abort-natively.js).
+function patch(name, replacements) {
+  const resource = byName.get(name);
+  if (!resource) throw new Error(`missing ${name}`);
+  resource.content = replacements.reduce((src, [from, to]) => {
+    if (!src.includes(from)) throw new Error(`missing ${name} abort anchor: ${from}`);
+    return src.replaceAll(from, () => to);
+  }, source(resource).replace(/\r\n/g, '\n'));
+}
+patch('abort-on-property-read.js', [
+  ['const abort = function() {', 'const abort = new Proxy(function() {}, { get apply() {'],
+  ['throw new ReferenceError(exceptionToken);\n    };', 'return abortNatively(exceptionToken);\n    } });'],
+]);
+patch('abort-on-property-write.js', [
+  ['set: function() {', 'set: new Proxy(function() {}, { get apply() {'],
+  ['throw new ReferenceError(exceptionToken);\n        }', 'return abortNatively(exceptionToken);\n        } })'],
+]);
+// Matching inside the `apply` lookup keeps the stack depth that rules can match on.
+patch('abort-on-stack-trace.js', [
+  ['get: function() {\n                    const log', 'get: new Proxy(function() { return v; }, { get apply() {\n                    const log'],
+  ['set: function(a) {\n                    const log', 'set: new Proxy(function(a) { v = a; }, { get apply() {\n                    const log'],
+  ['throw new ReferenceError(getExceptionTokenFn());', 'return abortNatively(getExceptionTokenFn());'],
+  ['}\n                    return v;\n                },', '}\n                } }),'],
+  ['}\n                    v = a;\n                },', '}\n                } }),'],
+]);
+patch('abort-current-script.fn', [
+  ['throw new ReferenceError(exceptionToken);', 'return abortNatively(exceptionToken);'],
+  ['get: function() {\n            validate();', 'abort: validate,\n        get: function() {'],
+  ['set: function(a) {\n            validate();', 'set: function(a) {'],
+]);
+patch('trap-property-access.fn', [
+  ['        safe.Object_defineProperty(owner, prop, {\n            get() {\n                return trapPropertyFn.getter(owner, prop);\n            },\n            set(value) {\n                trapPropertyFn.setter(owner, prop, value);\n            }\n        });',
+    `        const get = function() { return trapPropertyFn.getter(owner, prop); };
+        const set = function(value) { trapPropertyFn.setter(owner, prop, value); };
+        const aborting = {
+            get apply() {
+                for ( const desc of entry.stack ) {
+                    const abort = desc.abort?.();
+                    if ( abort ) { return abort; }
+                }
+            }
+        };
+        safe.Object_defineProperty(owner, prop, handler.abort
+            ? { get: new Proxy(get, aborting), set: new Proxy(set, aborting) }
+            : { get, set });`],
+]);
+
 // Dependencies first, each once.
 function withDependencies(name, seen = new Set(), parts = []) {
   if (seen.has(name)) return parts;
@@ -179,6 +226,7 @@ function withDependencies(name, seen = new Set(), parts = []) {
 rmSync(out, { recursive: true, force: true });
 mkdirSync(out, { recursive: true });
 let count = 0;
+const abortNatively = readFileSync(path.join(here, 'abort-natively.js'), 'utf8');
 for (const resource of resources) {
   // Scriptlets are `name.js` functions; redirect stand-ins have no function.
   if (!resource.name.endsWith('.js')) continue;
@@ -186,7 +234,8 @@ for (const resource of resources) {
   if (!fn) continue;
   const name = resource.name.slice(0, -'.js'.length);
   const incremental = resource.name === 'remove-class.js' || resource.name === 'remove-attr.js';
-  const body = withDependencies(resource.name).join('\n')
+  const scriptletSource = withDependencies(resource.name).join('\n');
+  const body = (scriptletSource.includes('abortNatively(') ? abortNatively : '') + scriptletSource
     + (incremental ? '\n' + readFileSync(path.join(here, 'dom-token-removal.js'), 'utf8') : '');
   const file = `(function () {
 try {
