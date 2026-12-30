@@ -863,6 +863,39 @@ fn key(m: &DomainMatcher) -> String {
     m.text()
 }
 
+#[derive(PartialEq, Eq, Hash)]
+enum StateTarget<'a> {
+    Cookie(&'a str),
+    LocalStorage(&'a str),
+    SessionStorage(&'a str),
+}
+
+fn state_target<'a>(call: &[&'a str]) -> Option<StateTarget<'a>> {
+    let key = *call.get(1)?;
+    if key.is_empty() {
+        return None;
+    }
+    match call[0] {
+        "set-cookie"
+        | "set-cookie-reload"
+        | "trusted-set-cookie"
+        | "trusted-set-cookie-reload"
+        | "adg:set-cookie"
+        | "adg:set-cookie-reload"
+        | "adg:trusted-set-cookie"
+        | "adg:trusted-set-cookie-reload" => Some(StateTarget::Cookie(key)),
+        "set-local-storage-item"
+        | "trusted-set-local-storage-item"
+        | "adg:set-local-storage-item"
+        | "adg:trusted-set-local-storage-item" => Some(StateTarget::LocalStorage(key)),
+        "set-session-storage-item"
+        | "trusted-set-session-storage-item"
+        | "adg:set-session-storage-item"
+        | "adg:trusted-set-session-storage-item" => Some(StateTarget::SessionStorage(key)),
+        _ => None,
+    }
+}
+
 /// `""`, the host and each parent, and the entity form (`label.*`) of each of
 /// those that ends in the host's public suffix.
 fn host_keys(host: &str) -> Vec<String> {
@@ -1160,12 +1193,27 @@ impl Engine {
             self.scriptlets.lookup(&host, &mut keys, top.as_deref(), !specific_off, !generic_off)
         };
         let (mut hide, mut styles, mut procedural, mut scriptlets, mut generic_scriptlets) = (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
+        // Keep only one cookie/storage setter per target key so overlapping lists
+        // (for example uBlock + AdGuard Cookie Notices on threads.com, #1303)
+        // cannot overwrite each other and trigger an endless reload loop.
+        let mut state_owners: HashMap<StateTarget<'_>, (usize, bool)> = HashMap::new();
         for (call, generic) in calls {
             let list = match call[0] {
                 "wbe:hide" => &mut hide,
                 "wbe:css" => &mut styles,
                 "wbe:procedural" => &mut procedural,
                 _ => {
+                    if let Some(target) = state_target(&call) {
+                        if let Some(&(idx, owner_generic)) = state_owners.get(&target) {
+                            if owner_generic && !generic {
+                                scriptlets[idx] = call.into_iter().map(str::to_owned).collect();
+                                state_owners.insert(target, (idx, false));
+                                generic_scriptlets.retain(|&i| i != idx);
+                            }
+                            continue;
+                        }
+                        state_owners.insert(target, (scriptlets.len(), generic));
+                    }
                     if generic {
                         generic_scriptlets.push(scriptlets.len());
                     }
@@ -2266,6 +2314,52 @@ example.com##.spaced:style(margin: 0 ! important; padding: 0 !important)
         let example = eng.lookup("https://example.com/");
         assert_eq!(example.scriptlets, vec![call(&["set-constant", "g", "1"]), call(&["set-constant", "g2", "1"]), call(&["set-constant", "s", "2"])]);
         assert_eq!(example.generic_scriptlets, vec![1]);
+    }
+
+    #[test]
+    fn conflicting_cookie_and_storage_scriptlets_keep_one_winner_per_key() {
+        // Exact pair from uBlock filters - Cookie Notices and AdGuard Cookie Notices (#1303).
+        let ubo = r#"threads.com##+js(trusted-set-cookie, cb, '{"version":"1","date":"2029_07_03","third_party_consent":"withdrawn","categories":{},"integration_controls":{}}', , ,reload, 1)"#;
+        let adg = "wit.ai,threads.com#%#//scriptlet('trusted-set-cookie-reload', 'cb', '5_2030_01_01_1')";
+
+        let (_, eng_ubo_first) = compiled(&format!("{ubo}\n{adg}\n"), true);
+        let hits = eng_ubo_first.lookup("https://www.threads.com/").scriptlets;
+        assert_eq!(hits.len(), 1, "expected one cb rule, got {hits:?}");
+        assert_eq!(hits[0][0], "trusted-set-cookie");
+        assert_eq!(hits[0][1], "cb");
+
+        let (_, eng_adg_first) = compiled(&format!("{adg}\n{ubo}\n"), true);
+        let hits = eng_adg_first.lookup("https://www.threads.com/").scriptlets;
+        assert_eq!(hits.len(), 1, "expected one cb rule, got {hits:?}");
+        assert_eq!(hits[0][0], "trusted-set-cookie-reload");
+        assert_eq!(hits[0][1], "cb");
+        assert_eq!(hits[0][2], "5_2030_01_01_1");
+
+        // Site-specific cookie/storage rules override generic ones, while distinct keys
+        // and distinct storage namespaces remain intact.
+        let rules = "\
+##+js(set-cookie, consent, true)
+##+js(set-cookie, other, 1)
+example.com##+js(trusted-set-cookie-reload, consent, custom_value)
+example.com#%#//scriptlet('set-cookie-reload', 'consent', '1', '/', 'example.com')
+example.com##+js(set-local-storage-item, consent, true)
+example.com##+js(trusted-set-local-storage-item, consent, other, reload, 100)
+example.com##+js(set-session-storage-item, consent, true)
+example.com##+js(trusted-set-session-storage-item, consent, other, reload, 100)
+";
+        let (_, eng) = compiled(rules, true);
+        let page = eng.lookup("https://example.com/");
+        assert_eq!(
+            page.scriptlets,
+            vec![
+                call(&["trusted-set-cookie-reload", "consent", "custom_value"]),
+                call(&["set-cookie", "other", "1"]),
+                call(&["set-local-storage-item", "consent", "true"]),
+                call(&["set-session-storage-item", "consent", "true"]),
+            ]
+        );
+        // Only index 1 (`other`) remains generic; index 0 was replaced by a site-specific rule.
+        assert_eq!(page.generic_scriptlets, vec![1]);
     }
 
 }

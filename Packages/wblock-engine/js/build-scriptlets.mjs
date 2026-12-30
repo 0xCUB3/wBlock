@@ -219,6 +219,42 @@ patch('trap-property-access.fn', [
             ? { get: new Proxy(get, aborting), set: new Proxy(set, aborting) }
             : { get, set });`],
 ]);
+// Guard against two conflicting cookie/storage rules (for example cached
+// uBlock + AdGuard Cookie Notices entries) overwriting the same key on one
+// page load and causing a reload loop (#1303).
+patch('set-cookie.fn', [
+  ['    const cookieBefore = getCookieFn(name);\n    if ( cookieBefore !== undefined && options.dontOverwrite ) { return; }\n    if ( cookieBefore === value && options.reload ) { return; }',
+    `    if ( path !== '' && path !== '/' && path !== 'none' ) { return; }
+    const claimedKey = Symbol.for('wbe.cookiesClaimed');
+    let claimed = globalThis[claimedKey];
+    if ( !claimed || typeof claimed !== 'object' ) {
+        claimed = Object.create(null);
+        try { Object.defineProperty(globalThis, claimedKey, { value: claimed, configurable: true }); } catch {}
+    }
+    if ( claimed[name] ) { return; }
+    claimed[name] = 1;
+
+    const cookieBefore = getCookieFn(name);
+    if ( cookieBefore !== undefined && options.dontOverwrite ) { return; }
+    if ( cookieBefore === value && options.reload ) { return; }`],
+]);
+patch('set-local-storage-item.fn', [
+  ['    let modified = false;\n\n    try {\n        const storage = self[`${which}Storage`];',
+    `    const claimedKey = Symbol.for('wbe.storageClaimed');
+    let claimed = globalThis[claimedKey];
+    if ( !claimed || typeof claimed !== 'object' ) {
+        claimed = Object.create(null);
+        try { Object.defineProperty(globalThis, claimedKey, { value: claimed, configurable: true }); } catch {}
+    }
+    const slot = \`\${which}:\${key}\`;
+    if ( claimed[slot] ) { return; }
+    claimed[slot] = 1;
+
+    let modified = false;
+
+    try {
+        const storage = self[\`\${which}Storage\`];`],
+]);
 
 // Dependencies first, each once.
 function withDependencies(name, seen = new Set(), parts = []) {
