@@ -9,3 +9,7 @@ Before posting about an app fix, check the release target against the latest pub
 # Release announcements
 
 Use concise bullet points for TestFlight release notes and Discord release announcements.
+
+# AI disclosure
+
+For any AI-assisted pull request, issue, or comment on this repository, end the text with a footer naming the exact model that generated it (for example, `Generated with <model name>`). Automated coding agents contributing to this repo must include that footer in every PR description, issue, and commit message they write.

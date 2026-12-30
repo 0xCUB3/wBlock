@@ -42,72 +42,77 @@
 
 ### Blocking
 
-**Standard** gives you a few switches for cookie notices, pop-ups, and app banners. For **advanced controls**, turn on **Show All Lists** in Settings → General. Both layouts use the same blocking engine.
+In Standard mode, you are presented with simple switches to enable/disable various types of annoyances such as cookie notices, various types of pop-ups and app banners. If you would like more granular control, you can enable the option to 'Show All Lists' in the Settings -> General section of the app. Both modes (Standard and 'Show All Lists') use the same blocking engine 'under the hood'.
 
-Up to 750,000 Safari content-blocking rules across five content blockers plus 30,000 Declarative Net Request rules, powered by a custom Rust filter engine (`wblock-engine`) built around uBlock Origin defaults with full AdGuard and ABP compatibility.
+wBlock is capable of loading up to 750,000 rules for use with Safari's content blocking API (spread across up to 5 content blockers) as well as up to 30,000 rules for use with Declarative Net Request. It uses a custom filter engine written in Rust called wblock-engine which is based on the defaults used by uBlock Origin but is fully compatible with ad blocking filter list formats used by AdGuard and ABP.
 
 <details>
 <summary>More about blocking</summary>
 <br>
 
-- Start in Standard mode with Express Setup, a clean protection overview, category toggles, and an annoyances picker for cookie notices, pop-ups, mobile banners, social widgets, and AI lists. Turn on Show All Lists in Settings anytime for full list management, drag-and-drop ordering, custom lists by URL, pasted text, file import, or one-click `abp:`/`ubo:`/AdGuard subscribe links.
-- Rules pack dynamically across five content blockers (`wBlock 1` through `wBlock 5`, up to 150,000 rules each), automatically splitting oversized lists across slots. Safari applies compiled rules outside the app process.
-- Scheduled updates from hourly to weekly using uBO diff patches when available, with separate filter and userscript auto-update toggles plus per-item opt-in. On macOS, a launch agent checks for updates while the app is closed.
-- Safari Declarative Net Request handles `$removeparam` tracking cleanup, `$uritransform` rewrites, `$redirect` stand-ins, opt-in Global Privacy Control (`Sec-GPC`), and user Regex Redirects with exclusion patterns, a Search Engine builder, and built-in presets (Google Web Search `udm=14`, Forums `udm=18`, Verbatim `tbs=li:1`, AI Mode `udm=50`, Old Reddit, and desktop Wikipedia).
-- The Applied Rules sheet breaks down usage by engine (content blockers and DNR) and shows compiled rules, unsupported entries, duplicates, and changes from the latest update.
+You begin in Standard mode with an Express Setup, an overview of what you are protected against, the ability to switch categories of protection on and off, and the ability to select which kinds of annoyances you want to block (such as cookie notices, popups, mobile banners, social widgets, and various lists of AI related sites). If you turn on 'Show All Lists' in the Settings at any time, you will have full control of your list of lists, with the ability to reorder them with drag and drop, add your own custom lists either by URL, by pasting in the contents of a list, or by importing from a file, and with one click subscribe to lists with abp:, ubo:, and AdGuard subscribe links.
+
+Your ruleset is spread dynamically across up to 5 content blockers (called wBlock 1 through wBlock 5) each of which can contain up to 150,000 rules. If a particular list is too large to fit in a single content blocker slot, it will be split across multiple slots. Compiled rules from these content blockers are then applied by Safari, outside of the wBlock app.
+
+You can have your lists updated on a schedule ranging from hourly to weekly, and when available uBO diff patches will be used to update your lists. There are separate switches to have your filters and userscripts auto-updated, and you can also have each individual item in your list of lists auto-update or not. On the Mac there is also a launch agent that will check for updates even when the app is not running.
+
+In Safari, some of the functionality of these content blockers is handled by Safari's Declarative Net Request, including the $removeparam for cleaning up some tracking parameters, $uritransform for some URL rewrites, $redirect as a stand-in for some more advanced features, the opt-in for the Global Privacy Control (Sec-GPC) header, and user defined Regex Redirects (with exclusion patterns). Regex Redirects includes a Search Engine builder, with some built in such as Google Web Search with udm=14, Google Forums with udm=18, Google with verbatim results (tbs=li:1), Google with AI Mode (udm=50), Old Reddit, and the desktop version of Wikipedia.
+
+The Applied Rules sheet also details how many rules from each of the lists above are used in each of the 5 content blockers as well as in DNR, including how many are compiled into rules, which are unsupported or duplicates, and what has changed since the last update of the lists.
 
 </details>
 
 ### Userscripts
 
-A Greasemonkey-compatible engine, UserCSS themes, and a built-in catalog with Tube Cleaner, DeArrow, Dark Reader, and more.
+wBlock also has a Greasemonkey compatible userscript engine and support for UserCSS themes, with a catalog of userscripts and themes including Tube Cleaner, DeArrow, Dark Reader and more.
 
 <details>
 <summary>More about userscripts</summary>
 <br>
 
-- A separate scripts extension supports scriptlets, cosmetic filtering, userscripts, userstyles, and element hiding.
-- A Greasemonkey-compatible engine supporting `GM_*` and `GM.*` APIs and `.tld` magic TLD matching via the Public Suffix List. `GM_xmlhttpRequest` is restricted to hosts declared in a script's `@connect` metadata.
-- UserCSS themes (`.user.css`) with Less and Stylus support. See [docs/USERSTYLES.md](docs/USERSTYLES.md).
-- A built-in catalog with Tube Cleaner, Player Cleaner, DeArrow, Dark Reader (including OLED mode), Bypass Paywalls Clean, Disable AMP, Cross-Site Redirect Protection (Safari 26.2+), AdGuard Extra, AdGuard Popup Blocker, and TwitchAdSolutions. Catalog scripts are off by default except tinyShield, which handles anti-adblock checks.
+There is also a scripts extension for various kinds of scriptlets and cosmetic filtering (userscripts, userstyles, element hiding etc.). The userscript engine is greasemonkey-compatible and supports the various GM_* and GM.* APIs as well as the .tld magic for matching TLDs via the Public Suffix List. Note that GM_xmlhttpRequest is restricted to hosts which are declared in the @connect metadata of a userscript.
+
+wBlock also has support for UserCSS (themes with the file extension .user.css) with support for some of the features of Less and Stylus. This is documented in [docs/USERSTYLES.md](docs/USERSTYLES.md).
+
+Some of the userscripts which come in the catalog of userscripts which are built into wBlock are Tube Cleaner, Player Cleaner, DeArrow, Dark Reader (including the OLED variant of this), Bypass Paywalls Clean, Disable AMP, Cross-Site Redirect Protection (works on Safari >= 26.2), AdGuard Extra, AdGuard Popup Blocker, and TwitchAdSolutions. All of these userscripts are off by default except for the userscript called tinyShield, which is a userscript which deals with some of the more common anti-adblock checks.
 
 </details>
 
 ### Native video
 
-Tube Cleaner and Player Cleaner give videos Safari's own controls, with Picture-in-Picture, background audio, and SponsorBlock.
+Tube Cleaner and Player Cleaner give you web videos with Safari's native controls, including Picture-in-Picture, the ability to play in the background, and SponsorBlock.
 
 <details>
 <summary>More about native video</summary>
 <br>
 
-Tube Cleaner and Player Cleaner turn on Safari's native controls for existing video elements before the page renders, including Picture-in-Picture, background audio, fullscreen playback, and Now Playing.
+Tube Cleaner and Player Cleaner are userscripts which enable Safari's native video controls for video elements that already exist on the page before it loads, thus enabling features such as Picture-in-Picture, the ability to play in the background with audio, fullscreen playback, and the Now Playing media controls. Tube Cleaner also integrates features such as chapters and captions into the native menus provided by Safari, and can also be configured to skip sponsor segments using SponsorBlock with configurable settings for each category of sponsor. The DeArrow userscript is also available separately to provide alternative titles and thumbnails.
 
-Tube Cleaner puts chapters and captions into Safari's native menus and skips sponsors with SponsorBlock, with settings per category. DeArrow is available separately for alternative titles and thumbnails.
+Player Cleaner has support for many popular video players such as video.js, JW Player, Plyr, Flowplayer, MediaElement, Clappr, and Media Chrome, as well as players in shadow-roots such as that used by Archive.org. It will also remember your playback speed, volume, whether or not you have captions enabled, and even your position in the video on a per-site basis.
 
-Player Cleaner supports video.js, JW Player, Plyr, Flowplayer, MediaElement, Clappr, Media Chrome, and shadow-root players such as Archive.org's. It saves playback speed, volume, captions, and position per site.
-
-Both scripts update from [wBlock-userscripts](https://github.com/0xCUB3/wBlock-userscripts) independently of app releases. Ad blocking stays with the filter lists.
+These userscripts are updated from the wBlock-userscripts repository (https://github.com/0xCUB3/wBlock-userscripts) and are updated independently of releases of the app, while ad blocking is kept up to date with the various filter lists.
 
 </details>
 
 ### Per-site controls and sync
 
-The Safari popup turns filtering, userscripts, and autoplay on or off for each site, and the Element Zapper hides anything else. Lists, scripts, and settings sync through iCloud.
+The Safari popup allows you to toggle filtering, userscripts, and autoplay on or off per site. The Element Zapper lets you zap (hide) anything else on the page that you don't like.
+
+Your filter lists, userscripts and other settings will be kept in sync across your devices via iCloud.
 
 <details>
 <summary>More about per-site controls and sync</summary>
 <br>
 
-The Safari toolbar popup has a hostname status dot and switches for master site protection, content filtering, per-site cosmetic filtering, per-list toggles, userscripts, Block Autoplay, and the Element Zapper (with custom selector input and undo/redo right in the picker). Every per-site exception and Zapper rule lives in one searchable Site Overrides ledger in Settings with undo and redo. On iPhone and iPad, Element Zapper is also in the share sheet, so pages from other apps' built-in browsers can be zapped too. Those rules reach other apps after the next Apply in wBlock.
+The Safari toolbar popup has at-a-glance information such as a hostname status dot, as well as switches for whether the site is protected by your master site protection, whether content is filtered, whether you have per-site cosmetic filtering enabled, per-list toggles for what is filtered, userscripts, Block Autoplay, and the Element Zapper. The Element Zapper picker has the ability to type in a custom selector as well as undo and redo right in the picker. All of your per-site exceptions and things you zap with the Zapper live in one place in Settings, a searchable ledger of your Site Overrides, with the ability to undo and redo. On the iPhone and iPad, the Element Zapper is also in the share sheet, so you can zap things on pages in the built in browser of other apps and have those rules propagate to other apps the next time you Apply in wBlock.
 
-wBlock runs on macOS, iOS, iPadOS, and visionOS. iCloud sync covers filter lists, custom filters, userscripts, site overrides, Regex Redirects, and settings. Local backup export is also available.
+wBlock is available on all of Apple's platforms: macOS, iOS, iPadOS, and visionOS. With iCloud sync, your filter lists, custom filters, userscripts, site overrides (including Regex Redirects), and other settings will stay in sync across your devices. You can also export a backup of your data to have a local copy.
 
 </details>
 
 ### Private by design
 
-wBlock collects no data. Safari applies the rules outside the app, and idle memory is about 40 MB.
+wBlock does not collect any data. In Safari, content blocker rules are compiled and applied outside of the app, so memory usage when idle is around 40 MB.
 
 > [!TIP]
 > The [comparison guide](Adblock_Comparison.md) ([web version](https://skula.me/blog/safari-ad-blocker-comparison/)) covers wBlock, uBlock Origin Lite, Wipr, and AdGuard.
@@ -129,25 +134,25 @@ wBlock collects no data. Safari applies the rules outside the app, and idle memo
 
 macOS 12.3+ · iOS and iPadOS 15.4+ · visionOS 2.0+ · [GPL-3.0](LICENSE)
 
-The [App Store](https://apps.apple.com/us/app/wblock-ad-blocker-for-safari/id6746388723) version is the recommended way to install wBlock. It updates automatically and is signed and reviewed by Apple. On iPhone, iPad, and Apple Vision Pro, the App Store is the only way to get it.
-
-On the Mac, you can also download the DMG from the [latest release](https://github.com/0xCUB3/wBlock/releases/latest) or use Homebrew:
+The App Store version (https://apps.apple.com/us/app/wblock-ad-blocker-for-safari/id6746388723) is the recommended way to install wBlock as it will automatically update and is signed and reviewed by Apple. On iPhone, iPad and Apple Vision Pro this is the only way to install wBlock. On Mac you can also download the DMG from the latest release of this GitHub (https://github.com/0xCUB3/wBlock/releases/latest) or install it with Homebrew.
 
 ```sh
 brew install --cask wblock
 ```
 
-Homebrew installs from [homebrew/cask](https://github.com/Homebrew/homebrew-cask/blob/main/Casks/w/wblock.rb); no extra tap is needed. If you used the old tap, follow the [migration instructions](docs/HOMEBREW.md#move-from-the-old-tap).
+wBlock is available in Homebrew from the [homebrew/cask](https://github.com/Homebrew/homebrew-cask/blob/main/Casks/w/wblock.rb) tap (so no additional tap is necessary to install). If you used the old tap, please see the instructions in [docs/HOMEBREW.md](docs/HOMEBREW.md#move-from-the-old-tap) for how to migrate.
 
-On first launch, wBlock walks you through turning on its extensions in Safari.
+The first time you launch wBlock it will walk you through the process of enabling its various extensions in Safari.
 
 ## How it works
 
-The app downloads filter lists and converts them with a custom Rust engine (`wblock-engine`) built around uBlock Origin filter syntax while staying compatible with AdGuard and ABP rules. Compiled rules pack dynamically across five content blockers (`wBlock 1` through `wBlock 5`), with oversized lists split automatically across slots. Safari compiles and applies them independently of the app. Site-scoped cosmetic hides compile straight into native Safari rules when exceptions allow, and `wBlock Scripts` handles Safari Declarative Net Request rules (up to 30,000 dynamic rules), scriptlets, procedural cosmetics, userscripts, UserCSS, and the Element Zapper.
+wBlock downloads filter lists and compiles them using a filter list compilation engine written in Rust (wblock-engine) which is based on the filter list syntax used by uBlock Origin but is also compatible with the filter list syntaxes used by AdGuard and ABP. The compiled filter list is spread across up to 5 content blockers (wBlock 1 through wBlock 5) and if a particular content blocker list is too large to fit in a single content blocker then it will be spread across multiple content blockers. These content blockers are compiled and applied by Safari and are independent of the wBlock app. Cosmetic hiding rules which are scoped to specific sites are compiled directly into Safari's native content blocking rules whenever it is permissible to do so.
 
-Filter data is stored in Protocol Buffers with LZ4 compression, and 64-bit target fingerprints rebuild only the content blockers whose output changed. Safari must reload the updated rule sets before changes take effect.
+The wBlock Scripts Safari extension is used to provide support for Safari's Declarative Net Request rules (up to 30000 rules can be applied dynamically), as well as for features such as scriptlets, some types of cosmetic hiding which require procedural logic to be applied, userscripts, UserCSS and the Element Zapper.
 
-The [comparison guide](Adblock_Comparison.md#how-wblock-works-around-static-rules) includes the rule used to turn off filtering for a specific site.
+The downloaded filter list data is stored using Protocol Buffers and is compressed using LZ4 compression. Each time that the filter lists are compiled a fingerprint is computed for the compiled content of each of the content blockers for the current target (a 64 bit value). This is used to determine which of the content blockers need to be (re)compiled the next time that the filter lists are compiled. In order for changes to take effect Safari will need to reload the updated content blocker rule sets.
+
+You can find the specific rule which needs to be used in order to disable filtering for a particular site in the file [Adblock_Comparison.md](Adblock_Comparison.md#how-wblock-works-around-static-rules).
 
 ## FAQ
 
@@ -155,11 +160,9 @@ The [comparison guide](Adblock_Comparison.md#how-wblock-works-around-static-rule
 <summary>Should wBlock be used alongside another ad blocker?</summary>
 <br>
 
-No. Use one general-purpose content blocker at a time.
+No. You should only have one general purpose content blocker enabled at a time, as it is possible for multiple content blockers to attempt to make conflicting changes to the same page or to the same request. For example, in the documentation of [webRequest](https://developer.Mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/API/webRequest/onHeadersReceived) provided by mozilla, it is noted that if multiple extensions attempt to make conflicting changes to a response, it is possible that only the changes made by one of the extensions will 'win' and be applied. The documentation for [uBlock Origin](https://github.com/gorhill/ublock#all-programs) also states that you should not have another content blocker enabled along with it, and the documentation for [AdGuard](https://adguard.com/en/adguard-browser-extension/opera/overview.html) also states that having multiple ad blockers enabled can result in slower page loading as well as broken sites and problems with video playback.
 
-Multiple blockers can make conflicting changes to the same page or request. Mozilla's [webRequest documentation](https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/API/webRequest/onHeadersReceived) describes how conflicting response modifications may allow only one extension's change to succeed. The [uBlock Origin documentation](https://github.com/gorhill/ublock#all-programs) advises against using another content blocker alongside it. [AdGuard's guidance](https://adguard.com/en/adguard-browser-extension/opera/overview.html) identifies slower loading, broken sites, and video-playback problems as possible consequences.
-
-Disable other ad blockers before reporting a wBlock issue. This allows the cause of a blocking failure or site compatibility problem to be isolated.
+If you are going to file an issue with wBlock, please be sure to have any other ad blockers you have installed disabled so that it will be possible to determine whether wBlock is the cause of a failure to block something or of a compatibility problem with a site.
 
 <img width="1560" height="176" alt="Skill Issue" src="https://github.com/user-attachments/assets/b9c519bf-bbc7-40c0-bc4c-6a6d1fccb488" />
 
@@ -169,7 +172,9 @@ Disable other ad blockers before reporting a wBlock issue. This allows the cause
 <summary>Should additional filter lists be enabled?</summary>
 <br>
 
-The recommended defaults cover most ads and trackers. Additional general-purpose lists often duplicate existing rules, consume Safari's rule capacity, and increase the risk of site compatibility problems. Annoyance lists provide coverage for cookie banners, popups, and social widgets. Regional lists provide additional coverage for non-English sites.
+The recommended default lists already block the majority of ads and trackers. Enabling additional general purpose lists will often be redundant, will use up some of Safari's limit on the number of rules that can be enabled, and may increase the likelihood of site breakage.
+
+Annoyance lists will block things like cookie banners, various types of popups, and social widgets. Regional lists will provide additional coverage for non-English language sites.
 
 </details>
 
@@ -177,7 +182,7 @@ The recommended defaults cover most ads and trackers. Additional general-purpose
 <summary>Where did the option to add custom userscripts or filter lists go?</summary>
 <br>
 
-Open **Settings** and turn on **Show All Lists**. If you chose the simplified default setup, wBlock hides individual filter lists and custom userscript/filter-list controls to keep the interface cleaner. Turning **Show All Lists** on brings them back.
+In the Settings, you can enable the option 'Show All Lists'. If you chose the more simple default setup of wBlock, some of the filter lists are hidden as well as the ability to have your own userscripts/filter list, in order to have a cleaner interface. Enabling this option will bring these back.
 
 </details>
 
@@ -185,9 +190,9 @@ Open **Settings** and turn on **Show All Lists**. If you chose the simplified de
 <summary>How do filter list subscribe links work?</summary>
 <br>
 
-wBlock has one-click filter list support for Adblock Plus, uBlock Origin, and AdGuard subscribe links. Links clicked in Safari bring up a sheet with the filter list URL and optional title filled out. Outside Safari on macOS and iOS, clicking `abp:`, `ubo:`, or `wblockapp:` subscribe links opens wBlock directly, though userscript URLs are ignored.
+wBlock supports one-click filter list subscribe links in the same format as those used by Adblock Plus, uBlock Origin, and AdGuard. If you click on one of these subscribe links in Safari, a sheet will be presented with the URL of the filter list and optionally its title already filled in. If you click on an abp:, ubo:, or wblockapp: subscribe link outside of Safari on either macOS or iOS, wBlock will be opened; userscript URLs will be ignored. You can also paste any of these subscribe links into the Add Filter List URL field in wBlock. This will pass the URL of an http or https filter list which is URL encoded in the location parameter of the URL and optionally a title for the filter list.
 
-You can also paste any subscribe link into the Add Filter List URL field. Pass a URL-encoded `http` or `https` list URL in `location`, and include a `title` if you wish. Use the `https://subscribe.adblockplus.org/` format on sites like GitHub that strip custom URL schemes from Markdown so clicks still work in Safari.
+If you are hosting a filter list on a site such as GitHub which strips custom URL schemes from Markdown, you can use the following form of the https://subscribe.adblockplus.org/ link so that when the link is clicked in Safari it will still work:
 
 ```text
 # Custom schemes (abp:, ubo:, wblockapp://; adguard: also works in Safari)
@@ -203,9 +208,9 @@ https://subscribe.adblockplus.org/?location=https%3A%2F%2Fexample.com%2Ffilters.
 <summary>Why doesn't wBlock offer HaGeZi's blocklists?</summary>
 <br>
 
-HaGeZi's lists are good lists made mainly for DNS blocking. In Safari they use rule space that browser-focused lists can put to better use. HaGeZi recommends content filter lists for mobile ad blockers and DNS lists at the DNS level, and wBlock follows the same split. wBlock no longer offers HaGeZi Multi Pro Mini, and updating removes it from devices that had it on.
+HaGeZi's blocklists are generally very good lists but they are primarily for use in DNS blocking and therefore in Safari they would take up valuable space that could be better used by more browser-centric lists. HaGeZi also recommends using content filter lists in your mobile ad blocker and DNS lists at the DNS level, and wBlock has these delineated in this way.
 
-The full explanation, with sources, is in [docs/HAGEZI.md](docs/HAGEZI.md).
+wBlock is no longer offering the HaGeZi Multi Pro Mini list and if you have this list enabled on your devices it will be removed the next time you update wBlock. For the full explanation and for some sources you can read [docs/HAGEZI.md](docs/HAGEZI.md).
 
 </details>
 
@@ -213,7 +218,7 @@ The full explanation, with sources, is in [docs/HAGEZI.md](docs/HAGEZI.md).
 <summary>Does wBlock slow down Safari?</summary>
 <br>
 
-Not in normal use. Safari applies compiled rules outside the wBlock app process, so page loading does not wait for the app. Idle memory usage is approximately 40 MB.
+No, wBlock doesn't noticeably slow down Safari when you are just normally browsing the web as Safari applies the compiled content blocking rules outside of the wBlock app and hence you don't have to wait for the wBlock app to load a page. It uses about 40 MB of memory when idle.
 
 </details>
 
@@ -221,7 +226,9 @@ Not in normal use. Safari applies compiled rules outside the wBlock app process,
 <summary>How can Twitch ads be blocked?</summary>
 <br>
 
-Enable TwitchAdSolutions (vaft) or AdGuard Extra in the Userscripts tab, then reload Twitch. TwitchAdSolutions is the dedicated option. Use only one of these scripts at a time. Twitch frequently changes its ad delivery, so blocking may be temporarily affected until the script is updated.
+You will need to enable either TwitchAdSolutions (vaft) or AdGuard Extra in the Userscripts tab and then reload Twitch. TwitchAdSolutions is the one specifically for this purpose and you should only have one of these enabled at a time.
+
+Note that Twitch changes how they deliver ads often so it is possible that this will break from time to time until the userscript is updated.
 
 </details>
 
@@ -229,9 +236,9 @@ Enable TwitchAdSolutions (vaft) or AdGuard Extra in the Userscripts tab, then re
 <summary>Why are cookie-banner filters or scriptlets not working in Private Browsing?</summary>
 <br>
 
-Safari requires explicit permission for extensions to run in Private Browsing. Most cookie-banner filters rely on scriptlets provided by wBlock Scripts. In Safari → Settings → Extensions, enable Allow in Private Browsing for wBlock Scripts and all five content blockers, then reload the private window.
+In Safari you have to give permission for your extensions to run in Private Browsing. In addition, many of the filters that are used to block cookie banners use scriptlets that are provided by the wBlock Scripts extension. So in Safari -> Settings -> Extensions you will have to enable Allow in Private Browsing for wBlock Scripts as well as for all 5 of the content blockers and then you will have to reload the private browsing window.
 
-A stored consent cookie may explain why a banner is absent in a normal window. Clear the site's cookies before comparing normal and private browsing behavior.
+It is also possible that you have a consent cookie saved which is why you don't see the banner in a normal window. If you want to compare the behavior in normal vs. private browsing you should clear the cookies for the site in question.
 
 </details>
 
@@ -239,9 +246,11 @@ A stored consent cookie may explain why a banner is absent in a normal window. C
 <summary>How are userscript network requests handled?</summary>
 <br>
 
-`GM_xmlhttpRequest` requires `@grant GM_xmlhttpRequest` or `@grant GM.xmlHttpRequest`. Requests are restricted to hosts declared in the script's `@connect` metadata. A bare host permits that host and its subdomains; `localhost`, `self`, and `*` are also supported. Without `@connect`, requests are limited to the current host. Per-domain permission prompts are not currently available.
+GM_xmlhttpRequest requires either @grant GM_xmlhttpRequest or @grant GM.xmlHttpRequest. Additionally, all requests made with this API are restricted to those hosts which are declared in the @connect metadata of the userscript. A bare host permits both that host and all of its subdomains to be contacted. The special values 'localhost', 'self' and '*' are also supported. If no hosts are specified via @connect then only the current host of the page may be contacted. Note that at this time there is no way to prompt the user for permission on a per-domain basis.
 
-Only HTTP and HTTPS are supported. Redirect destinations are checked before the request follows them. If Safari does not expose a redirect destination to the extension, the request fails rather than bypassing the host restrictions. Requests do not include browser cookies or saved credentials. Requests marked `anonymous` also exclude cookies supplied by the script.
+Only the HTTP and HTTPS are supported. The destination of any redirects will be checked before the request is allowed to follow the redirect. If for some reason Safari does not expose the destination of a redirect to the extension then the request will fail rather than allow the request to proceed without these host checks.
+
+Note that requests made with this API will never include any cookies or other credentials which are stored by the browser. In addition, any requests which are marked as being 'anonymous' will also not include any cookies which are supplied by the userscript itself.
 
 </details>
 
@@ -249,7 +258,7 @@ Only HTTP and HTTPS are supported. Redirect destinations are checked before the 
 <summary>Where are Tube Cleaner and Player Cleaner located?</summary>
 <br>
 
-Both scripts are listed at the top of the General section in the Userscripts tab and are disabled by default. After enabling a script, individual features such as chapters, captions, and SponsorBlock can be configured separately. Player Cleaner can be disabled for a specific site through the Safari toolbar popup if compatibility issues occur.
+Both of these are at the top of the General section of the Userscripts tab and are disabled by default. Once you enable one of these, you can then configure which of the features (e.g. chapters, captions, or SponsorBlock) you would like to use. If you find that Player Cleaner breaks something on a particular site, you can disable it for that site in the Safari toolbar popup.
 
 </details>
 
@@ -257,9 +266,7 @@ Both scripts are listed at the top of the General section in the Userscripts tab
 <summary>How often do filters update, and must wBlock remain open?</summary>
 <br>
 
-Updates can be scheduled from hourly to weekly or performed manually. The app does not need to remain open. On macOS, a launch agent checks for updates while the app is closed; this behavior can be disabled in Settings.
-
-On iOS and iPadOS, background updates are scheduled by the operating system. Disabling Background App Refresh or force-quitting wBlock from the app switcher may reduce update frequency or delay updates until the app is opened.
+You can have wBlock check for updates as frequently as hourly, or as infrequently as weekly. You can also check for updates manually. It is not necessary to keep wBlock open for it to update. On macOS, a launch agent will periodically check for updates even when the app is closed (this can be disabled in the Settings). On iOS/iPadOS, the OS will schedule these updates in the background. If you have Background App Refresh disabled or if you force quit wBlock from the app switcher, updates may occur less frequently or may be delayed until the next time you open the app.
 
 </details>
 
@@ -267,7 +274,7 @@ On iOS and iPadOS, background updates are scheduled by the operating system. Dis
 
 <div align="center">
 
-wBlock is free and open source. If it's useful to you, you can support development on Open Collective.
+wBlock is free and open source. If you find this program useful, please consider helping to support its continued development on Open Collective.
 
 <br>
 
@@ -278,7 +285,7 @@ wBlock is free and open source. If it's useful to you, you can support developme
 <br>
 <br>
 
-[Website](https://skula.me/project/wblock/) · [Report a bug or request a feature](https://github.com/0xCUB3/wBlock/issues) · [Join the Discord](https://discord.gg/Y3yTFPpbXr) · [Privacy policy](PRIVACY_POLICY.md)
+[Website](https://skula.me/project/wblock/) · [Report a bug or request a feature](https://github.com/0xCUB3/wBlock/issues) · [Join the Discord](https://discord.gg/Y3yTFPpbXr) · [Contributing](CONTRIBUTING.md) · [Privacy policy](PRIVACY_POLICY.md)
 
 </div>
 
