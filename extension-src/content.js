@@ -341,9 +341,13 @@
     });
   }
   if (typeof document?.addEventListener === 'function') {
+    const contextMenuElementFromEvent = event => {
+      if (typeof Element === 'undefined') return null;
+      return event?.composedPath?.().find(node => node instanceof Element) || (event?.target instanceof Element ? event.target : null);
+    };
     document.addEventListener('contextmenu', event => {
       if (!event || !event.isTrusted) return;
-      globalThis.__wblockLastContextMenuTarget = typeof Element !== 'undefined' && event.target instanceof Element ? event.target : null;
+      globalThis.__wblockLastContextMenuTarget = contextMenuElementFromEvent(event);
     }, { capture: true, passive: true });
 
     const parseFilterSubscriptionHref = rawHref => {

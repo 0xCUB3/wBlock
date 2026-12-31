@@ -50,8 +50,9 @@ public enum ZapperContentBlockerRuleGenerator {
         for raw in selectors {
             let selector = raw.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !selector.isEmpty, seen.insert(selector).inserted else { continue }
-            if isPlainHideSelector(selector, forHost: trimmedHost) {
-                validSelectors.append(selector)
+            if let parts = splitShadowSelector(selector), parts.count == 1,
+               isPlainHideSelector(parts[0], forHost: trimmedHost) {
+                validSelectors.append(parts[0])
             }
         }
         guard !validSelectors.isEmpty else { return [] }
@@ -69,6 +70,60 @@ public enum ZapperContentBlockerRuleGenerator {
         let rules = generatedRules(from: rulesByHost, excludingDisabledHosts: disabledHosts)
         guard !rules.isEmpty else { return nil }
         return rules.joined(separator: "\n")
+    }
+
+    public static func splitShadowSelector(_ selector: String) -> [String]? {
+        let scalars = Array(selector.trimmingCharacters(in: .whitespacesAndNewlines).unicodeScalars)
+        guard !scalars.isEmpty else { return nil }
+        var parts: [String] = []
+        var start = 0, paren = 0, bracket = 0, i = 0
+        var quote: UnicodeScalar?
+        while i < scalars.count {
+            let ch = scalars[i]
+            if ch == "\\" { guard i + 1 < scalars.count else { return nil }; i += 2; continue }
+            if ch == "{" || ch == "}" || (ch == "/" && i + 1 < scalars.count && scalars[i + 1] == "*") { return nil }
+            if let q = quote { if ch == q { quote = nil }; i += 1; continue }
+            if ch == "'" || ch == "\"" { quote = ch }
+            else if ch == "(" { paren += 1 }
+            else if ch == ")" { guard paren > 0 else { return nil }; paren -= 1 }
+            else if ch == "[" { bracket += 1 }
+            else if ch == "]" { guard bracket > 0 else { return nil }; bracket -= 1 }
+            else if ch == ">", paren == 0, bracket == 0,
+                    i + 2 < scalars.count, scalars[i + 1] == ">", scalars[i + 2] == ">" {
+                guard i + 3 >= scalars.count || scalars[i + 3] != ">" else { return nil }
+                let seg = String(String.UnicodeScalarView(scalars[start..<i])).trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !seg.isEmpty else { return nil }
+                parts.append(seg)
+                i += 3; start = i
+                continue
+            }
+            i += 1
+        }
+        guard quote == nil, paren == 0, bracket == 0 else { return nil }
+        let tail = String(String.UnicodeScalarView(scalars[start..<scalars.count])).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !tail.isEmpty else { return nil }
+        parts.append(tail)
+        return parts
+    }
+
+    public static func normalizeSelectorInput(_ input: String) -> String {
+        let raw = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !raw.isEmpty else { return "" }
+        let selector: String
+        if let open = raw.firstIndex(of: "{") {
+            guard let close = raw.lastIndex(of: "}"), close > open,
+                  raw[raw.index(after: close)...].trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return "" }
+            selector = raw[..<open].trimmingCharacters(in: .whitespacesAndNewlines)
+        } else if raw.contains("}") {
+            return ""
+        } else {
+            selector = raw
+        }
+        guard !selector.isEmpty, selector.unicodeScalars.count <= maxSelectorLength,
+              !selector.utf8.contains(0), selector.rangeOfCharacter(from: .newlines) == nil,
+              let parts = splitShadowSelector(selector) else { return "" }
+        let normalized = parts.count > 1 ? parts.joined(separator: " >>> ") : parts[0]
+        return normalized.unicodeScalars.count <= maxSelectorLength ? normalized : ""
     }
 
     /// True when the engine parses `host##selector` as a single non-exception plain CSS hide

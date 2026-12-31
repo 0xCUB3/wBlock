@@ -597,6 +597,7 @@ public enum WebExtensionRequestHandler {
             ContentBlockerService.markDisabledSitesApplyStarted(groupIdentifier: groupID)
             defer { ContentBlockerService.markDisabledSitesApplyFinished(groupIdentifier: groupID) }
 
+            let hadCompiledZapperRules = !undo && fix.zapperWasOff == false && SiteFix.hasCompiledZapperRules(for: host, in: manager.appData)
             if !fix.isEmpty {
                 let saved = await manager.updateDataImmediately { data in
                     if undo { fix.restore(to: &data, host: host) } else { fix.clear(from: &data, host: host) }
@@ -605,7 +606,7 @@ public enum WebExtensionRequestHandler {
                 UserScriptManager.invalidateDocumentStartExecutionCache()
             }
             // Zapper rules and list scopes are compiled in; only the app can recompile them.
-            var needsApply = !fix.lists.isEmpty || !fix.listsTurnedOff.isEmpty || (!undo && fix.zapperWasOff == false)
+            var needsApply = !fix.lists.isEmpty || !fix.listsTurnedOff.isEmpty || hadCompiledZapperRules
             var cosmeticDisabledSites: [String]?
             if !fix.cosmetic.isEmpty {
                 let nextSites = undo
@@ -1767,7 +1768,7 @@ public enum WebExtensionRequestHandler {
         let disabled = message["disabled"] as? Bool ?? false
         Task { @MainActor in
             let manager = await freshDataManager()
-            let needsApply = disabled && !manager.isZapperDisabled(forHost: hostname) && SiteFix.hasZapperRules(for: hostname, in: manager.appData)
+            let needsApply = disabled && !manager.isZapperDisabled(forHost: hostname) && SiteFix.hasCompiledZapperRules(for: hostname, in: manager.appData)
             await manager.setZapperRulesDisabled(disabled, forHost: hostname)
             let isDisabled = manager.isZapperDisabled(forHost: hostname)
             guard needsApply, isDisabled else {

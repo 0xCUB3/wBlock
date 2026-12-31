@@ -1139,15 +1139,7 @@ private struct AddSiteOverrideSheet: View {
 }
 
 private func normalizeZapperSelectorInput(_ input: String) -> String {
-    let raw = input.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !raw.isEmpty else { return "" }
-    if let open = raw.firstIndex(of: "{"),
-       let close = raw.lastIndex(of: "}"),
-       close > open,
-       raw[raw.index(after: close)...].trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-        return raw[..<open].trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-    return raw
+    ZapperContentBlockerRuleGenerator.normalizeSelectorInput(input)
 }
 
 private struct AddZapperRuleSheet: View {
@@ -1272,12 +1264,12 @@ private struct EditZapperRuleSheet: View {
         _selectorInput = State(initialValue: selector)
     }
 
-    private var trimmedSelector: String {
-        selectorInput.trimmingCharacters(in: .whitespacesAndNewlines)
+    private var normalizedSelector: String {
+        normalizeZapperSelectorInput(selectorInput)
     }
 
     private var canSave: Bool {
-        !trimmedSelector.isEmpty && trimmedSelector != originalSelector
+        !normalizedSelector.isEmpty && normalizedSelector != originalSelector
     }
 
     var body: some View {
@@ -1287,7 +1279,7 @@ private struct EditZapperRuleSheet: View {
             isSubmitDisabled: !canSave,
             onCancel: { dismiss() },
             onSubmit: {
-                onSave(trimmedSelector)
+                onSave(normalizedSelector)
                 dismiss()
             }
         ) {
@@ -1304,7 +1296,7 @@ private struct EditZapperRuleSheet: View {
                     .focused($isSelectorFocused)
                     .onSubmit {
                         if canSave {
-                            onSave(trimmedSelector)
+                            onSave(normalizedSelector)
                             dismiss()
                         }
                     }

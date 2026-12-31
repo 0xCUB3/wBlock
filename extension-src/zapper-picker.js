@@ -29,9 +29,13 @@
 
   const {
     STYLE_ID,
+    TEMP_STYLE_ID,
+    SHADOW_STYLE_ATTR,
     MAX_RULES_PER_SITE,
+    MAX_SELECTOR_LENGTH,
     state: coreState,
     t,
+    parseShadowSelector,
     isHideSelector,
     shouldSuppressZapperRules,
     configureAsleepFallback,
@@ -106,53 +110,133 @@
     return String(value).replace(/[^a-zA-Z0-9_-]/g, (ch) => `\\${ch}`);
   }
 
-  function isUniqueSelector(selector) {
-    try { return document.querySelectorAll(selector).length === 1; } catch { return false; }
+  function isUniqueSelectorInRoot(selector, root) {
+    try { return Boolean(root && typeof root.querySelectorAll === 'function' && root.querySelectorAll(selector).length === 1); } catch { return false; }
   }
 
-  function selectorForElement(element) {
-    if (!(element instanceof Element) || element === document.documentElement || element === document.body) return null;
+  function selectorInRoot(element, root, { compact = false, isHost = false } = {}) {
+    if (!(element instanceof Element) || !root) return null;
+    if (root === document && (element === document.documentElement || element === document.body)) return null;
+    const isUnique = (selector) => isUniqueSelectorInRoot(selector, root);
+
     if (element.id) {
       const idSel = `#${cssEscape(element.id)}`;
-      if (isUniqueSelector(idSel)) return idSel;
+      if (isUnique(idSel)) return idSel;
     }
 
-    const tag = cssEscape(element.tagName.toLowerCase());
-    const classes = Array.from(element.classList || []).filter(Boolean).slice(0, 3);
-    if (classes.length) {
-      const classSel = `${tag}${classes.map((c) => `.${cssEscape(c)}`).join('')}`;
-      if (isUniqueSelector(classSel)) return classSel;
+    const rawTag = element.tagName.toLowerCase();
+    const tag = cssEscape(rawTag);
+    if (isHost && rawTag.includes('-') && isUnique(tag)) return tag;
+
+    if (!compact) {
+      const classes = Array.from(element.classList || []).filter(Boolean).slice(0, 3);
+      if (classes.length) {
+        const classSel = `${tag}${classes.map((c) => `.${cssEscape(c)}`).join('')}`;
+        if (isUnique(classSel)) return classSel;
+      }
+      const part = element.getAttribute?.('part');
+      if (part && /^[a-zA-Z0-9_-]+$/.test(part.trim())) {
+        const partSel = `${tag}[part="${part.trim()}"]`;
+        if (isUnique(partSel)) return partSel;
+      }
     }
+
+    if (!isHost && rawTag.includes('-') && isUnique(tag)) return tag;
 
     const segments = [];
-    for (let current = element, depth = 0; current instanceof Element && current !== document.documentElement && depth < 12; current = current.parentElement, depth += 1) {
+    let reachedTop = false;
+    for (
+      let current = element, depth = 0;
+      current instanceof Element && (root !== document || current !== document.documentElement) && depth < 12;
+      current = current.parentElement, depth += 1
+    ) {
       const currentTag = cssEscape(current.tagName.toLowerCase());
       const currentId = current.id ? `#${cssEscape(current.id)}` : '';
-      if (currentId && isUniqueSelector(`${currentTag}${currentId}`)) {
+      if (currentId && isUnique(`${currentTag}${currentId}`)) {
         return [`${currentTag}${currentId}`, ...segments].join(' > ');
       }
       let segment = currentTag;
-      const firstClass = Array.from(current.classList || []).find(Boolean);
-      if (firstClass) segment += `.${cssEscape(firstClass)}`;
-      const parent = current.parentElement;
-      if (parent) {
+      if (!compact) {
+        const firstClass = Array.from(current.classList || []).find(Boolean);
+        if (firstClass) segment += `.${cssEscape(firstClass)}`;
+      }
+      const parent = current.parentElement || (current.parentNode === root ? root : null);
+      if (parent && parent.children) {
         const siblings = Array.from(parent.children).filter((child) => child.tagName === current.tagName);
         if (siblings.length > 1) segment += `:nth-of-type(${siblings.indexOf(current) + 1})`;
       }
       segments.unshift(segment);
       const path = segments.join(' > ');
-      if (isUniqueSelector(path)) return path;
+      if (isUnique(path)) return path;
+      if (!current.parentElement) reachedTop = true;
     }
 
-    return segments.join(' > ') || null;
+    const fallback = segments.join(' > ');
+    if (!fallback) return null;
+    return !isHost && root !== document && reachedTop ? `:host > ${fallback}` : fallback;
+  }
+
+  function shadowChainForElement(element) {
+    const chain = [];
+    for (let current = element, depth = 0; current instanceof Element && depth < 32; depth += 1) {
+      const root = current.getRootNode?.() ?? document;
+      if (root === document) {
+        chain.unshift({ root: document, element: current });
+        return chain;
+      }
+      if (root && root.host instanceof Element && root.host.shadowRoot === root) {
+        chain.unshift({ root, element: current });
+        current = root.host;
+        continue;
+      }
+      return null;
+    }
+    return null;
+  }
+
+  function selectorForElement(element) {
+    if (!(element instanceof Element) || element === document.documentElement || element === document.body) return null;
+    const chain = shadowChainForElement(element);
+    if (!chain || chain.length === 0) return null;
+
+    const build = (compact) => {
+      const parts = [];
+      for (let i = 0; i < chain.length; i += 1) {
+        const link = chain[i];
+        const seg = selectorInRoot(link.element, link.root, { compact, isHost: i < chain.length - 1 });
+        if (!seg) return null;
+        parts.push(seg);
+      }
+      return parts.length > 1 ? parts.join(' >>> ') : parts[0];
+    };
+
+    let result = build(false);
+    if (result && result.length > MAX_SELECTOR_LENGTH) {
+      result = build(true);
+    }
+    if (!result || result.length > MAX_SELECTOR_LENGTH || !isHideSelector(result)) return null;
+    return result;
   }
 
   function shouldIgnoreTarget(target) {
-    return target instanceof Element && (
-      target.id === STYLE_ID ||
-      target.id === CURSOR_STYLE_ID ||
-      Boolean(target.closest && target.closest(`#${UI_ROOT_ID}`))
-    );
+    for (let cur = target; cur instanceof Element;) {
+      if (
+        cur === picker.ui.host ||
+        cur.id === STYLE_ID ||
+        cur.id === TEMP_STYLE_ID ||
+        cur.id === CURSOR_STYLE_ID ||
+        cur.id === UI_ROOT_ID ||
+        cur.getAttribute?.(SHADOW_STYLE_ATTR) === '1'
+      ) {
+        return true;
+      }
+      const root = cur.getRootNode?.();
+      if (!root || root === document) {
+        return Boolean(cur.closest && cur.closest(`#${UI_ROOT_ID}`));
+      }
+      cur = root.host instanceof Element ? root.host : null;
+    }
+    return false;
   }
 
   function createEl(tag, props) {
@@ -581,6 +665,25 @@
     return touch ? { x: touch.clientX, y: touch.clientY } : null;
   }
 
+  function deepElementFromPoint(x, y) {
+    let el = document.elementFromPoint(x, y);
+    if (!el || !el.shadowRoot) return el;
+    const visited = new Set();
+    let depth = 0;
+    while (el && el.shadowRoot && depth < 32) {
+      if (shouldIgnoreTarget(el)) return el;
+      visited.add(el);
+      const sr = el.shadowRoot;
+      if (!sr.elementFromPoint) break;
+      let inner = null;
+      try { inner = sr.elementFromPoint(x, y); } catch { break; }
+      if (!inner || visited.has(inner)) break;
+      el = inner;
+      depth += 1;
+    }
+    return el;
+  }
+
   function elementAtPoint(x, y) {
     const shield = picker.cursorStyle;
     const sheet = shield && shield.sheet;
@@ -589,7 +692,7 @@
       if (sheet) try { sheet.disabled = true; } catch {}
     }
     try {
-      return document.elementFromPoint(x, y);
+      return deepElementFromPoint(x, y);
     } catch {
       return null;
     } finally {
@@ -624,9 +727,12 @@
     }
 
     if (!selector) return fail('zapper_error_enter_selector', 'Enter a CSS selector.');
-    if (selector.length > 512) return fail('zapper_error_selector_too_long', 'Selector is too long.');
-    if (!isHideSelector(selector)) return fail('zapper_error_selector_syntax_invalid', 'Selector syntax is invalid.');
-    return { selector, error: '' };
+    if (selector.length > MAX_SELECTOR_LENGTH) return fail('zapper_error_selector_too_long', 'Selector is too long.');
+    const parts = parseShadowSelector(selector);
+    if (!parts) return fail('zapper_error_selector_syntax_invalid', 'Selector syntax is invalid.');
+    const canonical = parts.length > 1 ? parts.join(' >>> ') : parts[0];
+    if (canonical.length > MAX_SELECTOR_LENGTH) return fail('zapper_error_selector_too_long', 'Selector is too long.');
+    return { selector: canonical, error: '' };
   }
 
   async function addSelectorRule(selector, options = {}) {
@@ -748,11 +854,21 @@
     if (typeof event.stopImmediatePropagation === 'function') event.stopImmediatePropagation();
   }
 
+  function firstElementInPath(event) {
+    if (event && typeof event.composedPath === 'function') {
+      for (const node of event.composedPath()) {
+        if (node instanceof Element) return node;
+      }
+    }
+    return event && event.target instanceof Element ? event.target : null;
+  }
+
   function realEventTarget(event) {
     const target = event && event.target;
-    return target && target === picker.ui.host && picker.ui.shadow
-      ? (picker.ui.shadow.activeElement || target)
-      : target;
+    if (target && target === picker.ui.host && picker.ui.shadow) {
+      return picker.ui.shadow.activeElement || target;
+    }
+    return firstElementInPath(event) || target;
   }
 
   function isTextEntryTarget(target) {
@@ -766,15 +882,24 @@
     return !el || el === document.body || el === document.documentElement;
   }
 
+  function zapperParentElement(el) {
+    if (!(el instanceof Element)) return null;
+    if (el.parentElement instanceof Element) return el.parentElement;
+    const root = el.getRootNode?.();
+    if (root && root !== document && root.host instanceof Element) return root.host;
+    return null;
+  }
+
   function syncPanelState() {
     const ready = Boolean(picker.candidateElement);
     const inPage = ready && picker.candidateElement.isConnected;
+    const parent = inPage ? zapperParentElement(picker.candidateElement) : null;
     for (const button of [picker.ui.addRuleButton, picker.ui.hideOnceButton]) {
       if (!button) continue;
       button.disabled = !ready;
       button.classList.toggle('wblock-ready', ready);
     }
-    if (picker.ui.parentButton) picker.ui.parentButton.disabled = !inPage || isZapperBoundary(picker.candidateElement.parentElement);
+    if (picker.ui.parentButton) picker.ui.parentButton.disabled = !inPage || isZapperBoundary(parent);
     if (picker.ui.childButton) picker.ui.childButton.disabled = !inPage || picker.traversalPath.length === 0;
     if (picker.ui.clearSelectionButton) picker.ui.clearSelectionButton.disabled = !ready;
   }
@@ -790,9 +915,10 @@
 
   function navigateParent() {
     const candidate = picker.candidateElement;
-    if (!candidate?.isConnected || isZapperBoundary(candidate.parentElement)) return;
+    const parent = candidate?.isConnected ? zapperParentElement(candidate) : null;
+    if (!parent || isZapperBoundary(parent)) return;
     picker.traversalPath.push(candidate);
-    selectCandidate(candidate.parentElement, false);
+    selectCandidate(parent, false);
   }
 
   function navigateChild() {
@@ -816,7 +942,7 @@
   if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
     document.addEventListener('contextmenu', (event) => {
       if (!event || !event.isTrusted) return;
-      lastContextMenuTarget = event.target instanceof Element ? event.target : null;
+      lastContextMenuTarget = firstElementInPath(event);
       globalThis.__wblockLastContextMenuTarget = lastContextMenuTarget;
     }, true);
   }

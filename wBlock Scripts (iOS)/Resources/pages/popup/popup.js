@@ -248,6 +248,10 @@ function isSafeZapperSelector(selector) {
     return Boolean(trimmed) && trimmed.length <= 512 && !/[{}]|\/\*/.test(trimmed.replace(/\\[^]/g, ''));
 }
 
+function isShadowZapperSelector(selector) {
+    return typeof selector === 'string' && />>>/.test(selector.replace(/\\[^]|'(?:\\[^]|[^'\\])*'|"(?:\\[^]|[^"\\])*"/g, ' '));
+}
+
 function generateFallbackToken() {
     const bytes = new Uint8Array(16);
     if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') crypto.getRandomValues(bytes);
@@ -311,7 +315,9 @@ function flushAsleepZapperFallback() {
 
 async function applyZapperSheetDirectly(tabId, rules) {
     if (!tabId || !browser.scripting?.insertCSS) return;
-    const css = normalizeRules(rules).filter(isSafeZapperSelector).slice(0, 200)
+    const css = normalizeRules(rules)
+        .filter((sel) => isSafeZapperSelector(sel) && !isShadowZapperSelector(sel))
+        .slice(0, 200)
         .map((sel) => `${sel} { display: none !important; }`).join('\n');
     if (!css) return;
     await browser.scripting.insertCSS({ target: { tabId, frameIds: [TOP_FRAME_ID] }, origin: 'USER', css }).catch(() => {});

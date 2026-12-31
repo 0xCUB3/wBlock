@@ -1534,6 +1534,8 @@
     const trimmed = selector.trim();
     return Boolean(trimmed && trimmed.length <= 512 && !/[{}]|\/\*/.test(trimmed.replace(/\\[^]/g, "")));
   };
+  const isShadowZapperSelector = selector =>
+    typeof selector === "string" && />>>/.test(selector.replace(/\\[^]|'(?:\\[^]|[^'\\])*'|"(?:\\[^]|[^"\\])*"/g, " "));
   let lastFilterSubscriptionOpenAt = 0;
   function applyYouTubeQuality(height) {
     if (!/(^|\.)youtube\.com$/.test(location.hostname)) return null;
@@ -1801,7 +1803,9 @@
         || isCloudflareChallengeURL(sender.url) || typeof browser.scripting?.insertCSS !== "function") {
         return { ok: false, error: "Invalid zapper style target" };
       }
-      const css = (Array.isArray(message.selectors) ? message.selectors : []).filter(isSafeZapperSelector).slice(0, 200)
+      const css = (Array.isArray(message.selectors) ? message.selectors : [])
+        .filter(sel => isSafeZapperSelector(sel) && !isShadowZapperSelector(sel))
+        .slice(0, 200)
         .map(sel => `${sel} { display: none !important; }`).join("\n");
       const target = { tabId, frameIds: [frameId] }, frameKey = `${tabId}:${frameId}`;
       const previous = zapperSheetCssByFrame.get(frameKey) || "";

@@ -33,6 +33,24 @@ struct ZapperTests {
         ])
         check(injected == ["game.example##.banner", "game.example##div:has(> .ad):not(.keep)"], "only plain CSS hides on plain hostnames: \(injected)")
         check(ZapperContentBlockerRuleGenerator.generatedRules(from: ["example.com": ["#fee-notice"]], excludingDisabledHosts: ["shop.example.com", "unrelated.example"]) == ["example.com,~shop.example.com###fee-notice"], "disabled subdomain excluded")
+
+        // Shadow DOM (`>>>`) rules: normalization, non-compilation, persistence, SiteFix, and ContentBlocker compilation
+        let shadowNormalized = ZapperContentBlockerRuleGenerator.normalizeSelectorInput("  shreddit-app>>>shreddit-post >>> .banner { display: none !important; } ")
+        check(shadowNormalized == "shreddit-app >>> shreddit-post >>> .banner", "shadow input normalization: \(shadowNormalized)")
+        check(ZapperContentBlockerRuleGenerator.normalizeSelectorInput(#"div[data-x="a>>>b"]"#) == #"div[data-x="a>>>b"]"#, "quoted >>> stays plain selector")
+        check(ZapperContentBlockerRuleGenerator.splitShadowSelector(#"div[data-x="a>>>b"]"#) == [#"div[data-x="a>>>b"]"#], "quoted >>> stays single segment")
+        check(ZapperContentBlockerRuleGenerator.splitShadowSelector("shreddit-app >>> .banner") == ["shreddit-app", ".banner"], ">>> splits into shadow segments")
+        check(ZapperContentBlockerRuleGenerator.normalizeSelectorInput("a{color:red}") == "a", "CSS rule wrapper strips declaration block")
+        for badShadow in [">>> .a", "a >>>", "a >>>> b", "a >>> >>> b", "div\\", #"a[x="unclosed] >>> b"#, "a(b >>> c", "a{color:red", "a}b", "a { display: none; } >>> b", "a/*c*/", "." + String(repeating: "s", count: ZapperContentBlockerRuleGenerator.maxSelectorLength), "a>>>" + String(repeating: "b", count: ZapperContentBlockerRuleGenerator.maxSelectorLength - 4)] {
+            check(ZapperContentBlockerRuleGenerator.normalizeSelectorInput(badShadow).isEmpty, "invalid shadow selector rejected: \(badShadow)")
+        }
+
+        let mixedGenerated = ZapperContentBlockerRuleGenerator.generatedRules(from: [
+            "reddit.com": [".plain-ad", "shreddit-app >>> shreddit-post >>> .banner", "a >>>> b", "a >>> >>> b", #"div[data-x="a>>>b"]"#],
+            "shadow-only.example": ["ytd-app >>> ytd-promo"],
+        ])
+        check(mixedGenerated == [#"reddit.com##.plain-ad"#, #"reddit.com##div[data-x="a>>>b"]"#],
+              "native content blocker excludes >>> shadow rules while compiling plain and quoted rules: \(mixedGenerated)")
     }
 
     @MainActor
@@ -133,6 +151,25 @@ struct ZapperTests {
             await app.deleteAllZapperRules(forHost: "youtube.com")
             await app.setZapperRulesDisabled(false, forHost: "youtube.com")
             check(!app.isZapperDisabled(forHost: "www.youtube.com"), "apex re-enable applies to www")
+
+            // Shadow DOM (`>>>`) rules persist, sync, edit, inherit, and reflect in SiteFix.
+            let shadowHost = "reddit.com"
+            let shadowRule = "shreddit-app >>> shreddit-post >>> .promoted"
+            let editedShadowRule = "shreddit-app >>> .banner"
+            let shadowSynced = await app.applyZapperRuleDelta(forHost: shadowHost, added: [shadowRule], removed: [])
+            check(shadowSynced == [shadowRule] && app.getActiveZapperRulesByHost()[shadowHost] == [shadowRule], "shadow rule delta saved")
+            check(app.getInheritedZapperRules(forHost: "old.reddit.com") == [shadowRule], "shadow rule inherits to subdomains")
+            check(SiteFix.hasZapperRules(for: shadowHost, in: app.appData) && !SiteFix.hasCompiledZapperRules(for: shadowHost, in: app.appData),
+                  "shadow-only host has zapper rules without needing content blocker recompile")
+            await app.setZapperRules(forHost: "malformed.example", rules: ["a >>>> b"])
+            check(!SiteFix.hasCompiledZapperRules(for: "malformed.example", in: app.appData),
+                  "malformed >>> rule does not count as compiled zapper rule")
+            check(await app.replaceZapperRule(shadowRule, with: editedShadowRule, forHost: shadowHost), "replace shadow -> shadow succeeds")
+            check(await app.replaceZapperRule(editedShadowRule, with: ".plain-fallback", forHost: shadowHost), "replace shadow -> plain succeeds")
+            check(SiteFix.hasCompiledZapperRules(for: shadowHost, in: app.appData), "plain rule requires compiled zapper tracking")
+            let newShadowRule = "shreddit-app >>> .new-shadow"
+            let syncedMixed = await browser.synchronizeZapperRules(forHost: shadowHost, rules: [shadowRule, ".plain-fallback", newShadowRule])
+            check(syncedMixed == [".plain-fallback", newShadowRule], "stale sync suppresses replaced shadow rule and adds new shadow rule")
         }
     }
 
@@ -332,6 +369,21 @@ struct ZapperTests {
                 }
                 check(nonEmpty >= 2, "expected multiple non-empty slots")
             }
+
+            // ContentBlockerService compiles cleanly when zapper rules include shadow-only or mixed >>> rules.
+            let shadowOnlyText = ZapperContentBlockerRuleGenerator.generatedRulesText(
+                from: ["shadow-only.example": ["ytd-app >>> ytd-promo"]]
+            )
+            check(shadowOnlyText == nil, "shadow-only zapper host yields nil compiled rules text")
+            let mixedText = ZapperContentBlockerRuleGenerator.generatedRulesText(
+                from: ["mixed.example": [".plain-hide", "shreddit-app >>> .shadow-hide"]]
+            )
+            check(mixedText == "mixed.example##.plain-hide", "mixed zapper host compiles only plain rules")
+            let compiledMixed = try CompilationScope.$current.withValue(CompilationScope()) {
+                try compile(zapperTarget, zapper: mixedText)
+            }
+            check(compiledMixed.output.contains(".plain-hide") && !compiledMixed.output.contains(">>>"),
+                  "compiled slot-5 output keeps plain rules and excludes >>>")
         }
     }
 }

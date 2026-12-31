@@ -90,13 +90,30 @@ struct SiteFix: Codable, Equatable, Sendable {
         if zapperIsOff != Self.hasZapperRules(for: host, in: data) { zapperWasOff = zapperIsOff }
     }
 
-    /// Whether Element Zapper rules, the site's own or a parent's, act on `host` while its switch is on.
-    /// They may be compiled into Safari's blockers, so turning the switch off takes a full apply.
-    static func hasZapperRules(for host: String, in data: Wblock_Data_AppData) -> Bool {
+    private static func hasMatchingZapperRule(
+        for host: String,
+        in data: Wblock_Data_AppData,
+        where predicate: (String) -> Bool
+    ) -> Bool {
         let host = ProtobufDataManager.normalizedZapperHost(host)
         return data.extensionData.zapperRulesByHost.contains { stored, rules in
-            !rules.selectors.isEmpty && (stored == host
-                || (!rules.disabled && ZapperContentBlockerRuleGenerator.applies(storedHost: stored, toHost: host)))
+            let appliesToHost = stored == host
+                || (!rules.disabled && ZapperContentBlockerRuleGenerator.applies(storedHost: stored, toHost: host))
+            return appliesToHost && rules.selectors.contains(where: predicate)
+        }
+    }
+
+    /// Whether Element Zapper rules, the site's own or a parent's, act on `host` while its switch is on.
+    static func hasZapperRules(for host: String, in data: Wblock_Data_AppData) -> Bool {
+        hasMatchingZapperRule(for: host, in: data) { _ in true }
+    }
+
+    /// Whether any Element Zapper rules acting on `host` are compiled into Safari's content blockers
+    /// (shadow-piercing `>>>` rules are applied only by the content script).
+    static func hasCompiledZapperRules(for host: String, in data: Wblock_Data_AppData) -> Bool {
+        hasMatchingZapperRule(for: host, in: data) { selector in
+            let trimmed = selector.trimmingCharacters(in: .whitespacesAndNewlines)
+            return !trimmed.isEmpty && ZapperContentBlockerRuleGenerator.splitShadowSelector(trimmed)?.count == 1
         }
     }
 
