@@ -849,6 +849,8 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Deselect All" = "لغو انتخاب همه";
 "Blocked Request Count" = "شمار درخواست‌های مسدودشده";
 "Shows on the toolbar icon how many requests wBlock blocked on the current page. Only some blocks are counted." = "روی نماد نوار ابزار نشان می‌دهد wBlock چند درخواست را در صفحهٔ فعلی مسدود کرده است. فقط بخشی از مسدودسازی‌ها شمرده می‌شود.";
+"Element Zapper in Right-Click Menu" = "حذف‌کنندهٔ عنصر در منوی کلیک راست";
+"Shows Element Zapper when you right-click a page in Safari. You can always start it from the wBlock button." = "وقتی در Safari روی صفحه‌ای کلیک راست می‌کنید، حذف‌کنندهٔ عنصر را نشان می‌دهد. همیشه می‌توانید آن را از دکمهٔ wBlock اجرا کنید.";
 "Turn On Blocked Request Count?" = "شمار درخواست‌های مسدودشده روشن شود؟";
 "Turn On" = "روشن کردن";
 "Export…" = "برون‌بری…";

@@ -1285,6 +1285,8 @@
     }).finally(() => { userscriptReRegisterPromise = null; });
     return userscriptReRegisterPromise;
   };
+  const ZAP_MENU_ENABLED_KEY = "wblock.zapMenuEnabled.v1";
+  let syncZapContextMenu = () => {};
   const syncDynamicContentScripts = (force = false, preloaded = null, options = null) => {
     const reRegister = options?.reRegister === true;
     if (!force && !reRegister && !preloaded && Date.now() - lastDynamicScriptsSync < FEATURE_SYNC_REVALIDATE_INTERVAL_MS) return dynamicScriptsSync;
@@ -1302,6 +1304,7 @@
         return;
       }
       if (epoch !== dynamicScriptsSyncEpoch) return;
+      if (typeof response.zapperMenuEnabled === "boolean") syncZapContextMenu(response.zapperMenuEnabled);
       const userScriptsActive = response.userScriptsActive;
       const redirectGuardExcludedHosts = normalizeScopeList(response.redirectGuardExcludedHosts);
       const redirectGuardMatches = response.redirectGuardOnlySelected === true
@@ -3052,7 +3055,9 @@
   if (zapContextMenus) {
     const ZAP_MENU_ID = "wblock-zap-element";
     let zapMenuSync = Promise.resolve();
-    const syncZapContextMenu = () => {
+    let zapMenuEnabled = null;
+    // `enabled` comes from the app's setting (#1304). Without it, the last known choice applies.
+    syncZapContextMenu = enabled => {
       const props = {
         title: browser.i18n?.getMessage?.("context_menu_zap_element") || "Element Zapper",
         // Right-clicking text selects the word, so without "selection" the item seems to
@@ -3061,6 +3066,18 @@
         documentUrlPatterns: ["http://*/*", "https://*/*"]
       };
       zapMenuSync = zapMenuSync.then(async () => {
+        if (typeof enabled === "boolean") {
+          if (zapMenuEnabled === enabled) return;
+          zapMenuEnabled = enabled;
+          await browser.storage?.local?.set?.({ [ZAP_MENU_ENABLED_KEY]: enabled });
+        } else if (zapMenuEnabled === null) {
+          const stored = await browser.storage?.local?.get?.(ZAP_MENU_ENABLED_KEY);
+          zapMenuEnabled = stored?.[ZAP_MENU_ENABLED_KEY] !== false;
+        }
+        if (!zapMenuEnabled) {
+          await zapContextMenus.removeAll();
+          return;
+        }
         if (typeof zapContextMenus.update === "function") {
           try {
             await zapContextMenus.update(ZAP_MENU_ID, props);
@@ -3072,8 +3089,8 @@
       }).catch(error => console.warn("[wBlock] Element Zapper menu setup failed:", error));
     };
     syncZapContextMenu();
-    browser.runtime.onInstalled?.addListener(syncZapContextMenu);
-    browser.runtime.onStartup?.addListener(syncZapContextMenu);
+    browser.runtime.onInstalled?.addListener(() => syncZapContextMenu());
+    browser.runtime.onStartup?.addListener(() => syncZapContextMenu());
     zapContextMenus.onClicked.addListener(async (info, tab) => {
       if (info.menuItemId !== ZAP_MENU_ID || typeof tab?.id !== "number") return;
       if (isCloudflareChallengeURL(info.frameUrl) || isCloudflareChallengeURL(tab.url)) return;

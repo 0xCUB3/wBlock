@@ -849,6 +849,8 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Deselect All" = "すべての選択を解除";
 "Blocked Request Count" = "ブロックしたリクエスト数";
 "Shows on the toolbar icon how many requests wBlock blocked on the current page. Only some blocks are counted." = "現在のページでwBlockがブロックしたリクエスト数をツールバーのアイコンに表示します。カウントされるのは一部のブロックのみです。";
+"Element Zapper in Right-Click Menu" = "右クリックメニューに要素ブロックを表示";
+"Shows Element Zapper when you right-click a page in Safari. You can always start it from the wBlock button." = "Safariでページを右クリックしたときに要素ブロックを表示します。wBlockボタンからはいつでも起動できます。";
 "Turn On Blocked Request Count?" = "「ブロックしたリクエスト数」をオンにしますか？";
 "Turn On" = "オンにする";
 "Export…" = "エクスポート…";

@@ -274,6 +274,12 @@
     "message": "Αποκλεισμός αυτόματης αναπαραγωγής",
     "description": "Section title for the Autoplay controls in the popup; on by default."
   },
+  "popup_sleep_timer": {
+    "message": "Χρονοδιακόπτης ύπνου"
+  },
+  "popup_sleep_timer_off": {
+    "message": "Ανενεργό"
+  },
   "popup_youtube_quality": {
     "message": "Ποιότητα βίντεο YouTube"
   },

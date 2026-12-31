@@ -840,6 +840,8 @@ Para volver a activarlos, desactiva otros filtros grandes y aplica los cambios d
 "Deselect All" = "Anular selección";
 "Blocked Request Count" = "Recuento de solicitudes bloqueadas";
 "Shows on the toolbar icon how many requests wBlock blocked on the current page. Only some blocks are counted." = "Muestra en el icono de la barra de herramientas cuántas solicitudes bloqueó wBlock en la página actual. Solo se cuentan algunos bloqueos.";
+"Element Zapper in Right-Click Menu" = "Ocultador de elementos en el menú del clic derecho";
+"Shows Element Zapper when you right-click a page in Safari. You can always start it from the wBlock button." = "Muestra el Ocultador de elementos al hacer clic derecho en una página en Safari. Siempre puedes iniciarlo desde el botón de wBlock.";
 "Turn On Blocked Request Count?" = "¿Activar el recuento de solicitudes bloqueadas?";
 "Turn On" = "Activar";
 "Export…" = "Exportar…";

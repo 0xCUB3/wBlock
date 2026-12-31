@@ -1850,6 +1850,7 @@ public enum WebExtensionRequestHandler {
             "redirectGuardAllowedHosts": redirectGuardAllowedHosts, "redirectGuardExcludedHosts": redirectGuardExcludedHosts,
             "zapperActive": !activeZapperHosts.isEmpty, "zapperHosts": activeZapperHosts, "zapperPaused": zapperPaused,
             "hasAnyZapperHostState": !manager.getZapperDomains().isEmpty,
+            "zapperMenuEnabled": ZapperMenuPreference.isEnabled(),
             "filtersPaused": filtersPaused, "warmFilterStateKey": filtersPaused ? "paused" : warmDisabledHosts.joined(separator: ","),
         ]
     }

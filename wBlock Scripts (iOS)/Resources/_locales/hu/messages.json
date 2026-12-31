@@ -274,6 +274,12 @@
     "message": "Automatikus lejátszás blokkolása",
     "description": "Section title for the Autoplay controls in the popup; on by default."
   },
+  "popup_sleep_timer": {
+    "message": "Elalvási időzítő"
+  },
+  "popup_sleep_timer_off": {
+    "message": "Ki"
+  },
   "popup_youtube_quality": {
     "message": "YouTube-videóminőség"
   },

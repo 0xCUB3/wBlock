@@ -15,6 +15,82 @@ const { check } = suite;
 const contentSource = process.argv[2] ? readFileSync(process.argv[2], "utf8") : readRepo("wBlock Scripts (iOS)", "Resources", "content.js");
 const backgroundSource = readRepo("wBlock Scripts (iOS)", "Resources", "background.js");
 
+// 0. YouTube sleep timer (#1305) and tab underline (#1306)
+{
+  const makeYouTube = (saved = null, href = "https://m.youtube.com/watch?v=a") => {
+    let now = 1_000_000;
+    const store = new Map(saved === null ? [] : [["wblock.sleepTimer.v1", String(saved)]]), timeouts = [];
+    const media = { paused: 0, pause() { this.paused += 1; } };
+    const activation = { isActive: false };
+    const h = makeContentHarness({
+      source: contentSource, href,
+      globals: {
+        Date: class extends Date { static now() { return now; } },
+        sessionStorage: { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, v), removeItem: (k) => store.delete(k) },
+        navigator: { userAgent: "test", userActivation: activation },
+        setTimeout: (fn, ms) => { timeouts.push({ fn, ms }); return timeouts.length; }, clearTimeout: () => {},
+      },
+      sendMessage: () => ({ type: "InitContentScript", disabled: true }),
+    });
+    h.document.querySelectorAll = (sel) => (sel === "video, audio" ? [media] : []);
+    const fire = (name) => { for (const fn of h.docListeners.get(name) || []) fn({ target: media, isTrusted: true }); };
+    return { h, media, store, activation, fire, advance: (ms) => { now += ms; }, now: () => now,
+      send: (minutes) => h.onMessage({ type: "wblock:sleepTimer", minutes }) };
+  };
+
+  const yt = makeYouTube();
+  const started = await yt.send(15);
+  yt.advance(14 * 60000); yt.fire("timeupdate");
+  const early = yt.media.paused, left = (await yt.send()).remainingMs;
+  yt.advance(60000); yt.fire("timeupdate");
+  const onTime = yt.media.paused, after = (await yt.send()).remainingMs;
+  yt.fire("playing");
+  const nextVideo = yt.media.paused;
+  yt.activation.isActive = true; yt.fire("playing");
+  const userPlay = yt.media.paused;
+  yt.activation.isActive = false; yt.advance(15001); yt.fire("playing");
+  check("sleep timer pauses at the deadline, holds off the next video, and lets the person press play",
+    started?.remainingMs === 900000 && early === 0 && left === 60000 && onTime === 1 && after === 0
+      && nextVideo === 2 && userPlay === 2 && yt.media.paused === 2 && yt.store.size === 0,
+    JSON.stringify({ started, early, left, onTime, after, nextVideo, userPlay }));
+
+  const off = makeYouTube(); await off.send(15); await off.send(0); off.advance(3600000); off.fire("timeupdate");
+  const reloaded = makeYouTube(1_000_000 + 300000), stale = makeYouTube(5);
+  stale.fire("timeupdate");
+  check("sleep timer can be turned off, survives a reload, forgets a past deadline, and stays off other sites",
+    off.media.paused === 0 && off.store.size === 0 && (await reloaded.send()).remainingMs === 300000
+      && stale.media.paused === 0 && stale.store.size === 0
+      && makeYouTube(null, "https://example.com/").send(15) === undefined);
+
+  const observers = { resize: null, mutation: null }, docFor = (hiddenShorts) => {
+    const group = { observed: 0 };
+    const tab = (left, width, selected) => ({ offsetLeft: left, offsetWidth: width, getAttribute: () => String(selected), closest: () => group, parentElement: { scrollLeft: 0 } });
+    const tabs = hiddenShorts ? [tab(0, 48, false), tab(0, 0, false), tab(145, 48, true)] : [tab(0, 48, false), tab(72, 48, false), tab(217, 48, true)];
+    const slider = { offsetLeft: 0, style: { transform: "translateX(169px)", width: "48px" } };
+    Object.assign(group, { querySelector: () => slider, querySelectorAll: () => tabs, tabs, slider });
+    return group;
+  };
+  const underline = async (hiddenShorts) => {
+    const group = docFor(hiddenShorts);
+    const h = makeContentHarness({
+      source: contentSource, href: "https://www.youtube.com/@a/streams",
+      globals: {
+        ResizeObserver: class { constructor(cb) { observers.resize = cb; } observe() {} },
+        MutationObserver: class { constructor(cb) { observers.mutation = cb; } observe() {} disconnect() {} },
+      },
+      sendMessage: () => ({ type: "InitContentScript", disabled: false, paused: false, payload: { css: [], procedural: [], scriptlets: [] } }),
+    });
+    h.document.querySelectorAll = (sel) => (sel === "yt-tab-group-shape" ? [group] : []);
+    await settle();
+    for (const fn of h.docListeners.get("yt-navigate-finish") || []) fn({});
+    observers.resize?.([{ target: group.tabs[1] }]);
+    return group.slider.style.transform;
+  };
+  const moved = await underline(true), untouched = await underline(false);
+  check("YouTube tab underline follows the selected tab only when a filter hides a tab",
+    moved === "translateX(145px)" && untouched === "translateX(169px)", `${moved} ${untouched}`);
+}
+
 // 1. Blank-frame payload application (attribute-keyed CSS hides without leaking selectors, procedural, no page scripts, empty)
 {
   const runBlank = async (payload, matchingSelectors = []) => {

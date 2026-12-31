@@ -840,6 +840,8 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Deselect All" = "모두 선택 해제";
 "Blocked Request Count" = "차단된 요청 수";
 "Shows on the toolbar icon how many requests wBlock blocked on the current page. Only some blocks are counted." = "현재 페이지에서 wBlock이 차단한 요청 수를 도구 막대 아이콘에 표시합니다. 차단 중 일부만 집계됩니다.";
+"Element Zapper in Right-Click Menu" = "오른쪽 클릭 메뉴에 요소 제거기 표시";
+"Shows Element Zapper when you right-click a page in Safari. You can always start it from the wBlock button." = "Safari에서 페이지를 오른쪽 클릭하면 요소 제거기를 표시합니다. wBlock 버튼에서는 언제든지 시작할 수 있습니다.";
 "Turn On Blocked Request Count?" = "차단된 요청 수를 켜시겠습니까?";
 "Turn On" = "켜기";
 "Export…" = "내보내기…";

@@ -840,6 +840,8 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Deselect All" = "取消全選";
 "Blocked Request Count" = "已阻擋請求數";
 "Shows on the toolbar icon how many requests wBlock blocked on the current page. Only some blocks are counted." = "在工具列圖示上顯示 wBlock 在目前頁面阻擋了多少請求。只會計算部分阻擋。";
+"Element Zapper in Right-Click Menu" = "在右鍵選單中顯示元素清除器";
+"Shows Element Zapper when you right-click a page in Safari. You can always start it from the wBlock button." = "在 Safari 中以右鍵點按頁面時顯示元素清除器。您隨時可以透過 wBlock 按鈕啟動它。";
 "Turn On Blocked Request Count?" = "要開啟已阻擋請求數嗎？";
 "Turn On" = "開啟";
 "Export…" = "匯出…";

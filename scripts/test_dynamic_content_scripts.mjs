@@ -228,6 +228,24 @@ for (const [label, bgPath] of BACKGROUND_FILES) {
         && h.contextMenus.items.size === 1
         && h.contextMenus.createCalls.length === createsBeforeRepeat
         && h.contextMenus.updateCalls.length >= 2);
+
+    // The app can turn the menu item off (#1304).
+    h.setDynamicState({ zapperMenuEnabled: false });
+    h.pushNativePort({ action: "wblock:zapperRulesChanged" });
+    await settle(20);
+    const removed = !h.contextMenus.items.has("wblock-zap-element");
+    await Promise.all(h.events.onStartup.emit());
+    await settle(20);
+    const staysOff = !h.contextMenus.items.has("wblock-zap-element");
+    h.setDynamicState({ zapperMenuEnabled: true });
+    h.pushNativePort({ action: "wblock:zapperRulesChanged" });
+    await settle(20);
+    const restarted = loadDynamicBg({ source, storage: { "wblock.zapMenuEnabled.v1": false } });
+    await settle(20);
+    check(`[${label}] the app setting removes and restores the Element Zapper menu item and survives a restart`,
+      removed && staysOff && h.contextMenus.items.size === 1
+        && restarted.contextMenus.createCalls.length === 0 && restarted.contextMenus.items.size === 0,
+      JSON.stringify({ removed, staysOff, items: h.contextMenus.items.size, restarted: restarted.contextMenus.createCalls.length }));
   }
 
   // 5b. Cross-Site Redirect Protection isolated-world document_start registration

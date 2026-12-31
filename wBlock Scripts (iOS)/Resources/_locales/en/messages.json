@@ -274,6 +274,12 @@
     "message": "Block Autoplay",
     "description": "Section title for the Block Autoplay controls in the popup; off by default."
   },
+  "popup_sleep_timer": {
+    "message": "Sleep Timer"
+  },
+  "popup_sleep_timer_off": {
+    "message": "Off"
+  },
   "popup_youtube_quality": {
     "message": "YouTube video quality"
   },

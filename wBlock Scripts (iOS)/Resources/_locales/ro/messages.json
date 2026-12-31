@@ -274,6 +274,12 @@
     "message": "Blochează redarea automată",
     "description": "Section title for the Autoplay controls in the popup; on by default."
   },
+  "popup_sleep_timer": {
+    "message": "Temporizator de somn"
+  },
+  "popup_sleep_timer_off": {
+    "message": "Dezactivat"
+  },
   "popup_youtube_quality": {
     "message": "Calitate video YouTube"
   },

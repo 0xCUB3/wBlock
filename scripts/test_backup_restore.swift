@@ -13,6 +13,10 @@ enum CosmeticFilteringPreference {
     static func isEnabled() -> Bool { true }; static func sites() -> Sites { .all }
     static func setEnabled(_ value: Bool) {}; static func setSites(_ value: Sites) {}
 }
+enum ZapperMenuPreference {
+    nonisolated(unsafe) static var enabled = true
+    static func isEnabled() -> Bool { enabled }; static func setEnabled(_ value: Bool) { enabled = value }
+}
 enum TubeCleanerDeArrowPreference {
     typealias Features = wBlockCoreService.TubeCleanerDeArrowPreference.Features
     typealias Settings = wBlockCoreService.TubeCleanerDeArrowPreference.Settings
@@ -118,8 +122,10 @@ private func roundTrip(_ backup: WBlockBackup) throws -> WBlockBackup { try Back
             UserDefaults.standard.set(!enabled, forKey: ListDisplayOrder.filtersEnabledOnlyKey); manager.dataManager.userScriptShowEnabledOnly = enabled
             let expectedMode: AppMode = enabled ? .advanced : .basic
             UserDefaults.standard.set(expectedMode.rawValue, forKey: AppMode.storageKey); manager.dataManager.isBlockedRequestCountEnabled = enabled
+            ZapperMenuPreference.enabled = enabled
             let data = try await BackupManager.exportData(backup: BackupManager.createBackup(filterManager: manager))
             let backup = try BackupManager.importData(from: data)
+            ZapperMenuPreference.enabled = !enabled
             for i in manager.filterLists.indices { manager.filterLists[i].updatesAutomatically = !enabled }
             precondition(backup.filtersShowEnabledOnly == !enabled && backup.userScriptsShowEnabledOnly == enabled
                          && backup.appMode == expectedMode.rawValue && backup.blockedRequestCountEnabled == enabled)
@@ -128,7 +134,7 @@ private func roundTrip(_ backup: WBlockBackup) throws -> WBlockBackup { try Back
             try await BackupManager.restoreBackup(backup, filterManager: manager)
             precondition(UserDefaults.standard.bool(forKey: ListDisplayOrder.filtersEnabledOnlyKey) == !enabled && manager.dataManager.userScriptShowEnabledOnly == enabled
                          && UserDefaults.standard.string(forKey: AppMode.storageKey) == expectedMode.rawValue
-                         && manager.dataManager.isBlockedRequestCountEnabled == enabled
+                         && manager.dataManager.isBlockedRequestCountEnabled == enabled && ZapperMenuPreference.enabled == enabled
                          && manager.filterLists.allSatisfy { $0.updatesAutomatically == enabled } && manager.filterLists.map(\.id) == [builtin.id, remote.id, inline.id]
                          && manager.filterLists[1].excludedSites == ["keep.example"] && manager.filterLists[1].selectedSites == ["only.example"]
                          && manager.filterLists[1].category == .privacy && manager.filterLists[1].isSelected)

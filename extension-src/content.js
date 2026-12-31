@@ -227,8 +227,76 @@
       document.addEventListener('playing', event => { if (event.target.matches?.('video.html5-main-video')) requestQuality(); }, true);
       document.addEventListener('yt-navigate-finish', requestQuality);
       if (document.querySelector('video.html5-main-video')?.readyState >= 2) requestQuality();
+      keepTabUnderlineAligned();
     }
     if (response?.payload && !isCloudflareChallenge(true)) applyConfiguration(response.payload);
+  };
+  // YouTube still counts a tab that a filter hides, such as Shorts, when it
+  // places the line under the selected channel tab (#1306).
+  const keepTabUnderlineAligned = () => {
+    if (typeof ResizeObserver !== 'function') return;
+    const align = group => {
+      const slider = group.querySelector('.tabGroupShapeSlider');
+      const tabs = [...group.querySelectorAll('[role="tab"]')];
+      const selected = tabs.find(tab => tab.getAttribute('aria-selected') === 'true');
+      if (!slider || !selected?.offsetWidth || tabs.every(tab => tab.offsetWidth)) return;
+      const transform = `translateX(${selected.offsetLeft - slider.offsetLeft - (selected.parentElement?.scrollLeft || 0)}px)`;
+      const width = `${selected.offsetWidth}px`;
+      if (slider.style.transform !== transform) slider.style.transform = transform;
+      if (slider.style.width !== width) slider.style.width = width;
+    };
+    const resizes = new ResizeObserver(entries => {
+      for (const group of new Set(entries.map(entry => entry.target.closest('yt-tab-group-shape')))) if (group) align(group);
+    });
+    const changes = new MutationObserver(records => {
+      for (const group of new Set(records.map(record => record.target.closest('yt-tab-group-shape')))) if (group) align(group);
+    });
+    const watch = () => {
+      for (const group of document.querySelectorAll('yt-tab-group-shape')) {
+        changes.observe(group, { attributes: true, subtree: true, attributeFilter: ['style', 'aria-selected'] });
+        for (const tab of group.querySelectorAll('[role="tab"]')) resizes.observe(tab);
+      }
+    };
+    document.addEventListener('yt-navigate-finish', watch);
+    watch();
+  };
+  // Pauses YouTube once the time picked in the popup is up (#1305). The deadline
+  // is kept for the tab, so a reload does not cancel it.
+  const createSleepTimer = () => {
+    const KEY = 'wblock.sleepTimer.v1';
+    const HOLD_MS = 15000;
+    let deadline = 0, holdUntil = 0, timeout;
+    const set = value => {
+      deadline = value;
+      clearTimeout(timeout);
+      if (value) timeout = setTimeout(check, Math.max(0, value - Date.now()));
+      try {
+        if (value) sessionStorage.setItem(KEY, String(value));
+        else sessionStorage.removeItem(KEY);
+      } catch (_) {}
+    };
+    const check = () => {
+      if (!deadline || Date.now() < deadline) return;
+      set(0);
+      holdUntil = Date.now() + HOLD_MS;
+      for (const media of document.querySelectorAll('video, audio')) media.pause();
+    };
+    // Safari may delay timers in background tabs, but playing media keeps reporting its time.
+    document.addEventListener('timeupdate', check, true);
+    // The next video can start on its own just after the pause.
+    document.addEventListener('playing', event => {
+      if (Date.now() < holdUntil && navigator.userActivation?.isActive === false) event.target.pause?.();
+    }, true);
+    let saved = 0;
+    try { saved = Number(sessionStorage.getItem(KEY)) || 0; } catch (_) {}
+    if (saved) set(saved > Date.now() ? saved : 0);
+    return minutes => {
+      if (Number.isFinite(minutes)) {
+        holdUntil = 0;
+        set(minutes > 0 ? Date.now() + minutes * 60000 : 0);
+      }
+      return { ok: true, remainingMs: deadline ? Math.max(0, deadline - Date.now()) : 0 };
+    };
   };
   let frameStylesRestore;
   const frameStylesApplied = () => getComputedStyle(document.documentElement).getPropertyValue('--wblock-frame-styles').trim() !== '';
@@ -248,9 +316,11 @@
   };
   let topFrameMessageListener = null;
   if (window.top === window && typeof browser.runtime.onMessage?.addListener === 'function') {
+    const sleepTimer = /(^|\.)youtube\.com$/.test(window.location.hostname) ? createSleepTimer() : null;
     topFrameMessageListener = (message, _sender, sendResponse) => {
-      if (message?.type !== 'wblock:pageSupportProbe') return;
-      const payload = {
+      const isSleepTimer = sleepTimer !== null && message?.type === 'wblock:sleepTimer';
+      if (!isSleepTimer && message?.type !== 'wblock:pageSupportProbe') return;
+      const payload = isSleepTimer ? sleepTimer(message.minutes) : {
         ok: true,
         host: typeof location !== 'undefined' && typeof location.hostname === 'string' ? location.hostname : '',
         protocol: typeof location !== 'undefined' && typeof location.protocol === 'string' ? location.protocol : '',

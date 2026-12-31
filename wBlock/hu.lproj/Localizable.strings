@@ -840,6 +840,8 @@ Az újbóli engedélyezésükhöz tilts le más nagy szűrőket, majd alkalmazd 
 "Deselect All" = "Kijelölés megszüntetése";
 "Blocked Request Count" = "Blokkolt kérések száma";
 "Shows on the toolbar icon how many requests wBlock blocked on the current page. Only some blocks are counted." = "Az eszközsor ikonján mutatja, hány kérést blokkolt a wBlock az aktuális oldalon. Csak a blokkolások egy része számít bele.";
+"Element Zapper in Right-Click Menu" = "Elemzapper a jobb gombos menüben";
+"Shows Element Zapper when you right-click a page in Safari. You can always start it from the wBlock button." = "Megjeleníti az Elemzappert, amikor a jobb gombbal kattintasz egy oldalra a Safariban. A wBlock gombbal bármikor elindíthatod.";
 "Turn On Blocked Request Count?" = "Bekapcsolod a blokkolt kérések számát?";
 "Turn On" = "Bekapcsolás";
 "Export…" = "Exportálás…";

@@ -18,6 +18,7 @@ struct SettingsView: View {
     @AppStorage(AppMode.storageKey) private var appMode: AppMode = .basic
     @State private var showAllListsSwitch = UserDefaults.standard.string(forKey: AppMode.storageKey) == AppMode.advanced.rawValue
     @State private var cosmeticFilteringEnabled = CosmeticFilteringPreference.isEnabled()
+    @State private var zapperMenuEnabled = ZapperMenuPreference.isEnabled()
     @State private var cosmeticIncludesGeneric = CosmeticFilteringPreference.sites().includesGeneric
     #if os(iOS)
     @Environment(\.scenePhase) private var scenePhase
@@ -274,6 +275,15 @@ struct SettingsView: View {
                 }
             })
 
+            #if os(macOS)
+            Toggle(isOn: zapperMenuBinding) {
+                rowLabel(
+                    "Element Zapper in Right-Click Menu",
+                    detail: Text("Shows Element Zapper when you right-click a page in Safari. You can always start it from the wBlock button.")
+                )
+            }
+            #endif
+
             openSafariSettingsButton
         } header: {
             sectionHeader(.general)
@@ -313,6 +323,17 @@ struct SettingsView: View {
                 cosmeticFilteringEnabled = enabled
                 CosmeticFilteringPreference.setEnabled(enabled)
                 filterManager.markNonSelectionChangesPending()
+            }
+        )
+    }
+
+    private var zapperMenuBinding: Binding<Bool> {
+        Binding(
+            get: { zapperMenuEnabled },
+            set: { enabled in
+                zapperMenuEnabled = enabled
+                ZapperMenuPreference.setEnabled(enabled)
+                ZapperRuleManager.notifySafariRulesChanged()
             }
         )
     }
@@ -1291,6 +1312,7 @@ extension SettingsView {
     private func syncCosmeticFilteringState() {
         cosmeticFilteringEnabled = CosmeticFilteringPreference.isEnabled()
         cosmeticIncludesGeneric = CosmeticFilteringPreference.sites().includesGeneric
+        zapperMenuEnabled = ZapperMenuPreference.isEnabled()
     }
 
     private static func nearestPreset(to hours: Double) -> Double {

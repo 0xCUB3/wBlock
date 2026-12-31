@@ -274,6 +274,12 @@
     "message": "مسدود کردن پخش خودکار",
     "description": "Section title for the Block Autoplay controls in the popup; off by default."
   },
+  "popup_sleep_timer": {
+    "message": "زمان‌سنج خواب"
+  },
+  "popup_sleep_timer_off": {
+    "message": "خاموش"
+  },
   "popup_youtube_quality": {
     "message": "کیفیت ویدیوی YouTube"
   },

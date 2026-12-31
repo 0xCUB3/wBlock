@@ -274,6 +274,12 @@
     "message": "حظر التشغيل التلقائي",
     "description": "Section title for the Autoplay controls in the popup; on by default."
   },
+  "popup_sleep_timer": {
+    "message": "مؤقت النوم"
+  },
+  "popup_sleep_timer_off": {
+    "message": "إيقاف"
+  },
   "popup_youtube_quality": {
     "message": "جودة فيديو YouTube"
   },

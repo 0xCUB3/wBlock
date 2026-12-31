@@ -391,7 +391,7 @@ export function makeContentHarness({
   source = readRepo("wBlock Scripts (iOS)", "Resources", "content.js"),
   href = "https://example.com/", readyState = "complete", title = "page", topLevel = true,
   marker = "", querySelector = () => null, sendMessage = async () => ({}),
-  wbeProcedural = null, fakeTimers = false, ElementClass = null,
+  wbeProcedural = null, fakeTimers = false, ElementClass = null, globals = {},
 } = {}) {
   const url = new URL(href), timers = fakeTimers ? createFakeTimers() : null;
   const messages = [], appended = [], docListeners = new Map(), winListeners = new Map();
@@ -435,6 +435,7 @@ export function makeContentHarness({
   };
   sandbox.window = sandbox.self = sandbox.globalThis = sandbox;
   sandbox.top = topLevel ? sandbox : {};
+  Object.assign(sandbox, globals);
   vm.runInNewContext(source, sandbox, { filename: "content.js" });
 
   return {

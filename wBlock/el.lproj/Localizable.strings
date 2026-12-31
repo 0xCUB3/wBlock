@@ -840,6 +840,8 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Deselect All" = "Αποεπιλογή όλων";
 "Blocked Request Count" = "Πλήθος αποκλεισμένων αιτημάτων";
 "Shows on the toolbar icon how many requests wBlock blocked on the current page. Only some blocks are counted." = "Δείχνει στο εικονίδιο της γραμμής εργαλείων πόσα αιτήματα απέκλεισε το wBlock στην τρέχουσα σελίδα. Μετρώνται μόνο ορισμένοι αποκλεισμοί.";
+"Element Zapper in Right-Click Menu" = "Εργαλείο απόκρυψης στοιχείων στο μενού δεξιού κλικ";
+"Shows Element Zapper when you right-click a page in Safari. You can always start it from the wBlock button." = "Εμφανίζει το Εργαλείο απόκρυψης στοιχείων όταν κάνετε δεξί κλικ σε μια σελίδα στο Safari. Μπορείτε πάντα να το ξεκινήσετε από το κουμπί του wBlock.";
 "Turn On Blocked Request Count?" = "Ενεργοποίηση πλήθους αποκλεισμένων αιτημάτων;";
 "Turn On" = "Ενεργοποίηση";
 "Export…" = "Εξαγωγή…";

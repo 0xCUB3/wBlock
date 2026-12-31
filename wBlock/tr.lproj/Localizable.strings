@@ -849,6 +849,8 @@ Bu filtreleri yeniden etkinleştirmek için diğer büyük filtreleri devre dı�
 "Deselect All" = "Tüm Seçimleri Kaldır";
 "Blocked Request Count" = "Engellenen İstek Sayısı";
 "Shows on the toolbar icon how many requests wBlock blocked on the current page. Only some blocks are counted." = "Araç çubuğu simgesinde wBlock'un geçerli sayfada kaç isteği engellediğini gösterir. Engellemelerin yalnızca bir kısmı sayılır.";
+"Element Zapper in Right-Click Menu" = "Sağ tık menüsünde Öğe gizleyici";
+"Shows Element Zapper when you right-click a page in Safari. You can always start it from the wBlock button." = "Safari'de bir sayfaya sağ tıkladığınızda Öğe gizleyiciyi gösterir. Dilediğiniz zaman wBlock düğmesinden başlatabilirsiniz.";
 "Turn On Blocked Request Count?" = "Engellenen İstek Sayısı Açılsın mı?";
 "Turn On" = "Aç";
 "Export…" = "Dışa aktar…";

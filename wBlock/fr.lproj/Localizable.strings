@@ -840,6 +840,8 @@ Pour les réactiver, désactivez d’autres gros filtres puis appliquez à nouve
 "Deselect All" = "Tout désélectionner";
 "Blocked Request Count" = "Nombre de requêtes bloquées";
 "Shows on the toolbar icon how many requests wBlock blocked on the current page. Only some blocks are counted." = "Affiche sur l’icône de la barre d’outils le nombre de requêtes bloquées par wBlock sur la page actuelle. Seule une partie des blocages est comptée.";
+"Element Zapper in Right-Click Menu" = "Zappeur d’éléments dans le menu du clic droit";
+"Shows Element Zapper when you right-click a page in Safari. You can always start it from the wBlock button." = "Affiche le Zappeur d’éléments lorsque vous faites un clic droit sur une page dans Safari. Vous pouvez toujours le lancer depuis le bouton wBlock.";
 "Turn On Blocked Request Count?" = "Activer le nombre de requêtes bloquées ?";
 "Turn On" = "Activer";
 "Export…" = "Exporter…";

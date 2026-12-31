@@ -840,6 +840,8 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Deselect All" = "إلغاء تحديد الكل";
 "Blocked Request Count" = "عدد الطلبات المحظورة";
 "Shows on the toolbar icon how many requests wBlock blocked on the current page. Only some blocks are counted." = "يعرض على أيقونة شريط الأدوات عدد الطلبات التي حظرها wBlock في الصفحة الحالية. لا يُحتسب إلا جزء من عمليات الحظر.";
+"Element Zapper in Right-Click Menu" = "أداة إخفاء العناصر في قائمة النقر بالزر الأيمن";
+"Shows Element Zapper when you right-click a page in Safari. You can always start it from the wBlock button." = "يُظهر أداة إخفاء العناصر عند النقر بالزر الأيمن على صفحة في Safari. يمكنك دائمًا تشغيلها من زر wBlock.";
 "Turn On Blocked Request Count?" = "تشغيل عدد الطلبات المحظورة؟";
 "Turn On" = "تشغيل";
 "Export…" = "تصدير…";

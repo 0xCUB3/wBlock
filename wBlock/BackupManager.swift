@@ -32,6 +32,7 @@ struct WBlockBackup: Codable, Sendable {
     var appMode: String? = nil
     var blockedRequestCountEnabled: Bool? = nil
     var cosmeticFilteringEnabled: Bool? = nil
+    var zapperMenuEnabled: Bool? = nil
     var cosmeticFilteringSites: CosmeticFilteringPreference.Sites? = nil
     var tubeCleanerFeatures: TubeCleanerDeArrowPreference.Features? = nil
     var tubeCleanerDeArrow: TubeCleanerDeArrowPreference.Settings? = nil
@@ -205,7 +206,7 @@ struct WBlockBackup: Codable, Sendable {
         case whitelistedDomains, filterDisabledDomains, noAutoplayEnabled, noAutoplayAllowedSites, noAutoplayBlockedSites
         case userScriptsDisabledSites, zapperRules, disabledZapperDomains, userScripts
         case autoUpdateEnabled, autoUpdateFiltersDisabled, autoUpdateUserScriptsDisabled, autoUpdateIntervalHours, lockPortraitOrientation, appearance, appMode, blockedRequestCountEnabled
-        case cosmeticFilteringEnabled, cosmeticFilteringSites, tubeCleanerFeatures, tubeCleanerDeArrow, playerCleanerFeatures
+        case cosmeticFilteringEnabled, zapperMenuEnabled, cosmeticFilteringSites, tubeCleanerFeatures, tubeCleanerDeArrow, playerCleanerFeatures
         case darkReaderFollowsSystemAppearance, globalPrivacyControlEnabled
         case filtersShowEnabledOnly, userScriptsShowEnabledOnly, regexRedirectRules
     }
@@ -237,6 +238,7 @@ extension WBlockBackup {
         appMode = try c.decodeIfPresent(String.self, forKey: .appMode)
         blockedRequestCountEnabled = try c.decodeIfPresent(Bool.self, forKey: .blockedRequestCountEnabled)
         cosmeticFilteringEnabled = try c.decodeIfPresent(Bool.self, forKey: .cosmeticFilteringEnabled)
+        zapperMenuEnabled = try c.decodeIfPresent(Bool.self, forKey: .zapperMenuEnabled)
         cosmeticFilteringSites = try c.decodeIfPresent(CosmeticFilteringPreference.Sites.self, forKey: .cosmeticFilteringSites)
         tubeCleanerFeatures = try c.decodeIfPresent(TubeCleanerDeArrowPreference.Features.self, forKey: .tubeCleanerFeatures)
         if let rawFeatures = try? c.decodeIfPresent([String: Bool].self, forKey: .tubeCleanerFeatures) {
@@ -584,6 +586,7 @@ enum BackupManager {
             appMode: UserDefaults.standard.string(forKey: AppMode.storageKey) ?? AppMode.basic.rawValue,
             blockedRequestCountEnabled: filterManager.dataManager.isBlockedRequestCountEnabled,
             cosmeticFilteringEnabled: CosmeticFilteringPreference.isEnabled(),
+            zapperMenuEnabled: ZapperMenuPreference.isEnabled(),
             cosmeticFilteringSites: CosmeticFilteringPreference.sites(),
             tubeCleanerFeatures: TubeCleanerDeArrowPreference.features(),
             tubeCleanerDeArrow: TubeCleanerDeArrowPreference.settings(),
@@ -752,6 +755,7 @@ enum BackupManager {
         if let appMode = backup.appMode, AppMode(rawValue: appMode) != nil { UserDefaults.standard.set(appMode, forKey: AppMode.storageKey) }
         if let blockedRequestCount = backup.blockedRequestCountEnabled { await data.setBlockedRequestCountEnabled(blockedRequestCount) }
         if let cosmetic = backup.cosmeticFilteringEnabled { CosmeticFilteringPreference.setEnabled(cosmetic) }
+        if let zapperMenu = backup.zapperMenuEnabled { ZapperMenuPreference.setEnabled(zapperMenu) }
         if let sites = backup.cosmeticFilteringSites { CosmeticFilteringPreference.setSites(sites) }
 
         if var features = backup.tubeCleanerFeatures {

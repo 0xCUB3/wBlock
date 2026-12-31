@@ -840,6 +840,8 @@ Pentru a le reactiva, dezactivează alte filtre mari și aplică din nou modific
 "Deselect All" = "Deselectează tot";
 "Blocked Request Count" = "Număr de cereri blocate";
 "Shows on the toolbar icon how many requests wBlock blocked on the current page. Only some blocks are counted." = "Afișează pe pictograma din bara de instrumente câte cereri a blocat wBlock pe pagina curentă. Sunt numărate doar unele blocări.";
+"Element Zapper in Right-Click Menu" = "Eliminator de elemente în meniul de clic dreapta";
+"Shows Element Zapper when you right-click a page in Safari. You can always start it from the wBlock button." = "Afișează Eliminatorul de elemente când dai clic dreapta pe o pagină în Safari. Îl poți porni oricând din butonul wBlock.";
 "Turn On Blocked Request Count?" = "Activezi numărul de cereri blocate?";
 "Turn On" = "Activează";
 "Export…" = "Exportă…";

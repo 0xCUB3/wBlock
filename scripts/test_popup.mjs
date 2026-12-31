@@ -718,6 +718,32 @@ async function createPopup({ os = "mac", getMessage = () => "", search = "", tab
   check("YouTube video quality shows on YouTube but not on YouTube Music", hidden.join() === "false,false,true,true", hidden.join());
 }
 
+// Sleep timer (#1305)
+{
+  const sleepOn = async (host, remainingMs = 0) => {
+    const tab = { id: 1, url: `https://${host}/`, active: true, windowId: 1 }, sent = [];
+    const { sandbox, elements } = await createPopup({
+      tabsQuery: async () => [tab], tabsGet: async () => tab,
+      tabSendMessage: async (_id, msg) => {
+        if (msg?.type !== "wblock:sleepTimer") return { ok: true, protocol: "https:", host };
+        sent.push(msg.minutes);
+        return { ok: true, remainingMs: msg.minutes === undefined ? remainingMs : msg.minutes * 60000 };
+      },
+      runtimeSendMessage: async (msg) => msg?.action === "wblock:popup:nativeMessage" ? { ok: true, response: { ...basePopupState(), host } } : { ok: true, commands: [] },
+    });
+    await settle(20);
+    const el = (id) => elements.get(id) ?? sandbox.document.getElementById(id);
+    return { section: el("youtube-sleep"), select: el("youtubeSleep"), sent };
+  };
+  const [idle, running, elsewhere] = await Promise.all([sleepOn("m.youtube.com"), sleepOn("music.youtube.com", 11.2 * 60000), sleepOn("example.com")]);
+  idle.select.value = "30"; await idle.select.onchange();
+  check("sleep timer shows on YouTube only, displays the time left, and sends the chosen minutes to the page",
+    idle.section.hidden === false && idle.sent.at(-1) === 30 && idle.select.value === "30"
+      && running.section.hidden === false && running.select.value === "12"
+      && elsewhere.section.hidden !== false && elsewhere.sent.length === 0,
+    JSON.stringify({ idle: idle.sent, hidden: elsewhere.section.hidden, running: running.select.value }));
+}
+
 // Fix This Site (#1289): idle, fixing, done. Native owns the outcome.
 {
   const makeSiteFix = async ({ os = "mac", incognito = false, siteFix = { done: false }, onFix, onZapper, pauseState } = {}) => {

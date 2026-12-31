@@ -1618,6 +1618,33 @@ async function showYouTubeQuality(siteHost) {
     section.dataset.ready = 'true';
 }
 
+// The page keeps the timer, so an open popup is not needed for it to run (#1305).
+async function showSleepTimer(tabId, siteHost) {
+    const section = $('youtube-sleep');
+    if (!section) return;
+    const send = (minutes) => browser.tabs.sendMessage(tabId, { type: 'wblock:sleepTimer', minutes }, { frameId: TOP_FRAME_ID }).catch(() => null);
+    const state = /(^|\.)youtube\.com$/.test(siteHost) ? await send() : null;
+    if (siteHost !== host) return;
+    section.hidden = state?.ok !== true;
+    if (section.hidden) return;
+    const select = $('youtubeSleep');
+    const minutesLabel = new Intl.NumberFormat(undefined, { style: 'unit', unit: 'minute' });
+    const render = (remainingMs) => {
+        select.replaceChildren(new Option(t('popup_sleep_timer_off', undefined, 'Off'), '0'));
+        const left = Math.ceil(remainingMs / 60000);
+        for (const minutes of new Set([left, 15, 30, 45, 60, 90].filter(Boolean).sort((a, b) => a - b))) {
+            select.add(new Option(minutesLabel.format(minutes), String(minutes)));
+        }
+        select.value = String(left);
+    };
+    render(state.remainingMs);
+    select.onchange = async () => {
+        const reply = await send(Number(select.value));
+        if (reply?.ok !== true) setError(t('popup_error_update_site_setting', undefined, 'Failed to update site setting.'));
+        render(reply?.ok === true ? reply.remainingMs : 0);
+    };
+}
+
 function reportApplyOutcome(result) {
     if (result && result.requiresFullApply) {
         setError(t('popup_warning_open_app_to_apply', undefined, 'Open wBlock to finish applying filters.'), { scrollToTop: false });
@@ -2069,6 +2096,7 @@ async function refreshUi(options = {}) {
     if (pageSupport.host !== host) lockSiteControls();
     host = pageSupport.host;
     void showYouTubeQuality(host);
+    void showSleepTimer(activeTab?.id, host);
     if (hostEl) hostEl.textContent = host || '—';
     siteFixAvailable = false;
 
