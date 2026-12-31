@@ -637,7 +637,7 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Report Issues" = "問題を報告";
 "Contact Us" = "お問い合わせ";
 "Version" = "バージョン";
-"Privacy Policy" = "プライバシーポリシー";
+"Privacy Statement" = "プライバシー声明";
 
 /* Issue 508 UI */
 "wBlock will fetch and enable the filter list automatically" = "wBlockがリストをダウンロードしてオンにします。";

@@ -637,7 +637,7 @@ Um diese Filter wieder zu aktivieren, deaktiviere andere große Filter und wende
 "Report Issues" = "Probleme melden";
 "Contact Us" = "Kontakt";
 "Version" = "Version";
-"Privacy Policy" = "Datenschutzerklärung";
+"Privacy Statement" = "Datenschutzerklärung";
 
 /* Issue 508 UI */
 "wBlock will fetch and enable the filter list automatically" = "wBlock lädt die Filterliste automatisch herunter und aktiviert sie";

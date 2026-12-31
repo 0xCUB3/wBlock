@@ -107,7 +107,7 @@ wBlock runs on macOS, iOS, iPadOS, and visionOS. iCloud sync covers filter lists
 
 ### Private by design
 
-wBlock collects no data. Safari applies the rules outside the app, and idle memory is about 40 MB.
+wBlock has no analytics or ad SDKs, and Safari applies the rules locally outside the app (idle memory is about 40 MB). See the [Privacy Statement](PRIVACY_POLICY.md) for details on filter updates, optional scripts, iCloud sync, and TestFlight.
 
 > [!TIP]
 > The [comparison guide](Adblock_Comparison.md) ([web version](https://skula.me/blog/safari-ad-blocker-comparison/)) covers wBlock, uBlock Origin Lite, Wipr, and AdGuard.
@@ -278,7 +278,7 @@ wBlock is free and open source. If it's useful to you, you can support developme
 <br>
 <br>
 
-[Website](https://skula.me/project/wblock/) · [Report a bug or request a feature](https://github.com/0xCUB3/wBlock/issues) · [Join the Discord](https://discord.gg/Y3yTFPpbXr) · [Privacy policy](PRIVACY_POLICY.md)
+[Website](https://skula.me/project/wblock/) · [Report a bug or request a feature](https://github.com/0xCUB3/wBlock/issues) · [Join the Discord](https://discord.gg/Y3yTFPpbXr) · [Privacy statement](PRIVACY_POLICY.md)
 
 </div>
 

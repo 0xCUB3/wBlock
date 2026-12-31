@@ -637,7 +637,7 @@ Pentru a le reactiva, dezactivează alte filtre mari și aplică din nou modific
 "Report Issues" = "Raportează probleme";
 "Contact Us" = "Contact";
 "Version" = "Versiune";
-"Privacy Policy" = "Politica de confidențialitate";
+"Privacy Statement" = "Declarație de confidențialitate";
 
 /* Issue 508 UI */
 "wBlock will fetch and enable the filter list automatically" = "wBlock va descărca și activa automat lista de filtre";

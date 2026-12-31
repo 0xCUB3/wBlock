@@ -637,7 +637,7 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Report Issues" = "문제 신고";
 "Contact Us" = "문의하기";
 "Version" = "버전";
-"Privacy Policy" = "개인정보 처리방침";
+"Privacy Statement" = "개인정보 보호 고지";
 
 /* Issue 508 UI */
 "wBlock will fetch and enable the filter list automatically" = "wBlock이 필터 목록을 자동으로 가져와 활성화합니다";

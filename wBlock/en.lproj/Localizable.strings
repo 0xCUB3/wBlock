@@ -649,7 +649,7 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Report Issues" = "Report Issues";
 "Contact Us" = "Contact Us";
 "Version" = "Version";
-"Privacy Policy" = "Privacy Policy";
+"Privacy Statement" = "Privacy Statement";
 
 /* Issue 508 UI */
 "wBlock will fetch and enable the filter list automatically" = "wBlock downloads the list and turns it on.";

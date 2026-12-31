@@ -637,7 +637,7 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Report Issues" = "الإبلاغ عن المشكلات";
 "Contact Us" = "اتصل بنا";
 "Version" = "الإصدار";
-"Privacy Policy" = "سياسة الخصوصية";
+"Privacy Statement" = "بيان الخصوصية";
 
 /* Issue 508 UI */
 "wBlock will fetch and enable the filter list automatically" = "سيجلب wBlock قائمة الفلاتر ويفعّلها تلقائيًا";

@@ -637,7 +637,7 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Report Issues" = "Сообщить о проблеме";
 "Contact Us" = "Связаться с нами";
 "Version" = "Версия";
-"Privacy Policy" = "Политика конфиденциальности";
+"Privacy Statement" = "Заявление о конфиденциальности";
 
 /* Issue 508 UI */
 "wBlock will fetch and enable the filter list automatically" = "wBlock автоматически загрузит и включит список фильтров";

@@ -637,7 +637,7 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Report Issues" = "Αναφορά προβλημάτων";
 "Contact Us" = "Επικοινωνία";
 "Version" = "Έκδοση";
-"Privacy Policy" = "Πολιτική απορρήτου";
+"Privacy Statement" = "Δήλωση απορρήτου";
 
 /* Issue 508 UI */
 "wBlock will fetch and enable the filter list automatically" = "Το wBlock θα ανακτήσει και θα ενεργοποιήσει αυτόματα τη λίστα φίλτρων";

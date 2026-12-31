@@ -637,7 +637,7 @@ Aby włączyć je ponownie, wyłącz inne duże filtry i ponownie zastosuj zmian
 "Report Issues" = "Zgłoś problem";
 "Contact Us" = "Kontakt";
 "Version" = "Wersja";
-"Privacy Policy" = "Polityka prywatności";
+"Privacy Statement" = "Oświadczenie o prywatności";
 
 /* Issue 508 UI */
 "wBlock will fetch and enable the filter list automatically" = "wBlock automatycznie pobierze i włączy listę filtrów";

@@ -637,7 +637,7 @@ Az újbóli engedélyezésükhöz tilts le más nagy szűrőket, majd alkalmazd 
 "Report Issues" = "Probléma bejelentése";
 "Contact Us" = "Kapcsolat";
 "Version" = "Verzió";
-"Privacy Policy" = "Adatvédelmi irányelvek";
+"Privacy Statement" = "Adatvédelmi nyilatkozat";
 
 /* Issue 508 UI */
 "wBlock will fetch and enable the filter list automatically" = "A wBlock automatikusan letölti és engedélyezi a szűrőlistát";

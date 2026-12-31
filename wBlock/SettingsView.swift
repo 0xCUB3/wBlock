@@ -976,7 +976,7 @@ struct SettingsView: View {
             if appMode == .advanced {
                 aboutLinkRow("Source Code", destination: Self.sourceCodeURL)
             }
-            aboutLinkRow("Privacy Policy", destination: Self.privacyPolicyURL)
+            aboutLinkRow("Privacy Statement", destination: Self.privacyPolicyURL)
         } header: {
             sectionHeader(.about)
         }

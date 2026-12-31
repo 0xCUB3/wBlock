@@ -637,7 +637,7 @@ Bu filtreleri yeniden etkinleştirmek için diğer büyük filtreleri devre dı�
 "Report Issues" = "Sorun bildir";
 "Contact Us" = "Bize ulaşın";
 "Version" = "Sürüm";
-"Privacy Policy" = "Gizlilik politikası";
+"Privacy Statement" = "Gizlilik bildirimi";
 
 /* Issue 508 UI */
 "wBlock will fetch and enable the filter list automatically" = "wBlock, filtre listesini otomatik olarak alacak ve etkinleştirecektir";

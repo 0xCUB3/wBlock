@@ -637,7 +637,7 @@ To re-enable these filters, disable other large filters and apply changes again.
 "Report Issues" = "回報問題";
 "Contact Us" = "聯絡我們";
 "Version" = "版本";
-"Privacy Policy" = "隱私政策";
+"Privacy Statement" = "隱私聲明";
 
 /* Issue 508 UI */
 "wBlock will fetch and enable the filter list automatically" = "wBlock 會自動擷取並啟用過濾器清單";

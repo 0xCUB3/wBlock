@@ -637,7 +637,7 @@ Pour les réactiver, désactivez d’autres gros filtres puis appliquez à nouve
 "Report Issues" = "Signaler un problème";
 "Contact Us" = "Nous contacter";
 "Version" = "Numéro de version";
-"Privacy Policy" = "Politique de confidentialité";
+"Privacy Statement" = "Déclaration de confidentialité";
 
 /* Issue 508 UI */
 "wBlock will fetch and enable the filter list automatically" = "wBlock récupérera et activera automatiquement la liste de filtres";

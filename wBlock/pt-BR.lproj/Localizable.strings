@@ -637,7 +637,7 @@ Para reativá-los, desative outros filtros grandes e aplique as alterações nov
 "Report Issues" = "Relatar problemas";
 "Contact Us" = "Fale conosco";
 "Version" = "Versão";
-"Privacy Policy" = "Política de privacidade";
+"Privacy Statement" = "Declaração de privacidade";
 
 /* Issue 508 UI */
 "wBlock will fetch and enable the filter list automatically" = "O wBlock buscará e ativará automaticamente a lista de filtros";
