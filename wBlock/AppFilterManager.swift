@@ -417,6 +417,9 @@ class AppFilterManager: ObservableObject {
             await beforeApply?.value
             guard !Task.isCancelled else { return }
             guard let self else { return }
+            // The debounce is over. Left set, this task looked like a queued edit, so leaving
+            // the app during its own apply queued another one, which a failed run then started.
+            self.autoApplyTask = nil
             self.hasQueuedBasicAutoApply = false
             if self.isAutoUpdateRunning {
                 self.autoApplyWaitingForAutoUpdate = true

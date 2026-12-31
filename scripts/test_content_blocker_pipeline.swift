@@ -912,6 +912,20 @@ struct ContentBlockerPipelineTests {
         }, onResult: { order.append($0.target.bundleIdentifier) })
         check(order.last == slowest.bundleIdentifier && order.count == iosTargets.count && outOfOrder.durationMs >= 250, "out-of-order pass waits for slowest")
         check((await ContentBlockerReloadPolicy.reloadPass(iosTargets, groupIdentifier: "test", reload: { _ in reloadResult(skipped: true) })).durationMs < minimum, "warm pass adds no fixed delay")
+
+        actor Calls { var log: [String] = []; func add(_ id: String) -> Int { log.append(id); return log.filter { $0 == id }.count } }
+        for (recovers, interrupted) in [(true, true), (false, true), (false, false)] {
+            let calls = Calls(), failing = iosTargets[0].bundleIdentifier; var reported: [String] = []
+            let pass = await ContentBlockerReloadPolicy.reloadPass(iosTargets, groupIdentifier: "test", reload: { t in
+                let call = await calls.add(t.bundleIdentifier)
+                guard t.bundleIdentifier == failing, !(recovers && call == 2) else { return reloadResult(skipped: false) }
+                return .init(success: false, attempts: 5, durationMs: 10, failureReason: "failed", loaderInterrupted: interrupted)
+            }, onResult: { reported.append($0.target.bundleIdentifier) })
+            let log = await calls.log, result = pass.results.first { $0.target.bundleIdentifier == failing }!.reload
+            check(log.count == iosTargets.count + (interrupted ? 1 : 0) && (!interrupted || log.last == failing), "only an interrupted loader is retried, once and last: \(log)")
+            check(reported.count == iosTargets.count && pass.results.count == iosTargets.count, "each target is reported once")
+            check(result.success == recovers && result.attempts == (recovers ? 6 : interrupted ? 10 : 5), "retry result replaces the first and keeps its attempts: \(result)")
+        }
     }
 
     private static func testCookieNoticesSgCookieOptinCompatibility() throws {

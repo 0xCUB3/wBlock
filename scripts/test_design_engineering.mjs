@@ -71,6 +71,9 @@ const check = (name, cond, detail = '') => { if (!cond) failures.push(detail ? `
     /let autoApply = UserDefaults\.standard\.string\(forKey: AppMode\.storageKey\) != AppMode\.advanced\.rawValue/.test(read('wBlock/AppFilterManager+Updates.swift'))
       && ['AppFilterManager+Updates', 'AppFilterManager', 'ContentView', 'BasicFiltersView', 'wBlockApp'].every((name) => !read(`wBlock/${name}.swift`).includes('autoApply:')),
     'checkForUpdates must read the layout itself so no caller can open the update list in Standard');
+  check('a running auto-apply does not count as a queued edit',
+    /guard let self else \{ return \}\s*(?:\/\/[^\n]*\s*)*self\.autoApplyTask = nil/.test(read('wBlock/AppFilterManager.swift')),
+    'scheduleAutoApplyDebounce must clear autoApplyTask before it applies, or leaving the app mid-apply queues another full apply');
   check('Basic mode rule-limit presentation does not use an unclosable macOS .sheet',
     !read('wBlock/ContentView.swift').includes('.sheet(isPresented: $showingBasicRuleLimitSheet)'),
     'Use .infoPresentation for Basic rule-limit capacity detail on macOS');

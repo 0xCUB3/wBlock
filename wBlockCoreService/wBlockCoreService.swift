@@ -590,6 +590,9 @@ web.facebook.com,www.facebook.com,m.facebook.com##+js(trusted-prevent-dom-bypass
         /// Safari's WebKit compiled the rules and rejected them, the one
         /// failure that dropping the offending rules can fix.
         public let rulesRejected: Bool
+        /// The process that loads rules for Safari went away mid-reload, which
+        /// iOS does under memory pressure. The rules themselves may be fine.
+        public let loaderInterrupted: Bool
 
         public init(
             success: Bool,
@@ -598,10 +601,12 @@ web.facebook.com,www.facebook.com,m.facebook.com##+js(trusted-prevent-dom-bypass
             attempts: Int,
             durationMs: Int,
             failureReason: String? = nil,
-            rulesRejected: Bool = false
+            rulesRejected: Bool = false,
+            loaderInterrupted: Bool = false
         ) {
             self.success = success
             self.rulesRejected = rulesRejected
+            self.loaderInterrupted = loaderInterrupted
             self.skipped = skipped
             self.disabledInSafari = disabledInSafari
             self.attempts = attempts
@@ -1371,7 +1376,8 @@ web.facebook.com,www.facebook.com,m.facebook.com##+js(trusted-prevent-dom-bypass
                     disabledInSafari: reload.disabledInSafari,
                     attempts: totalAttempts,
                     durationMs: elapsedMs(),
-                    failureReason: reload.failureReason
+                    failureReason: reload.failureReason,
+                    loaderInterrupted: reload.loaderInterrupted
                 )
             }
 
@@ -1605,6 +1611,14 @@ web.facebook.com,www.facebook.com,m.facebook.com##+js(trusted-prevent-dom-bypass
         return error.domain == "WKErrorDomain" && error.code == 6 && error.userInfo[NSUnderlyingErrorKey] == nil
     }
 
+    /// NSCocoaErrorDomain 4096-4224 are the NSXPCConnection errors, such as 4097
+    /// for a connection to com.apple.SafariServices.ContentBlockerLoader.
+    static func isLoaderInterruption(_ error: Error) -> Bool {
+        let error = error as NSError
+        return error.domain == NSCocoaErrorDomain
+            && (NSXPCConnectionErrorMinimum...NSXPCConnectionErrorMaximum).contains(error.code)
+    }
+
     private static func reloadWithRetryRaw(
         identifier: String,
         maxRetries: Int,
@@ -1623,6 +1637,7 @@ web.facebook.com,www.facebook.com,m.facebook.com##+js(trusted-prevent-dom-bypass
 
         var lastFailureReason: String?
         var rulesRejected = false
+        var loaderInterrupted = false
         for attempt in 1...maxRetries {
             if Task.isCancelled {
                 return ReloadAttemptResult(
@@ -1644,6 +1659,7 @@ web.facebook.com,www.facebook.com,m.facebook.com##+js(trusted-prevent-dom-bypass
             if case .failure(let error) = result {
                 lastFailureReason = LogErrorDescriber.describe(error)
                 rulesRejected = isRuleRejection(error)
+                loaderInterrupted = isLoaderInterruption(error)
 
                 // Safari refuses to reload an extension turned off in Safari settings
                 // (and can also time out on one). Check once on the first failure with a
@@ -1707,7 +1723,8 @@ web.facebook.com,www.facebook.com,m.facebook.com##+js(trusted-prevent-dom-bypass
             attempts: maxRetries,
             durationMs: elapsedMs(),
             failureReason: lastFailureReason,
-            rulesRejected: rulesRejected
+            rulesRejected: rulesRejected,
+            loaderInterrupted: loaderInterrupted
         )
     }
 

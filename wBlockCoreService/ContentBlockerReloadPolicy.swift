@@ -43,6 +43,8 @@ public enum ContentBlockerReloadPolicy {
     /// Reloads `targets` in one pass and returns after every target has finished.
     /// The pass is always timed: a target Safari already has still costs a state
     /// query and a hash of its rules, so an all-skipped pass is not free.
+    /// A target whose loader process went away gets one more reload after the
+    /// others finish, and only its final result is reported.
     public static func reloadPass(
         _ targets: [ContentBlockerTargetInfo],
         groupIdentifier: String,
@@ -61,12 +63,32 @@ public enum ContentBlockerReloadPolicy {
             )
         }
         var results: [TargetReload] = []
+        var interrupted: [TargetReload] = []
         await boundedConcurrentForEach(targets, maxConcurrent: maxConcurrent, operation: { target in
             (target: target, reload: await reload(target))
         }, onResult: { item in
+            if item.reload.loaderInterrupted {
+                interrupted.append(item)
+                return
+            }
             results.append(item)
             await onResult(item)
         })
+        for first in interrupted {
+            var item = first
+            if !Task.isCancelled {
+                let again = await reload(first.target)
+                item.reload = ContentBlockerService.ReloadAttemptResult(
+                    success: again.success, skipped: again.skipped, disabledInSafari: again.disabledInSafari,
+                    attempts: first.reload.attempts + again.attempts,
+                    durationMs: first.reload.durationMs + again.durationMs,
+                    failureReason: again.failureReason, rulesRejected: again.rulesRejected,
+                    loaderInterrupted: again.loaderInterrupted
+                )
+            }
+            results.append(item)
+            await onResult(item)
+        }
         return (results, Int(Date().timeIntervalSince(started) * 1000))
     }
 
