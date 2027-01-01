@@ -25,12 +25,14 @@ public final class SharedAutoUpdateLease: @unchecked Sendable {
     }
 
     /// Suspends instead of blocking while polling, so the main actor stays
-    /// responsive during a long wait on a running background update.
+    /// responsive during a long wait on a running background update. Tests pass
+    /// `containerURL` to stay out of the real app group.
     public static func acquire(
         groupIdentifier: String,
-        timeout: TimeInterval
+        timeout: TimeInterval,
+        containerURL: URL? = nil
     ) async -> SharedAutoUpdateLease? {
-        guard let lock = openLock(groupIdentifier: groupIdentifier) else { return nil }
+        guard let lock = openLock(groupIdentifier: groupIdentifier, containerURL: containerURL) else { return nil }
         let deadline = Date().addingTimeInterval(max(0, timeout))
         repeat {
             if lock.tryLock() { return SharedAutoUpdateLease(lock: lock) }
@@ -44,8 +46,8 @@ public final class SharedAutoUpdateLease: @unchecked Sendable {
         return nil
     }
 
-    private static func openLock(groupIdentifier: String) -> FileLock? {
-        guard let containerURL = FileManager.default.containerURL(
+    private static func openLock(groupIdentifier: String, containerURL: URL? = nil) -> FileLock? {
+        guard let containerURL = containerURL ?? FileManager.default.containerURL(
             forSecurityApplicationGroupIdentifier: groupIdentifier
         ) else { return nil }
         try? FileManager.default.createDirectory(at: containerURL, withIntermediateDirectories: true)

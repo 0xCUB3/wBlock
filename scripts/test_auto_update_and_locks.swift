@@ -83,8 +83,8 @@ struct AutoUpdateAndLocksSuite {
             )
             fatalError("hard-exit child unexpectedly returned")
         }
-        if args.contains("--hold-lock") {
-            let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: "group.skula.wBlock")!
+        if let flag = args.firstIndex(of: "--hold-lock") {
+            let container = URL(fileURLWithPath: args[flag + 1], isDirectory: true)
             let fd = open(container.appendingPathComponent("auto-update.run.lock").path, O_RDWR | O_CREAT, S_IRUSR | S_IWUSR)
             precondition(fd >= 0 && flock(fd, LOCK_EX | LOCK_NB) == 0, "hold lease")
             try Data("ready".utf8).write(to: container.appendingPathComponent("lease-test.ready"))
@@ -128,7 +128,7 @@ struct AutoUpdateAndLocksSuite {
         try await testAutoUpdateRuleCounts(root: root.appendingPathComponent("rule-counts"))
         testPendingFilterUpdateRevisions(root: root.appendingPathComponent("pending-revs"))
         try testStagedFilterDownloads(root: root.appendingPathComponent("staged-dl"))
-        try await testSharedAutoUpdateLease()
+        try await testSharedAutoUpdateLease(container: root.appendingPathComponent("lease"))
         testFileLockSuspension(root: root.appendingPathComponent("file-lock"))
         testUpgradeStateStoreLockContention(root: root.appendingPathComponent("upgrade-store-lock"))
 
@@ -473,17 +473,18 @@ struct AutoUpdateAndLocksSuite {
 
     // MARK: - 7. SharedAutoUpdateLease
 
-    private static func testSharedAutoUpdateLease() async throws {
-        let groupID = "group.skula.wBlock"
-        let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: groupID)!
+    private static func testSharedAutoUpdateLease(container: URL) async throws {
+        // A temporary container: the installed app can hold the real lease, and
+        // macOS can refuse this process the real app group.
+        let groupID = "group.wblock.test.lease"
+        try FileManager.default.createDirectory(at: container, withIntermediateDirectories: true)
         let readyURL = container.appendingPathComponent("lease-test.ready")
-        try? FileManager.default.removeItem(at: readyURL)
 
-        do { expect(await SharedAutoUpdateLease.acquire(groupIdentifier: groupID, timeout: 0.5) != nil, "uncontended acquire") }
+        do { expect(await SharedAutoUpdateLease.acquire(groupIdentifier: groupID, timeout: 0.5, containerURL: container) != nil, "uncontended acquire") }
 
-        let child = Process(); child.executableURL = URL(fileURLWithPath: CommandLine.arguments[0]); child.arguments = ["--hold-lock"]
+        let child = Process(); child.executableURL = URL(fileURLWithPath: CommandLine.arguments[0]); child.arguments = ["--hold-lock", container.path]
         try child.run()
-        defer { if child.isRunning { child.terminate() }; try? FileManager.default.removeItem(at: readyURL) }
+        defer { if child.isRunning { child.terminate() } }
 
         let deadline = Date().addingTimeInterval(2)
         while !FileManager.default.fileExists(atPath: readyURL.path) {
@@ -493,14 +494,14 @@ struct AutoUpdateAndLocksSuite {
         let progress = CompletionFlag()
         let pTask = Task { try await Task.sleep(nanoseconds: 50_000_000); await progress.mark() }
         let start = Date()
-        let contended = await SharedAutoUpdateLease.acquire(groupIdentifier: groupID, timeout: 0.2)
+        let contended = await SharedAutoUpdateLease.acquire(groupIdentifier: groupID, timeout: 0.2, containerURL: container)
         let elapsed = Date().timeIntervalSince(start)
         _ = try? await pTask.value
         let didProgress = await progress.completed
         expect(contended == nil && didProgress && elapsed >= 0.15 && elapsed < 0.8, "contended async poll times out cleanly")
 
         child.terminate(); child.waitUntilExit()
-        expect(await SharedAutoUpdateLease.acquire(groupIdentifier: groupID, timeout: 0.5) != nil, "succeeds after holder exits")
+        expect(await SharedAutoUpdateLease.acquire(groupIdentifier: groupID, timeout: 0.5, containerURL: container) != nil, "succeeds after holder exits")
     }
 
     // MARK: - 8. FileLock & SuspensionGuard / SuspensionShield (0xDEAD10CC)
