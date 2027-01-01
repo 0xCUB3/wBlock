@@ -18,6 +18,8 @@ final class ZapperViewController: UIViewController, WKNavigationDelegate, WKScri
     private static let allowedActions: Set<String> = [
         "getSiteDisabledState", "getZapperRules", "syncZapperRules", "setSiteZapperDisabled",
     ]
+    /// Sent when the Zapper's own Done or Cancel ends the session.
+    private static let closeAction = "closeZapper"
     private let world = WKContentWorld.world(name: "wBlockZapper")
     private let messages = ZapperViewController.localizedMessages()
     private lazy var webView = makeWebView()
@@ -118,9 +120,14 @@ final class ZapperViewController: UIViewController, WKNavigationDelegate, WKScri
         guard message.frameInfo.isMainFrame,
               let body = message.body as? [String: Any],
               let action = body["action"] as? String,
-              Self.allowedActions.contains(action)
+              action == Self.closeAction || Self.allowedActions.contains(action)
         else {
             replyHandler(nil, "Unsupported message")
+            return
+        }
+        if action == Self.closeAction {
+            replyHandler(nil, nil)
+            finish()
             return
         }
         WebExtensionRequestHandler.respond(to: body) { response in

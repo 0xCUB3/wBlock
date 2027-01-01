@@ -792,6 +792,48 @@ for (const [label, dir] of [["extension-src", path.join(repoRoot, "extension-src
       && asleepNoToken.ret === true && failedCleanly
       && asleep.ret === true && asleep.payload?.ok === true && asleep.payload.handledBy === "zapper-content"
       && elementsById.has("wblock-zapper-root") && initialApplied && asleepStaged);
+
+  // Share Sheet: the page is a copy in its own sheet, so Done, Cancel and Escape close that sheet and Hide Once is left out.
+  await dispatchCallback({ type: "wblock:zapper:deactivate" });
+  listeners.length = 0;
+  const closes = [], removals = [];
+  Object.assign(sandbox, { __wblockZapperPickerLoaded: false, wblockShareClose: () => { closes.push(removals.length); } });
+  sandbox.browser.runtime.sendMessage = async (msg) => {
+    if (msg.action === "wblock:zapper:syncRules") {
+      await new Promise((r) => setTimeout(r, 20));
+      if (msg.removed?.length) removals.push(...msg.removed);
+      return { ok: true, rules: msg.rules ?? [] };
+    }
+    return msg.action === "wblock:zapper:getRules" ? { ok: true, rules: [], inheritedRules: [], disabled: false, paused: false } : { ok: true, disabled: false };
+  };
+  vm.runInContext(readFileSync(path.join(dir, "zapper-picker.js"), "utf8"), sandbox, { filename: "zapper-picker.js" });
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  const open = async () => { await dispatchCallback({ type: "wblock:zapper:activate" }); await settle(); };
+  const press = (label) => {
+    const button = findInShadow((n) => n.tagName?.toUpperCase() === "BUTTON" && n.textContent === label);
+    button?.dispatchEvent({ type: "click", target: button, isTrusted: true, preventDefault() {}, stopPropagation() {}, stopImmediatePropagation() {} });
+    return Boolean(button);
+  };
+  const pick = async () => { await wait(130); dispatchDocEvent("pointerdown", { target: thirdEl }); };
+  await open();
+  const noHideOnce = !press("Hide Once");
+  await pick();
+  const temporaryBefore = [...sandbox.__wblockZapperCore.state.tempRules];
+  dispatchDocEvent("keydown", { key: "Enter", shiftKey: true }); await settle();
+  const noTemporary = !temporaryBefore.includes("#fail-slot") && closes.length === 0
+    && JSON.stringify(sandbox.__wblockZapperCore.state.tempRules) === JSON.stringify(temporaryBefore);
+  const doneFound = press("Done"); await wait(40);
+  const doneCloses = doneFound && closes.length === 1 && !elementsById.has("wblock-zapper-root");
+  await open(); await pick();
+  dispatchDocEvent("keydown", { key: "Enter" }); await wait(40);
+  press("Cancel"); await wait(60);
+  const cancelCloses = closes.length === 2 && closes[1] === 1 && removals[0] === "#fail-slot";
+  await open();
+  dispatchDocEvent("keydown", { key: "Escape" }); await wait(40);
+  const escapeCloses = closes.length === 3;
+  check(`[${label}] Share Sheet zapper closes its sheet on Done, Cancel (after reverting) and Escape, and omits Hide Once`,
+    noHideOnce && noTemporary && doneCloses && cancelCloses && escapeCloses,
+    JSON.stringify({ noHideOnce, noTemporary, doneCloses, cancelCloses, escapeCloses, closes, removals }));
 }
 
 suite.finish();

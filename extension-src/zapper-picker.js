@@ -42,6 +42,11 @@
     listenWhileShown,
   } = core;
 
+  // Set only in the iOS Share Sheet, which zaps a copy of the page in its own
+  // sheet. Ending the session closes that sheet, and Hide Once is left out
+  // because it could never reach the page in Safari.
+  const closeShareSheet = typeof window.wblockShareClose === 'function' ? window.wblockShareClose : null;
+
   const UI_ROOT_ID = 'wblock-zapper-root';
   const HIGHLIGHT_ID = 'wblock-zapper-highlight';
   const TOAST_ID = 'wblock-zapper-toast';
@@ -97,6 +102,7 @@
     } catch {}
     deactivateZapper({ removeUi: true });
     isFinalizingSession = false;
+    closeShareSheet?.();
   }
 
   function cssEscape(value) {
@@ -360,7 +366,7 @@
     dockHandle.tabIndex = -1;
 
     const actions = createEl('div', { className: 'wblock-actions' });
-    actions.append(addRuleButton, hideOnceButton, doneButton, cancelButton);
+    actions.append(addRuleButton, ...(closeShareSheet ? [] : [hideOnceButton]), doneButton, cancelButton);
 
     const onOverflowOutside = (event) => {
       if (!overflowMenu.classList.contains('wblock-open')) return;
@@ -722,7 +728,7 @@
   // Cancel closes the panel and reverts every hide made in this session.
   function cancelSession() {
     deactivateZapper({ removeUi: true });
-    return revertZaps(true).catch(() => {});
+    return revertZaps(true).catch(() => {}).then(() => closeShareSheet?.());
   }
 
   function teardownUi() {
@@ -802,7 +808,7 @@
 
   function confirmHide(options = {}) {
     const el = picker.candidateElement;
-    if (!el) return;
+    if (!el || (options.temporary === true && closeShareSheet)) return;
     const selector = el.isConnected ? selectorForElement(el) : picker.candidateSelector;
     selectCandidate(null, true);
     if (!selector) {
@@ -969,6 +975,7 @@
       if (event.key === 'Escape') {
         interceptEvent(event);
         if (picker.candidateElement) selectCandidate(null, true);
+        else if (closeShareSheet) finalizeSession().catch(() => {});
         else deactivateZapper({ removeUi: true });
       } else if ((event.key === 'ArrowUp' || event.key === 'ArrowDown') && !isTextEntryTarget(keyTarget)) {
         interceptEvent(event);

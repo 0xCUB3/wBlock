@@ -46,6 +46,7 @@
   };
 
   window.wblockShareDispatch = dispatch;
+  window.wblockShareClose = () => native({ action: 'closeZapper' }).catch(() => {});
   window.browser = {
     i18n: {
       getMessage(key, substitutions) {
