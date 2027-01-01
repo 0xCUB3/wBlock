@@ -699,6 +699,27 @@ struct CatalogAndAppPresentationSuite {
         lists.append(customAds); applyChanges(mem.resetToRecommendedChanges(for: .core(.ads), in: lists), to: &lists)
         expect(BasicBundle.core(.ads).state(in: lists) == .on && !mem.hasSnapshot(for: .core(.ads)) && !(lists.first { $0.id == customAds.id }!.isSelected), "reset normalizes & disables custom (#1150)")
 
+        // AdGuard Mobile Ads synced from an iPhone isn't a customization on iPad (#1308), and toggling Ads keeps it.
+        lists = FilterListLoader().getDefaultFilterLists().filter { $0.name != FilterListLoader.mobileAdsFilterName }
+        let syncedMobile = FilterList(name: FilterListLoader.mobileAdsFilterName, url: URL(string: "https://filters.adtidy.org/extension/chromium/filters/11.txt")!, category: .ads, isSelected: true)
+        lists.append(syncedMobile)
+        let padNames = FilterListLoader.recommendedFilterNames.subtracting([FilterListLoader.mobileAdsFilterName]), phoneNames = padNames.union([FilterListLoader.mobileAdsFilterName])
+        let ads = BasicBundle.core(.ads)
+        expect(ads.state(in: lists, recommendedNames: padNames) == .on && ads.state(in: lists, recommendedNames: phoneNames) == .on
+               && !FilterCategorySupport.needsResetToRecommended(for: .ads, in: lists, recommendedNames: padNames), "synced Mobile Ads is not custom on iPad")
+        let syncedSelection = Set(lists.filter(\.isSelected).map(\.id))
+        mem = BasicBundleToggleMemory()
+        applyChanges(mem.selectionChanges(for: ads, turnOn: false, in: lists, recommendedNames: padNames), to: &lists)
+        expect(ads.state(in: lists, recommendedNames: padNames) == .off, "Ads off with Mobile Ads")
+        applyChanges(mem.selectionChanges(for: ads, turnOn: true, in: lists, recommendedNames: padNames), to: &lists)
+        expect(Set(lists.filter(\.isSelected).map(\.id)) == syncedSelection, "toggling Ads keeps synced Mobile Ads")
+        lists[lists.firstIndex { $0.name == "EasyList" }!].isSelected = false
+        expect(ads.state(in: lists, recommendedNames: padNames) == .partlyOn, "missing recommended list is still custom")
+        for i in lists.indices where lists[i].category == .ads { lists[i].isSelected = lists[i].id == syncedMobile.id }
+        expect(ads.state(in: lists, recommendedNames: padNames) == .partlyOn, "Mobile Ads alone is still custom")
+        for i in lists.indices where lists[i].category == .ads { lists[i].isSelected = padNames.contains(lists[i].name) }
+        expect(ads.state(in: lists, recommendedNames: phoneNames) == .partlyOn, "Mobile Ads off is still custom on iPhone")
+
         lists = FilterListLoader().getDefaultFilterLists()
         expect(BasicBundle.unownedActiveFilters(in: lists).isEmpty, "default unowned empty")
         lists[lists.firstIndex { $0.category == .multipurpose }!].isSelected = true

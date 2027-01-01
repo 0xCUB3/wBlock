@@ -247,6 +247,8 @@ enum BasicBundle: Hashable, Identifiable, Sendable {
     /// Derives `.off`, `.on`, or `.partlyOn` directly from `filters`.
     /// Core bundles inspect `scopedFilters` so custom lists placed in that
     /// category also participate in custom state and Reset to Recommended.
+    /// AdGuard Mobile Ads is recommended on iPhone only, and iCloud Sync turns
+    /// it on for an iPad too, so there it doesn't count as a customization (#1308).
     func state(
         in filters: [FilterList],
         recommendedNames: Set<String> = FilterListLoader.recommendedFilterNames
@@ -257,7 +259,10 @@ enum BasicBundle: Hashable, Identifiable, Sendable {
             return .off
         }
         let memberIDs = Set(memberFilters(in: filters, recommendedNames: recommendedNames).map(\.id))
-        if !memberIDs.isEmpty && selectedScopedIDs == memberIDs {
+        let iPhoneOnlyIDs = Set(scoped.filter {
+            !$0.isCustom && $0.name == FilterListLoader.mobileAdsFilterName && !memberIDs.contains($0.id)
+        }.map(\.id))
+        if !memberIDs.isEmpty && selectedScopedIDs.subtracting(iPhoneOnlyIDs) == memberIDs {
             return .on
         }
         return .partlyOn
@@ -496,8 +501,8 @@ enum BasicBundle: Hashable, Identifiable, Sendable {
     }
 }
 
-/// In-memory snapshot memory so turning a `.partlyOn` bundle off and back on
-/// is an exact identity. Only Reset to Recommended normalizes to `members(b)`.
+/// In-memory snapshot memory so turning a bundle whose lists differ from its
+/// recommended ones off and back on is an exact identity. Only Reset to Recommended normalizes to `members(b)`.
 struct BasicBundleToggleMemory: Sendable {
     private var snapshots: [String: Set<UUID>] = [:]
 
@@ -513,8 +518,10 @@ struct BasicBundleToggleMemory: Sendable {
     ) -> [(id: UUID, selected: Bool)] {
         let scoped = bundle.scopedFilters(in: filters, recommendedNames: recommendedNames)
         if !turnOn {
-            if bundle.state(in: filters, recommendedNames: recommendedNames) == .partlyOn {
-                snapshots[bundle.id] = Set(scoped.filter(\.isSelected).map(\.id))
+            let selectedIDs = Set(scoped.filter(\.isSelected).map(\.id))
+            let memberIDs = Set(bundle.memberFilters(in: filters, recommendedNames: recommendedNames).map(\.id))
+            if !selectedIDs.isEmpty && selectedIDs != memberIDs {
+                snapshots[bundle.id] = selectedIDs
             } else {
                 snapshots.removeValue(forKey: bundle.id)
             }
