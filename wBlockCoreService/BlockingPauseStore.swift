@@ -8,6 +8,9 @@
 
 import Foundation
 import CoreFoundation
+#if canImport(WidgetKit)
+import WidgetKit
+#endif
 
 public struct BlockingPauseComponents: OptionSet, Hashable, Sendable {
     public let rawValue: Int
@@ -38,6 +41,8 @@ public enum BlockingPauseStore {
     /// Seconds a resume may go without progress before it reads as failed. The same value
     /// bounds the reload window, so a crash mid-resume unpauses content blockers only briefly.
     public static let resumeTimeout: TimeInterval = 120
+    /// The wBlock widget, which shows whether blocking is paused.
+    public static let widgetKind = "wBlock"
     public static let resumeRequestNotificationName = "skula.wBlock.blocking-resume-requested"
 
 
@@ -101,6 +106,12 @@ public enum BlockingPauseStore {
         guard let defaults = GroupIdentifier.shared.userDefaults(for: groupIdentifier) else { return }
         defaults.set(normalized.rawValue, forKey: componentsKey)
         defaults.set(!normalized.isEmpty, forKey: key)
+        #if canImport(WidgetKit)
+        // Command-line tests have no bundle for WidgetKit to look up.
+        if groupIdentifier == GroupIdentifier.shared.value, Bundle.main.bundleIdentifier != nil {
+            WidgetCenter.shared.reloadTimelines(ofKind: widgetKind)
+        }
+        #endif
     }
 
     /// Persists the legacy global operation: pausing selects all components and resuming

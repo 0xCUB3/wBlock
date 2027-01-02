@@ -125,19 +125,22 @@ private struct WBlockRootContent: View {
     @State private var hasCompletedLaunchSetup = false
     @AppStorage(AppAppearance.storageKey) private var appearance = AppAppearance.system
 
-    #if os(iOS)
     @ObservedObject private var homeActions = HomeScreenActions.shared
     @ObservedObject private var dataManager = ProtobufDataManager.shared
 
     private var readyForAction: Bool {
-        hasCompletedLaunchSetup && scenePhase == .active && !filterManager.isReloadBusy
-            && !filterManager.showingApplyProgressSheet
+        #if os(iOS)
+        guard scenePhase == .active else { return false }
+        #endif
+        return hasCompletedLaunchSetup && !filterManager.isReloadBusy && !filterManager.showingApplyProgressSheet
     }
 
+    #if os(iOS)
     private func refreshShortcuts() {
         guard hasCompletedLaunchSetup else { return }
         homeActions.refresh(paused: filterManager.isBlockingPaused, onboarded: dataManager.hasCompletedOnboarding)
     }
+    #endif
 
     private func runPendingAction() {
         guard let action = homeActions.take(
@@ -151,7 +154,6 @@ private struct WBlockRootContent: View {
             }
         }
     }
-    #endif
 
     private func startLaunchSetupIfNeeded() {
         guard !hasStartedLaunchSetup else { return }
@@ -207,9 +209,9 @@ private struct WBlockRootContent: View {
                 Task { await CloudSyncManager.shared.syncNow(trigger: "AppActive") }
             }
             .onOpenURL { handleIncomingURL($0) }
-            #if os(iOS)
             .onChangeCompat(of: homeActions.pending) { _ in runPendingAction() }
             .onChangeCompat(of: readyForAction) { _ in runPendingAction() }
+            #if os(iOS)
             .onChangeCompat(of: hasCompletedLaunchSetup) { _ in refreshShortcuts() }
             .onChangeCompat(of: filterManager.isBlockingPaused) { _ in refreshShortcuts() }
             .onChangeCompat(of: dataManager.hasCompletedOnboarding) { _ in refreshShortcuts() }
@@ -247,6 +249,15 @@ private struct WBlockRootContent: View {
                 .queryItems?.first(where: { $0.name == "host" })?.value
             NotificationCenter.default.post(name: .wBlockOpenSiteOverridesRequest, object: host)
         }
+    }
+}
+
+extension HomeScreenActions {
+    /// For Home Screen shortcuts and widget buttons.
+    func request(_ action: Action) {
+        // Update progress and the paused state show on Filters. A cold launch already starts there.
+        NotificationCenter.default.post(name: .wBlockSelectTabRequest, object: 0)
+        pending = action
     }
 }
 

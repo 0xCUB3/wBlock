@@ -3,7 +3,7 @@ import Combine
 import UIKit
 #endif
 
-/// Keep a cold-launch shortcut until the foreground scene and filter manager are ready.
+/// Keep a cold-launch shortcut or widget button until the foreground scene and filter manager are ready.
 /// Remember the user's explicit intent so a stale "Pause" cannot resume protection.
 @MainActor
 final class HomeScreenActions: ObservableObject {
@@ -52,9 +52,7 @@ final class ShortcutSceneDelegate: NSObject, UIWindowSceneDelegate {
             completionHandler(false)
             return
         }
-        // Update progress and the paused state show on Filters. A cold launch already starts there.
-        NotificationCenter.default.post(name: .wBlockSelectTabRequest, object: 0)
-        HomeScreenActions.shared.pending = action
+        HomeScreenActions.shared.request(action)
         completionHandler(true)
     }
 }

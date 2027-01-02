@@ -170,6 +170,7 @@ if [[ -n "${SIGNING_IDENTITY}" ]]; then
         "wBlock Security") entitlements="${ROOT_DIR}/wBlock Security/wBlock_Security.entitlements" ;;
         "wBlock Foreign") entitlements="${ROOT_DIR}/wBlock Foreign/wBlock_Foreign.entitlements" ;;
         "wBlock Custom") entitlements="${ROOT_DIR}/wBlock Custom/wBlock_Custom.entitlements" ;;
+        "wBlock Widgets") entitlements="${ROOT_DIR}/wBlock Widgets/wBlock Widgets.entitlements" ;;
         "wBlock Privacy") entitlements="${ROOT_DIR}/wBlock Privacy/wBlock_Privacy.entitlements" ;;
       esac
 
