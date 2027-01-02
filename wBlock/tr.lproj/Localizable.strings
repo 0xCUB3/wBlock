@@ -79,7 +79,7 @@
 "Additional filter list for websites in Czech and Slovak." = "Çekçe ve Slovakça siteler için ek filtre listesi.";
 "Additional filter list for websites in Greek." = "Yunanca siteler için ek filtre listesi.";
 "Additional filter list for websites in Hebrew." = "İbranice siteler için ek filtre listesi.";
-"Additional filter list for websites in Hindi, Tamil and other Dravidian and Indic languages." = "Hintçe, Tamilce ve diğer Hint ve Dravid dilindeki sitelerinde reklamları engeller.";
+"Additional filter list for websites in Hindi, Tamil and other Dravidian and Indic languages." = "Hintçe, Tamilce ve diğer Hint ve Dravid dillerindeki sitelerde reklamları engeller.";
 "Additional filter list for websites in Icelandic." = "İzlandaca siteler için ek filtre listesi.";
 "Additional filter list for websites in Latvian." = "Letonca siteler için ek filtre listesi.";
 "Additional filter list for websites in Lithuanian." = "Litvanca siteler için ek filtre listesi.";
@@ -564,7 +564,7 @@ Bu filtreleri yeniden etkinleştirmek için diğer büyük filtreleri devre dı�
 "Updated %d script" = "%d betik güncellendi";
 "Updated %d scripts" = "%d betik güncellendi";
 "Updated %d, %d failed" = "%d güncellendi, %d güncellenemedi";
-"Updated %d/%d extensions in %@" = "%@ içinde %d/%d genişletme güncellendi";
+"Updated %d/%d extensions in %@" = "%3$@ içinde %1$d/%2$d genişletme güncellendi";
 "Updated custom filter list" = "Özel filtre listesi güncellendi";
 "Updates" = "Güncellemeler";
 "Updating disabled sites..." = "Devre dışı bırakılan siteler güncelleniyor...";
@@ -940,7 +940,7 @@ Bu filtreleri yeniden etkinleştirmek için diğer büyük filtreleri devre dı�
 /* Rewritten descriptions (#1093) */
 "Blocks Swedish ads, trackers, social media widgets, annoyances, and sponsored articles." = "İsveççe reklamları, izleyicileri, sosyal medya bileşenlerini, can sıkıcı öğeleri ve sponsorlu içerikleri engeller.";
 "Blocks ad and tracking hosts that other lists miss, from the wBlock project." = "Diğer listelerin kaçırdığı reklam ve izleme sunucularını engeller. wBlock projesine aittir.";
-"Blocks ads and trackers on Macedonian websites." = "Makedonca sitelerindeki reklamları ve izleyicileri engeller.";
+"Blocks ads and trackers on Macedonian websites." = "Makedonca sitelerdeki reklamları ve izleyicileri engeller.";
 "Blocks ads from mobile ad networks, from the AdGuard project. Recommended for iPhone." = "Mobil reklam ağlarından gelen reklamları engeller. AdGuard projesine aittir. iPhone için önerilir.";
 "Blocks ads on Albanian and Kosovar websites." = "Arnavutluk ve Kosova sitelerindeki reklamları engeller.";
 "Blocks ads on Arabic websites, from the EasyList project." = "Arapça sitelerde reklamları engeller. EasyList projesine aittir.";
@@ -951,7 +951,7 @@ Bu filtreleri yeniden etkinleştirmek için diğer büyük filtreleri devre dı�
 "Blocks ads on Dutch websites, from the AdGuard project. Includes EasyList Dutch." = "Hollandaca sitelerde reklamları engeller. AdGuard projesine aittir. EasyList Dutch'ı içerir.";
 "Blocks ads on English-language websites, from the AdGuard project. Works alongside EasyList." = "İngilizce sitelerde reklamları engeller. AdGuard projesine aittir. EasyList ile birlikte çalışır.";
 "Blocks ads on Estonian websites." = "Estonca sitelerde reklamları engeller.";
-"Blocks ads on Finnish websites." = "Fince wsitelerde reklamları engeller.";
+"Blocks ads on Finnish websites." = "Fince sitelerde reklamları engeller.";
 "Blocks ads on French websites, from the AdGuard project. Includes Liste FR." = "Fransızca sitelerde reklamları engeller. AdGuard projesine aittir. Liste FR'yi içerir.";
 "Blocks ads on German websites, from the AdGuard project. Includes EasyList Germany." = "Almanca sitelerde reklamları engeller. AdGuard projesine aittir. EasyList Germany'yi içerir.";
 "Blocks ads on Greek websites." = "Yunanca sitelerde reklamları engeller.";
@@ -1044,7 +1044,7 @@ Bu filtreleri yeniden etkinleştirmek için diğer büyük filtreleri devre dı�
 "Your custom lists, userscripts, Element Zapper rules, and site settings stay with you, aside from a few retired lists removed for compatibility. Most AdGuard lists remain available under Show All Lists if you want them back." = "Uyumluluk için kaldırılan birkaç eski liste dışında özel listeleriniz, kullanıcı betikleriniz, öğe gizleyici kurallarınız ve site ayarlarınız korunur. İsterseniz çoğu AdGuard listesine \"Tüm listeleri göster\" bölümünden tekrar ulaşabilirsiniz.";
 "Resuming blocking timed out. Try again." = "Engellemeyi sürdürme zaman aşımına uğradı. Tekrar deneyin.";
 "If a site breaks" = "Bir site bozulursa";
-"Turn wBlock off for that site using the wBlock button in Safari, then report it on [GitHub](https://github.com/0xCUB3/wBlock/issues)." = "Safari'deki wBlock düğmesini kullanarak bu site için wBlock'u kapatın, ardından GitHub](https://github.com/0xCUB3/wBlock/issues) üzerinden bildirin.";
+"Turn wBlock off for that site using the wBlock button in Safari, then report it on [GitHub](https://github.com/0xCUB3/wBlock/issues)." = "Safari'deki wBlock düğmesini kullanarak bu site için wBlock'u kapatın, ardından [GitHub](https://github.com/0xCUB3/wBlock/issues) üzerinden bildirin.";
 "Duplicate Filter Lists" = "Tekrarlanan Filtre Listeleri";
 "Remove Copy" = "Kopyayı kaldır";
 "Keep Both" = "İkisini de tut";
@@ -1456,6 +1456,6 @@ Bu filtreleri yeniden etkinleştirmek için diğer büyük filtreleri devre dı�
 "Safari redirects do not support inline regex flags or named groups." = "Safari yönlendirmeleri, satır içi düzenli ifade bayraklarını veya adlandırılmış grupları desteklemez.";
 "Safari redirects do not support \\%@ inside character classes." = "Safari yönlendirmeleri, karakter sınıflarında \\%@ ifadesini desteklemez.";
 "Safari redirects do not support word boundary assertions (\\b). Use [/?#] or end-of-URL anchors instead." = "Safari yönlendirmeleri, sözcük sınırı ifadelerini (\\b) desteklemez. Bunun yerine [/?#] veya URL sonu sabitleyicilerini kullanın.";
-"Safari redirects do not support word boundary assertions (\\B)." = "Safari yönlendirmeleri, sözcük sınırı ifadelerini (\\b) desteklemez.";
+"Safari redirects do not support word boundary assertions (\\B)." = "Safari yönlendirmeleri, sözcük sınırı ifadelerini (\\B) desteklemez.";
 "Safari redirects only support {m,n} counts up to %lld." = "Safari yönlendirmelerinde {m,n} sayısı en fazla %lld olabilir.";
 "New Tab" = "Yeni sekme";
